@@ -27,6 +27,7 @@ import {
   type SurvivalMob,
 } from './src/services/survivalWorldGen.ts';
 import { censorMapTitleForDisplay } from './src/services/profanityFilter.ts';
+import { getChatDayStartMs, sweepExpiredChatMessages } from './src/services/chatReset.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4585,6 +4586,21 @@ Return ONLY valid JSON with:
     res.json({ ok: true, email: rawEmail, purpose });
   });
 
+  // Anti-embedding: only /embed/{map code} may be shown inside someone else's site.
+  // (Enforced in production only, because dev previews such as AI Studio live inside an iframe.)
+  if (process.env.NODE_ENV === 'production') {
+    app.use((req, res, next) => {
+      if (/^\/embed\//i.test(req.path)) {
+        res.setHeader('Content-Security-Policy', 'frame-ancestors *');
+        res.removeHeader('X-Frame-Options');
+      } else {
+        res.setHeader('X-Frame-Options', 'DENY');
+        res.setHeader('Content-Security-Policy', "frame-ancestors 'none'");
+      }
+      next();
+    });
+  }
+
   // Mount Vite in development or serve built static files in production
   const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(__dirname, 'dist');
@@ -6611,6 +6627,31 @@ Return ONLY valid JSON with:
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`CubioWorkshop server listening on http://0.0.0.0:${PORT}`);
   });
+
+  // Chat wipe: delete every chat message from before today's midnight (see chatReset.ts for the
+  // timezone). Runs at boot (catches downtime over midnight) and whenever the day rolls over.
+  const runChatSweep = () => {
+    try {
+      sweepExpiredChatMessages(getServerFirestoreDb())
+        .then((r) => {
+          if (!r.skipped) {
+            console.log(`[chat-reset] checked ${r.roomsChecked} rooms, deleted ${r.messagesDeleted} messages`);
+          }
+        })
+        .catch((err) => console.warn('[chat-reset] failed:', err?.message || err));
+    } catch (err: any) {
+      console.warn('[chat-reset] could not start:', err?.message || err);
+    }
+  };
+  let lastChatDay = getChatDayStartMs();
+  runChatSweep();
+  setInterval(() => {
+    const day = getChatDayStartMs();
+    if (day !== lastChatDay) {
+      lastChatDay = day;
+      runChatSweep();
+    }
+  }, 30_000);
 }
 
 startServer();

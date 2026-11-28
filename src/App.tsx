@@ -26,6 +26,7 @@ import { SurvivalView } from './components/SurvivalView';
 import { SoundEditorView } from './components/SoundEditorView';
 import { ChatView } from './components/ChatView';
 import { FetcherView } from './components/FetcherView';
+import { MonitorView } from './components/MonitorView';
 import { PetMarketView } from './components/PetMarketView';
 import {
   PartyData,
@@ -162,9 +163,8 @@ export default function App() {
   // First time login prompt state
   const [showFirstTimeLoginModal, setShowFirstTimeLoginModal] = useState(() => {
     try {
-      const authSession = localStorage.getItem('cag_account_auth');
-      const seen = localStorage.getItem('cag_first_login_seen');
-      return !authSession && !seen;
+      // Sign-in is now mandatory and handled by <AuthGate/> before the app mounts.
+      return false;
     } catch {
       return false;
     }
@@ -543,6 +543,16 @@ export default function App() {
       cleanLowerHash === '#/fetcher'
     ) {
       setCurrentView('fetcher');
+      return;
+    }
+
+    if (
+      cleanLowerPath === '/monitor' ||
+      cleanLowerHash === '#monitor' ||
+      cleanLowerHash === '#/monitor'
+    ) {
+      // MonitorView itself refuses anyone who is not signed in as Cubio.
+      setCurrentView('monitor');
       return;
     }
 
@@ -1096,7 +1106,8 @@ export default function App() {
     currentView === 'shacks' ||
     currentView === 'sound-editor' ||
     currentView === 'chat' ||
-    currentView === 'fetcher';
+    currentView === 'fetcher' ||
+    currentView === 'monitor';
 
   return (
     <div className="w-screen h-screen flex overflow-hidden bg-gradient-to-br from-sky-200 via-indigo-100 to-rose-100 dark:from-slate-900 dark:via-indigo-950 dark:to-purple-950 font-sans">
@@ -1326,6 +1337,8 @@ export default function App() {
       )}
 
       {/* 2D. Data Fetcher (/fetcher) */}
+      {currentView === 'monitor' && <MonitorView onBack={goHomeScreen} />}
+
       {currentView === 'fetcher' && (
         <FetcherView onBack={goHomeScreen} />
       )}

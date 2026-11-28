@@ -19,6 +19,7 @@ import {
   subscribeChatRooms,
 } from '../services/chatService';
 import { AvatarRenderer } from './AvatarRenderer';
+import { MapPreviewCard, ReactionBar, ShareMapModal, extractMapIds } from './ChatExtras';
 import {
   PartyData,
   PartyScope,
@@ -37,6 +38,7 @@ import {
   BellOff,
   Gamepad2,
   Loader2,
+  MapPin,
   MessageSquare,
   Pin,
   Plus,
@@ -86,6 +88,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [roomSearch, setRoomSearch] = useState('');
   const [draftMessage, setDraftMessage] = useState('');
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [showShareMap, setShowShareMap] = useState(false);
 
   // Notification pop-up & unread state
   const [notifEnabled, setNotifEnabled] = useState<boolean>(() => isChatNotificationsEnabled());
@@ -288,9 +292,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
     e.preventDefault();
     if (!selectedRoom || !draftMessage.trim() || sending) return;
     setSending(true);
+    setSendError(null);
     sounds.playClick();
+    const textToSend = draftMessage.trim();
     try {
-      const textToSend = draftMessage.trim();
       setDraftMessage('');
       const senderAvatarJson = JSON.stringify(avatar);
       await sendChatMessage(selectedRoom.id, {
@@ -300,6 +305,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
         text: textToSend,
         type: 'text',
       });
+    } catch (err) {
+      // Put the text back and say what happened instead of silently losing the message.
+      setDraftMessage(textToSend);
+      setSendError(err instanceof Error ? err.message : 'Message could not be sent.');
     } finally {
       setSending(false);
     }
@@ -800,6 +809,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                 </span>
                               </button>
                             </div>
+                            <ReactionBar roomId={selectedRoom.id} message={msg} myName={myName} />
                           </div>
                           {isMine && (
                             <div className="shrink-0 mb-1">
@@ -848,9 +858,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               </button>
                             )}
                           </div>
-                          <p className="text-xs sm:text-sm font-medium whitespace-pre-wrap break-words">
-                            {msg.text}
-                          </p>
+                          {msg.text && (
+                            <p className="text-xs sm:text-sm font-medium whitespace-pre-wrap break-words">
+                              {msg.text}
+                            </p>
+                          )}
+                          {msg.type === 'map_share' && msg.mapId ? (
+                            <MapPreviewCard
+                              mapId={msg.mapId}
+                              fallbackTitle={msg.mapTitle}
+                              fallbackAuthor={msg.mapAuthor}
+                            />
+                          ) : (
+                            extractMapIds(msg.text).map((id) => <MapPreviewCard key={id} mapId={id} />)
+                          )}
+                          <ReactionBar roomId={selectedRoom.id} message={msg} myName={myName} />
                         </div>
                         {isMine && (
                           <div className="shrink-0 mb-1">
@@ -864,11 +886,31 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <div ref={messagesEndRef} />
               </div>
 
+              {sendError && (
+                <div className="px-4 py-1.5 text-[11px] font-black text-rose-700 dark:text-rose-300 bg-rose-500/15 border-t border-rose-400/40">
+                  {sendError}
+                </div>
+              )}
+              <div className="px-4 pt-1.5 text-[10px] font-bold opacity-55">
+                Chat is cleared every night at midnight (Central Time).
+              </div>
+
               {/* Message Composer */}
               <form
                 onSubmit={handleSendMessage}
                 className="p-3 border-t border-white/60 dark:border-white/15 backdrop-blur-xl bg-white/30 dark:bg-white/[0.04] flex items-center gap-2"
               >
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setShowShareMap(true);
+                  }}
+                  className="p-2.5 rounded-2xl backdrop-blur-xl bg-emerald-500/85 hover:bg-emerald-500 text-white shadow cursor-pointer"
+                  title="Share a map"
+                >
+                  <MapPin className="w-4 h-4" />
+                </button>
                 <input
                   type="text"
                   value={draftMessage}
@@ -889,6 +931,24 @@ export const ChatView: React.FC<ChatViewProps> = ({
           )}
         </section>
       </div>
+
+      {showShareMap && selectedRoom && (
+        <ShareMapModal
+          onClose={() => setShowShareMap(false)}
+          onSend={async (map, caption) => {
+            await sendChatMessage(selectedRoom.id, {
+              senderId: myId,
+              senderName: myName,
+              senderAvatarJson: JSON.stringify(avatar),
+              text: caption,
+              type: 'map_share',
+              mapId: map.id,
+              mapTitle: map.title,
+              mapAuthor: map.authorName,
+            });
+          }}
+        />
+      )}
 
       <datalist id="chat-discover-users">
         {discoverableUsers.map((u) => (

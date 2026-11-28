@@ -1,4 +1,8 @@
 import {
+  FieldPath,
+  Query,
+  arrayRemove,
+  arrayUnion,
   collection,
   deleteDoc,
   doc,
@@ -9,11 +13,13 @@ import {
   setDoc,
   updateDoc,
   limit,
+  where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { AvatarConfig, ChatMessage, ChatRoom } from '../types';
 import { getMyCreatorId, getCurrentUsername } from './mapStorage';
 import { censorMapTitleForDisplay } from './profanityFilter';
+import { getChatDayStartIso, isChatTimestampExpired } from './chatReset';
 
 const LOCAL_CHAT_ROOMS_KEY = 'cag_local_chat_rooms_v1';
 const LOCAL_CHAT_MSGS_PREFIX = 'cag_local_chat_msgs_v1_';
@@ -53,6 +59,89 @@ function writeLocalMessages(roomId: string, messages: ChatMessage[]) {
       JSON.stringify(messages.slice(-150))
     );
   } catch {}
+}
+
+
+/**
+ * onSnapshot that heals itself. The old code fell back to local cache on the first
+ * listener error and never reconnected, which is why chat "sometimes stopped working".
+ * This restarts the listener with backoff, and also when the browser comes back online or
+ * the tab becomes visible again after a long sleep.
+ */
+function resilientSnapshot(
+  makeQuery: () => Query,
+  onData: (snap: import('firebase/firestore').QuerySnapshot) => void,
+  onFail: (err: unknown) => void,
+  label: string
+): () => void {
+  let unsub: (() => void) | null = null;
+  let retryTimer: ReturnType<typeof setTimeout> | null = null;
+  let attempts = 0;
+  let stopped = false;
+  let lastEventAt = Date.now();
+  let hiddenAt = 0;
+
+  const start = () => {
+    if (stopped) return;
+    if (unsub) {
+      try {
+        unsub();
+      } catch {}
+      unsub = null;
+    }
+    try {
+      unsub = onSnapshot(
+        makeQuery(),
+        (snap) => {
+          attempts = 0;
+          lastEventAt = Date.now();
+          onData(snap);
+        },
+        (err) => {
+          handleFirestoreError(err, OperationType.LIST, label);
+          onFail(err);
+          if (stopped) return;
+          attempts += 1;
+          const delay = Math.min(30000, 1000 * 2 ** Math.min(attempts, 5));
+          if (retryTimer) clearTimeout(retryTimer);
+          retryTimer = setTimeout(start, delay);
+        }
+      );
+    } catch (err) {
+      onFail(err);
+      retryTimer = setTimeout(start, 5000);
+    }
+  };
+
+  const onOnline = () => {
+    attempts = 0;
+    start();
+  };
+  const onVisibility = () => {
+    if (document.visibilityState === 'hidden') {
+      hiddenAt = Date.now();
+    } else if (hiddenAt && Date.now() - hiddenAt > 60_000) {
+      hiddenAt = 0;
+      start();
+    }
+  };
+
+  window.addEventListener('online', onOnline);
+  document.addEventListener('visibilitychange', onVisibility);
+  start();
+
+  return () => {
+    stopped = true;
+    if (retryTimer) clearTimeout(retryTimer);
+    window.removeEventListener('online', onOnline);
+    document.removeEventListener('visibilitychange', onVisibility);
+    if (unsub) {
+      try {
+        unsub();
+      } catch {}
+    }
+    void lastEventAt;
+  };
 }
 
 function normalizeMemberNameList(names: string[]): string[] {
@@ -126,14 +215,29 @@ function hydrateMessage(id: string, roomId: string, data: Record<string, any>): 
       ? { senderAvatarJson: data.senderAvatarJson }
       : {}),
     text: String(data.text || ''),
-    type: data.type === 'party_invite' ? 'party_invite' : 'text',
+    type:
+      data.type === 'party_invite' ? 'party_invite' : data.type === 'map_share' ? 'map_share' : 'text',
     ...(data.partyCode ? { partyCode: String(data.partyCode) } : {}),
     ...(data.partyScope === 'wifi' || data.partyScope === 'online'
       ? { partyScope: data.partyScope }
       : {}),
     ...(data.partyMapTitle ? { partyMapTitle: String(data.partyMapTitle) } : {}),
+    ...(data.mapId ? { mapId: String(data.mapId) } : {}),
+    ...(data.mapTitle ? { mapTitle: String(data.mapTitle) } : {}),
+    ...(data.mapAuthor ? { mapAuthor: String(data.mapAuthor) } : {}),
+    ...(data.reactions && typeof data.reactions === 'object'
+      ? { reactions: hydrateReactions(data.reactions) }
+      : {}),
     createdAt: String(data.createdAt || new Date().toISOString()),
   };
+}
+
+function hydrateReactions(raw: Record<string, unknown>): Record<string, string[]> {
+  const out: Record<string, string[]> = {};
+  for (const [emoji, who] of Object.entries(raw)) {
+    if (Array.isArray(who) && who.length > 0) out[emoji] = who.map(String);
+  }
+  return out;
 }
 
 export function parseAvatarJsonSafe(raw: string | undefined, fallbackName: string): AvatarConfig | null {
@@ -205,24 +309,55 @@ export function subscribeChatRooms(
 
   deliverFiltered(readLocalRooms());
 
-  const q = query(collection(db, 'chat_rooms'), orderBy('updatedAt', 'desc'), limit(80));
-  const unsubscribe = onSnapshot(
-    q,
-    (snap) => {
-      const cloudRooms: ChatRoom[] = [];
-      snap.forEach((docSnap) => {
-        cloudRooms.push(hydrateRoom(docSnap.id, docSnap.data()));
-      });
-      writeLocalRooms(cloudRooms);
-      deliverFiltered(cloudRooms);
-    },
-    (err) => {
-      handleFirestoreError(err, OperationType.LIST, 'chat_rooms');
-      deliverFiltered(readLocalRooms());
-    }
-  );
+  // The old single query only looked at the 80 most recently active rooms of ALL players and
+  // filtered client-side, so your own rooms silently dropped out once the site got busy.
+  // Now we also ask Firestore directly for the rooms that contain you.
+  const sources = new Map<string, Map<string, ChatRoom>>();
+  const publish = () => {
+    const merged = new Map<string, ChatRoom>();
+    sources.forEach((m) => m.forEach((room, id) => merged.set(id, room)));
+    const list = Array.from(merged.values());
+    if (list.length > 0) writeLocalRooms(list);
+    deliverFiltered(list.length > 0 ? list : readLocalRooms());
+  };
+  const collect = (key: string) => (snap: import('firebase/firestore').QuerySnapshot) => {
+    const m = new Map<string, ChatRoom>();
+    snap.forEach((d) => m.set(d.id, hydrateRoom(d.id, d.data())));
+    sources.set(key, m);
+    publish();
+  };
+  const failSoft = () => deliverFiltered(readLocalRooms());
 
-  return unsubscribe;
+  const unsubs: Array<() => void> = [
+    resilientSnapshot(
+      () => query(collection(db, 'chat_rooms'), orderBy('updatedAt', 'desc'), limit(200)),
+      collect('recent'),
+      failSoft,
+      'chat_rooms'
+    ),
+  ];
+  if (myId) {
+    unsubs.push(
+      resilientSnapshot(
+        () => query(collection(db, 'chat_rooms'), where('memberIds', 'array-contains', myId)),
+        collect('byId'),
+        failSoft,
+        'chat_rooms(memberIds)'
+      )
+    );
+  }
+  if (myName) {
+    unsubs.push(
+      resilientSnapshot(
+        () => query(collection(db, 'chat_rooms'), where('memberNames', 'array-contains', myName)),
+        collect('byName'),
+        failSoft,
+        'chat_rooms(memberNames)'
+      )
+    );
+  }
+
+  return () => unsubs.forEach((u) => u());
 }
 
 export async function createChatRoom(params: {
@@ -345,32 +480,51 @@ export function subscribeChatMessages(
   roomId: string,
   onChange: (messages: ChatMessage[]) => void
 ): () => void {
-  onChange(readLocalMessages(roomId));
+  const notExpired = (list: ChatMessage[]) => list.filter((m) => !isChatTimestampExpired(m.createdAt));
+  onChange(notExpired(readLocalMessages(roomId)));
   if (!roomId) return () => {};
 
-  const q = query(
-    collection(db, 'chat_rooms', roomId, 'messages'),
-    orderBy('createdAt', 'asc'),
-    limit(150)
-  );
-
-  const unsubscribe = onSnapshot(
-    q,
+  // BUG FIX: this used orderBy('createdAt','asc') + limit(150), which returns the OLDEST 150
+  // messages. Once a room passed 150 messages, new ones never appeared. Fetch newest-first,
+  // then reverse. Only messages from today are requested (the chat resets at midnight).
+  let lastList: ChatMessage[] = [];
+  const unsubscribe = resilientSnapshot(
+    () =>
+      query(
+        collection(db, 'chat_rooms', roomId, 'messages'),
+        where('createdAt', '>=', getChatDayStartIso()),
+        orderBy('createdAt', 'desc'),
+        limit(150)
+      ),
     (snap) => {
       const list: ChatMessage[] = [];
       snap.forEach((d) => {
         list.push(hydrateMessage(d.id, roomId, d.data()));
       });
+      list.reverse();
+      lastList = list;
       writeLocalMessages(roomId, list);
       onChange(list);
     },
-    (err) => {
-      handleFirestoreError(err, OperationType.LIST, `chat_rooms/${roomId}/messages`);
-      onChange(readLocalMessages(roomId));
-    }
+    () => onChange(notExpired(lastList.length ? lastList : readLocalMessages(roomId))),
+    `chat_rooms/${roomId}/messages`
   );
 
-  return unsubscribe;
+  // Midnight watchdog: drop yesterday's messages from the screen the moment the day changes,
+  // even if the cloud cleanup has not run yet.
+  const dayTimer = window.setInterval(() => {
+    const kept = notExpired(lastList);
+    if (kept.length !== lastList.length) {
+      lastList = kept;
+      writeLocalMessages(roomId, kept);
+      onChange(kept);
+    }
+  }, 15_000);
+
+  return () => {
+    window.clearInterval(dayTimer);
+    unsubscribe();
+  };
 }
 
 export async function sendChatMessage(
@@ -380,10 +534,13 @@ export async function sendChatMessage(
     senderName?: string;
     senderAvatarJson?: string;
     text: string;
-    type?: 'text' | 'party_invite';
+    type?: 'text' | 'party_invite' | 'map_share';
     partyCode?: string;
     partyScope?: 'wifi' | 'online';
     partyMapTitle?: string;
+    mapId?: string;
+    mapTitle?: string;
+    mapAuthor?: string;
   }
 ): Promise<ChatMessage> {
   const senderId = params.senderId || getMyCreatorId();
@@ -408,10 +565,16 @@ export async function sendChatMessage(
     senderName,
     ...(senderAvatarJson ? { senderAvatarJson } : {}),
     text: cleanText,
-    type: params.type === 'party_invite' ? 'party_invite' : 'text',
+    type:
+      params.type === 'party_invite' ? 'party_invite' : params.type === 'map_share' ? 'map_share' : 'text',
     ...(params.partyCode ? { partyCode: params.partyCode } : {}),
     ...(params.partyScope ? { partyScope: params.partyScope } : {}),
     ...(params.partyMapTitle ? { partyMapTitle: params.partyMapTitle } : {}),
+    ...(params.mapId ? { mapId: params.mapId.slice(0, 64) } : {}),
+    ...(params.mapTitle
+      ? { mapTitle: censorMapTitleForDisplay(params.mapTitle, 'Untitled Map').slice(0, 80) }
+      : {}),
+    ...(params.mapAuthor ? { mapAuthor: params.mapAuthor.slice(0, 40) } : {}),
     createdAt: nowIso,
   };
 
@@ -421,7 +584,9 @@ export async function sendChatMessage(
   const previewText =
     msg.type === 'party_invite' && msg.partyCode
       ? `Quick Party: ${msg.partyCode}`
-      : cleanText.slice(0, 90);
+      : msg.type === 'map_share' && msg.mapTitle
+        ? `Map: ${msg.mapTitle}`
+        : cleanText.slice(0, 90);
   writeLocalRooms(
     readLocalRooms().map((r) =>
       r.id === roomId
@@ -448,9 +613,45 @@ export async function sendChatMessage(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `chat_rooms/${roomId}/messages/${msgId}`);
+    // Surface the failure so the UI can tell the player instead of silently "not working".
+    throw new Error('Message could not be delivered. Check your connection and try again.');
   }
 
   return msg;
+}
+
+/** Add or remove my reaction emoji on a message. Returns the new reaction map. */
+export async function toggleMessageReaction(
+  roomId: string,
+  message: ChatMessage,
+  emoji: string,
+  myName?: string
+): Promise<Record<string, string[]>> {
+  const who = (myName || getCurrentUsername() || 'Player').trim().slice(0, 32);
+  const current = { ...(message.reactions || {}) };
+  const already = (current[emoji] || []).some((n) => n.toLowerCase() === who.toLowerCase());
+  const next = already
+    ? (current[emoji] || []).filter((n) => n.toLowerCase() !== who.toLowerCase())
+    : [...(current[emoji] || []), who];
+  if (next.length) current[emoji] = next;
+  else delete current[emoji];
+
+  // Keep the local cache in step so it feels instant (and works offline).
+  writeLocalMessages(
+    roomId,
+    readLocalMessages(roomId).map((m) => (m.id === message.id ? { ...m, reactions: current } : m))
+  );
+
+  try {
+    await updateDoc(
+      doc(db, 'chat_rooms', roomId, 'messages', message.id),
+      new FieldPath('reactions', emoji),
+      already ? arrayRemove(who) : arrayUnion(who)
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `chat_rooms/${roomId}/messages/${message.id}`);
+  }
+  return current;
 }
 
 export async function fetchUnreadCountForRoom(
@@ -478,7 +679,9 @@ export async function fetchUnreadCountForRoom(
     });
     msgs.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
     writeLocalMessages(roomId, msgs);
-    return msgs.filter((m) => (!sinceIso || m.createdAt > sinceIso) && !isFromMe(m)).length;
+    return msgs.filter(
+      (m) => (!sinceIso || m.createdAt > sinceIso) && !isFromMe(m) && !isChatTimestampExpired(m.createdAt)
+    ).length;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, `chat_rooms/${roomId}/messages`);
     const local = readLocalMessages(roomId);

@@ -425,6 +425,7 @@ export type AppView =
   | 'sound-editor'
   | 'chat'
   | 'fetcher'
+  | 'monitor'
   | 'market';
 
 export type LeaderboardCategory =
@@ -771,11 +772,17 @@ export interface ChatMessage {
   senderName: string;
   senderAvatarJson?: string;
   text: string;
-  type: 'text' | 'party_invite';
+  type: 'text' | 'party_invite' | 'map_share';
   partyCode?: string;
   partyScope?: 'wifi' | 'online';
   partyMapTitle?: string;
   partyMode?: 'coop' | 'race';
+  /** map_share: the shared map (preview is fetched from this id) */
+  mapId?: string;
+  mapTitle?: string;
+  mapAuthor?: string;
+  /** emoji -> usernames who reacted */
+  reactions?: Record<string, string[]>;
   createdAt: string;
 }
 
