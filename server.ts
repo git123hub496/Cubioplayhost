@@ -4222,8 +4222,31 @@ Return ONLY valid JSON with:
     return crypto.createHash('sha256').update(`${salt}:${code}`).digest('hex');
   }
 
-  function buildEmailOtpKey(purpose: EmailCodePurpose, email: string, usernameLower: string): string {
-    return `${purpose}:${email}:${usernameLower || '_'}`;
+  function normalizeEmailCodePurpose(raw: unknown): EmailCodePurpose {
+    const val = String(raw || '').trim().toLowerCase();
+    if (val === 'reset_password' || val === 'password_reset') return 'reset_password';
+    if (val === 'login_otp' || val === 'login_code') return 'login_otp';
+    return 'verify_email';
+  }
+
+  function buildEmailOtpKey(purpose: EmailCodePurpose, email: string): string {
+    return `${purpose}:${email}`;
+  }
+
+  function parseProviderErrorMessage(rawText: string): string {
+    if (!rawText) return '';
+    try {
+      const parsed = JSON.parse(rawText) as { message?: unknown; error?: unknown };
+      if (typeof parsed?.message === 'string' && parsed.message.trim()) {
+        return parsed.message.trim();
+      }
+      if (typeof parsed?.error === 'string' && parsed.error.trim()) {
+        return parsed.error.trim();
+      }
+    } catch {
+      // Plain text body
+    }
+    return rawText.trim().slice(0, 240);
   }
 
   async function dispatchVerificationEmail(
@@ -4276,7 +4299,7 @@ Return ONLY valid JSON with:
     `;
 
     if (resendKey) {
-      try {
+      const sendViaResend = async (sender: string) => {
         const resp = await fetch('https://api.resend.com/emails', {
           method: 'POST',
           headers: {
@@ -4284,19 +4307,58 @@ Return ONLY valid JSON with:
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            from: fromAddr,
+            from: sender,
             to: [toEmail],
             subject,
             text: textBody,
             html: htmlBody,
           }),
         });
-        if (resp.ok) return { ok: true };
+        if (resp.ok) {
+          return { ok: true as const };
+        }
         const errBody = await resp.text().catch(() => '');
+        return {
+          ok: false as const,
+          httpStatus: resp.status,
+          message: parseProviderErrorMessage(errBody),
+        };
+      };
+
+      try {
+        let attempt = await sendViaResend(fromAddr);
+        if (attempt.ok) return { ok: true };
+
+        const lowerErr = attempt.message.toLowerCase();
+        const isUnverifiedDomain =
+          (attempt.httpStatus === 403 || attempt.httpStatus === 422) &&
+          (lowerErr.includes('not verified') || lowerErr.includes('verify your domain')) &&
+          !fromAddr.toLowerCase().includes('onboarding@resend.dev');
+
+        if (isUnverifiedDomain) {
+          attempt = await sendViaResend('Cubio <onboarding@resend.dev>');
+          if (attempt.ok) return { ok: true };
+        }
+
+        const retryLower = attempt.message.toLowerCase();
+        if (
+          attempt.httpStatus === 403 &&
+          retryLower.includes('only send testing emails to your own email address')
+        ) {
+          return {
+            ok: false,
+            status: 403,
+            error:
+              'Resend is in testing mode because cubioplay.com is not verified on resend.com/domains yet. Until cubioplay.com is verified, Resend only sends codes to your Resend account email.',
+          };
+        }
+
         return {
           ok: false,
           status: 502,
-          error: `Email delivery provider returned an error (${resp.status}): ${errBody.slice(0, 140)}`,
+          error: attempt.message
+            ? `Email service error (${attempt.httpStatus}): ${attempt.message}`
+            : `Email delivery provider returned HTTP ${attempt.httpStatus}.`,
         };
       } catch (err: any) {
         return {
@@ -4328,10 +4390,13 @@ Return ONLY valid JSON with:
         });
         if (resp.ok) return { ok: true };
         const errBody = await resp.text().catch(() => '');
+        const msg = parseProviderErrorMessage(errBody);
         return {
           ok: false,
           status: 502,
-          error: `Brevo email delivery failed (${resp.status}): ${errBody.slice(0, 140)}`,
+          error: msg
+            ? `Brevo email delivery failed (${resp.status}): ${msg}`
+            : `Brevo email delivery failed (${resp.status}).`,
         };
       } catch (err: any) {
         return {
@@ -4397,9 +4462,7 @@ Return ONLY valid JSON with:
   app.post('/api/auth/request-email-code', async (req, res) => {
     const rawEmail = String(req.body?.email || '').trim().toLowerCase();
     const rawUsername = String(req.body?.username || '').trim();
-    const rawPurpose = String(req.body?.purpose || 'verify_email') as EmailCodePurpose;
-    const purpose: EmailCodePurpose =
-      rawPurpose === 'reset_password' || rawPurpose === 'login_otp' ? rawPurpose : 'verify_email';
+    const purpose = normalizeEmailCodePurpose(req.body?.purpose);
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
       res.status(400).json({ error: 'Please enter a valid email address.' });
@@ -4407,7 +4470,7 @@ Return ONLY valid JSON with:
     }
 
     const usernameLower = rawUsername.toLowerCase();
-    const key = buildEmailOtpKey(purpose, rawEmail, usernameLower);
+    const key = buildEmailOtpKey(purpose, rawEmail);
     const existing = emailOtpStore.get(key);
     const now = Date.now();
     if (existing && now - existing.lastSentAt < EMAIL_CODE_COOLDOWN_MS) {
@@ -4449,11 +4512,8 @@ Return ONLY valid JSON with:
 
   app.post('/api/auth/verify-email-code', (req, res) => {
     const rawEmail = String(req.body?.email || '').trim().toLowerCase();
-    const rawUsername = String(req.body?.username || '').trim();
     const rawCode = String(req.body?.code || '').trim().replace(/\s+/g, '');
-    const rawPurpose = String(req.body?.purpose || 'verify_email') as EmailCodePurpose;
-    const purpose: EmailCodePurpose =
-      rawPurpose === 'reset_password' || rawPurpose === 'login_otp' ? rawPurpose : 'verify_email';
+    const purpose = normalizeEmailCodePurpose(req.body?.purpose);
 
     if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
       res.status(400).json({ error: 'Invalid email address.' });
@@ -4464,7 +4524,7 @@ Return ONLY valid JSON with:
       return;
     }
 
-    const key = buildEmailOtpKey(purpose, rawEmail, rawUsername.toLowerCase());
+    const key = buildEmailOtpKey(purpose, rawEmail);
     const entry = emailOtpStore.get(key);
     if (!entry) {
       res.status(400).json({ error: 'No active verification code found. Please request a new code.' });

@@ -743,15 +743,20 @@ export async function requestAccountEmailCode(
       };
     }
 
-    const payload = (await response.json().catch(() => ({}))) as {
-      ok?: boolean;
-      error?: string;
-    };
+    const rawText = await response.text().catch(() => '');
+    let payload: { ok?: boolean; error?: string } = {};
+    try {
+      payload = rawText ? (JSON.parse(rawText) as { ok?: boolean; error?: string }) : {};
+    } catch {
+      payload = {};
+    }
 
     if (!response.ok || !payload.ok) {
       return {
         success: false,
-        error: payload.error || 'Could not send verification code.',
+        error:
+          payload.error ||
+          (response.status ? `Could not send verification code (HTTP ${response.status}).` : 'Could not send verification code.'),
       };
     }
 
@@ -770,8 +775,8 @@ async function verifyCodeWithServer(
   purpose: 'verify_email' | 'login_code' | 'password_reset'
 ): Promise<{ success: boolean; error?: string }> {
   const trimmedEmail = emailInput.trim().toLowerCase();
-  const trimmedCode = codeInput.trim();
-  if (!trimmedCode || trimmedCode.length < 4) {
+  const trimmedCode = codeInput.trim().replace(/\s+/g, '');
+  if (!trimmedCode || trimmedCode.length < 6) {
     return { success: false, error: 'Please enter the 6-digit verification code.' };
   }
 
@@ -793,10 +798,13 @@ async function verifyCodeWithServer(
       };
     }
 
-    const payload = (await response.json().catch(() => ({}))) as {
-      ok?: boolean;
-      error?: string;
-    };
+    const rawText = await response.text().catch(() => '');
+    let payload: { ok?: boolean; error?: string } = {};
+    try {
+      payload = rawText ? (JSON.parse(rawText) as { ok?: boolean; error?: string }) : {};
+    } catch {
+      payload = {};
+    }
 
     if (!response.ok || !payload.ok) {
       return {
