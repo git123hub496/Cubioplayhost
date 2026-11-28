@@ -997,27 +997,61 @@ if (typeof window !== 'undefined') {
   }
 }
 
+let lastWsUnavailableAt = 0;
+const WS_UNAVAILABLE_BACKOFF_MS = 12_000;
+
 function ensureSocket(): Promise<WebSocket> {
   if (ws && ws.readyState === WebSocket.OPEN) {
     return Promise.resolve(ws);
   }
+  if (lastWsUnavailableAt && Date.now() - lastWsUnavailableAt < WS_UNAVAILABLE_BACKOFF_MS) {
+    return Promise.reject(new Error('Room WebSocket unavailable; using Cloud Room.'));
+  }
   if (connectPromise) return connectPromise;
 
   connectPromise = new Promise((resolve, reject) => {
-    const socket = new WebSocket(getWsUrl());
+    let settled = false;
+    let socket: WebSocket;
+    try {
+      socket = new WebSocket(getWsUrl());
+    } catch {
+      lastWsUnavailableAt = Date.now();
+      connectPromise = null;
+      reject(new Error('Could not open Room WebSocket.'));
+      return;
+    }
     ws = socket;
 
-    const timeout = window.setTimeout(() => {
+    const failConnect = (reason: string) => {
+      if (settled) return;
+      settled = true;
+      window.clearTimeout(timeout);
       connectPromise = null;
+      lastWsUnavailableAt = Date.now();
+      if (ws === socket) {
+        ws = null;
+      }
       try {
         socket.close();
       } catch {}
-      reject(new Error('Could not connect to Room server.'));
-    }, 3500);
+      reject(new Error(reason));
+    };
+
+    const timeout = window.setTimeout(() => {
+      failConnect('Could not connect to Room server.');
+    }, 2200);
 
     socket.onopen = () => {
+      if (settled) {
+        try {
+          socket.close();
+        } catch {}
+        return;
+      }
+      settled = true;
       window.clearTimeout(timeout);
       connectPromise = null;
+      lastWsUnavailableAt = 0;
       serverlessMode = false;
       cloudRoomMode = false;
       lastPongAt = Date.now();
@@ -1119,9 +1153,8 @@ function ensureSocket(): Promise<WebSocket> {
     };
 
     socket.onerror = () => {
-      window.clearTimeout(timeout);
-      connectPromise = null;
       clearPendingAction('Connection failed.');
+      failConnect('Could not connect to Room server.');
     };
 
     socket.onclose = () => {
@@ -1139,6 +1172,10 @@ function ensureSocket(): Promise<WebSocket> {
         ws = null;
       }
       clearPendingAction('Connection closed.');
+      if (!settled) {
+        failConnect('Room connection closed.');
+        return;
+      }
       scheduleAutoReconnect();
     };
   });
@@ -1154,7 +1191,7 @@ async function sendWsPayload(payload: Record<string, any>) {
 }
 
 // Firestore Cloud Room fallback for static hosting (e.g. cubioplay.com on GitHub Pages)
-async function attachCloudRoomListeners(cleanCode: string) {
+async function attachCloudRoomListeners(cleanCode: string, ignoreInitialMissing = false) {
   cleanupCloudRoomSubscriptions();
   cloudRoomMode = true;
   notifyTransportListeners();
@@ -1165,12 +1202,17 @@ async function attachCloudRoomListeners(cleanCode: string) {
   ]);
 
   const myId = getPartyPlayerId();
+  let seenRoomDoc = false;
 
   cloudRoomUnsub = onSnapshot(doc(db, 'wifi_rooms', cleanCode), (snap) => {
     if (!snap.exists()) {
+      if (ignoreInitialMissing && !seenRoomDoc) {
+        return;
+      }
       notifyPartyListeners(null);
       return;
     }
+    seenRoomDoc = true;
     const raw = snap.data();
     const party = raw?.partyJson ? (JSON.parse(String(raw.partyJson)) as PartyData) : null;
     if (!party || party.status === 'closed') {
@@ -1220,6 +1262,37 @@ async function attachCloudRoomListeners(cleanCode: string) {
   });
 }
 
+function serializeCloudPartyJson(party: PartyData): string {
+  const raw = JSON.stringify(party);
+  if (raw.length <= 820_000) return raw;
+  const slimMap = party.mapData?.music?.uploadedAudioDataUrl
+    ? { ...party.mapData, music: { ...party.mapData.music, uploadedAudioDataUrl: undefined } }
+    : party.mapData;
+  const slimWorld = party.worldData
+    ? {
+        ...party.worldData,
+        levels: party.worldData.levels.map((lvl) =>
+          lvl.mapSnapshot?.music?.uploadedAudioDataUrl
+            ? {
+                ...lvl,
+                mapSnapshot: {
+                  ...lvl.mapSnapshot,
+                  music: { ...lvl.mapSnapshot.music, uploadedAudioDataUrl: undefined },
+                },
+              }
+            : lvl
+        ),
+      }
+    : party.worldData;
+  return JSON.stringify({
+    ...party,
+    mapData: slimMap,
+    worldData: slimWorld,
+    peerMaps: undefined,
+    peerWorlds: undefined,
+  });
+}
+
 async function persistCloudRoomState(party: PartyData) {
   if (!cloudRoomMode) return;
   try {
@@ -1240,7 +1313,7 @@ async function persistCloudRoomState(party: PartyData) {
         gameMode: party.gameMode,
         playerCount: Object.keys(party.players || {}).length,
         maxPlayers: party.maxPlayers || 8,
-        partyJson: JSON.stringify(party),
+        partyJson: serializeCloudPartyJson(party),
         updatedAtMs: Date.now(),
       },
       { merge: true }
@@ -1315,16 +1388,23 @@ export function subscribeDiscoverRooms(callback: DiscoverListener): () => void {
 
 export async function discoverWifiParties(scope: PartyScope = 'wifi'): Promise<WifiDiscoverRoom[]> {
   try {
-    const resp = await fetch(`/api/wifi-party/discover?scope=${encodeURIComponent(scope)}`, {
-      cache: 'no-store',
-    });
-    if (resp.ok) {
-      const data = await resp.json();
-      const rooms = Array.isArray(data?.rooms) ? (data.rooms as WifiDiscoverRoom[]) : [];
-      for (const cb of discoverListeners) {
-        cb(rooms);
+    const ctrl = typeof AbortController !== 'undefined' ? new AbortController() : null;
+    const t = ctrl ? window.setTimeout(() => ctrl.abort(), 1600) : null;
+    try {
+      const resp = await fetch(`/api/wifi-party/discover?scope=${encodeURIComponent(scope)}`, {
+        cache: 'no-store',
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      });
+      if (resp.ok) {
+        const data = await resp.json();
+        const rooms = Array.isArray(data?.rooms) ? (data.rooms as WifiDiscoverRoom[]) : [];
+        for (const cb of discoverListeners) {
+          cb(rooms);
+        }
+        return rooms;
       }
-      return rooms;
+    } finally {
+      if (t !== null) window.clearTimeout(t);
     }
   } catch {}
 
@@ -1408,7 +1488,7 @@ export async function createWifiParty(
           pendingAction = null;
           reject(new Error(`Timed out creating ${scope === 'online' ? 'Online' : 'Wi-Fi'} Room.`));
         }
-      }, 5000);
+      }, 3500);
       pendingAction = { resolve, reject, timer };
       socket.send(
         JSON.stringify({
@@ -1461,9 +1541,12 @@ export async function createWifiParty(
       updatedAt: nowIso,
     };
 
-    await attachCloudRoomListeners(code);
-    await persistCloudRoomState(localParty);
+    cloudRoomMode = true;
     notifyPartyListeners(localParty);
+    void (async () => {
+      await attachCloudRoomListeners(code, true);
+      await persistCloudRoomState(localParty);
+    })();
     if (scope === 'online') {
       void connectServerlessTrackers(code, hostPlayer, true).catch(() => false);
     }
@@ -1501,7 +1584,7 @@ export async function joinWifiParty(
           pendingAction = null;
           reject(new Error('Timed out joining Room.'));
         }
-      }, 5000);
+      }, 3500);
       pendingAction = { resolve, reject, timer };
       socket.send(
         JSON.stringify({
@@ -1516,12 +1599,14 @@ export async function joinWifiParty(
     });
   } catch (wsErr) {
     // Cloud Room Firestore fallback for static hosting (cubioplay.com)
+    let cloudLookupDone = false;
     try {
       const [{ db }, { doc, getDoc }] = await Promise.all([
         import('../firebase'),
         import('firebase/firestore'),
       ]);
       const snap = await getDoc(doc(db, 'wifi_rooms', cleanCode));
+      cloudLookupDone = true;
       if (snap.exists()) {
         const raw = snap.data();
         const existingParty = raw?.partyJson ? (JSON.parse(String(raw.partyJson)) as PartyData) : null;
@@ -1547,9 +1632,12 @@ export async function joinWifiParty(
             playerCount: Object.keys(nextPlayers).length,
             updatedAt: new Date().toISOString(),
           };
-          await attachCloudRoomListeners(cleanCode);
-          await persistCloudRoomState(updated);
+          cloudRoomMode = true;
           notifyPartyListeners(updated);
+          void (async () => {
+            await attachCloudRoomListeners(cleanCode, true);
+            await persistCloudRoomState(updated);
+          })();
           return updated;
         }
       }
@@ -1583,7 +1671,7 @@ export async function joinWifiParty(
       }
     }
 
-    if (wsErr instanceof Error && wsErr.message) {
+    if (!cloudLookupDone && wsErr instanceof Error && wsErr.message) {
       throw wsErr;
     }
     throw new Error('Could not find that Room code.');

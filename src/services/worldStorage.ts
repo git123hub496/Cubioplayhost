@@ -116,28 +116,26 @@ function hydrateWorldDoc(id: string, data: any): GameWorld {
 }
 
 export async function resolveWorldLevels(levels: WorldLevelEntry[]): Promise<WorldLevelEntry[]> {
-  const resolved: WorldLevelEntry[] = [];
-  for (const entry of levels) {
-    if (entry.mapSnapshot && Array.isArray(entry.mapSnapshot.elements)) {
-      resolved.push(entry);
-      continue;
-    }
-    const fetched = await fetchMapById(entry.mapId);
-    if (fetched) {
-      resolved.push({
-        ...entry,
-        title: fetched.title || entry.title,
-        theme: fetched.theme || entry.theme,
-        difficulty: fetched.difficulty || entry.difficulty,
-        gameMode: fetched.gameMode || entry.gameMode,
-        verified: Boolean(fetched.verified ?? entry.verified),
-        mapSnapshot: fetched,
-      });
-    } else {
-      resolved.push(entry);
-    }
-  }
-  return resolved;
+  return Promise.all(
+    levels.map(async (entry) => {
+      if (entry.mapSnapshot && Array.isArray(entry.mapSnapshot.elements)) {
+        return entry;
+      }
+      const fetched = await fetchMapById(entry.mapId).catch(() => null);
+      if (fetched) {
+        return {
+          ...entry,
+          title: fetched.title || entry.title,
+          theme: fetched.theme || entry.theme,
+          difficulty: fetched.difficulty || entry.difficulty,
+          gameMode: fetched.gameMode || entry.gameMode,
+          verified: Boolean(fetched.verified ?? entry.verified),
+          mapSnapshot: fetched,
+        };
+      }
+      return entry;
+    })
+  );
 }
 
 export async function resolveWorldStageMap(entry: WorldLevelEntry): Promise<GameMap | null> {

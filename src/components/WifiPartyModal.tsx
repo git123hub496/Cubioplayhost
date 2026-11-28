@@ -245,24 +245,30 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
     sounds.playClick();
     try {
       if (createKind === 'world' && selectedStartWorld && selectedStartWorld.levels.length > 0) {
-        const resolvedLevels = await resolveWorldLevels(selectedStartWorld.levels);
-        const worldWithSnapshots: GameWorld = {
-          ...selectedStartWorld,
-          levels: resolvedLevels,
-        };
-        const firstMap =
-          (await resolveWorldStageMap(resolvedLevels[0])) || selectedMap;
-        await createWifiParty(
+        const firstEntry = selectedStartWorld.levels[0];
+        const firstMap = (await resolveWorldStageMap(firstEntry)) || selectedMap;
+        const fastLevels = selectedStartWorld.levels.map((lvl, idx) =>
+          idx === 0 ? { ...lvl, mapSnapshot: firstMap } : lvl
+        );
+        const created = await createWifiParty(
           avatar,
           firstMap,
           hostGameMode,
           hostDiscoverable,
           activeScope,
           hostMaxPlayers,
-          worldWithSnapshots,
+          { ...selectedStartWorld, levels: fastLevels },
           0,
           isOnline ? 'laptop_independent' : selectedDeviceRole
         );
+        void resolveWorldLevels(selectedStartWorld.levels)
+          .then((resolvedLevels) => {
+            void updatePartySettings(created.id, {
+              worldData: { ...selectedStartWorld, levels: resolvedLevels },
+              worldStageIndex: 0,
+            });
+          })
+          .catch(() => {});
       } else {
         await createWifiParty(
           avatar,
