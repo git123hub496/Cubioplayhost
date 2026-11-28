@@ -35,6 +35,8 @@ import {
   EyeOff,
   MessageSquare,
   X,
+  Mic,
+  MicOff,
 } from 'lucide-react';
 import { PetDefinition } from '../types';
 import { addCoinsToWallet, getEquippedPetInstances } from '../services/petService';
@@ -68,6 +70,8 @@ import {
 import {
   PartyData,
   PlayerPosition,
+  ControllerInputState,
+  RoomVoiceState,
   updatePlayerPosition,
   reportPartyPlayerFinish,
   returnPartyToLobby,
@@ -75,6 +79,10 @@ import {
   getPartyPlayerId,
   subscribePeerPositions,
   getLivePeerPositions,
+  subscribeControllerInputs,
+  subscribeRoomVoice,
+  toggleRoomVoice,
+  formatRoomCode,
 } from '../services/partyService';
 import { resolveWorldStageMap } from '../services/worldStorage';
 import { getCachedImage } from '../services/imageCache';
@@ -134,13 +142,14 @@ import {
   drawBossEnemy,
   drawSpawnerBlock,
 } from '../services/newMechanicsRenderer';
-import { FpsCapOption, getFpsCap } from '../services/fpsService';
+import { FpsCapOption, getFpsCap, isLowRamModeActive } from '../services/fpsService';
 import {
   getChatUnreadSnapshot,
   IncomingChatAlert,
   subscribeChatUnreadState,
   subscribeIncomingChatAlerts,
 } from '../services/chatNotificationService';
+import { PauseMenuChatPanel } from './PauseMenuChatPanel';
 
 interface GameCanvasProps {
   map: GameMap;
@@ -1690,6 +1699,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     return unsubscribe;
   }, [party, myId]);
 
+  const controllerInputsRef = useRef<Map<string, ControllerInputState>>(new Map());
+  useEffect(() => {
+    const unsub = subscribeControllerInputs((inputs) => {
+      controllerInputsRef.current = inputs;
+    });
+    return unsub;
+  }, []);
+
+  const [roomVoice, setRoomVoice] = useState<RoomVoiceState>({
+    enabled: false,
+    muted: true,
+    error: null,
+    activePeerIds: [],
+  });
+  useEffect(() => {
+    const unsub = subscribeRoomVoice((state) => {
+      setRoomVoice(state);
+    });
+    return unsub;
+  }, []);
+
   // Live Collaborative Editing & Verification Presence (when verifying/playtesting a shared map)
   const isCollabPlaytest = Boolean(
     !party &&
@@ -1886,6 +1916,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     body: string;
     roomId?: string;
   } | null>(null);
+  const [lastChatAlertRoomId, setLastChatAlertRoomId] = useState<string | null>(null);
   const mapChatToastTimerRef = useRef<number | null>(null);
   const [isMuted, setIsMuted] = useState(sounds.getMuted());
 
@@ -1893,6 +1924,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     if (compactSplitHud) return;
     const showToast = (title: string, body: string, roomId?: string) => {
       setMapChatToast({ title, body, roomId });
+      if (roomId) {
+        setLastChatAlertRoomId(roomId);
+      }
       if (mapChatToastTimerRef.current !== null) {
         window.clearTimeout(mapChatToastTimerRef.current);
       }
@@ -1904,6 +1938,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const initial = getChatUnreadSnapshot();
     if (initial.totalUnread > 0) {
+      const firstUnreadRoom = Object.entries(initial.byRoom).find(([, cnt]) => cnt > 0)?.[0];
+      if (firstUnreadRoom) {
+        setLastChatAlertRoomId(firstUnreadRoom);
+      }
       showToast(
         'Unread Chat Messages',
         `You have ${initial.totalUnread} unread ${initial.totalUnread === 1 ? 'message' : 'messages'} in Chat.`
@@ -1965,14 +2003,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const [pluginNotice, setPluginNotice] = useState<string | null>(null);
   const pluginNoticeTimerRef = useRef<number | null>(null);
   const fpsCapRef = useRef<FpsCapOption>(getFpsCap());
+  const lowRamRef = useRef<boolean>(isLowRamModeActive());
   useEffect(() => {
     const syncFps = () => {
       fpsCapRef.current = getFpsCap();
+      lowRamRef.current = isLowRamModeActive();
     };
     window.addEventListener('cag_fps_update', syncFps);
+    window.addEventListener('cag_low_ram_update', syncFps);
     window.addEventListener('storage', syncFps);
     return () => {
       window.removeEventListener('cag_fps_update', syncFps);
+      window.removeEventListener('cag_low_ram_update', syncFps);
       window.removeEventListener('storage', syncFps);
     };
   }, []);
@@ -2173,8 +2215,29 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       return Math.max(0.46, Math.min(0.82, Math.min(canvas.width / 1020, canvas.height / 580)));
     };
 
-    // Camera state
+    // TV Room shared-screen dynamic zoom & phone controller physics simulation state
     const initialWorldScale = getWorldScale();
+    let dynamicTvScale = initialWorldScale;
+    interface SimulatedControllerPlayer {
+      x: number;
+      y: number;
+      vx: number;
+      vy: number;
+      isGrounded: boolean;
+      coyoteTimer: number;
+      jumpBufferTimer: number;
+      prevJump: boolean;
+      prevReset: boolean;
+      facing: 'left' | 'right';
+      dead: boolean;
+      deathTimer: number;
+      finished: boolean;
+      finishTime?: number;
+    }
+    const simulatedControllers = new Map<string, SimulatedControllerPlayer>();
+    let lastControllerSyncTime = 0;
+
+    // Camera state
     const camera = {
       x: player.x - (canvas.width / initialWorldScale) * 0.42,
       y: player.y - (canvas.height / initialWorldScale) * 0.56,
@@ -6001,6 +6064,273 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             (e.customImg && e.behavior === 'solid'))
       );
 
+      // TV Host: simulate connected Phone Controller players & broadcast their positions
+      const activeTvParty = partyRef.current;
+      const isTvHostNow = Boolean(
+        activeTvParty &&
+          activeTvParty.hostId === myId &&
+          activeTvParty.players?.[myId]?.deviceRole === 'tv_host'
+      );
+      if (isTvHostNow && activeTvParty) {
+        const controllerIds = new Set<string>();
+        const nowCtrlMs = performance.now();
+        const shouldBroadcastCtrl = nowCtrlMs - lastControllerSyncTime > 45;
+        if (shouldBroadcastCtrl) {
+          lastControllerSyncTime = nowCtrlMs;
+        }
+        const simGravity = activeGameMode === 'low_gravity' ? 0.28 : 0.52;
+        const simMaxFall = activeGameMode === 'low_gravity' ? 8.5 : 13.5;
+        const simJumpVel = activeGameMode === 'low_gravity' ? -10.2 : -11.2;
+
+        for (const p of Object.values(activeTvParty.players || {})) {
+          if (!p || p.id === myId || p.deviceRole !== 'phone_controller' || p.disconnectedAt) {
+            continue;
+          }
+          controllerIds.add(p.id);
+          let sim = simulatedControllers.get(p.id);
+          if (!sim) {
+            sim = {
+              x: initialSpawnX,
+              y: initialSpawnY,
+              vx: 0,
+              vy: 0,
+              isGrounded: false,
+              coyoteTimer: 0,
+              jumpBufferTimer: 0,
+              prevJump: false,
+              prevReset: false,
+              facing: 'right',
+              dead: false,
+              deathTimer: 0,
+              finished: false,
+            };
+            simulatedControllers.set(p.id, sim);
+          }
+
+          const ctrlInput = controllerInputsRef.current.get(p.id);
+          const resetNow = Boolean(ctrlInput?.reset);
+          if (resetNow && !sim.prevReset) {
+            sim.x = initialSpawnX;
+            sim.y = initialSpawnY;
+            sim.vx = 0;
+            sim.vy = 0;
+            sim.isGrounded = false;
+            sim.dead = false;
+            sim.deathTimer = 0;
+            sim.finished = false;
+            sim.finishTime = undefined;
+          } else if (sim.dead) {
+            sim.deathTimer -= 1;
+            if (sim.deathTimer <= 0) {
+              sim.x = initialSpawnX;
+              sim.y = initialSpawnY;
+              sim.vx = 0;
+              sim.vy = 0;
+              sim.isGrounded = false;
+              sim.dead = false;
+            }
+          } else {
+            const dx = ctrlInput ? Math.max(-1, Math.min(1, ctrlInput.dx || 0)) : 0;
+            const jumpNow = Boolean(ctrlInput?.jump);
+            if (Math.abs(dx) > 0.14) {
+              const targetSpeed = 5.6 * Math.min(1, Math.abs(dx) * 1.15);
+              if (dx < 0) {
+                sim.vx = Math.max(sim.vx - 0.85, -targetSpeed);
+                sim.facing = 'left';
+              } else {
+                sim.vx = Math.min(sim.vx + 0.85, targetSpeed);
+                sim.facing = 'right';
+              }
+            } else {
+              sim.vx *= 0.82;
+              if (Math.abs(sim.vx) < 0.08) sim.vx = 0;
+            }
+
+            if (sim.isGrounded) {
+              sim.coyoteTimer = 7;
+            } else if (sim.coyoteTimer > 0) {
+              sim.coyoteTimer -= 1;
+            }
+
+            if (jumpNow && !sim.prevJump) {
+              sim.jumpBufferTimer = 6;
+            } else if (sim.jumpBufferTimer > 0) {
+              sim.jumpBufferTimer -= 1;
+            }
+
+            if (!jumpNow && sim.prevJump && sim.vy < -3) {
+              sim.vy *= 0.45;
+            }
+
+            if (sim.jumpBufferTimer > 0 && sim.coyoteTimer > 0) {
+              sim.vy = simJumpVel;
+              sim.coyoteTimer = 0;
+              sim.jumpBufferTimer = 0;
+              sim.isGrounded = false;
+              sounds.playJump();
+            }
+
+            sim.vy = Math.min(sim.vy + simGravity, simMaxFall);
+
+            // Horizontal move & solid collision
+            sim.x += sim.vx;
+            for (const block of solidBlocks) {
+              if (
+                sim.x < block.x + block.width &&
+                sim.x + 30 > block.x &&
+                sim.y < block.y + block.height &&
+                sim.y + 30 > block.y
+              ) {
+                if (sim.vx > 0) sim.x = block.x - 30;
+                else if (sim.vx < 0) sim.x = block.x + block.width;
+                sim.vx = 0;
+              }
+            }
+
+            // Vertical move & solid / platform / spring / hazard / flag checks
+            const prevBottom = sim.y + 30;
+            sim.y += sim.vy;
+            sim.isGrounded = false;
+
+            for (const block of solidBlocks) {
+              if (
+                sim.x < block.x + block.width &&
+                sim.x + 30 > block.x &&
+                sim.y < block.y + block.height &&
+                sim.y + 30 > block.y
+              ) {
+                if (sim.vy > 0) {
+                  sim.y = block.y - 30;
+                  sim.vy = 0;
+                  sim.isGrounded = true;
+                } else if (sim.vy < 0) {
+                  sim.y = block.y + block.height;
+                  sim.vy = 0;
+                }
+              }
+            }
+
+            for (const elem of elements) {
+              if (hiddenElementIds.has(elem.id)) continue;
+              if (
+                elem.type === 'platform' ||
+                elem.type === 'movingplatform' ||
+                elem.type === 'fallingplatform'
+              ) {
+                const dpState = dynamicPlatformById.get(elem.id);
+                if (dpState && dpState.collapseState === 'broken') continue;
+                if (
+                  sim.vy >= 0 &&
+                  sim.x < elem.x + elem.width &&
+                  sim.x + 30 > elem.x &&
+                  prevBottom <= elem.y + 12 &&
+                  sim.y + 30 >= elem.y
+                ) {
+                  sim.y = elem.y - 30;
+                  sim.vy = 0;
+                  sim.isGrounded = true;
+                }
+              } else if (elem.type === 'spring') {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + 30 > elem.x &&
+                  sim.y + 30 >= elem.y &&
+                  sim.y + 30 <= elem.y + elem.height + 10 &&
+                  sim.vy > 0
+                ) {
+                  sim.vy = activeGameMode === 'low_gravity' ? -13.5 : -16.5;
+                  sim.isGrounded = false;
+                  sounds.playSpring();
+                }
+              } else if (elem.type === 'spike') {
+                const pad = 4;
+                if (
+                  sim.x + pad < elem.x + elem.width - pad &&
+                  sim.x + 30 - pad > elem.x + pad &&
+                  sim.y + pad < elem.y + elem.height - pad &&
+                  sim.y + 30 - pad > elem.y + pad
+                ) {
+                  sim.dead = true;
+                  sim.deathTimer = 28;
+                }
+              } else if (elem.type === 'lava') {
+                if (
+                  sim.x + 3 < elem.x + elem.width - 3 &&
+                  sim.x + 27 > elem.x + 3 &&
+                  sim.y + 30 > elem.y + 6 &&
+                  sim.y < elem.y + elem.height
+                ) {
+                  sim.dead = true;
+                  sim.deathTimer = 28;
+                }
+              } else if (elem.type === 'sawblade') {
+                const sawCx = elem.x + elem.width / 2;
+                const sawCy = elem.y + elem.height / 2;
+                const sawRadius = Math.min(elem.width, elem.height) * 0.44;
+                if (Math.hypot(sim.x + 15 - sawCx, sim.y + 15 - sawCy) < sawRadius + 10) {
+                  sim.dead = true;
+                  sim.deathTimer = 28;
+                }
+              } else if ((elem.type === 'flag' || elem.type === 'coinvault') && !sim.finished) {
+                const actsAsVault = elem.type === 'coinvault' || activeGameMode === 'coin_hunt';
+                const vaultOpen = !actsAsVault || coinCount === 0 || collectedCoins.size >= coinCount;
+                if (
+                  vaultOpen &&
+                  sim.x < elem.x + elem.width &&
+                  sim.x + 30 > elem.x &&
+                  sim.y < elem.y + elem.height &&
+                  sim.y + 30 > elem.y
+                ) {
+                  sim.finished = true;
+                  sim.finishTime = elapsed;
+                  sounds.playCheckpoint();
+                  if (activeTvParty.gameMode === 'race' || activeTvParty.gameMode === 'coop') {
+                    reportPartyPlayerFinish(
+                      activeTvParty.id,
+                      true,
+                      elapsed,
+                      p.name || 'Player',
+                      p.id
+                    );
+                  }
+                }
+              }
+            }
+
+            if ((!liveMap.disableBottomDeathLine && sim.y > 1800) || sim.y < -2200) {
+              sim.dead = true;
+              sim.deathTimer = 28;
+            }
+          }
+
+          sim.prevJump = Boolean(ctrlInput?.jump);
+          sim.prevReset = resetNow;
+
+          const simPos: PlayerPosition = {
+            x: Math.round(sim.x),
+            y: Math.round(sim.y),
+            vx: Math.round(sim.vx * 10) / 10,
+            vy: Math.round(sim.vy * 10) / 10,
+            faceRight: sim.facing === 'right',
+            isDead: sim.dead,
+            finished: sim.finished,
+            finishTime: sim.finishTime,
+            updatedAt: Date.now(),
+          };
+          peerPositionsRef.current[p.id] = simPos;
+          if (shouldBroadcastCtrl) {
+            updatePlayerPosition(activeTvParty.id, true, simPos, p.id);
+          }
+        }
+        for (const existingId of simulatedControllers.keys()) {
+          if (!controllerIds.has(existingId)) {
+            simulatedControllers.delete(existingId);
+          }
+        }
+      } else if (simulatedControllers.size > 0) {
+        simulatedControllers.clear();
+      }
+
       // Update Treasure Chest Raining Collectible Coins
       for (let i = chestRainCoins.length - 1; i >= 0; i--) {
         const rc = chestRainCoins[i];
@@ -6904,12 +7234,66 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         triggerDeath('fall');
       }
 
-      // Smooth Camera Tracking (Lerp) scaled cleanly for mobile zoom-out
-      const worldScale = getWorldScale();
-      const targetCamX = player.x - (canvas.width / worldScale) * 0.42;
-      const targetCamY = player.y - (canvas.height / worldScale) * 0.56;
-      camera.x += (targetCamX - camera.x) * 0.12;
-      camera.y += (targetCamY - camera.y) * 0.12;
+      // Smooth Camera Tracking (Lerp) scaled cleanly for mobile zoom-out & TV Shared Screen auto-zoom
+      const baseWorldScale = getWorldScale();
+      const currentPartyCam = partyRef.current;
+      const isTvSharedCamera = Boolean(
+        currentPartyCam &&
+          currentPartyCam.hostId === myId &&
+          currentPartyCam.players?.[myId]?.deviceRole === 'tv_host'
+      );
+      if (isTvSharedCamera && currentPartyCam) {
+        const points: Array<{ x: number; y: number }> = [];
+        if (!player.dead) {
+          points.push({ x: player.x + player.width * 0.5, y: player.y + player.height * 0.5 });
+        }
+        for (const p of Object.values(currentPartyCam.players || {})) {
+          if (!p || p.id === myId || p.disconnectedAt) continue;
+          const peer =
+            peerRenderMapRef.current[p.id] || peerPositionsRef.current[p.id] || p.pos;
+          if (peer && !peer.isDead) {
+            points.push({ x: peer.x + 15, y: peer.y + 15 });
+          }
+        }
+        if (points.length >= 2) {
+          let minX = points[0].x;
+          let maxX = points[0].x;
+          let minY = points[0].y;
+          let maxY = points[0].y;
+          for (const pt of points) {
+            if (pt.x < minX) minX = pt.x;
+            if (pt.x > maxX) maxX = pt.x;
+            if (pt.y < minY) minY = pt.y;
+            if (pt.y > maxY) maxY = pt.y;
+          }
+          const spanW = Math.max(360, maxX - minX + 260);
+          const spanH = Math.max(240, maxY - minY + 200);
+          const fitScale = Math.min(
+            (canvas.width * 0.78) / spanW,
+            (canvas.height * 0.74) / spanH
+          );
+          const targetTvScale = Math.max(0.32, Math.min(baseWorldScale, fitScale));
+          dynamicTvScale += (targetTvScale - dynamicTvScale) * 0.08;
+          const midX = (minX + maxX) * 0.5;
+          const midY = (minY + maxY) * 0.5;
+          const targetCamX = midX - (canvas.width / dynamicTvScale) * 0.5;
+          const targetCamY = midY - (canvas.height / dynamicTvScale) * 0.52;
+          camera.x += (targetCamX - camera.x) * 0.12;
+          camera.y += (targetCamY - camera.y) * 0.12;
+        } else {
+          dynamicTvScale += (baseWorldScale - dynamicTvScale) * 0.08;
+          const targetCamX = player.x - (canvas.width / dynamicTvScale) * 0.42;
+          const targetCamY = player.y - (canvas.height / dynamicTvScale) * 0.56;
+          camera.x += (targetCamX - camera.x) * 0.12;
+          camera.y += (targetCamY - camera.y) * 0.12;
+        }
+      } else {
+        dynamicTvScale = baseWorldScale;
+        const targetCamX = player.x - (canvas.width / baseWorldScale) * 0.42;
+        const targetCamY = player.y - (canvas.height / baseWorldScale) * 0.56;
+        camera.x += (targetCamX - camera.x) * 0.12;
+        camera.y += (targetCamY - camera.y) * 0.12;
+      }
 
       // Update Screen Shake
       if (screenShake > 0) {
@@ -6935,7 +7319,36 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       const animSec = performance.now() * 0.001;
       const beatSec = Math.max(0, (performance.now() - startTime) * 0.001);
-      const renderWorldScale = getWorldScale();
+      const currentPartyForScale = partyRef.current;
+      const isTvRender = Boolean(
+        currentPartyForScale &&
+          currentPartyForScale.hostId === myId &&
+          currentPartyForScale.players?.[myId]?.deviceRole === 'tv_host'
+      );
+      const renderWorldScale = isTvRender ? dynamicTvScale : getWorldScale();
+      const lowRamActive = lowRamRef.current;
+      const simplifyDetail = lowRamActive || renderWorldScale < 0.72;
+      const hasThemeZones = Boolean(liveMap.themeZones && liveMap.themeZones.length > 0);
+      const singleThemePal = !hasThemeZones
+        ? resolveSingleThemePalette(theme, activeCustomTheme, addonThemes)
+        : null;
+      const invWorldScale = 1 / Math.max(0.25, renderWorldScale);
+      const viewLeft = camera.x - 160;
+      const viewRight = camera.x + canvas.width * invWorldScale + 160;
+      const viewTop = camera.y - 160;
+      const viewBottom = camera.y + canvas.height * invWorldScale + 160;
+      const isElemInViewport = (el: LevelElement): boolean => {
+        const extraPad =
+          el.type === 'movingplatform' || el.type === 'sawblade' || el.type === 'windfan'
+            ? Math.max(el.moveRange ?? 160, el.windRange ?? 180) + 40
+            : 0;
+        return (
+          el.x + el.width + extraPad >= viewLeft &&
+          el.x - extraPad <= viewRight &&
+          el.y + el.height + extraPad >= viewTop &&
+          el.y - extraPad <= viewBottom
+        );
+      };
 
       // 1. Background sky & scenery with multi-theme zone fade blending
       const pX = -camera.x * 0.2;
@@ -6952,7 +7365,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         addonThemes
       );
 
-      // Apply Phone Zoom-Out Scale & World Camera offset
+      // Apply Phone Zoom-Out / TV Auto-Zoom Scale & World Camera offset
       if (renderWorldScale !== 1) {
         ctx.scale(renderWorldScale, renderWorldScale);
       }
@@ -6963,51 +7376,65 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (enemyTypesSet.has(elem.type) || hiddenElementIds.has(elem.id)) continue;
         // Triggers stay hidden during gameplay
         if (elem.type === 'trigger') continue;
-        // Ground & Grass (smoothly blended across multi-theme fade zones)
+        if (!isElemInViewport(elem)) continue;
+        // Ground & Grass (smoothly blended across multi-theme fade zones, fast-pathed when single theme)
         if (elem.type === 'ground' || elem.type === 'grass') {
-          ctx.fillStyle = getBlendedHorizontalFill(
-            ctx,
-            elem.x,
-            elem.width,
-            theme,
-            activeCustomTheme,
-            liveMap.themeZones,
-            (pal) => pal.groundColor,
-            addonThemes
-          );
+          ctx.fillStyle = singleThemePal
+            ? singleThemePal.groundColor
+            : getBlendedHorizontalFill(
+                ctx,
+                elem.x,
+                elem.width,
+                theme,
+                activeCustomTheme,
+                liveMap.themeZones,
+                (pal) => pal.groundColor,
+                addonThemes
+              );
           ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
 
-          // Subtle dirt speckle pattern
-          ctx.fillStyle = 'rgba(0,0,0,0.12)';
-          for (let sx = elem.x + 8; sx < elem.x + elem.width; sx += 24) {
-            for (let sy = elem.y + 16; sy < elem.y + elem.height; sy += 24) {
-              ctx.fillRect(sx, sy, 4, 4);
+          // Subtle dirt speckle pattern (skipped in low-RAM / zoomed-out mode)
+          if (!simplifyDetail) {
+            ctx.fillStyle = 'rgba(0,0,0,0.12)';
+            for (let sx = elem.x + 8; sx < elem.x + elem.width; sx += 24) {
+              for (let sy = elem.y + 16; sy < elem.y + elem.height; sy += 24) {
+                ctx.fillRect(sx, sy, 4, 4);
+              }
             }
           }
 
           // Top border
           if (elem.type === 'grass') {
-            ctx.fillStyle = getBlendedHorizontalFill(
-              ctx,
-              elem.x,
-              elem.width,
-              theme,
-              activeCustomTheme,
-              liveMap.themeZones,
-              (pal) => pal.grassTopColor,
-              addonThemes
-            );
+            ctx.fillStyle = singleThemePal
+              ? singleThemePal.grassTopColor
+              : getBlendedHorizontalFill(
+                  ctx,
+                  elem.x,
+                  elem.width,
+                  theme,
+                  activeCustomTheme,
+                  liveMap.themeZones,
+                  (pal) => pal.grassTopColor,
+                  addonThemes
+                );
             ctx.fillRect(elem.x, elem.y, elem.width, 14);
 
-            const centerPal = getThemePaletteAtX(
-              theme,
-              activeCustomTheme,
-              liveMap.themeZones,
-              elem.x + elem.width * 0.5,
-              addonThemes
-            );
+            const centerPal =
+              singleThemePal ||
+              getThemePaletteAtX(
+                theme,
+                activeCustomTheme,
+                liveMap.themeZones,
+                elem.x + elem.width * 0.5,
+                addonThemes
+              );
 
-            if (centerPal.isChristmasSnowDrifts) {
+            if (simplifyDetail) {
+              ctx.fillStyle = centerPal.isChristmasSnowDrifts
+                ? '#ffffff'
+                : centerPal.grassHighlight;
+              ctx.fillRect(elem.x, elem.y, elem.width, 4);
+            } else if (centerPal.isChristmasSnowDrifts) {
               ctx.fillStyle = '#ffffff';
               for (let gx = elem.x; gx < elem.x + elem.width; gx += 16) {
                 ctx.beginPath();
@@ -7015,16 +7442,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 ctx.fill();
               }
             } else {
-              ctx.fillStyle = getBlendedHorizontalFill(
-                ctx,
-                elem.x,
-                elem.width,
-                theme,
-                activeCustomTheme,
-                liveMap.themeZones,
-                (pal) => pal.grassHighlight,
-                addonThemes
-              );
+              ctx.fillStyle = singleThemePal
+                ? singleThemePal.grassHighlight
+                : getBlendedHorizontalFill(
+                    ctx,
+                    elem.x,
+                    elem.width,
+                    theme,
+                    activeCustomTheme,
+                    liveMap.themeZones,
+                    (pal) => pal.grassHighlight,
+                    addonThemes
+                  );
               for (let gx = elem.x; gx < elem.x + elem.width - 6; gx += 10) {
                 ctx.beginPath();
                 ctx.moveTo(gx, elem.y);
@@ -7086,6 +7515,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.fillStyle =
             elem.type === 'movingplatform'
               ? '#0284c7'
+              : singleThemePal
+              ? singleThemePal.platformColor
               : getBlendedHorizontalFill(
                   ctx,
                   elem.x,
@@ -7102,6 +7533,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.fillStyle =
             elem.type === 'movingplatform'
               ? '#7dd3fc'
+              : singleThemePal
+              ? singleThemePal.platformHighlight
               : getBlendedHorizontalFill(
                   ctx,
                   elem.x,
@@ -7720,14 +8153,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Render decorative Halloween pumpkins and glowing jack-o'-lanterns on top of grass in Halloween zones (pass-through)
       const pulse = performance.now() * 0.003;
       for (const elem of elements) {
-        if (elem.type === 'grass') {
-          const grassPal = getThemePaletteAtX(
-            theme,
-            activeCustomTheme,
-            liveMap.themeZones,
-            elem.x + elem.width * 0.5,
-            addonThemes
-          );
+        if (elem.type === 'grass' && isElemInViewport(elem)) {
+          const grassPal =
+            singleThemePal ||
+            getThemePaletteAtX(
+              theme,
+              activeCustomTheme,
+              liveMap.themeZones,
+              elem.x + elem.width * 0.5,
+              addonThemes
+            );
           if (grassPal.name === 'Halloween') {
             const decors = getGrassHalloweenDecorations(elem);
             for (const dec of decors) {
@@ -7744,6 +8179,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Also render any specifically placed pumpkins or jack-o'-lanterns (pass-through)
       const decorPulse = performance.now() * 0.003;
       for (const elem of elements) {
+        if (!isElemInViewport(elem)) continue;
         if (elem.type === 'pumpkin') {
           drawPumpkin(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
         } else if (elem.type === 'jackolantern') {
@@ -7753,6 +8189,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       // Render specifically placed Christmas & Thanksgiving props
       for (const elem of elements) {
+        if (!isElemInViewport(elem)) continue;
         if (elem.type === 'snowman') {
           drawSnowman(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
         } else if (elem.type === 'christmastree') {
@@ -7778,7 +8215,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       // Render Custom Add-on & Plugin Blocks (respecting plugin hide/show visibility)
       for (const elem of elements) {
-        if (elem.customImg) {
+        if (elem.customImg && isElemInViewport(elem)) {
           if (elem.behavior === 'coin' && collectedCoins.has(elem.id)) continue;
           const pluginInst = pluginInstanceById.get(elem.id);
           if (pluginInst && !pluginInst.visible) continue;
@@ -7932,8 +8369,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const bolt of enemyProjectiles) {
         ctx.save();
         ctx.fillStyle = '#f97316';
-        ctx.shadowColor = '#fb923c';
-        ctx.shadowBlur = 8;
+        if (!simplifyDetail) {
+          ctx.shadowColor = '#fb923c';
+          ctx.shadowBlur = 8;
+        }
         ctx.beginPath();
         ctx.arc(bolt.x, bolt.y, bolt.radius, 0, Math.PI * 2);
         ctx.fill();
@@ -8268,7 +8707,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       // 7. Render Translucent Water / Swim Zones over submerged entities
       for (const elem of elements) {
-        if (elem.type === 'water') {
+        if (elem.type === 'water' && isElemInViewport(elem)) {
           drawWaterZone(ctx, elem.x, elem.y, elem.width, elem.height, animSec, elem.color);
         }
       }
@@ -8277,18 +8716,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       // Screen-space Falling Snowflakes, Autumn Leaves & Custom Theme Particles (respects active multi-theme zone)
       if (snowflakes.length > 0) {
-        const centerParticlePal = getThemePaletteAtX(
-          theme,
-          activeCustomTheme,
-          liveMap.themeZones,
-          camera.x + (canvas.width * 0.5) / renderWorldScale,
-          addonThemes
-        );
+        const centerParticlePal =
+          singleThemePal ||
+          getThemePaletteAtX(
+            theme,
+            activeCustomTheme,
+            liveMap.themeZones,
+            camera.x + (canvas.width * 0.5) / renderWorldScale,
+            addonThemes
+          );
         const pType = centerParticlePal.particleType;
         if (pType && pType !== 'none') {
           const pColor = centerParticlePal.particleColor || '#ffffff';
           ctx.save();
-          for (const sf of snowflakes) {
+          const stepIdx = lowRamActive ? 2 : 1;
+          for (let sIdx = 0; sIdx < snowflakes.length; sIdx += stepIdx) {
+            const sf = snowflakes[sIdx];
             ctx.globalAlpha = sf.opacity;
             ctx.fillStyle = sf.color || pColor;
             if (pType === 'rain') {
@@ -8560,15 +9003,43 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       {/* Top Right: Stats Cluster & Control Actions */}
       <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
-        {/* Party Badge (hidden in Console Mode since Party Info lives in bottom-left 1/7th) */}
+        {/* Party Badge & Voice Chat Toggle (hidden in Console Mode since Party Info lives in bottom-left 1/7th) */}
         {party && !consoleMode && (
-          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-black/60 backdrop-blur-xl border border-white/20 text-xs font-bold text-emerald-300 shadow-lg">
+          <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-slate-950/45 backdrop-blur-xl border border-white/25 text-xs font-bold text-emerald-200 shadow-lg">
             <Users className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{party.scope === 'online' ? 'Online' : 'Wi-Fi'} {party.id}</span>
+            <span>
+              {party.scope === 'online'
+                ? `Online ${party.id}`
+                : `Room ${formatRoomCode(party.id)}`}
+            </span>
             <span className="text-[10px] text-neutral-300 font-normal">
-              ({party.gameMode === 'race' ? 'Race' : party.gameMode === 'coop' ? 'Co-op' : 'Free Play'} ·{' '}
+              ({party.gameMode === 'race' ? 'Race' : party.gameMode === 'coop' ? 'Co-op' : 'Hangout'} ·{' '}
               {Object.keys(party.players || {}).length})
             </span>
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                toggleRoomVoice(party.id);
+              }}
+              title={
+                roomVoice.enabled && !roomVoice.muted
+                  ? 'Mute room voice'
+                  : 'Enable room voice'
+              }
+              className={`ml-1 px-2 py-0.5 rounded-xl border text-[10px] font-extrabold flex items-center gap-1 transition cursor-pointer ${
+                roomVoice.enabled && !roomVoice.muted
+                  ? 'bg-emerald-500/30 border-emerald-300/60 text-emerald-100'
+                  : 'bg-white/10 border-white/20 text-white/80 hover:bg-white/20'
+              }`}
+            >
+              {roomVoice.enabled && !roomVoice.muted ? (
+                <Mic className="w-3 h-3 text-emerald-300" />
+              ) : (
+                <MicOff className="w-3 h-3 text-white/70" />
+              )}
+              <span>Voice</span>
+            </button>
           </div>
         )}
 
@@ -9028,13 +9499,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       {showConsolePauseMenu && (
         <div
           data-console-menu-open="true"
-          className="fixed inset-0 z-50 backdrop-blur-3xl bg-slate-950/70 p-6 sm:p-8 flex items-center justify-center text-white"
+          className="fixed inset-0 z-50 backdrop-blur-3xl bg-slate-950/70 p-4 sm:p-6 lg:p-8 flex items-center justify-center text-white"
           onClick={() => setShowConsolePauseMenu(false)}
         >
           <div
-            className="w-full max-w-4xl space-y-5"
+            className="w-full max-w-6xl max-h-[92vh] overflow-y-auto flex flex-col lg:flex-row items-stretch gap-5"
             onClick={(e) => e.stopPropagation()}
           >
+            <div className="flex-1 min-w-0 space-y-5">
             <div className="flex items-center justify-between gap-4 px-5 py-4 rounded-3xl backdrop-blur-2xl bg-white/10 border border-white/20 shadow-2xl">
               <div className="min-w-0">
                 <h2 className="text-xl font-black tracking-tight truncate">{liveHudMap.title}</h2>
@@ -9248,6 +9720,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 </div>
               </button>
             </div>
+            </div>
+
+            {!compactSplitHud && (
+              <PauseMenuChatPanel
+                avatar={avatar}
+                initialRoomId={lastChatAlertRoomId}
+              />
+            )}
           </div>
         </div>
       )}

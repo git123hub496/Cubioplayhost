@@ -3,9 +3,18 @@ import { GameAiSettingsPanel } from './GameAiSettingsPanel';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AccountMergeModal } from './AccountMergeModal';
+import { TransferMapsModal } from './TransferMapsModal';
 import { AiProviderId } from '../services/gameAiService';
 import { setAdvancedPluginsEnabled, useAdvancedPluginsEnabled } from '../services/pluginService';
-import { FpsCapOption, setFpsCap, useFpsCap } from '../services/fpsService';
+import {
+  FpsCapOption,
+  LowRamModeOption,
+  isDeviceLowRamHardware,
+  setFpsCap,
+  setLowRamMode,
+  useFpsCap,
+  useLowRamMode,
+} from '../services/fpsService';
 import { sounds } from '../services/sound';
 import {
   SlidersHorizontal,
@@ -14,12 +23,15 @@ import {
   VolumeX,
   Lock,
   GitMerge,
+  Send,
   HelpCircle,
   History,
   ExternalLink,
   ChevronRight,
   Blocks,
   Gauge,
+  Cpu,
+  Globe,
 } from 'lucide-react';
 
 interface SettingsModalProps {
@@ -45,13 +57,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [activeTab, setActiveTab] = useState<'general' | 'gameai'>(initialTab);
   const [showMergeAccounts, setShowMergeAccounts] = useState(false);
+  const [showTransferMaps, setShowTransferMaps] = useState(false);
   const advancedPluginsEnabled = useAdvancedPluginsEnabled();
   const fpsCap = useFpsCap();
+  const { mode: lowRamMode, active: lowRamActive } = useLowRamMode();
+  const detectedLowRamHardware = isDeviceLowRamHardware();
 
   if (showMergeAccounts) {
     return (
       <AccountMergeModal
         onClose={() => setShowMergeAccounts(false)}
+      />
+    );
+  }
+
+  if (showTransferMaps) {
+    return (
+      <TransferMapsModal
+        onClose={() => setShowTransferMaps(false)}
       />
     );
   }
@@ -181,6 +204,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
 
+          {/* 4 GB RAM / Chromebook Lag Optimization */}
+          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="p-3 rounded-2xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shadow-sm text-emerald-600 dark:text-emerald-300">
+                <Cpu className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                  <span>Chromebook &amp; 4 GB RAM Mode</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                      lowRamActive
+                        ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200'
+                        : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {lowRamActive ? 'Active' : 'Standard'}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  {lowRamMode === 'auto'
+                    ? detectedLowRamHardware
+                      ? 'Auto-detected Chromebook / <=4 GB RAM hardware: culls off-screen tiles, simplifies terrain speckles & trims particles.'
+                      : 'Auto: enables lightweight Chromebook 4 GB RAM renderer automatically when low memory hardware is detected.'
+                    : lowRamMode === 'on'
+                    ? 'Always On: lightweight terrain drawing, viewport culling, 1x pixel scaling & reduced particles.'
+                    : 'Off: full visual detail on every block and particle effect.'}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 p-1 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
+              {(['auto', 'on', 'off'] as LowRamModeOption[]).map((opt) => {
+                const selected = lowRamMode === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setLowRamMode(opt);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize whitespace-nowrap transition cursor-pointer ${
+                      selected
+                        ? 'bg-emerald-600 text-white shadow-sm'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
+                    }`}
+                  >
+                    {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
           {/* Advanced Plugins Toggle (Hidden by default) */}
           <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
@@ -237,8 +314,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             <ChevronRight className="w-5 h-5 text-slate-400 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-0.5 transition shrink-0" />
           </button>
 
-          {/* Account, Merge Accounts, Tutorial, Version Log */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {/* Account, Transfer Maps, Merge Accounts, Tutorial, Version Log */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
             <button
               type="button"
               onClick={() => {
@@ -251,7 +328,22 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Lock className="w-5 h-5 text-emerald-600 dark:text-emerald-300 mb-2.5" />
               <div className="text-sm font-black text-slate-900 dark:text-white">Account</div>
               <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                Login &amp; password security
+                Login, email &amp; password
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                setShowTransferMaps(true);
+              }}
+              className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-white/80 dark:border-white/20 shadow-lg text-left transition cursor-pointer"
+            >
+              <Send className="w-5 h-5 text-cyan-600 dark:text-cyan-300 mb-2.5" />
+              <div className="text-sm font-black text-slate-900 dark:text-white">Transfer Maps</div>
+              <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
+                Send selected maps to a friend
               </div>
             </button>
 
@@ -303,12 +395,29 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </button>
           </div>
 
-          {/* Alternate Links */}
+          {/* Primary Site & Alternate Mirror Links */}
           <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg space-y-3">
             <div className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-              Alternate Mirror Links
+              Official Site &amp; Mirror Links
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <a
+                href="https://cubioplay.com"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between p-3.5 rounded-2xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/45 text-xs shadow-sm transition"
+              >
+                <div className="min-w-0">
+                  <div className="font-black text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 shrink-0" />
+                    <span>Cubio Official</span>
+                  </div>
+                  <div className="text-[11px] text-sky-700 dark:text-sky-300 font-mono truncate">
+                    https://cubioplay.com
+                  </div>
+                </div>
+                <ExternalLink className="w-4 h-4 text-sky-600 dark:text-sky-300 shrink-0 ml-2" />
+              </a>
               <a
                 href="https://createagame.netlify.app/#"
                 target="_blank"

@@ -17,10 +17,31 @@ export interface AccountRecord {
   passwordHash: string;
   profileId: string;
   email?: string;
+  emailVerified?: boolean;
   provider?: AuthProviderType;
   ownedMapIds?: string[];
   createdAt: string;
   updatedAt: string;
+}
+
+export interface EmailStatusResult {
+  found: boolean;
+  username?: string;
+  profileId?: string;
+  hasEmail: boolean;
+  emailVerified: boolean;
+  maskedEmail?: string;
+  email?: string;
+}
+
+export function maskEmailAddress(email: string): string {
+  const trimmed = email.trim();
+  const atIdx = trimmed.indexOf('@');
+  if (atIdx <= 0) return '';
+  const local = trimmed.slice(0, atIdx);
+  const domain = trimmed.slice(atIdx + 1);
+  const visible = local.slice(0, Math.min(2, local.length));
+  return `${visible}${'*'.repeat(Math.max(2, local.length - visible.length))}@${domain}`;
 }
 
 const AUTH_STORAGE_KEY = 'cag_account_auth';
@@ -199,11 +220,10 @@ export async function setAccountPassword(
     onProgress?.(25, 'Securing password...');
     const passwordHash = await hashPassword(password);
 
-    const accountData: AccountRecord = {
+    const accountData: Partial<AccountRecord> = {
       username,
       passwordHash,
       profileId,
-      createdAt: now,
       updatedAt: now,
     };
 
@@ -217,10 +237,12 @@ export async function setAccountPassword(
 
     onProgress?.(65, 'Saving credentials to cloud...');
     try {
+      const existingSnap = await getDoc(doc(db, 'accounts', profileId)).catch(() => null);
+      const createdAt = existingSnap?.exists() ? existingSnap.data().createdAt || now : now;
       await Promise.all([
-        setDoc(doc(db, 'accounts', profileId), accountData),
+        setDoc(doc(db, 'accounts', profileId), { ...accountData, createdAt }, { merge: true }),
         userDocId !== profileId
-          ? setDoc(doc(db, 'accounts', userDocId), accountData)
+          ? setDoc(doc(db, 'accounts', userDocId), { ...accountData, createdAt }, { merge: true })
           : Promise.resolve(),
       ]);
     } catch (firestoreErr) {
@@ -555,12 +577,15 @@ export async function changeUsernameAndSyncAllMaps(
       if (localHash) passwordHash = localHash;
     }
 
-    const accountData: AccountRecord & { avatarJson: string } = {
+    const existingData = oldAccountSnap.exists() ? (oldAccountSnap.data() as Partial<AccountRecord>) : {};
+    const accountData: Partial<AccountRecord> & { avatarJson: string } = {
       username: trimmedNew,
       passwordHash,
       profileId,
+      ...(existingData.email ? { email: existingData.email } : {}),
+      ...(existingData.emailVerified !== undefined ? { emailVerified: existingData.emailVerified } : {}),
       avatarJson,
-      createdAt: oldAccountSnap.exists() ? oldAccountSnap.data().createdAt || now : now,
+      createdAt: existingData.createdAt || now,
       updatedAt: now,
     };
 
@@ -605,6 +630,429 @@ export async function changeUsernameAndSyncAllMaps(
       success: false,
       updatedMaps: 0,
       error: err instanceof Error ? err.message : 'Failed to update username and sync maps.',
+    };
+  }
+}
+
+export async function resolveAccountByUsernameOrEmail(
+  identifierInput: string
+): Promise<{ id: string; data: AccountRecord } | null> {
+  const trimmed = identifierInput.trim();
+  if (!trimmed) return null;
+
+  if (trimmed.includes('@')) {
+    const lowerEmail = trimmed.toLowerCase();
+    const [lowerSnap, exactSnap] = await Promise.all([
+      getDocs(query(collection(db, 'accounts'), where('email', '==', lowerEmail))).catch(() => null),
+      lowerEmail !== trimmed
+        ? getDocs(query(collection(db, 'accounts'), where('email', '==', trimmed))).catch(() => null)
+        : Promise.resolve(null),
+    ]);
+    if (lowerSnap && !lowerSnap.empty) {
+      const first = lowerSnap.docs[0];
+      return { id: first.id, data: first.data() as AccountRecord };
+    }
+    if (exactSnap && !exactSnap.empty) {
+      const first = exactSnap.docs[0];
+      return { id: first.id, data: first.data() as AccountRecord };
+    }
+  }
+
+  return resolveAccountRecord(trimmed);
+}
+
+export async function lookupUsernameEmailStatus(usernameInput: string): Promise<EmailStatusResult> {
+  const trimmed = usernameInput.trim();
+  if (!trimmed) {
+    return { found: false, hasEmail: false, emailVerified: false };
+  }
+  try {
+    const resolved = await resolveAccountByUsernameOrEmail(trimmed);
+    if (!resolved) {
+      return { found: false, hasEmail: false, emailVerified: false };
+    }
+    const email = (resolved.data.email || '').trim();
+    return {
+      found: true,
+      username: resolved.data.username,
+      profileId: resolved.data.profileId,
+      hasEmail: Boolean(email),
+      emailVerified: Boolean(resolved.data.emailVerified),
+      maskedEmail: email ? maskEmailAddress(email) : undefined,
+      email: email || undefined,
+    };
+  } catch {
+    return { found: false, hasEmail: false, emailVerified: false };
+  }
+}
+
+export async function getCurrentAccountEmailStatus(): Promise<EmailStatusResult> {
+  const profile = getMyProfile();
+  const profileId = profile.id;
+  const username = profile.name || 'Player';
+  try {
+    const [pidSnap, userSnap] = await Promise.all([
+      getDoc(doc(db, 'accounts', profileId)).catch(() => null),
+      getDoc(doc(db, 'accounts', normalizeAccountId(username))).catch(() => null),
+    ]);
+    const rec =
+      (pidSnap?.exists() ? (pidSnap.data() as AccountRecord) : null) ||
+      (userSnap?.exists() ? (userSnap.data() as AccountRecord) : null);
+
+    const email = (rec?.email || localStorage.getItem('cag_account_email') || '').trim();
+    return {
+      found: Boolean(rec),
+      username: rec?.username || username,
+      profileId,
+      hasEmail: Boolean(email),
+      emailVerified: Boolean(rec?.emailVerified),
+      maskedEmail: email ? maskEmailAddress(email) : undefined,
+      email: email || undefined,
+    };
+  } catch {
+    return { found: false, username, profileId, hasEmail: false, emailVerified: false };
+  }
+}
+
+export async function requestAccountEmailCode(
+  emailInput: string,
+  purpose: 'verify_email' | 'login_code' | 'password_reset',
+  usernameHint?: string
+): Promise<{ success: boolean; error?: string }> {
+  const trimmedEmail = emailInput.trim().toLowerCase();
+  const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+  if (!trimmedEmail || !emailRegex.test(trimmedEmail)) {
+    return { success: false, error: 'Please enter a valid email address.' };
+  }
+
+  try {
+    const response = await fetch('/api/auth/request-email-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: trimmedEmail,
+        purpose,
+        username: usernameHint?.trim() || undefined,
+      }),
+    });
+
+    if (response.status === 404) {
+      return {
+        success: false,
+        error: 'Email verification service is unavailable on static hosting without the backend API.',
+      };
+    }
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+
+    if (!response.ok || !payload.ok) {
+      return {
+        success: false,
+        error: payload.error || 'Could not send verification code.',
+      };
+    }
+
+    return { success: true };
+  } catch {
+    return {
+      success: false,
+      error: 'Unable to reach verification server. Please check your connection.',
+    };
+  }
+}
+
+async function verifyCodeWithServer(
+  emailInput: string,
+  codeInput: string,
+  purpose: 'verify_email' | 'login_code' | 'password_reset'
+): Promise<{ success: boolean; error?: string }> {
+  const trimmedEmail = emailInput.trim().toLowerCase();
+  const trimmedCode = codeInput.trim();
+  if (!trimmedCode || trimmedCode.length < 4) {
+    return { success: false, error: 'Please enter the 6-digit verification code.' };
+  }
+
+  try {
+    const response = await fetch('/api/auth/verify-email-code', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        email: trimmedEmail,
+        code: trimmedCode,
+        purpose,
+      }),
+    });
+
+    if (response.status === 404) {
+      return {
+        success: false,
+        error: 'Email verification service is unavailable on static hosting.',
+      };
+    }
+
+    const payload = (await response.json().catch(() => ({}))) as {
+      ok?: boolean;
+      error?: string;
+    };
+
+    if (!response.ok || !payload.ok) {
+      return {
+        success: false,
+        error: payload.error || 'Invalid or expired verification code.',
+      };
+    }
+
+    return { success: true };
+  } catch {
+    return {
+      success: false,
+      error: 'Unable to reach verification server.',
+    };
+  }
+}
+
+export async function verifyAndLinkAccountEmail(
+  emailInput: string,
+  codeInput: string
+): Promise<{ success: boolean; email?: string; error?: string }> {
+  const trimmedEmail = emailInput.trim().toLowerCase();
+  const check = await verifyCodeWithServer(trimmedEmail, codeInput, 'verify_email');
+  if (!check.success) {
+    return check;
+  }
+
+  const profile = getMyProfile();
+  const profileId = profile.id;
+  const username = profile.name || 'Player';
+  const userDocId = normalizeAccountId(username);
+  const now = new Date().toISOString();
+
+  try {
+    const existingSnap = await getDoc(doc(db, 'accounts', profileId)).catch(() => null);
+    const localHash = localStorage.getItem('cag_local_password_hash') || '';
+    const existing = existingSnap?.exists() ? (existingSnap.data() as Partial<AccountRecord>) : {};
+
+    const patch: Partial<AccountRecord> = {
+      username: existing.username || username,
+      profileId,
+      passwordHash: existing.passwordHash || localHash,
+      email: trimmedEmail,
+      emailVerified: true,
+      createdAt: existing.createdAt || now,
+      updatedAt: now,
+    };
+
+    await Promise.all([
+      setDoc(doc(db, 'accounts', profileId), patch, { merge: true }),
+      userDocId !== profileId
+        ? setDoc(doc(db, 'accounts', userDocId), patch, { merge: true })
+        : Promise.resolve(),
+    ]);
+
+    localStorage.setItem('cag_account_email', trimmedEmail);
+    window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+    return { success: true, email: trimmedEmail };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to link verified email.',
+    };
+  }
+}
+
+export async function resetAccountPasswordWithEmailCode(
+  identifierInput: string,
+  codeInput: string,
+  newPassword: string
+): Promise<{ success: boolean; error?: string }> {
+  if (!newPassword || newPassword.trim().length < 4) {
+    return { success: false, error: 'New password must be at least 4 characters long.' };
+  }
+
+  const resolved = await resolveAccountByUsernameOrEmail(identifierInput);
+  if (!resolved) {
+    return { success: false, error: 'Account not found.' };
+  }
+
+  const data = resolved.data;
+  if (!data.email || !data.emailVerified) {
+    return {
+      success: false,
+      error: 'This account does not have a verified email linked yet. Link and verify an email first.',
+    };
+  }
+
+  const verifyRes = await verifyCodeWithServer(data.email, codeInput, 'password_reset');
+  if (!verifyRes.success) {
+    return verifyRes;
+  }
+
+  try {
+    const passwordHash = await hashPassword(newPassword);
+    const now = new Date().toISOString();
+    const userDocId = normalizeAccountId(data.username);
+
+    await Promise.all([
+      setDoc(
+        doc(db, 'accounts', data.profileId),
+        { passwordHash, updatedAt: now },
+        { merge: true }
+      ),
+      userDocId !== data.profileId
+        ? setDoc(
+            doc(db, 'accounts', userDocId),
+            { passwordHash, updatedAt: now },
+            { merge: true }
+          )
+        : Promise.resolve(),
+    ]);
+
+    const currentProfile = getMyProfile();
+    if (currentProfile.id === data.profileId) {
+      localStorage.setItem('cag_local_password_hash', passwordHash);
+      saveStoredAuthSession({
+        username: data.username,
+        profileId: data.profileId,
+        hasPassword: true,
+        authenticated: true,
+      });
+    }
+
+    return { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to update password.',
+    };
+  }
+}
+
+export async function loginWithEmailCode(
+  usernameInput: string,
+  codeInput: string,
+  onProgress?: AuthProgressCallback
+): Promise<{
+  success: boolean;
+  profile?: PlayerProfile;
+  error?: string;
+}> {
+  const trimmedUser = usernameInput.trim();
+  if (!trimmedUser) {
+    return { success: false, error: 'Please enter your username.' };
+  }
+
+  try {
+    onProgress?.(18, 'Looking up account...');
+    const resolved = await resolveAccountByUsernameOrEmail(trimmedUser);
+    if (!resolved) {
+      return { success: false, error: 'Account not found.' };
+    }
+
+    const data = resolved.data;
+    if (!data.email) {
+      return {
+        success: false,
+        error: 'No email is linked to this account.',
+      };
+    }
+
+    onProgress?.(40, 'Verifying one-time code...');
+    const verifyRes = await verifyCodeWithServer(data.email, codeInput, 'login_code');
+    if (!verifyRes.success) {
+      return { success: false, error: verifyRes.error };
+    }
+
+    onProgress?.(65, 'Loading profile, coins & maps...');
+    const profileId = data.profileId;
+
+    const [profileSnap] = await Promise.all([
+      getDoc(doc(db, 'profiles', profileId)),
+      import('./mapStorage')
+        .then(({ syncUserOwnedMapsFromCloud }) => syncUserOwnedMapsFromCloud(profileId, data.username))
+        .catch(() => []),
+    ]);
+
+    let loadedProfile: PlayerProfile;
+    if (profileSnap.exists()) {
+      const pData = profileSnap.data();
+      let avatar: AvatarConfig = {
+        name: data.username,
+        color: '#ffffff',
+        eyeStyle: 'normal',
+        hat: 'none',
+        trail: 'none',
+      };
+      try {
+        if (pData.avatarJson) avatar = JSON.parse(pData.avatarJson);
+      } catch {}
+      avatar = { ...avatar, name: data.username };
+
+      loadedProfile = {
+        id: profileId,
+        name: data.username,
+        avatar,
+        isPublic: pData.isPublic !== undefined ? Boolean(pData.isPublic) : true,
+        mapsCleared: Number(pData.mapsCleared || 0),
+        mapsCreated: Number(pData.mapsCreated || 0),
+        partiesPlayed: Number(pData.partiesPlayed || 0),
+        partiesWon: Number(pData.partiesWon || 0),
+        addonsCreated: Number(pData.addonsCreated || 0),
+        updatedAt: String(pData.updatedAt || new Date().toISOString()),
+      };
+    } else {
+      loadedProfile = {
+        id: profileId,
+        name: data.username,
+        avatar: {
+          name: data.username,
+          color: '#ffffff',
+          eyeStyle: 'normal',
+          hat: 'none',
+          trail: 'none',
+        },
+        isPublic: true,
+        mapsCleared: 0,
+        mapsCreated: 0,
+        partiesPlayed: 0,
+        partiesWon: 0,
+        addonsCreated: 0,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    localStorage.setItem('cag_party_player_id', profileId);
+    localStorage.setItem('cag_my_creator_id', profileId);
+    localStorage.setItem('cag_player_profile', JSON.stringify(loadedProfile));
+    localStorage.setItem('cag_player_avatar', JSON.stringify(loadedProfile.avatar));
+    if (data.email) {
+      localStorage.setItem('cag_account_email', data.email);
+    }
+
+    saveStoredAuthSession({
+      username: data.username,
+      profileId,
+      hasPassword: Boolean(data.passwordHash),
+      authenticated: true,
+    });
+
+    onProgress?.(88, 'Syncing pets & coins...');
+    try {
+      const { syncPetWalletFromCloud } = await import('./petService');
+      await syncPetWalletFromCloud();
+    } catch {}
+
+    window.dispatchEvent(new CustomEvent('cag_profile_update'));
+    window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+    onProgress?.(100, 'Signed in!');
+
+    return { success: true, profile: loadedProfile };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'One-time code login failed.',
     };
   }
 }

@@ -17,6 +17,7 @@ import { AddonRequirementModal } from './components/AddonRequirementModal';
 import { AuthModal } from './components/AuthModal';
 import { TutorialModal } from './components/TutorialModal';
 import { WifiPartyModal } from './components/WifiPartyModal';
+import { RoomPhoneControllerView } from './components/RoomPhoneControllerView';
 import { ConsoleSidebar } from './components/ConsoleSidebar';
 import { PartyPickerModal } from './components/PartyPickerModal';
 import { SplitScreenView } from './components/SplitScreenView';
@@ -34,6 +35,7 @@ import {
   startPartyGame,
   selectPartyWorldStage,
   getPartyPlayerId,
+  normalizeRoomCode,
 } from './services/partyService';
 import { startGlobalGamepadNavigator, useConsoleMode } from './services/gamepadService';
 import {
@@ -125,6 +127,7 @@ export default function App() {
   // Party live state (in-memory only, zero cloud storage)
   const [activeParty, setActiveParty] = useState<PartyData | null>(null);
   const [partyScope, setPartyScope] = useState<'wifi' | 'online'>('wifi');
+  const [pendingRoomCode, setPendingRoomCode] = useState<string | null>(null);
   const [showConsolePartyPicker, setShowConsolePartyPicker] = useState(false);
 
   // Strict /edit/CAG... access verification modal state
@@ -561,6 +564,24 @@ export default function App() {
         }
         setCurrentView('title');
       }
+      return;
+    }
+
+    let roomTargetCode: string | null = null;
+    if (path.toLowerCase().startsWith('/room/')) {
+      roomTargetCode = path.slice('/room/'.length).replace(/^\/+|\/+$/g, '').trim();
+    } else if (hash.toLowerCase().startsWith('#/room/')) {
+      roomTargetCode = hash.slice('#/room/'.length).replace(/^\/+|\/+$/g, '').trim();
+    } else if (hash.toLowerCase().startsWith('#room/')) {
+      roomTargetCode = hash.slice('#room/'.length).replace(/^\/+|\/+$/g, '').trim();
+    } else if (urlParams.get('room')) {
+      roomTargetCode = urlParams.get('room')!.trim();
+    }
+
+    if (roomTargetCode) {
+      setPartyScope('wifi');
+      setPendingRoomCode(normalizeRoomCode(roomTargetCode));
+      setCurrentView('wifi-party');
       return;
     }
 
@@ -1281,41 +1302,55 @@ export default function App() {
         <FetcherView onBack={goHomeScreen} />
       )}
 
-      {/* 3. Game Play Screen */}
-      {currentView === 'play' && (
-        <GameCanvas
-          key={`${activeMap.id}-${gameRunId}-${activeParty?.roundId || 0}`}
-          map={activeMap}
-          avatar={avatar}
-          isVerificationMode={isVerificationMode}
-          isEditorPlaytest={isEditorPlaytest}
-          onOpenChat={
-            !isVerificationMode
-              ? (roomId) => {
-                  if (roomId) setTargetChatRoomId(roomId);
-                  navigateTo('chat', '/chat');
-                }
-              : undefined
-          }
-          onLiveMapSync={(updatedMap) => {
-            setActiveMap((prev) => (prev.id === updatedMap.id ? updatedMap : prev));
-            setEditorMap((prev) => (prev && prev.id === updatedMap.id ? updatedMap : prev));
-            saveLocalMap(updatedMap);
-          }}
-          party={activeParty}
-          onLeaveParty={() => {
-            leaveParty(activeParty?.id);
-            setActiveParty(null);
-            navigateTo('title', '/');
-          }}
-          onSelectPartyMap={() => {
-            setCurrentView('wifi-party');
-          }}
-          onVictory={handleVictory}
-          onPlayAnother={worldStageIndex === null && !activeParty ? handlePlayAnotherInGame : undefined}
-          onExit={handleExitGame}
-        />
-      )}
+      {/* 3. Game Play Screen (or Phone Controller View for Rooms) */}
+      {currentView === 'play' &&
+        (activeParty &&
+        activeParty.players?.[getPartyPlayerId()]?.deviceRole === 'phone_controller' ? (
+          <RoomPhoneControllerView
+            party={activeParty}
+            avatar={avatar}
+            onOpenLobby={() => setCurrentView('wifi-party')}
+            onLeave={() => {
+              setActiveParty(null);
+              setPendingRoomCode(null);
+              navigateTo('title', '/');
+            }}
+          />
+        ) : (
+          <GameCanvas
+            key={`${activeMap.id}-${gameRunId}-${activeParty?.roundId || 0}`}
+            map={activeMap}
+            avatar={avatar}
+            isVerificationMode={isVerificationMode}
+            isEditorPlaytest={isEditorPlaytest}
+            onOpenChat={
+              !isVerificationMode
+                ? (roomId) => {
+                    if (roomId) setTargetChatRoomId(roomId);
+                    navigateTo('chat', '/chat');
+                  }
+                : undefined
+            }
+            onLiveMapSync={(updatedMap) => {
+              setActiveMap((prev) => (prev.id === updatedMap.id ? updatedMap : prev));
+              setEditorMap((prev) => (prev && prev.id === updatedMap.id ? updatedMap : prev));
+              saveLocalMap(updatedMap);
+            }}
+            party={activeParty}
+            onLeaveParty={() => {
+              leaveParty(activeParty?.id);
+              setActiveParty(null);
+              setPendingRoomCode(null);
+              navigateTo('title', '/');
+            }}
+            onSelectPartyMap={() => {
+              setCurrentView('wifi-party');
+            }}
+            onVictory={handleVictory}
+            onPlayAnother={worldStageIndex === null && !activeParty ? handlePlayAnotherInGame : undefined}
+            onExit={handleExitGame}
+          />
+        ))}
 
       {/* 4. Explore Community Maps & Worlds */}
       {currentView === 'explore' && (
@@ -1418,12 +1453,13 @@ export default function App() {
         />
       )}
 
-      {/* 8. Party Lobby (Wi-Fi or Online, Zero Cloud Storage) */}
+      {/* 8. Party / Rooms Lobby */}
       {currentView === 'wifi-party' && (
         <WifiPartyModal
           avatar={avatar}
           party={activeParty}
           initialScope={activeParty?.scope || partyScope}
+          initialRoomCode={pendingRoomCode}
           onEnterGame={() => {
             if (activeParty?.mapData) {
               setActiveMap(activeParty.mapData);
@@ -1435,6 +1471,7 @@ export default function App() {
             }
           }}
           onClose={() => {
+            setPendingRoomCode(null);
             navigateTo('title', '/');
           }}
         />

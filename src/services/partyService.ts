@@ -1,4 +1,4 @@
-// Party real-time multiplayer service (Wi-Fi LAN & Online WebRTC P2P + Relay Fallback, Zero cloud storage)
+// Party real-time multiplayer service (Rooms Wi-Fi LAN & Online WebRTC P2P + Relay & Static Cloud Fallback)
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 
 export const DEFAULT_AVATAR: AvatarConfig = {
@@ -12,11 +12,27 @@ export const DEFAULT_AVATAR: AvatarConfig = {
 export type PartyScope = 'wifi' | 'online';
 export type PartyGameMode = 'free' | 'coop' | 'race';
 export type PartyStatus = 'waiting' | 'starting' | 'playing' | 'ended' | 'closed';
-export type PartyTransportMode = 'websocket' | 'webrtc-p2p' | 'webrtc-serverless';
+export type PartyDeviceRole = 'tv_host' | 'phone_controller' | 'laptop_independent';
+export type PartyTransportMode = 'websocket' | 'webrtc-p2p' | 'webrtc-serverless' | 'cloud-room';
 
 export interface PartyTransportStatus {
   mode: PartyTransportMode;
   p2pPeers: number;
+}
+
+export interface ControllerInputState {
+  dx: number;
+  dy: number;
+  jump: boolean;
+  reset: boolean;
+  updatedAt: number;
+}
+
+export interface RoomVoiceState {
+  enabled: boolean;
+  muted: boolean;
+  error: string | null;
+  activePeerIds: string[];
 }
 
 export interface PlayerPosition {
@@ -37,6 +53,8 @@ export interface PartyPlayer {
   name: string;
   avatar: AvatarConfig;
   pos: PlayerPosition | null;
+  deviceRole?: PartyDeviceRole;
+  voiceEnabled?: boolean;
   joinedAt: number;
   disconnectedAt?: number;
 }
@@ -120,6 +138,34 @@ export interface WifiDiscoverRoom {
   createdAt: string;
 }
 
+export function normalizeRoomCode(code: string): string {
+  return String(code || '')
+    .trim()
+    .toUpperCase()
+    .replace(/[^A-Z0-9]/g, '');
+}
+
+export function formatRoomCode(code: string): string {
+  const clean = normalizeRoomCode(code);
+  if (clean.length === 6) {
+    return `${clean.slice(0, 3)}-${clean.slice(3)}`;
+  }
+  return clean;
+}
+
+function generateSixCharRoomCode(): string {
+  const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+  const digits = '23456789';
+  let out = '';
+  for (let i = 0; i < 3; i++) {
+    out += letters[Math.floor(Math.random() * letters.length)];
+  }
+  for (let i = 0; i < 3; i++) {
+    out += digits[Math.floor(Math.random() * digits.length)];
+  }
+  return out;
+}
+
 const SESSION_PLAYER_ID_KEY = 'cag_wifi_session_player_id';
 
 const ICE_SERVERS: RTCIceServer[] = [
@@ -156,31 +202,49 @@ let reconnectTimer: number | null = null;
 let reconnectAttempts = 0;
 let intentionalLeave = false;
 let lastAvatarUsed: AvatarConfig = DEFAULT_AVATAR;
+let lastRoleUsed: PartyDeviceRole = 'laptop_independent';
 
 let activeParty: PartyData | null = null;
 const livePeerPositions: Record<string, PlayerPosition> = {};
+const liveControllerInputs = new Map<string, ControllerInputState>();
 
-// WebRTC Peer-to-Peer mesh state (used in 'online' scope)
+// WebRTC Peer-to-Peer mesh state (DataChannels for online + Audio voice tracks for both wifi & online)
 interface RtcPeerEntry {
   pc: RTCPeerConnection;
   posChannel: RTCDataChannel | null;
   ctrlChannel: RTCDataChannel | null;
+  audioEl: HTMLAudioElement | null;
   makingOffer: boolean;
 }
 const rtcPeers = new Map<string, RtcPeerEntry>();
 const pendingIceCandidates = new Map<string, RTCIceCandidateInit[]>();
 
-// Optional serverless WebTorrent-tracker signaling sockets when Node WS is unreachable
+// Local microphone / room voice state
+let localMicStream: MediaStream | null = null;
+let roomVoiceEnabled = false;
+let roomVoiceMuted = true;
+let roomVoiceError: string | null = null;
+
+// Optional serverless WebTorrent-tracker & Firestore Cloud Room fallback when Node WS is unreachable (e.g. cubioplay.com static host)
 const trackerSockets: WebSocket[] = [];
 let serverlessMode = false;
+let cloudRoomMode = false;
+let cloudRoomUnsub: (() => void) | null = null;
+let cloudSignalUnsub: (() => void) | null = null;
+let cloudInputsUnsub: (() => void) | null = null;
+const processedSignalIds = new Set<string>();
 
 type PartyListener = (party: PartyData | null) => void;
 type PeerPosListener = (playerId: string, pos: PlayerPosition) => void;
+type ControllerInputListener = (inputs: Map<string, ControllerInputState>) => void;
+type RoomVoiceListener = (state: RoomVoiceState) => void;
 type DiscoverListener = (rooms: WifiDiscoverRoom[]) => void;
 type TransportListener = (status: PartyTransportStatus) => void;
 
 const partyListeners = new Set<PartyListener>();
 const peerPosListeners = new Set<PeerPosListener>();
+const controllerInputListeners = new Set<ControllerInputListener>();
+const roomVoiceListeners = new Set<RoomVoiceListener>();
 const discoverListeners = new Set<DiscoverListener>();
 const transportListeners = new Set<TransportListener>();
 
@@ -212,6 +276,9 @@ export function getTransportStatus(): PartyTransportStatus {
       openP2pCount += 1;
     }
   }
+  if (cloudRoomMode) {
+    return { mode: openP2pCount > 0 ? 'webrtc-p2p' : 'cloud-room', p2pPeers: openP2pCount };
+  }
   if (serverlessMode) {
     return { mode: 'webrtc-serverless', p2pPeers: openP2pCount };
   }
@@ -228,6 +295,49 @@ function notifyTransportListeners() {
   }
 }
 
+export function getRoomVoiceState(): RoomVoiceState {
+  const activePeerIds: string[] = [];
+  if (activeParty?.players) {
+    for (const p of Object.values(activeParty.players)) {
+      if (p.voiceEnabled) activePeerIds.push(p.id);
+    }
+  }
+  return {
+    enabled: roomVoiceEnabled,
+    muted: roomVoiceMuted,
+    error: roomVoiceError,
+    activePeerIds,
+  };
+}
+
+function notifyRoomVoiceListeners() {
+  const state = getRoomVoiceState();
+  for (const cb of roomVoiceListeners) {
+    cb(state);
+  }
+}
+
+function notifyControllerInputListeners() {
+  for (const cb of controllerInputListeners) {
+    cb(liveControllerInputs);
+  }
+}
+
+function stopLocalVoiceInternal() {
+  if (localMicStream) {
+    for (const track of localMicStream.getTracks()) {
+      try {
+        track.stop();
+      } catch {}
+    }
+    localMicStream = null;
+  }
+  roomVoiceEnabled = false;
+  roomVoiceMuted = true;
+  roomVoiceError = null;
+  notifyRoomVoiceListeners();
+}
+
 function cleanupServerlessTrackers() {
   serverlessMode = false;
   while (trackerSockets.length > 0) {
@@ -238,6 +348,29 @@ function cleanupServerlessTrackers() {
   }
 }
 
+function cleanupCloudRoomSubscriptions() {
+  cloudRoomMode = false;
+  if (cloudRoomUnsub) {
+    try {
+      cloudRoomUnsub();
+    } catch {}
+    cloudRoomUnsub = null;
+  }
+  if (cloudSignalUnsub) {
+    try {
+      cloudSignalUnsub();
+    } catch {}
+    cloudSignalUnsub = null;
+  }
+  if (cloudInputsUnsub) {
+    try {
+      cloudInputsUnsub();
+    } catch {}
+    cloudInputsUnsub = null;
+  }
+  processedSignalIds.clear();
+}
+
 function cleanupAllRtcPeers() {
   for (const entry of rtcPeers.values()) {
     try {
@@ -246,6 +379,13 @@ function cleanupAllRtcPeers() {
     try {
       entry.ctrlChannel?.close();
     } catch {}
+    if (entry.audioEl) {
+      try {
+        entry.audioEl.pause();
+        entry.audioEl.srcObject = null;
+        entry.audioEl.remove();
+      } catch {}
+    }
     try {
       entry.pc.close();
     } catch {}
@@ -265,6 +405,13 @@ function cleanupRtcPeer(peerId: string) {
   try {
     entry.ctrlChannel?.close();
   } catch {}
+  if (entry.audioEl) {
+    try {
+      entry.audioEl.pause();
+      entry.audioEl.srcObject = null;
+      entry.audioEl.remove();
+    } catch {}
+  }
   try {
     entry.pc.close();
   } catch {}
@@ -273,17 +420,39 @@ function cleanupRtcPeer(peerId: string) {
   notifyTransportListeners();
 }
 
-function sendRtcSignal(targetId: string, signal: any) {
-  if (!activeParty || !ws || ws.readyState !== WebSocket.OPEN) return;
-  ws.send(
-    JSON.stringify({
-      type: 'rtc_signal',
-      code: activeParty.id,
-      fromId: getPartyPlayerId(),
+async function sendFirestoreSignal(targetId: string, signal: any) {
+  if (!activeParty || !cloudRoomMode) return;
+  try {
+    const [{ db }, { doc, setDoc }] = await Promise.all([
+      import('../firebase'),
+      import('firebase/firestore'),
+    ]);
+    const myId = getPartyPlayerId();
+    const sigId = `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+    await setDoc(doc(db, 'wifi_rooms', activeParty.id, 'signals', `${myId}_to_${targetId}_${sigId}`), {
+      fromId: myId,
       targetId,
-      signal,
-    })
-  );
+      signalJson: JSON.stringify(signal),
+      ts: Date.now(),
+    });
+  } catch {}
+}
+
+function sendRtcSignal(targetId: string, signal: any) {
+  if (!activeParty) return;
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(
+      JSON.stringify({
+        type: 'rtc_signal',
+        code: activeParty.id,
+        fromId: getPartyPlayerId(),
+        targetId,
+        signal,
+      })
+    );
+  } else if (cloudRoomMode) {
+    void sendFirestoreSignal(targetId, signal);
+  }
 }
 
 function bindDataChannels(peerId: string, entry: RtcPeerEntry, channel: RTCDataChannel) {
@@ -299,10 +468,11 @@ function bindDataChannels(peerId: string, entry: RtcPeerEntry, channel: RTCDataC
       try {
         const msg = JSON.parse(String(ev.data || ''));
         if (msg && msg.type === 'pos' && msg.pos) {
+          const targetId = msg.playerId ? String(msg.playerId) : peerId;
           const pos = msg.pos as PlayerPosition;
-          livePeerPositions[peerId] = pos;
+          livePeerPositions[targetId] = pos;
           for (const cb of peerPosListeners) {
-            cb(peerId, pos);
+            cb(targetId, pos);
           }
         }
       } catch {}
@@ -310,8 +480,7 @@ function bindDataChannels(peerId: string, entry: RtcPeerEntry, channel: RTCDataC
   } else if (channel.label === 'ctrl') {
     entry.ctrlChannel = channel;
     channel.onopen = () => {
-      // Host immediately shares authoritative room state over P2P
-      if (activeParty && activeParty.hostId === getPartyPlayerId()) {
+      if (activeParty && activeParty.hostId === getPartyPlayerId() && !cloudRoomMode) {
         try {
           channel.send(JSON.stringify({ type: 'host_party_sync', party: activeParty }));
         } catch {}
@@ -328,6 +497,7 @@ function bindDataChannels(peerId: string, entry: RtcPeerEntry, channel: RTCDataC
           msg?.type === 'host_party_sync' &&
           msg.party &&
           (!ws || ws.readyState !== WebSocket.OPEN) &&
+          !cloudRoomMode &&
           (!activeParty || (msg.party as PartyData).id === activeParty.id)
         ) {
           notifyPartyListeners(msg.party as PartyData);
@@ -344,10 +514,42 @@ function bindDataChannels(peerId: string, entry: RtcPeerEntry, channel: RTCDataC
           try {
             channel.send(JSON.stringify({ type: 'host_party_sync', party: updated }));
           } catch {}
+        } else if (msg?.type === 'controller_input' && msg.input) {
+          const senderId = String(msg.playerId || peerId);
+          liveControllerInputs.set(senderId, msg.input as ControllerInputState);
+          notifyControllerInputListeners();
         }
       } catch {}
     };
   }
+}
+
+function attachLocalAudioTracksToPeer(pc: RTCPeerConnection) {
+  if (!localMicStream) return;
+  const existingSenders = pc.getSenders();
+  for (const track of localMicStream.getAudioTracks()) {
+    const alreadyAdded = existingSenders.some((s) => s.track && s.track.id === track.id);
+    if (!alreadyAdded) {
+      pc.addTrack(track, localMicStream);
+    }
+  }
+}
+
+function triggerRenegotiation(peerId: string, entry: RtcPeerEntry) {
+  if (entry.makingOffer || entry.pc.signalingState !== 'stable') return;
+  entry.makingOffer = true;
+  entry.pc
+    .createOffer()
+    .then((offer) => entry.pc.setLocalDescription(offer))
+    .then(() => {
+      if (entry.pc.localDescription) {
+        sendRtcSignal(peerId, { kind: 'sdp', description: entry.pc.localDescription });
+      }
+    })
+    .catch(() => {})
+    .finally(() => {
+      entry.makingOffer = false;
+    });
 }
 
 function ensureRtcPeer(peerId: string, initiateOffer: boolean): RtcPeerEntry {
@@ -359,9 +561,14 @@ function ensureRtcPeer(peerId: string, initiateOffer: boolean): RtcPeerEntry {
     pc,
     posChannel: null,
     ctrlChannel: null,
+    audioEl: null,
     makingOffer: false,
   };
   rtcPeers.set(peerId, entry);
+
+  if (localMicStream && roomVoiceEnabled) {
+    attachLocalAudioTracksToPeer(pc);
+  }
 
   pc.onicecandidate = (ev) => {
     if (ev.candidate) {
@@ -371,6 +578,22 @@ function ensureRtcPeer(peerId: string, initiateOffer: boolean): RtcPeerEntry {
 
   pc.ondatachannel = (ev) => {
     bindDataChannels(peerId, entry, ev.channel);
+  };
+
+  pc.ontrack = (ev) => {
+    const stream = ev.streams?.[0] || new MediaStream([ev.track]);
+    if (!entry.audioEl && typeof document !== 'undefined') {
+      const audio = document.createElement('audio');
+      audio.autoplay = true;
+      audio.setAttribute('playsinline', 'true');
+      audio.style.display = 'none';
+      document.body.appendChild(audio);
+      entry.audioEl = audio;
+    }
+    if (entry.audioEl) {
+      entry.audioEl.srcObject = stream;
+      void entry.audioEl.play().catch(() => {});
+    }
   };
 
   pc.onconnectionstatechange = () => {
@@ -385,18 +608,7 @@ function ensureRtcPeer(peerId: string, initiateOffer: boolean): RtcPeerEntry {
     bindDataChannels(peerId, entry, posCh);
     bindDataChannels(peerId, entry, ctrlCh);
 
-    entry.makingOffer = true;
-    pc.createOffer()
-      .then((offer) => pc.setLocalDescription(offer))
-      .then(() => {
-        if (pc.localDescription) {
-          sendRtcSignal(peerId, { kind: 'sdp', description: pc.localDescription });
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        entry.makingOffer = false;
-      });
+    triggerRenegotiation(peerId, entry);
   }
 
   return entry;
@@ -431,6 +643,9 @@ async function handleIncomingRtcSignal(fromId: string, signal: any) {
       }
 
       if (desc.type === 'offer') {
+        if (localMicStream && roomVoiceEnabled) {
+          attachLocalAudioTracksToPeer(pc);
+        }
         const answer = await pc.createAnswer();
         await pc.setLocalDescription(answer);
         if (pc.localDescription) {
@@ -447,20 +662,30 @@ async function handleIncomingRtcSignal(fromId: string, signal: any) {
       }
     }
   } catch {
-    // WebSocket fallback automatically covers peers unable to negotiate WebRTC
+    // WebSocket / Cloud fallback automatically covers peers unable to negotiate WebRTC
   }
 }
 
+function shouldMaintainRtcMesh(party: PartyData | null): boolean {
+  if (!party || typeof RTCPeerConnection === 'undefined') return false;
+  if (party.scope === 'online' || cloudRoomMode) return true;
+  if (roomVoiceEnabled) return true;
+  for (const p of Object.values(party.players || {})) {
+    if (p.voiceEnabled) return true;
+  }
+  return false;
+}
+
 function syncRtcMeshForParty(party: PartyData | null) {
-  if (!party || party.scope !== 'online' || typeof RTCPeerConnection === 'undefined') {
-    if (rtcPeers.size > 0 && (!party || party.scope !== 'online')) {
+  if (!shouldMaintainRtcMesh(party)) {
+    if (rtcPeers.size > 0 && (!party || (party.scope !== 'online' && !cloudRoomMode && !roomVoiceEnabled))) {
       cleanupAllRtcPeers();
     }
     return;
   }
 
   const myId = getPartyPlayerId();
-  const peerIds = Object.keys(party.players || {}).filter((id) => id !== myId);
+  const peerIds = Object.keys(party!.players || {}).filter((id) => id !== myId);
   const peerSet = new Set(peerIds);
 
   for (const existingId of Array.from(rtcPeers.keys())) {
@@ -471,7 +696,6 @@ function syncRtcMeshForParty(party: PartyData | null) {
 
   for (const pid of peerIds) {
     if (!rtcPeers.has(pid)) {
-      // Deterministic offerer avoids glare between any pair of online players
       const shouldInitiate = myId < pid;
       ensureRtcPeer(pid, shouldInitiate);
     }
@@ -490,7 +714,11 @@ async function computeInfoHashString(roomCode: string): Promise<string> {
   return out;
 }
 
-async function connectServerlessTrackers(roomCode: string, myPlayer: PartyPlayer, isHostCreator: boolean): Promise<boolean> {
+async function connectServerlessTrackers(
+  roomCode: string,
+  myPlayer: PartyPlayer,
+  _isHostCreator: boolean
+): Promise<boolean> {
   if (typeof RTCPeerConnection === 'undefined' || !crypto?.subtle) return false;
   cleanupServerlessTrackers();
   serverlessMode = true;
@@ -505,14 +733,19 @@ async function connectServerlessTrackers(roomCode: string, myPlayer: PartyPlayer
     for (let k = 0; k < 2; k++) {
       const offerId = `off_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
       const pc = new RTCPeerConnection({ iceServers: ICE_SERVERS });
-      const entry: RtcPeerEntry = { pc, posChannel: null, ctrlChannel: null, makingOffer: false };
+      const entry: RtcPeerEntry = {
+        pc,
+        posChannel: null,
+        ctrlChannel: null,
+        audioEl: null,
+        makingOffer: false,
+      };
       const posCh = pc.createDataChannel('pos', { ordered: false, maxRetransmits: 0 });
       const ctrlCh = pc.createDataChannel('ctrl', { ordered: true });
       bindDataChannels(`srv_${offerId}`, entry, posCh);
       bindDataChannels(`srv_${offerId}`, entry, ctrlCh);
 
       await pc.setLocalDescription(await pc.createOffer());
-      // Brief ICE gather wait so SDP carries public STUN candidates
       await new Promise<void>((res) => {
         if (pc.iceGatheringState === 'complete') return res();
         const t = window.setTimeout(res, 900);
@@ -542,7 +775,10 @@ async function connectServerlessTrackers(roomCode: string, myPlayer: PartyPlayer
       resolve(ok);
     };
 
-    const failTimer = window.setTimeout(() => settle(trackerSockets.some((s) => s.readyState === WebSocket.OPEN)), 4500);
+    const failTimer = window.setTimeout(
+      () => settle(trackerSockets.some((s) => s.readyState === WebSocket.OPEN)),
+      3500
+    );
 
     for (const url of PUBLIC_TRACKERS) {
       try {
@@ -552,7 +788,7 @@ async function connectServerlessTrackers(roomCode: string, myPlayer: PartyPlayer
         tWs.onopen = async () => {
           window.clearTimeout(failTimer);
           settle(true);
-          const offers = isHostCreator ? await buildOfferBatch() : await buildOfferBatch();
+          const offers = await buildOfferBatch();
           if (tWs.readyState === WebSocket.OPEN) {
             tWs.send(
               JSON.stringify({
@@ -610,7 +846,7 @@ async function connectServerlessTrackers(roomCode: string, myPlayer: PartyPlayer
               offeredMap.delete(String(data.offer_id));
               rtcPeers.set(String(data.peer_id), pending.entry);
               await pending.pc.setRemoteDescription(new RTCSessionDescription(data.answer)).catch(() => {});
-              if (!isHostCreator && pending.entry.ctrlChannel?.readyState === 'open') {
+              if (pending.entry.ctrlChannel?.readyState === 'open') {
                 pending.entry.ctrlChannel.send(JSON.stringify({ type: 'peer_join_serverless', player: myPlayer }));
               }
             }
@@ -627,18 +863,30 @@ function notifyPartyListeners(nextParty: PartyData | null) {
     for (const k of Object.keys(livePeerPositions)) {
       delete livePeerPositions[k];
     }
+    liveControllerInputs.clear();
+    notifyControllerInputListeners();
+    stopLocalVoiceInternal();
     cleanupAllRtcPeers();
+    cleanupCloudRoomSubscriptions();
   } else {
     const myId = getPartyPlayerId();
     const myEntry = nextParty.players?.[myId];
     if (myEntry?.avatar) {
       lastAvatarUsed = myEntry.avatar;
     }
+    if (myEntry?.deviceRole) {
+      lastRoleUsed = myEntry.deviceRole;
+    }
     if (nextParty.players) {
       const activeIds = new Set(Object.keys(nextParty.players));
       for (const existingId of Object.keys(livePeerPositions)) {
         if (!activeIds.has(existingId)) {
           delete livePeerPositions[existingId];
+        }
+      }
+      for (const existingInputId of Array.from(liveControllerInputs.keys())) {
+        if (!activeIds.has(existingInputId)) {
+          liveControllerInputs.delete(existingInputId);
         }
       }
       for (const p of Object.values(nextParty.players)) {
@@ -648,6 +896,7 @@ function notifyPartyListeners(nextParty: PartyData | null) {
       }
     }
     syncRtcMeshForParty(nextParty);
+    notifyRoomVoiceListeners();
   }
 
   for (const cb of partyListeners) {
@@ -674,6 +923,8 @@ function sendRejoinPayload(socket: WebSocket, partySnapshot: PartyData) {
       status: partySnapshot.status,
       name: avatarToSend.name || selfPlayer?.name || 'Player',
       avatar: avatarToSend,
+      deviceRole: selfPlayer?.deviceRole || lastRoleUsed,
+      voiceEnabled: roomVoiceEnabled && !roomVoiceMuted,
       mapData: partySnapshot.mapData,
       gameMode: partySnapshot.gameMode,
       discoverable: partySnapshot.discoverable !== false,
@@ -684,7 +935,7 @@ function sendRejoinPayload(socket: WebSocket, partySnapshot: PartyData) {
 }
 
 function scheduleAutoReconnect(immediate = false) {
-  if (intentionalLeave || !activeParty) return;
+  if (intentionalLeave || !activeParty || cloudRoomMode) return;
   if (immediate && reconnectTimer !== null) {
     window.clearTimeout(reconnectTimer);
     reconnectTimer = null;
@@ -696,11 +947,10 @@ function scheduleAutoReconnect(immediate = false) {
 
   reconnectTimer = window.setTimeout(async () => {
     reconnectTimer = null;
-    if (intentionalLeave || !activeParty) return;
+    if (intentionalLeave || !activeParty || cloudRoomMode) return;
     try {
       const wasAlreadyOpen = Boolean(ws && ws.readyState === WebSocket.OPEN);
       const socket = await ensureSocket();
-      // If socket just opened inside ensureSocket(), socket.onopen already sends rejoin_party
       if (wasAlreadyOpen && activeParty && !intentionalLeave) {
         sendRejoinPayload(socket, activeParty);
       }
@@ -711,13 +961,12 @@ function scheduleAutoReconnect(immediate = false) {
 }
 
 function handleNetworkOrVisibilityResume() {
-  if (intentionalLeave || !activeParty) return;
+  if (intentionalLeave || !activeParty || cloudRoomMode) return;
   if (!ws || ws.readyState !== WebSocket.OPEN) {
     reconnectAttempts = 0;
     scheduleAutoReconnect(true);
     return;
   }
-  // Probe existing socket immediately after sleep/network restore to catch dead TCP connections fast
   try {
     const probeSentAt = Date.now();
     ws.send(JSON.stringify({ type: 'ping' }));
@@ -763,13 +1012,14 @@ function ensureSocket(): Promise<WebSocket> {
       try {
         socket.close();
       } catch {}
-      reject(new Error('Could not connect to Party server.'));
-    }, 6000);
+      reject(new Error('Could not connect to Room server.'));
+    }, 3500);
 
     socket.onopen = () => {
       window.clearTimeout(timeout);
       connectPromise = null;
       serverlessMode = false;
+      cloudRoomMode = false;
       lastPongAt = Date.now();
       if (pongWatchTimer !== null) {
         window.clearTimeout(pongWatchTimer);
@@ -789,7 +1039,6 @@ function ensureSocket(): Promise<WebSocket> {
         } catch {}
       }, 12000);
 
-      // Always rejoin the exact same active party automatically when reconnecting
       if (activeParty && !intentionalLeave && !pendingAction) {
         sendRejoinPayload(socket, activeParty);
       }
@@ -829,7 +1078,13 @@ function ensureSocket(): Promise<WebSocket> {
       }
 
       if (msg.type === 'rtc_signal' && msg.fromId && msg.signal) {
-        handleIncomingRtcSignal(String(msg.fromId), msg.signal);
+        void handleIncomingRtcSignal(String(msg.fromId), msg.signal);
+        return;
+      }
+
+      if (msg.type === 'controller_input' && msg.playerId && msg.input) {
+        liveControllerInputs.set(String(msg.playerId), msg.input as ControllerInputState);
+        notifyControllerInputListeners();
         return;
       }
 
@@ -856,7 +1111,7 @@ function ensureSocket(): Promise<WebSocket> {
 
       if (msg.type === 'error') {
         if (pendingAction) {
-          clearPendingAction(String(msg.message || 'Party error.'));
+          clearPendingAction(String(msg.message || 'Room error.'));
         } else if (activeParty && !intentionalLeave) {
           scheduleAutoReconnect();
         }
@@ -898,12 +1153,111 @@ async function sendWsPayload(payload: Record<string, any>) {
   }
 }
 
+// Firestore Cloud Room fallback for static hosting (e.g. cubioplay.com on GitHub Pages)
+async function attachCloudRoomListeners(cleanCode: string) {
+  cleanupCloudRoomSubscriptions();
+  cloudRoomMode = true;
+  notifyTransportListeners();
+
+  const [{ db }, { collection, doc, onSnapshot }] = await Promise.all([
+    import('../firebase'),
+    import('firebase/firestore'),
+  ]);
+
+  const myId = getPartyPlayerId();
+
+  cloudRoomUnsub = onSnapshot(doc(db, 'wifi_rooms', cleanCode), (snap) => {
+    if (!snap.exists()) {
+      notifyPartyListeners(null);
+      return;
+    }
+    const raw = snap.data();
+    const party = raw?.partyJson ? (JSON.parse(String(raw.partyJson)) as PartyData) : null;
+    if (!party || party.status === 'closed') {
+      notifyPartyListeners(null);
+      return;
+    }
+    notifyPartyListeners(party);
+  });
+
+  cloudSignalUnsub = onSnapshot(collection(db, 'wifi_rooms', cleanCode, 'signals'), (snap) => {
+    for (const ch of snap.docChanges()) {
+      if (ch.type !== 'added') continue;
+      if (processedSignalIds.has(ch.doc.id)) continue;
+      processedSignalIds.add(ch.doc.id);
+      const data = ch.doc.data();
+      if (data?.targetId === myId && data?.fromId && data?.signalJson) {
+        try {
+          const parsed = JSON.parse(String(data.signalJson));
+          void handleIncomingRtcSignal(String(data.fromId), parsed);
+        } catch {}
+      }
+    }
+  });
+
+  cloudInputsUnsub = onSnapshot(collection(db, 'wifi_rooms', cleanCode, 'inputs'), (snap) => {
+    let changed = false;
+    for (const ch of snap.docChanges()) {
+      const pid = ch.doc.id;
+      if (ch.type === 'removed') {
+        liveControllerInputs.delete(pid);
+        changed = true;
+      } else {
+        const data = ch.doc.data();
+        if (data) {
+          liveControllerInputs.set(pid, {
+            dx: Number(data.dx || 0),
+            dy: Number(data.dy || 0),
+            jump: Boolean(data.jump),
+            reset: Boolean(data.reset),
+            updatedAt: Number(data.updatedAt || Date.now()),
+          });
+          changed = true;
+        }
+      }
+    }
+    if (changed) notifyControllerInputListeners();
+  });
+}
+
+async function persistCloudRoomState(party: PartyData) {
+  if (!cloudRoomMode) return;
+  try {
+    const [{ db }, { doc, setDoc }] = await Promise.all([
+      import('../firebase'),
+      import('firebase/firestore'),
+    ]);
+    await setDoc(
+      doc(db, 'wifi_rooms', party.id),
+      {
+        id: party.id,
+        scope: party.scope || 'wifi',
+        discoverable: party.discoverable !== false,
+        status: party.status,
+        hostName: party.hostName,
+        mapTitle: party.mapData?.title || 'Untitled Map',
+        worldTitle: party.worldData?.title || '',
+        gameMode: party.gameMode,
+        playerCount: Object.keys(party.players || {}).length,
+        maxPlayers: party.maxPlayers || 8,
+        partyJson: JSON.stringify(party),
+        updatedAtMs: Date.now(),
+      },
+      { merge: true }
+    );
+  } catch {}
+}
+
 export function getActiveParty(): PartyData | null {
   return activeParty;
 }
 
 export function getLivePeerPositions(): Record<string, PlayerPosition> {
   return livePeerPositions;
+}
+
+export function getLiveControllerInputs(): Map<string, ControllerInputState> {
+  return liveControllerInputs;
 }
 
 export function subscribeActiveParty(callback: PartyListener): () => void {
@@ -936,6 +1290,22 @@ export function subscribePeerPositions(
   };
 }
 
+export function subscribeControllerInputs(callback: ControllerInputListener): () => void {
+  controllerInputListeners.add(callback);
+  callback(liveControllerInputs);
+  return () => {
+    controllerInputListeners.delete(callback);
+  };
+}
+
+export function subscribeRoomVoice(callback: RoomVoiceListener): () => void {
+  roomVoiceListeners.add(callback);
+  callback(getRoomVoiceState());
+  return () => {
+    roomVoiceListeners.delete(callback);
+  };
+}
+
 export function subscribeDiscoverRooms(callback: DiscoverListener): () => void {
   discoverListeners.add(callback);
   return () => {
@@ -957,6 +1327,52 @@ export async function discoverWifiParties(scope: PartyScope = 'wifi'): Promise<W
       return rooms;
     }
   } catch {}
+
+  // Static host fallback discovery via Firestore wifi_rooms (recent active rooms)
+  try {
+    const [{ db }, { collection, getDocs, query, where }] = await Promise.all([
+      import('../firebase'),
+      import('firebase/firestore'),
+    ]);
+    const q = query(
+      collection(db, 'wifi_rooms'),
+      where('scope', '==', scope),
+      where('discoverable', '==', true)
+    );
+    const snap = await getDocs(q);
+    const now = Date.now();
+    const rooms: WifiDiscoverRoom[] = [];
+    for (const d of snap.docs) {
+      const raw = d.data();
+      if (raw?.status === 'closed') continue;
+      const updatedMs = Number(raw?.updatedAtMs || 0);
+      if (now - updatedMs > 45 * 60 * 1000) continue;
+      let party: PartyData | null = null;
+      try {
+        party = raw.partyJson ? (JSON.parse(String(raw.partyJson)) as PartyData) : null;
+      } catch {}
+      if (!party) continue;
+      rooms.push({
+        id: party.id,
+        scope: party.scope,
+        hostName: party.hostName,
+        hostAvatar: party.hostAvatar,
+        mapTitle: party.mapData?.title || 'Untitled Map',
+        mapTheme: party.mapData?.theme || 'classic',
+        worldTitle: party.worldData?.title,
+        gameMode: party.gameMode,
+        status: party.status,
+        playerCount: Object.keys(party.players || {}).length,
+        maxPlayers: party.maxPlayers || 8,
+        createdAt: party.createdAt,
+      });
+    }
+    for (const cb of discoverListeners) {
+      cb(rooms);
+    }
+    return rooms;
+  } catch {}
+
   return [];
 }
 
@@ -968,7 +1384,8 @@ export async function createWifiParty(
   scope: PartyScope = 'wifi',
   maxPlayers = 8,
   worldData?: GameWorld | null,
-  worldStageIndex = 0
+  worldStageIndex = 0,
+  deviceRole: PartyDeviceRole = 'laptop_independent'
 ): Promise<PartyData> {
   const clampedMaxPlayers = Math.max(4, Math.min(8, Math.round(maxPlayers || 8)));
   intentionalLeave = false;
@@ -978,6 +1395,7 @@ export async function createWifiParty(
     reconnectTimer = null;
   }
   lastAvatarUsed = avatar;
+  lastRoleUsed = deviceRole;
   const playerId = getPartyPlayerId();
 
   try {
@@ -988,9 +1406,9 @@ export async function createWifiParty(
       const timer = window.setTimeout(() => {
         if (pendingAction) {
           pendingAction = null;
-          reject(new Error(`Timed out creating ${scope === 'online' ? 'Online' : 'Wi-Fi'} Party.`));
+          reject(new Error(`Timed out creating ${scope === 'online' ? 'Online' : 'Wi-Fi'} Room.`));
         }
-      }, 6000);
+      }, 5000);
       pendingAction = { resolve, reject, timer };
       socket.send(
         JSON.stringify({
@@ -999,6 +1417,7 @@ export async function createWifiParty(
           playerId,
           name: avatar.name || 'Player',
           avatar,
+          deviceRole,
           mapData,
           ...(worldData ? { worldData, worldStageIndex } : {}),
           gameMode,
@@ -1007,59 +1426,60 @@ export async function createWifiParty(
         })
       );
     });
-  } catch (wsErr) {
-    // Serverless P2P fallback if Node WebSocket server is unavailable in Online mode
+  } catch {
+    // Cloud Room Firestore + WebRTC fallback (supports cubioplay.com static hosting!)
+    const code = generateSixCharRoomCode();
+    const nowIso = new Date().toISOString();
+    const hostPlayer: PartyPlayer = {
+      id: playerId,
+      name: avatar.name || 'Host',
+      avatar,
+      pos: null,
+      deviceRole,
+      voiceEnabled: false,
+      joinedAt: Date.now(),
+    };
+    const localParty: PartyData = {
+      id: code,
+      scope,
+      originalHostId: playerId,
+      hostId: playerId,
+      hostName: hostPlayer.name,
+      hostAvatar: avatar,
+      players: { [playerId]: hostPlayer },
+      playerCount: 1,
+      maxPlayers: clampedMaxPlayers,
+      discoverable,
+      gameMode,
+      status: 'waiting',
+      roundId: 0,
+      mapId: mapData.id,
+      mapData,
+      ...(worldData ? { worldData, worldStageIndex } : {}),
+      results: null,
+      createdAt: nowIso,
+      updatedAt: nowIso,
+    };
+
+    await attachCloudRoomListeners(code);
+    await persistCloudRoomState(localParty);
+    notifyPartyListeners(localParty);
     if (scope === 'online') {
-      const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-      let code = '';
-      for (let i = 0; i < 5; i++) code += chars[Math.floor(Math.random() * chars.length)];
-      const nowIso = new Date().toISOString();
-      const hostPlayer: PartyPlayer = {
-        id: playerId,
-        name: avatar.name || 'Host',
-        avatar,
-        pos: null,
-        joinedAt: Date.now(),
-      };
-      const localParty: PartyData = {
-        id: code,
-        scope: 'online',
-        originalHostId: playerId,
-        hostId: playerId,
-        hostName: hostPlayer.name,
-        hostAvatar: avatar,
-        players: { [playerId]: hostPlayer },
-        playerCount: 1,
-        maxPlayers: clampedMaxPlayers,
-        discoverable,
-        gameMode,
-        status: 'waiting',
-        roundId: 0,
-        mapId: mapData.id,
-        mapData,
-        ...(worldData ? { worldData, worldStageIndex } : {}),
-        results: null,
-        createdAt: nowIso,
-        updatedAt: nowIso,
-      };
-      const trackerOk = await connectServerlessTrackers(code, hostPlayer, true);
-      if (trackerOk) {
-        notifyPartyListeners(localParty);
-        return localParty;
-      }
+      void connectServerlessTrackers(code, hostPlayer, true).catch(() => false);
     }
-    throw wsErr;
+    return localParty;
   }
 }
 
 export async function joinWifiParty(
   code: string,
   avatar: AvatarConfig,
-  scopeHint: PartyScope = 'wifi'
+  scopeHint: PartyScope = 'wifi',
+  deviceRole: PartyDeviceRole = 'laptop_independent'
 ): Promise<PartyData> {
-  const cleanCode = code.trim().toUpperCase();
+  const cleanCode = normalizeRoomCode(code);
   if (!cleanCode) {
-    throw new Error('Enter a Party code.');
+    throw new Error('Enter a Room code.');
   }
   intentionalLeave = false;
   reconnectAttempts = 0;
@@ -1068,6 +1488,7 @@ export async function joinWifiParty(
     reconnectTimer = null;
   }
   lastAvatarUsed = avatar;
+  lastRoleUsed = deviceRole;
   const playerId = getPartyPlayerId();
 
   try {
@@ -1078,9 +1499,9 @@ export async function joinWifiParty(
       const timer = window.setTimeout(() => {
         if (pendingAction) {
           pendingAction = null;
-          reject(new Error('Timed out joining Party.'));
+          reject(new Error('Timed out joining Room.'));
         }
-      }, 6000);
+      }, 5000);
       pendingAction = { resolve, reject, timer };
       socket.send(
         JSON.stringify({
@@ -1089,24 +1510,70 @@ export async function joinWifiParty(
           playerId,
           name: avatar.name || 'Player',
           avatar,
+          deviceRole,
         })
       );
     });
   } catch (wsErr) {
+    // Cloud Room Firestore fallback for static hosting (cubioplay.com)
+    try {
+      const [{ db }, { doc, getDoc }] = await Promise.all([
+        import('../firebase'),
+        import('firebase/firestore'),
+      ]);
+      const snap = await getDoc(doc(db, 'wifi_rooms', cleanCode));
+      if (snap.exists()) {
+        const raw = snap.data();
+        const existingParty = raw?.partyJson ? (JSON.parse(String(raw.partyJson)) as PartyData) : null;
+        if (existingParty && existingParty.status !== 'closed') {
+          const maxP = existingParty.maxPlayers || 8;
+          const existingCount = Object.keys(existingParty.players || {}).length;
+          if (!existingParty.players?.[playerId] && existingCount >= maxP) {
+            throw new Error(`Room is full (${existingCount}/${maxP} players).`);
+          }
+          const myPlayer: PartyPlayer = {
+            id: playerId,
+            name: avatar.name || 'Player',
+            avatar,
+            pos: null,
+            deviceRole,
+            voiceEnabled: false,
+            joinedAt: Date.now(),
+          };
+          const nextPlayers = { ...(existingParty.players || {}), [playerId]: myPlayer };
+          const updated: PartyData = {
+            ...existingParty,
+            players: nextPlayers,
+            playerCount: Object.keys(nextPlayers).length,
+            updatedAt: new Date().toISOString(),
+          };
+          await attachCloudRoomListeners(cleanCode);
+          await persistCloudRoomState(updated);
+          notifyPartyListeners(updated);
+          return updated;
+        }
+      }
+    } catch (cloudErr) {
+      if (cloudErr instanceof Error && cloudErr.message.includes('Room is full')) {
+        throw cloudErr;
+      }
+    }
+
     if (scopeHint === 'online') {
       const myPlayer: PartyPlayer = {
         id: playerId,
         name: avatar.name || 'Player',
         avatar,
         pos: null,
+        deviceRole,
         joinedAt: Date.now(),
       };
       const trackerOk = await connectServerlessTrackers(cleanCode, myPlayer, false);
       if (trackerOk) {
         return await new Promise<PartyData>((resolve, reject) => {
-          const t = window.setTimeout(() => reject(new Error('Could not find Online Party.')), 7000);
+          const t = window.setTimeout(() => reject(new Error('Could not find Online Room.')), 6000);
           const unsub = subscribeActiveParty((p) => {
-            if (p && p.id === cleanCode) {
+            if (p && normalizeRoomCode(p.id) === cleanCode) {
               window.clearTimeout(t);
               unsub();
               resolve(p);
@@ -1115,8 +1582,198 @@ export async function joinWifiParty(
         });
       }
     }
-    throw wsErr;
+
+    if (wsErr instanceof Error && wsErr.message) {
+      throw wsErr;
+    }
+    throw new Error('Could not find that Room code.');
   }
+}
+
+export async function setPartyDeviceRole(partyCode: string, deviceRole: PartyDeviceRole) {
+  if (!partyCode) return;
+  const cleanCode = normalizeRoomCode(partyCode);
+  lastRoleUsed = deviceRole;
+  const myId = getPartyPlayerId();
+
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    await sendWsPayload({
+      type: 'set_device_role',
+      code: cleanCode,
+      playerId: myId,
+      deviceRole,
+    });
+  } else if (activeParty) {
+    const curPlayer = activeParty.players?.[myId];
+    if (curPlayer) {
+      const updated: PartyData = {
+        ...activeParty,
+        players: {
+          ...activeParty.players,
+          [myId]: { ...curPlayer, deviceRole },
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      notifyPartyListeners(updated);
+      await persistCloudRoomState(updated);
+    }
+  }
+}
+
+let lastCloudInputAt = 0;
+
+export function sendControllerInput(partyCode: string, input: ControllerInputState) {
+  if (!partyCode) return;
+  const cleanCode = normalizeRoomCode(partyCode);
+  const myId = getPartyPlayerId();
+
+  // Fast local update if needed & P2P / WS dispatch
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(
+      JSON.stringify({
+        type: 'controller_input',
+        code: cleanCode,
+        playerId: myId,
+        dx: input.dx,
+        dy: input.dy,
+        jump: input.jump,
+        reset: input.reset,
+        updatedAt: input.updatedAt,
+      })
+    );
+    return;
+  }
+
+  // Send over WebRTC ctrl DataChannel to host directly if available
+  let sentDirect = false;
+  if (activeParty?.hostId) {
+    const ch = rtcPeers.get(activeParty.hostId)?.ctrlChannel;
+    if (ch && ch.readyState === 'open') {
+      try {
+        ch.send(JSON.stringify({ type: 'controller_input', playerId: myId, input }));
+        sentDirect = true;
+      } catch {}
+    }
+  }
+
+  // Cloud fallback throttled write (~75ms) when running without WS and WebRTC DataChannel
+  const now = performance.now();
+  if (!sentDirect && cloudRoomMode && now - lastCloudInputAt > 75) {
+    lastCloudInputAt = now;
+    void (async () => {
+      try {
+        const [{ db }, { doc, setDoc }] = await Promise.all([
+          import('../firebase'),
+          import('firebase/firestore'),
+        ]);
+        await setDoc(doc(db, 'wifi_rooms', cleanCode, 'inputs', myId), input);
+      } catch {}
+    })();
+  }
+}
+
+async function syncVoiceStateFlag(partyCode: string, voiceActive: boolean) {
+  const cleanCode = normalizeRoomCode(partyCode);
+  const myId = getPartyPlayerId();
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      ws.send(
+        JSON.stringify({
+          type: 'voice_state',
+          code: cleanCode,
+          playerId: myId,
+          voiceEnabled: voiceActive,
+        })
+      );
+    } catch {}
+  } else if (activeParty) {
+    const cur = activeParty.players?.[myId];
+    if (cur) {
+      const updated: PartyData = {
+        ...activeParty,
+        players: {
+          ...activeParty.players,
+          [myId]: { ...cur, voiceEnabled: voiceActive },
+        },
+        updatedAt: new Date().toISOString(),
+      };
+      notifyPartyListeners(updated);
+      await persistCloudRoomState(updated);
+    }
+  }
+}
+
+export async function toggleRoomVoice(partyCode?: string): Promise<RoomVoiceState> {
+  const code = normalizeRoomCode(partyCode || activeParty?.id || '');
+  roomVoiceError = null;
+
+  if (!roomVoiceEnabled) {
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) {
+      roomVoiceError = 'Microphone is not supported in this browser.';
+      notifyRoomVoiceListeners();
+      return getRoomVoiceState();
+    }
+    try {
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      localMicStream = stream;
+      roomVoiceEnabled = true;
+      roomVoiceMuted = false;
+
+      for (const track of stream.getAudioTracks()) {
+        track.enabled = true;
+      }
+
+      // Ensure peer connections exist and attach audio tracks + renegotiate
+      if (activeParty) {
+        syncRtcMeshForParty(activeParty);
+        for (const [peerId, entry] of rtcPeers.entries()) {
+          attachLocalAudioTracksToPeer(entry.pc);
+          triggerRenegotiation(peerId, entry);
+        }
+      }
+
+      if (code) {
+        await syncVoiceStateFlag(code, true);
+      }
+      notifyRoomVoiceListeners();
+      return getRoomVoiceState();
+    } catch {
+      roomVoiceError = 'Microphone permission denied or unavailable.';
+      roomVoiceEnabled = false;
+      roomVoiceMuted = true;
+      notifyRoomVoiceListeners();
+      return getRoomVoiceState();
+    }
+  } else {
+    roomVoiceMuted = !roomVoiceMuted;
+    if (localMicStream) {
+      for (const track of localMicStream.getAudioTracks()) {
+        track.enabled = !roomVoiceMuted;
+      }
+    }
+    if (code) {
+      await syncVoiceStateFlag(code, !roomVoiceMuted);
+    }
+    notifyRoomVoiceListeners();
+    return getRoomVoiceState();
+  }
+}
+
+export async function setRoomVoiceMuted(partyCode: string, muted: boolean): Promise<RoomVoiceState> {
+  if (!roomVoiceEnabled && !muted) {
+    return toggleRoomVoice(partyCode);
+  }
+  roomVoiceMuted = muted;
+  if (localMicStream) {
+    for (const track of localMicStream.getAudioTracks()) {
+      track.enabled = !muted;
+    }
+  }
+  if (partyCode) {
+    await syncVoiceStateFlag(partyCode, !muted);
+  }
+  notifyRoomVoiceListeners();
+  return getRoomVoiceState();
 }
 
 let lastWsFallbackPosAt = 0;
@@ -1124,17 +1781,23 @@ let lastWsFallbackPosAt = 0;
 export function updatePlayerPosition(
   partyCode: string,
   _isHost: boolean,
-  pos: PlayerPosition
+  pos: PlayerPosition,
+  targetPlayerId?: string
 ) {
   if (!partyCode) return;
+  const cleanCode = normalizeRoomCode(partyCode);
   const party = activeParty;
+  const subjectId = targetPlayerId || getPartyPlayerId();
+  if (targetPlayerId) {
+    livePeerPositions[targetPlayerId] = pos;
+  }
+
   let allPeersReachedDirect = false;
 
-  // Send low-latency position directly over open WebRTC DataChannels first (Online Party)
-  if (party?.scope === 'online' && rtcPeers.size > 0) {
-    const peerIds = Object.keys(party.players || {}).filter((id) => id !== getPartyPlayerId());
+  if ((party?.scope === 'online' || cloudRoomMode) && rtcPeers.size > 0) {
+    const peerIds = Object.keys(party?.players || {}).filter((id) => id !== getPartyPlayerId());
     let sentCount = 0;
-    const raw = JSON.stringify({ type: 'pos', pos });
+    const raw = JSON.stringify({ type: 'pos', playerId: subjectId, pos });
     for (const pid of peerIds) {
       const ch = rtcPeers.get(pid)?.posChannel;
       if (ch && ch.readyState === 'open') {
@@ -1147,7 +1810,6 @@ export function updatePlayerPosition(
     allPeersReachedDirect = peerIds.length > 0 && sentCount >= peerIds.length;
   }
 
-  // Automatic WebSocket relay fallback (used for Wi-Fi mode, NAT-blocked peers, or periodic sync)
   const now = performance.now();
   if (!allPeersReachedDirect || now - lastWsFallbackPosAt > 400) {
     if (ws && ws.readyState === WebSocket.OPEN) {
@@ -1155,8 +1817,9 @@ export function updatePlayerPosition(
       ws.send(
         JSON.stringify({
           type: 'update_pos',
-          code: partyCode,
+          code: cleanCode,
           playerId: getPartyPlayerId(),
+          ...(targetPlayerId ? { targetPlayerId } : {}),
           pos,
         })
       );
@@ -1168,16 +1831,52 @@ export async function reportPartyPlayerFinish(
   partyCode: string,
   _isHost: boolean,
   clearTimeMs: number,
-  playerName: string
+  playerName: string,
+  targetPlayerId?: string
 ) {
   if (!partyCode) return;
-  await sendWsPayload({
-    type: 'player_finish',
-    code: partyCode,
-    playerId: getPartyPlayerId(),
-    clearTimeMs,
-    playerName,
-  });
+  const cleanCode = normalizeRoomCode(partyCode);
+  const subjectId = targetPlayerId || getPartyPlayerId();
+
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    await sendWsPayload({
+      type: 'player_finish',
+      code: cleanCode,
+      playerId: subjectId,
+      clearTimeMs,
+      playerName,
+    });
+  } else if (activeParty) {
+    const curFinishes = { ...(activeParty.results?.playerFinishes || {}) };
+    if (!curFinishes[subjectId]) {
+      const rank = Object.keys(curFinishes).length + 1;
+      curFinishes[subjectId] = {
+        id: subjectId,
+        name: playerName,
+        finishTime: clearTimeMs,
+        finishedAt: Date.now(),
+        rank,
+      };
+    }
+    const sorted = Object.values(curFinishes).sort((a, b) => a.rank - b.rank);
+    const winner = sorted[0];
+    const updated: PartyData = {
+      ...activeParty,
+      status: activeParty.gameMode === 'race' ? 'ended' : activeParty.status,
+      results: {
+        winnerId: winner?.id || subjectId,
+        winnerName: winner?.name || playerName,
+        hostFinished: Boolean(curFinishes[activeParty.hostId]),
+        guestFinished: sorted.length > 1,
+        playerFinishes: curFinishes,
+        mode: activeParty.gameMode,
+        endedAt: Date.now(),
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    notifyPartyListeners(updated);
+    await persistCloudRoomState(updated);
+  }
 }
 
 export async function shareCatalogToParty(
@@ -1186,15 +1885,34 @@ export async function shareCatalogToParty(
   worlds: GameWorld[]
 ) {
   if (!partyCode) return;
-  try {
-    await sendWsPayload({
-      type: 'share_catalog',
-      code: partyCode,
-      playerId: getPartyPlayerId(),
-      maps: maps.slice(0, 30),
-      worlds: worlds.slice(0, 15),
-    });
-  } catch {}
+  const cleanCode = normalizeRoomCode(partyCode);
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      await sendWsPayload({
+        type: 'share_catalog',
+        code: cleanCode,
+        playerId: getPartyPlayerId(),
+        maps: maps.slice(0, 30),
+        worlds: worlds.slice(0, 15),
+      });
+    } catch {}
+  } else if (activeParty && cloudRoomMode) {
+    const myId = getPartyPlayerId();
+    const myName = activeParty.players?.[myId]?.name || 'Player';
+    const updated: PartyData = {
+      ...activeParty,
+      peerMaps: {
+        ...(activeParty.peerMaps || {}),
+        [myId]: { ownerId: myId, ownerName: myName, maps: maps.slice(0, 18) },
+      },
+      peerWorlds: {
+        ...(activeParty.peerWorlds || {}),
+        [myId]: { ownerId: myId, ownerName: myName, worlds: worlds.slice(0, 10) },
+      },
+      updatedAt: new Date().toISOString(),
+    };
+    await persistCloudRoomState(updated);
+  }
 }
 
 export async function suggestPartyMap(
@@ -1204,27 +1922,70 @@ export async function suggestPartyMap(
   stageIndex?: number
 ) {
   if (!partyCode || (!mapData && !worldData)) return;
-  try {
-    await sendWsPayload({
-      type: 'suggest_map',
-      code: partyCode,
-      playerId: getPartyPlayerId(),
-      ...(mapData ? { mapData } : {}),
-      ...(worldData ? { worldData } : {}),
-      ...(typeof stageIndex === 'number' ? { stageIndex } : {}),
-    });
-  } catch {}
+  const cleanCode = normalizeRoomCode(partyCode);
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      await sendWsPayload({
+        type: 'suggest_map',
+        code: cleanCode,
+        playerId: getPartyPlayerId(),
+        ...(mapData ? { mapData } : {}),
+        ...(worldData ? { worldData } : {}),
+        ...(typeof stageIndex === 'number' ? { stageIndex } : {}),
+      });
+    } catch {}
+  } else if (activeParty) {
+    const myId = getPartyPlayerId();
+    const myName = activeParty.players?.[myId]?.name || 'Player';
+    const idx = Math.max(0, Number(stageIndex || 0));
+    const resolvedMap = mapData || worldData?.levels?.[idx]?.mapSnapshot;
+    if (!resolvedMap) return;
+    const suggestion: PartyMapSuggestion = {
+      mapId: resolvedMap.id,
+      mapTitle: resolvedMap.title,
+      mapData: resolvedMap,
+      ...(worldData
+        ? {
+            worldId: worldData.id,
+            worldTitle: worldData.title,
+            worldData,
+            stageIndex: idx,
+          }
+        : {}),
+      byPlayerId: myId,
+      byPlayerName: myName,
+      ts: Date.now(),
+    };
+    const updated: PartyData = {
+      ...activeParty,
+      mapSuggestion: suggestion,
+      updatedAt: new Date().toISOString(),
+    };
+    notifyPartyListeners(updated);
+    await persistCloudRoomState(updated);
+  }
 }
 
 export async function dismissPartySuggestion(partyCode: string) {
   if (!partyCode) return;
-  try {
-    await sendWsPayload({
-      type: 'dismiss_suggestion',
-      code: partyCode,
-      playerId: getPartyPlayerId(),
-    });
-  } catch {}
+  const cleanCode = normalizeRoomCode(partyCode);
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    try {
+      await sendWsPayload({
+        type: 'dismiss_suggestion',
+        code: cleanCode,
+        playerId: getPartyPlayerId(),
+      });
+    } catch {}
+  } else if (activeParty) {
+    const updated: PartyData = {
+      ...activeParty,
+      mapSuggestion: null,
+      updatedAt: new Date().toISOString(),
+    };
+    notifyPartyListeners(updated);
+    await persistCloudRoomState(updated);
+  }
 }
 
 export async function updatePartySettings(
@@ -1239,10 +2000,11 @@ export async function updatePartySettings(
   }
 ) {
   if (!partyCode) return;
+  const cleanCode = normalizeRoomCode(partyCode);
   if (ws && ws.readyState === WebSocket.OPEN) {
     await sendWsPayload({
       type: 'update_settings',
-      code: partyCode,
+      code: cleanCode,
       playerId: getPartyPlayerId(),
       ...updates,
     });
@@ -1254,6 +2016,7 @@ export async function updatePartySettings(
       updatedAt: new Date().toISOString(),
     };
     notifyPartyListeners(updated);
+    await persistCloudRoomState(updated);
     for (const entry of rtcPeers.values()) {
       if (entry.ctrlChannel?.readyState === 'open') {
         try {
@@ -1271,10 +2034,11 @@ export async function selectPartyWorldStage(
   autoStart = false
 ) {
   if (!partyCode) return;
+  const cleanCode = normalizeRoomCode(partyCode);
   if (ws && ws.readyState === WebSocket.OPEN) {
     await sendWsPayload({
       type: 'select_world_stage',
-      code: partyCode,
+      code: cleanCode,
       playerId: getPartyPlayerId(),
       stageIndex,
       ...(mapData ? { mapData } : {}),
@@ -1298,6 +2062,7 @@ export async function selectPartyWorldStage(
       updatedAt: new Date().toISOString(),
     };
     notifyPartyListeners(updated);
+    await persistCloudRoomState(updated);
     for (const entry of rtcPeers.values()) {
       if (entry.ctrlChannel?.readyState === 'open') {
         try {
@@ -1315,10 +2080,11 @@ export async function startPartyGame(
   worldStageIndex?: number
 ) {
   if (!partyCode) return;
+  const cleanCode = normalizeRoomCode(partyCode);
   if (ws && ws.readyState === WebSocket.OPEN) {
     await sendWsPayload({
       type: 'start_game',
-      code: partyCode,
+      code: cleanCode,
       playerId: getPartyPlayerId(),
       ...(mapData ? { mapData } : {}),
       ...(worldData !== undefined ? { worldData } : {}),
@@ -1336,6 +2102,7 @@ export async function startPartyGame(
       updatedAt: new Date().toISOString(),
     };
     notifyPartyListeners(updated);
+    await persistCloudRoomState(updated);
     for (const entry of rtcPeers.values()) {
       if (entry.ctrlChannel?.readyState === 'open') {
         try {
@@ -1348,10 +2115,11 @@ export async function startPartyGame(
 
 export async function returnPartyToLobby(partyCode: string) {
   if (!partyCode) return;
+  const cleanCode = normalizeRoomCode(partyCode);
   if (ws && ws.readyState === WebSocket.OPEN) {
     await sendWsPayload({
       type: 'return_lobby',
-      code: partyCode,
+      code: cleanCode,
       playerId: getPartyPlayerId(),
     });
   } else if (activeParty && activeParty.hostId === getPartyPlayerId()) {
@@ -1362,6 +2130,7 @@ export async function returnPartyToLobby(partyCode: string) {
       updatedAt: new Date().toISOString(),
     };
     notifyPartyListeners(updated);
+    await persistCloudRoomState(updated);
     for (const entry of rtcPeers.values()) {
       if (entry.ctrlChannel?.readyState === 'open') {
         try {
@@ -1378,15 +2147,63 @@ export function leaveParty(partyCode?: string) {
     window.clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
-  const code = partyCode || activeParty?.id;
+  const code = normalizeRoomCode(partyCode || activeParty?.id || '');
+  const myId = getPartyPlayerId();
+
   if (ws && ws.readyState === WebSocket.OPEN && code) {
     ws.send(
       JSON.stringify({
         type: 'leave_party',
         code,
-        playerId: getPartyPlayerId(),
+        playerId: myId,
       })
     );
+  } else if (cloudRoomMode && activeParty && code) {
+    const snap = activeParty;
+    void (async () => {
+      try {
+        const [{ db }, { doc, setDoc }] = await Promise.all([
+          import('../firebase'),
+          import('firebase/firestore'),
+        ]);
+        const nextPlayers = { ...(snap.players || {}) };
+        delete nextPlayers[myId];
+        const remainingIds = Object.keys(nextPlayers);
+        if (remainingIds.length === 0) {
+          await setDoc(
+            doc(db, 'wifi_rooms', code),
+            {
+              status: 'closed',
+              partyJson: JSON.stringify({ ...snap, status: 'closed', players: {} }),
+              updatedAtMs: Date.now(),
+            },
+            { merge: true }
+          );
+        } else {
+          const nextHostId = snap.hostId === myId ? remainingIds[0] : snap.hostId;
+          const nextHost = nextPlayers[nextHostId];
+          const updated: PartyData = {
+            ...snap,
+            hostId: nextHostId,
+            hostName: nextHost?.name || snap.hostName,
+            hostAvatar: nextHost?.avatar || snap.hostAvatar,
+            players: nextPlayers,
+            playerCount: remainingIds.length,
+            updatedAt: new Date().toISOString(),
+          };
+          await setDoc(
+            doc(db, 'wifi_rooms', code),
+            {
+              playerCount: remainingIds.length,
+              partyJson: JSON.stringify(updated),
+              updatedAtMs: Date.now(),
+            },
+            { merge: true }
+          );
+        }
+      } catch {}
+    })();
   }
+
   notifyPartyListeners(null);
 }

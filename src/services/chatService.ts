@@ -11,7 +11,7 @@ import {
   limit,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
-import { ChatMessage, ChatRoom } from '../types';
+import { AvatarConfig, ChatMessage, ChatRoom } from '../types';
 import { getMyCreatorId, getCurrentUsername } from './mapStorage';
 import { censorMapTitleForDisplay } from './profanityFilter';
 
@@ -122,6 +122,9 @@ function hydrateMessage(id: string, roomId: string, data: Record<string, any>): 
     roomId,
     senderId: String(data.senderId || ''),
     senderName: String(data.senderName || 'Player'),
+    ...(typeof data.senderAvatarJson === 'string' && data.senderAvatarJson
+      ? { senderAvatarJson: data.senderAvatarJson }
+      : {}),
     text: String(data.text || ''),
     type: data.type === 'party_invite' ? 'party_invite' : 'text',
     ...(data.partyCode ? { partyCode: String(data.partyCode) } : {}),
@@ -133,14 +136,36 @@ function hydrateMessage(id: string, roomId: string, data: Record<string, any>): 
   };
 }
 
-export async function fetchDiscoverablePlayers(): Promise<Array<{ id: string; name: string }>> {
-  const byLowerName = new Map<string, { id: string; name: string }>();
-  const addCandidate = (id: string, name: string) => {
+export function parseAvatarJsonSafe(raw: string | undefined, fallbackName: string): AvatarConfig | null {
+  if (!raw) return null;
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object') {
+      return {
+        name: String(parsed.name || fallbackName || 'Player'),
+        color: String(parsed.color || '#38bdf8'),
+        eyeStyle: parsed.eyeStyle || 'normal',
+        hat: parsed.hat || 'none',
+        trail: parsed.trail || 'none',
+      };
+    }
+  } catch {}
+  return null;
+}
+
+export async function fetchDiscoverablePlayers(): Promise<
+  Array<{ id: string; name: string; avatar?: AvatarConfig | null }>
+> {
+  const byLowerName = new Map<string, { id: string; name: string; avatar?: AvatarConfig | null }>();
+  const addCandidate = (id: string, name: string, avatar?: AvatarConfig | null) => {
     const cleanName = (name || '').trim();
     if (!cleanName) return;
     const key = cleanName.toLowerCase();
-    if (!byLowerName.has(key)) {
-      byLowerName.set(key, { id: id || key, name: cleanName });
+    const existing = byLowerName.get(key);
+    if (!existing) {
+      byLowerName.set(key, { id: id || key, name: cleanName, ...(avatar ? { avatar } : {}) });
+    } else if (!existing.avatar && avatar) {
+      existing.avatar = avatar;
     }
   };
 
@@ -151,11 +176,13 @@ export async function fetchDiscoverablePlayers(): Promise<Array<{ id: string; na
     ]);
     profilesSnap.forEach((d) => {
       const data = d.data();
-      addCandidate(d.id, String(data.name || ''));
+      const nm = String(data.name || '');
+      addCandidate(d.id, nm, parseAvatarJsonSafe(data.avatarJson, nm));
     });
     accountsSnap.forEach((d) => {
       const data = d.data();
-      addCandidate(String(data.creatorId || d.id), String(data.name || d.id));
+      const nm = String(data.username || data.name || d.id);
+      addCandidate(String(data.profileId || data.creatorId || d.id), nm, parseAvatarJsonSafe(data.avatarJson, nm));
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, 'profiles');
@@ -351,6 +378,7 @@ export async function sendChatMessage(
   params: {
     senderId?: string;
     senderName?: string;
+    senderAvatarJson?: string;
     text: string;
     type?: 'text' | 'party_invite';
     partyCode?: string;
@@ -360,6 +388,15 @@ export async function sendChatMessage(
 ): Promise<ChatMessage> {
   const senderId = params.senderId || getMyCreatorId();
   const senderName = (params.senderName || getCurrentUsername() || 'Player').trim().slice(0, 32);
+  let senderAvatarJson: string | undefined = params.senderAvatarJson
+    ? params.senderAvatarJson.slice(0, 1200)
+    : undefined;
+  if (!senderAvatarJson) {
+    try {
+      const rawAv = localStorage.getItem('cag_player_avatar');
+      if (rawAv) senderAvatarJson = rawAv.slice(0, 1200);
+    } catch {}
+  }
   const cleanText = censorMapTitleForDisplay(params.text.trim(), '...').slice(0, 500);
   const nowIso = new Date().toISOString();
   const msgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
@@ -369,6 +406,7 @@ export async function sendChatMessage(
     roomId,
     senderId,
     senderName,
+    ...(senderAvatarJson ? { senderAvatarJson } : {}),
     text: cleanText,
     type: params.type === 'party_invite' ? 'party_invite' : 'text',
     ...(params.partyCode ? { partyCode: params.partyCode } : {}),

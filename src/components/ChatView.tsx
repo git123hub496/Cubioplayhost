@@ -12,11 +12,13 @@ import {
   deleteChatMessage,
   deleteChatRoom,
   fetchDiscoverablePlayers,
+  parseAvatarJsonSafe,
   removeMemberFromChatRoom,
   sendChatMessage,
   subscribeChatMessages,
   subscribeChatRooms,
 } from '../services/chatService';
+import { AvatarRenderer } from './AvatarRenderer';
 import {
   PartyData,
   PartyScope,
@@ -100,7 +102,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [newRoomName, setNewRoomName] = useState('');
   const [memberInput, setMemberInput] = useState('');
   const [selectedMembers, setSelectedMembers] = useState<string[]>([]);
-  const [discoverableUsers, setDiscoverableUsers] = useState<Array<{ id: string; name: string }>>([]);
+  const [discoverableUsers, setDiscoverableUsers] = useState<
+    Array<{ id: string; name: string; avatar?: AvatarConfig | null }>
+  >([]);
   const [creatingRoom, setCreatingRoom] = useState(false);
 
   // Add member inline
@@ -188,6 +192,46 @@ export const ChatView: React.FC<ChatViewProps> = ({
     [rooms, selectedRoomId]
   );
 
+  const userAvatarLookup = useMemo(() => {
+    const map = new Map<string, AvatarConfig>();
+    map.set(`name:${myName.toLowerCase()}`, avatar);
+    if (myId) map.set(`id:${myId}`, avatar);
+    for (const u of discoverableUsers) {
+      if (u.avatar) {
+        if (u.name) map.set(`name:${u.name.trim().toLowerCase()}`, u.avatar);
+        if (u.id) map.set(`id:${u.id}`, u.avatar);
+      }
+    }
+    return map;
+  }, [avatar, discoverableUsers, myId, myName]);
+
+  const resolveUserAvatar = (
+    name: string,
+    avatarJson?: string,
+    userId?: string
+  ): AvatarConfig => {
+    const parsed = parseAvatarJsonSafe(avatarJson, name);
+    if (parsed) return parsed;
+    if (userId && userAvatarLookup.has(`id:${userId}`)) {
+      return userAvatarLookup.get(`id:${userId}`)!;
+    }
+    const clean = (name || 'Player').trim();
+    const byName = userAvatarLookup.get(`name:${clean.toLowerCase()}`);
+    if (byName) return byName;
+    const fallbackColors = ['#38bdf8', '#a855f7', '#34d399', '#f59e0b', '#f472b6', '#818cf8'];
+    let hash = 0;
+    for (let i = 0; i < clean.length; i++) {
+      hash = (hash * 31 + clean.charCodeAt(i)) | 0;
+    }
+    return {
+      name: clean,
+      color: fallbackColors[Math.abs(hash) % fallbackColors.length],
+      eyeStyle: 'normal',
+      hat: 'none',
+      trail: 'none',
+    };
+  };
+
   const filteredRooms = useMemo(() => {
     const q = roomSearch.trim().toLowerCase();
     if (!q) return rooms;
@@ -248,9 +292,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
     try {
       const textToSend = draftMessage.trim();
       setDraftMessage('');
+      const senderAvatarJson = JSON.stringify(avatar);
       await sendChatMessage(selectedRoom.id, {
         senderId: myId,
         senderName: myName,
+        senderAvatarJson,
         text: textToSend,
         type: 'text',
       });
@@ -280,7 +326,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
       await sendChatMessage(selectedRoom.id, {
         senderId: myId,
         senderName: myName,
-        text: `${myName} started a ${quickPartyScope === 'wifi' ? 'Wi-Fi' : 'Online'} Quick Party on ${chosenMap.title}`,
+        senderAvatarJson: JSON.stringify(avatar),
+        text: `${myName} started a ${quickPartyScope === 'wifi' ? 'Wi-Fi Room' : 'Online'} Quick Party on ${chosenMap.title}`,
         type: 'party_invite',
         partyCode: createdParty.id,
         partyScope: quickPartyScope,
@@ -497,11 +544,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-7 h-7 rounded-xl backdrop-blur-md bg-white/55 dark:bg-white/10 border border-white/60 flex items-center justify-center shrink-0">
+                        <span className="w-8 h-8 rounded-xl backdrop-blur-md bg-white/55 dark:bg-white/10 border border-white/60 flex items-center justify-center shrink-0">
                           {room.isGroup ? (
                             <Users className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
                           ) : (
-                            <MessageSquare className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
+                            <AvatarRenderer
+                              avatar={resolveUserAvatar(
+                                room.memberNames.find(
+                                  (m) => m.toLowerCase() !== myName.toLowerCase()
+                                ) || room.name
+                              )}
+                              size={22}
+                            />
                           )}
                         </span>
                         <span className="text-xs font-black truncate">{room.name}</span>
@@ -554,8 +608,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     {selectedRoom.memberNames.map((member) => (
                       <span
                         key={member}
-                        className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg backdrop-blur-md bg-white/45 dark:bg-white/10 border border-white/60 dark:border-white/15 text-[10px] font-semibold"
+                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg backdrop-blur-md bg-white/45 dark:bg-white/10 border border-white/60 dark:border-white/15 text-[10px] font-semibold"
                       >
+                        <AvatarRenderer avatar={resolveUserAvatar(member)} size={14} />
                         <span>{member}</span>
                         {selectedRoom.isGroup &&
                           member.toLowerCase() !== myName.toLowerCase() &&
@@ -682,11 +737,17 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       isMine || selectedRoom.createdById === myId || selectedRoom.isGroup;
 
                     if (msg.type === 'party_invite' && msg.partyCode) {
+                      const senderAv = resolveUserAvatar(msg.senderName, msg.senderAvatarJson, msg.senderId);
                       return (
                         <div
                           key={msg.id}
-                          className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
+                          className={`flex items-end gap-2 ${isMine ? 'justify-end' : 'justify-start'}`}
                         >
+                          {!isMine && (
+                            <div className="shrink-0 mb-1">
+                              <AvatarRenderer avatar={senderAv} size={24} />
+                            </div>
+                          )}
                           <div className="max-w-xs sm:max-w-sm rounded-2xl backdrop-blur-2xl bg-emerald-500/20 border border-emerald-400/60 p-3.5 shadow-lg space-y-2">
                             <div className="flex items-center justify-between gap-2">
                               <span className="text-[11px] font-black uppercase tracking-wider text-emerald-900 dark:text-emerald-200 flex items-center gap-1.5">
@@ -740,15 +801,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               </button>
                             </div>
                           </div>
+                          {isMine && (
+                            <div className="shrink-0 mb-1">
+                              <AvatarRenderer avatar={senderAv} size={24} />
+                            </div>
+                          )}
                         </div>
                       );
                     }
 
+                    const senderAv = resolveUserAvatar(msg.senderName, msg.senderAvatarJson, msg.senderId);
                     return (
                       <div
                         key={msg.id}
-                        className={`flex ${isMine ? 'justify-end' : 'justify-start'}`}
+                        className={`flex items-end gap-2 ${isMine ? 'justify-end' : 'justify-start'}`}
                       >
+                        {!isMine && (
+                          <div className="shrink-0 mb-1">
+                            <AvatarRenderer avatar={senderAv} size={26} />
+                          </div>
+                        )}
                         <div
                           className={`group max-w-[82%] sm:max-w-[70%] rounded-2xl backdrop-blur-2xl border px-3.5 py-2.5 shadow-sm ${
                             isMine
@@ -757,9 +829,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           }`}
                         >
                           <div className="flex items-center justify-between gap-3 mb-0.5">
-                            <span className="text-[10px] font-black opacity-80">
-                              {msg.senderName}
-                            </span>
+                            <div className="flex items-center gap-1.5">
+                              <span className="text-[10px] font-black opacity-85">
+                                {msg.senderName}
+                              </span>
+                            </div>
                             {canDeleteMsg && (
                               <button
                                 type="button"
@@ -778,6 +852,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                             {msg.text}
                           </p>
                         </div>
+                        {isMine && (
+                          <div className="shrink-0 mb-1">
+                            <AvatarRenderer avatar={senderAv} size={26} />
+                          </div>
+                        )}
                       </div>
                     );
                   })
@@ -929,9 +1008,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           key={u.id}
                           type="button"
                           onClick={() => handleAddMemberToDraft(u.name)}
-                          className="px-2 py-1 rounded-xl backdrop-blur-md bg-white/50 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/15 text-[10px] font-bold cursor-pointer"
+                          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-xl backdrop-blur-md bg-white/50 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/15 text-[10px] font-bold cursor-pointer"
                         >
-                          + {u.name}
+                          <AvatarRenderer avatar={resolveUserAvatar(u.name, undefined, u.id)} size={14} />
+                          <span>+ {u.name}</span>
                         </button>
                       ))}
                   </div>
@@ -996,7 +1076,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 }`}
               >
                 <Wifi className="w-3.5 h-3.5" />
-                <span>Local Wi-Fi</span>
+                <span>Rooms (Wi-Fi)</span>
               </button>
             </div>
 

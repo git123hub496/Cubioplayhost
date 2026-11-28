@@ -2185,3 +2185,175 @@ export async function fetchWorldRecordsHeldByPlayer(
   });
 }
 
+export interface TransferMapsResult {
+  success: boolean;
+  transferredCount: number;
+  recipientUsername?: string;
+  recipientId?: string;
+  error?: string;
+}
+
+export async function transferMapsToUser(
+  mapIds: string[],
+  targetUsernameInput: string,
+  onProgress?: (percent: number, label: string) => void
+): Promise<TransferMapsResult> {
+  const cleanIds = Array.from(new Set(mapIds.map((x) => String(x || '').trim()).filter(Boolean)));
+  const cleanTarget = targetUsernameInput.trim();
+  if (cleanIds.length === 0) {
+    return { success: false, transferredCount: 0, error: 'Select at least one map to transfer.' };
+  }
+  if (cleanTarget.length < 2) {
+    return { success: false, transferredCount: 0, error: 'Enter the recipient username.' };
+  }
+
+  const myCreatorId = getMyCreatorId();
+  const myUsername = getCurrentUsername();
+
+  try {
+    onProgress?.(12, 'Looking up recipient account...');
+    const { resolveAccountRecord } = await import('./authService');
+    const resolved = await resolveAccountRecord(cleanTarget);
+
+    let recipientId = resolved?.data?.profileId || '';
+    let recipientUsername = resolved?.data?.username || '';
+
+    if (!recipientId) {
+      const profSnap = await getDocs(
+        query(collection(db, 'profiles'), where('nameLower', '==', cleanTarget.toLowerCase()))
+      ).catch(() => null);
+      if (profSnap && !profSnap.empty) {
+        const d = profSnap.docs[0];
+        recipientId = String(d.data()?.id || d.id);
+        recipientUsername = String(d.data()?.name || cleanTarget);
+      }
+    }
+
+    if (!recipientId || !recipientUsername) {
+      return {
+        success: false,
+        transferredCount: 0,
+        error: `No account found for "${cleanTarget}". Check spelling and make sure they have signed in.`,
+      };
+    }
+
+    if (
+      recipientId === myCreatorId ||
+      recipientUsername.trim().toLowerCase() === myUsername.trim().toLowerCase()
+    ) {
+      return {
+        success: false,
+        transferredCount: 0,
+        error: 'You already own these maps. Enter a different player username.',
+      };
+    }
+
+    onProgress?.(35, `Transferring ${cleanIds.length} map(s) to ${recipientUsername}...`);
+
+    const localMaps = getLocalMaps();
+    const localMapById = new Map<string, GameMap>(localMaps.map((m) => [m.id, m]));
+    let transferredCount = 0;
+
+    for (let i = 0; i < cleanIds.length; i++) {
+      const mapId = cleanIds[i];
+      const pct = 35 + Math.round(((i + 1) / cleanIds.length) * 50);
+      onProgress?.(pct, `Transferring map ${i + 1} of ${cleanIds.length}...`);
+
+      const mapRef = doc(db, 'maps', mapId);
+      const snap = await getDoc(mapRef).catch(() => null);
+      if (snap && snap.exists()) {
+        await updateDoc(mapRef, {
+          authorId: recipientId,
+          authorName: recipientUsername,
+        });
+        transferredCount++;
+      } else {
+        const localM = localMapById.get(mapId);
+        if (localM) {
+          await setDoc(
+            mapRef,
+            {
+              title: (localM.title || 'Untitled Map').slice(0, 60),
+              description: (localM.description || '').slice(0, 240),
+              authorName: recipientUsername.slice(0, 32),
+              authorId: recipientId,
+              elementsJson: JSON.stringify(localM.elements || []),
+              verified: Boolean(localM.verified),
+              verifiedTimeMs: localM.verifiedTimeMs || 0,
+              playCount: localM.playCount || 0,
+              clearCount: localM.clearCount || 0,
+              likesCount: localM.likesCount || 0,
+              difficulty: localM.difficulty || 'Normal',
+              theme: localM.theme || 'Grassland',
+              gameMode: localM.gameMode || 'classic',
+              ...(localM.timeLimitSec ? { timeLimitSec: Number(localM.timeLimitSec) } : {}),
+              customThemeJson: localM.customTheme ? JSON.stringify(localM.customTheme).slice(0, 4000) : '',
+              themeZonesJson:
+                localM.themeZones && localM.themeZones.length > 0
+                  ? JSON.stringify(localM.themeZones).slice(0, 12000)
+                  : '',
+              musicJson: serializeMusicJson(localM.music),
+              remixedFromJson: localM.remixedFrom ? JSON.stringify(localM.remixedFrom).slice(0, 1000) : '',
+              remixRootId: (localM.remixRootId || '').slice(0, 64),
+              createdAt: localM.createdAt || new Date().toISOString(),
+              isAiGenerated: Boolean(localM.isAiGenerated),
+            },
+            { merge: true }
+          );
+          transferredCount++;
+        }
+      }
+    }
+
+    onProgress?.(90, 'Updating ownership records...');
+    const remainingLocal = localMaps.filter((m) => !cleanIds.includes(m.id));
+    try {
+      localStorage.setItem(LOCAL_MAPS_KEY, JSON.stringify(remainingLocal));
+    } catch {}
+
+    if (exploreCacheMaps) {
+      exploreCacheMaps = exploreCacheMaps.map((m) =>
+        cleanIds.includes(m.id)
+          ? { ...m, authorId: recipientId, authorName: recipientUsername }
+          : m
+      );
+      saveCachedExploreMaps(exploreCacheMaps);
+    }
+
+    try {
+      await Promise.all([
+        myCreatorId
+          ? setDoc(
+              doc(db, 'accounts', myCreatorId),
+              { ownedMapIds: arrayRemove(...cleanIds) },
+              { merge: true }
+            ).catch(() => {})
+          : Promise.resolve(),
+        setDoc(
+          doc(db, 'accounts', recipientId),
+          { ownedMapIds: arrayUnion(...cleanIds) },
+          { merge: true }
+        ).catch(() => {}),
+      ]);
+    } catch {}
+
+    window.dispatchEvent(new CustomEvent('cag_maps_updated'));
+    onProgress?.(100, 'Transfer complete!');
+
+    return {
+      success: true,
+      transferredCount,
+      recipientUsername,
+      recipientId,
+    };
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, 'maps');
+    return {
+      success: false,
+      transferredCount: 0,
+      error: err instanceof Error ? err.message : 'Failed to transfer maps.',
+    };
+  }
+}
+
+

@@ -2,14 +2,17 @@ import React, { useState, useEffect, useCallback, useMemo } from 'react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
   PartyData,
+  PartyDeviceRole,
   PartyGameMode,
   PartyScope,
   PartyTransportStatus,
+  RoomVoiceState,
   WifiDiscoverRoom,
   createWifiParty,
   joinWifiParty,
   discoverWifiParties,
   updatePartySettings,
+  setPartyDeviceRole,
   startPartyGame,
   shareCatalogToParty,
   suggestPartyMap,
@@ -18,6 +21,9 @@ import {
   leaveParty,
   getPartyPlayerId,
   subscribeTransportStatus,
+  subscribeRoomVoice,
+  toggleRoomVoice,
+  formatRoomCode,
 } from '../services/partyService';
 import { DEFAULT_MAPS } from '../services/defaultMaps';
 import {
@@ -56,12 +62,19 @@ import {
   ChevronRight,
   Sparkles,
   X,
+  Tv,
+  Smartphone,
+  Laptop,
+  Mic,
+  MicOff,
+  Link2,
 } from 'lucide-react';
 
 interface WifiPartyModalProps {
   avatar: AvatarConfig;
   party: PartyData | null;
   initialScope?: PartyScope;
+  initialRoomCode?: string | null;
   onEnterGame: () => void;
   onClose: () => void;
 }
@@ -70,6 +83,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
   avatar,
   party,
   initialScope = 'wifi',
+  initialRoomCode = null,
   onEnterGame,
   onClose,
 }) => {
@@ -78,14 +92,32 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
   const activeScope: PartyScope = party?.scope || initialScope;
   const isOnline = activeScope === 'online';
 
-  const [joinCodeInput, setJoinCodeInput] = useState('');
+  const isLikelyTouchMobile =
+    typeof window !== 'undefined' && window.innerWidth < 768;
+
+  const [joinCodeInput, setJoinCodeInput] = useState(
+    initialRoomCode ? formatRoomCode(initialRoomCode) : ''
+  );
+  const [selectedDeviceRole, setSelectedDeviceRole] = useState<PartyDeviceRole>(
+    isLikelyTouchMobile ? 'phone_controller' : 'tv_host'
+  );
+  const [joinDeviceRole, setJoinDeviceRole] = useState<PartyDeviceRole>(
+    isLikelyTouchMobile ? 'phone_controller' : 'laptop_independent'
+  );
   const [discoverRooms, setDiscoverRooms] = useState<WifiDiscoverRoom[]>([]);
   const [isScanning, setIsScanning] = useState(false);
   const [isBusy, setIsBusy] = useState(false);
   const [isResolvingWorld, setIsResolvingWorld] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
+  const [copiedLink, setCopiedLink] = useState(false);
   const [suggestedBanner, setSuggestedBanner] = useState<string | null>(null);
+  const [voiceState, setVoiceState] = useState<RoomVoiceState>({
+    enabled: false,
+    muted: true,
+    error: null,
+    activePeerIds: [],
+  });
   const [transportStatus, setTransportStatus] = useState<PartyTransportStatus>({
     mode: 'websocket',
     p2pPeers: 0,
@@ -176,6 +208,16 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
     return subscribeTransportStatus(setTransportStatus);
   }, []);
 
+  useEffect(() => {
+    return subscribeRoomVoice(setVoiceState);
+  }, []);
+
+  useEffect(() => {
+    if (initialRoomCode && !party) {
+      setJoinCodeInput(formatRoomCode(initialRoomCode));
+    }
+  }, [initialRoomCode, party]);
+
   const runScan = useCallback(async (quiet = false) => {
     if (!quiet) setIsScanning(true);
     try {
@@ -186,7 +228,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
     }
   }, [activeScope]);
 
-  // Auto-scan open parties when browsing outside a room
+  // Auto-scan open rooms when browsing outside a room
   useEffect(() => {
     if (party) return;
     runScan(false);
@@ -218,7 +260,8 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
           activeScope,
           hostMaxPlayers,
           worldWithSnapshots,
-          0
+          0,
+          isOnline ? 'laptop_independent' : selectedDeviceRole
         );
       } else {
         await createWifiParty(
@@ -227,11 +270,14 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
           hostGameMode,
           hostDiscoverable,
           activeScope,
-          hostMaxPlayers
+          hostMaxPlayers,
+          null,
+          0,
+          isOnline ? 'laptop_independent' : selectedDeviceRole
         );
       }
     } catch (err: any) {
-      setErrorMsg(err?.message || `Could not create ${isOnline ? 'Online' : 'Wi-Fi'} Party.`);
+      setErrorMsg(err?.message || `Could not create ${isOnline ? 'Online Party' : 'Room'}.`);
     } finally {
       setIsBusy(false);
     }
@@ -241,16 +287,21 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
     if (isBusy) return;
     const code = (codeOverride ?? joinCodeInput).trim().toUpperCase();
     if (!code) {
-      setErrorMsg(`Enter ${isOnline ? 'an Online' : 'a Wi-Fi'} Party code first.`);
+      setErrorMsg(`Enter ${isOnline ? 'an Online Party' : 'a Room'} code first.`);
       return;
     }
     setErrorMsg(null);
     setIsBusy(true);
     sounds.playClick();
     try {
-      await joinWifiParty(code, avatar, activeScope);
+      await joinWifiParty(
+        code,
+        avatar,
+        activeScope,
+        isOnline ? 'laptop_independent' : joinDeviceRole
+      );
     } catch (err: any) {
-      setErrorMsg(err?.message || `Could not join ${isOnline ? 'Online' : 'Wi-Fi'} Party.`);
+      setErrorMsg(err?.message || `Could not join ${isOnline ? 'Online Party' : 'Room'}.`);
     } finally {
       setIsBusy(false);
     }
@@ -259,9 +310,18 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
   const handleCopyCode = () => {
     if (!party) return;
     sounds.playClick();
-    navigator.clipboard.writeText(party.id);
+    navigator.clipboard.writeText(formatRoomCode(party.id));
     setCopiedCode(true);
     setTimeout(() => setCopiedCode(false), 1800);
+  };
+
+  const handleCopyRoomLink = () => {
+    if (!party) return;
+    sounds.playClick();
+    const url = `https://cubioplay.com/#/room/${formatRoomCode(party.id)}`;
+    navigator.clipboard.writeText(url);
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 1800);
   };
 
   const handleHostSelectWorld = async (world: GameWorld, stageIndex = 0) => {
@@ -430,15 +490,25 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
   }, [mapSourceFilter, peerContributedWorlds, myWorlds, availableWorlds, mapSearch]);
 
   const modeLabel = (mode: string) =>
-    mode === 'race' ? 'Race' : mode === 'coop' ? 'Co-op' : 'Free Play';
+    mode === 'race' ? 'Race' : mode === 'coop' ? 'Co-op' : 'Hangout';
+
+  const roleLabel = (role?: PartyDeviceRole) =>
+    role === 'tv_host'
+      ? 'TV Screen'
+      : role === 'phone_controller'
+      ? 'Phone Controller'
+      : 'Laptop Independent';
+
+  const myRole: PartyDeviceRole =
+    party?.players?.[myId]?.deviceRole || (isHost && !isOnline ? 'tv_host' : 'laptop_independent');
 
   return (
     <FullScreenGlassShell
-      title={isOnline ? 'Online Party' : 'Wi-Fi Party'}
+      title={isOnline ? 'Online Party' : 'Rooms (Wi-Fi Only)'}
       subtitle={
         isOnline
           ? 'Cross-distance multiplayer via WebRTC P2P + resilient relay fallback with zero cloud storage.'
-          : 'Live multiplayer over your local Wi-Fi connection with zero cloud storage.'
+          : 'Wi-Fi only · No cross networking · Phones act as controllers on cubioplay.com while TV shows the shared screen.'
       }
       icon={
         isOnline ? (
@@ -461,7 +531,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-800 dark:text-rose-200 text-xs font-bold transition cursor-pointer"
           >
             <LogOut className="w-3.5 h-3.5" />
-            <span>Leave Party</span>
+            <span>{isOnline ? 'Leave Party' : 'Leave Room'}</span>
           </button>
         ) : undefined
       }
@@ -475,7 +545,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
 
       {!party ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Host / Share a Wi-Fi Code */}
+          {/* Host / Share a Room Code */}
           <section className="lg:col-span-5 p-5 sm:p-6 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 shadow-xl flex flex-col justify-between gap-4">
             <div className="space-y-4">
               <div className="flex items-center gap-2.5">
@@ -484,19 +554,56 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
                 </div>
                 <div>
                   <h2 className="text-base font-black text-slate-900 dark:text-white">
-                    {isOnline ? 'Host an Online Party' : 'Host a Wi-Fi Party'}
+                    {isOnline ? 'Host an Online Party' : 'Create a Wi-Fi Room'}
                   </h2>
                   <p className="text-xs text-slate-600 dark:text-slate-300">
                     {isOnline
                       ? 'Share a room code with friends anywhere online'
-                      : 'Share a short code or appear on local Wi-Fi scan'}
+                      : 'Wi-Fi only · Open cubioplay.com on phones or other laptops'}
                   </p>
                 </div>
               </div>
 
+              {!isOnline && (
+                <div>
+                  <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
+                    This Device Role
+                  </div>
+                  <div className="grid grid-cols-3 gap-1.5">
+                    {(
+                      [
+                        { id: 'tv_host', label: 'TV / Shared', icon: Tv },
+                        { id: 'phone_controller', label: 'Phone Pad', icon: Smartphone },
+                        { id: 'laptop_independent', label: 'Laptop', icon: Laptop },
+                      ] as const
+                    ).map((r) => {
+                      const Icon = r.icon;
+                      return (
+                        <button
+                          key={r.id}
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            setSelectedDeviceRole(r.id);
+                          }}
+                          className={`py-2 px-1.5 rounded-xl border text-[11px] font-bold flex flex-col items-center gap-1 transition cursor-pointer ${
+                            selectedDeviceRole === r.id
+                              ? 'bg-sky-500 text-white border-sky-400 shadow-sm'
+                              : 'bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/85 dark:border-white/15 text-slate-800 dark:text-slate-200'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span>{r.label}</span>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
               <div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-1.5">
-                  Play Style
+                  3 Chill Rooms
                 </div>
                 <div className="grid grid-cols-3 gap-1.5">
                   {(['free', 'coop', 'race'] as PartyGameMode[]).map((mode) => (
@@ -675,10 +782,10 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
               {isOnline ? <Globe className="w-4 h-4" /> : <Wifi className="w-4 h-4" />}
               <span>
                 {isBusy
-                  ? 'Starting Party...'
+                  ? 'Starting Room...'
                   : isOnline
                   ? 'Create Online Party'
-                  : 'Create Wi-Fi Party'}
+                  : 'Create Room'}
               </span>
             </button>
           </section>
@@ -687,14 +794,48 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
           <section className="lg:col-span-7 p-5 sm:p-6 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 shadow-xl flex flex-col gap-4">
             <div>
               <h2 className="text-base font-black text-slate-900 dark:text-white">
-                {isOnline ? 'Join an Online Friend' : 'Join a Friend on Wi-Fi'}
+                {isOnline ? 'Join an Online Friend' : 'Join a Room on Wi-Fi'}
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300">
                 {isOnline
                   ? 'Enter a friend’s room code from anywhere or join an open online party'
-                  : 'Enter a shared code or join an open party found on your Wi-Fi'}
+                  : 'Go to cubioplay.com on your phone or laptop and enter the Room code (e.g. NZF-826)'}
               </p>
             </div>
+
+            {!isOnline && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <span className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 mr-1">
+                  Join As:
+                </span>
+                {(
+                  [
+                    { id: 'phone_controller', label: 'Phone Controller', icon: Smartphone },
+                    { id: 'laptop_independent', label: 'Laptop Screen', icon: Laptop },
+                  ] as const
+                ).map((r) => {
+                  const Icon = r.icon;
+                  return (
+                    <button
+                      key={r.id}
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setJoinDeviceRole(r.id);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                        joinDeviceRole === r.id
+                          ? 'bg-emerald-500 text-white border-emerald-400 shadow-sm'
+                          : 'bg-white/65 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/85 dark:border-white/15 text-slate-800 dark:text-slate-200'
+                      }`}
+                    >
+                      <Icon className="w-3.5 h-3.5" />
+                      <span>{r.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
 
             <div className="flex items-center gap-2">
               <input
@@ -704,8 +845,8 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
                 onKeyDown={(e) => {
                   if (e.key === 'Enter') handleJoinWithCode();
                 }}
-                maxLength={8}
-                placeholder={isOnline ? 'Enter Party Code (e.g. K7P2M)' : 'Enter Wi-Fi Code (e.g. W7K4M)'}
+                maxLength={10}
+                placeholder={isOnline ? 'Enter Code (e.g. NZF-826)' : 'Enter Room Code (e.g. NZF-826)'}
                 className="flex-1 px-4 py-3 rounded-2xl backdrop-blur-xl bg-white/85 dark:bg-slate-900/60 border border-white dark:border-white/20 text-sm font-mono font-black tracking-widest uppercase text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-sky-400"
               />
               <button
@@ -771,7 +912,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
                             {room.hostName}
                           </span>
                           <span className="px-2 py-0.5 rounded-lg bg-sky-500/15 border border-sky-400/35 text-[11px] font-mono font-black text-sky-700 dark:text-sky-300">
-                            {room.id}
+                            {formatRoomCode(room.id)}
                           </span>
                           {isRoomFull && (
                             <span className="px-2 py-0.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-[10px] font-black uppercase text-rose-700 dark:text-rose-200">
@@ -810,41 +951,46 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
         </div>
       ) : (
         <div className="space-y-5">
-          {/* Active Party Room Code & Status Header */}
+          {/* Active Room Code, cubioplay.com Link & Voice Header */}
           <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/60 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 shadow-xl flex flex-wrap items-center justify-between gap-4">
             <div className="flex items-center gap-4">
               <div className="px-4 py-2.5 rounded-2xl bg-sky-500/15 border border-sky-400/40">
                 <div className="text-[10px] font-bold uppercase tracking-wider text-sky-700 dark:text-sky-300">
-                  {isOnline ? 'Online Share Code' : 'Wi-Fi Share Code'}
+                  {isOnline ? 'Online Code' : 'Room'}
                 </div>
                 <div className="text-2xl sm:text-3xl font-mono font-black tracking-widest text-slate-900 dark:text-white">
-                  {party.id}
+                  {formatRoomCode(party.id)}
+                </div>
+                <div className="text-[10px] font-semibold text-indigo-700 dark:text-indigo-200 mt-0.5">
+                  cubioplay.com/#/room/{formatRoomCode(party.id)}
                 </div>
               </div>
 
               <div>
                 <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
                   <span>
-                    {playersList.length} / {party.maxPlayers || 8} Players Connected{' '}
-                    {isOnline ? 'Online' : 'on Wi-Fi'}
+                    {playersList.length} / {party.maxPlayers || 8} Players{' '}
+                    {isOnline ? 'Online' : 'on Wi-Fi Only'}
                   </span>
-                  {isOnline && (
-                    <span
-                      className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase border ${
-                        transportStatus.mode === 'webrtc-p2p' || transportStatus.mode === 'webrtc-serverless'
-                          ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-700 dark:text-emerald-300'
-                          : 'bg-sky-500/15 border-sky-400/40 text-sky-700 dark:text-sky-300'
-                      }`}
-                    >
-                      {transportStatus.mode === 'webrtc-serverless'
-                        ? 'Serverless P2P'
-                        : transportStatus.mode === 'webrtc-p2p'
-                        ? 'WebRTC P2P Direct'
-                        : 'Relay Active'}
-                    </span>
-                  )}
+                  <span
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-black uppercase border ${
+                      transportStatus.mode === 'webrtc-p2p' || transportStatus.mode === 'webrtc-serverless'
+                        ? 'bg-emerald-500/15 border-emerald-400/40 text-emerald-700 dark:text-emerald-300'
+                        : 'bg-sky-500/15 border-sky-400/40 text-sky-700 dark:text-sky-300'
+                    }`}
+                  >
+                    {transportStatus.mode === 'cloud-room'
+                      ? 'Cloud Sync'
+                      : transportStatus.mode === 'webrtc-serverless'
+                      ? 'Serverless P2P'
+                      : transportStatus.mode === 'webrtc-p2p'
+                      ? 'WebRTC P2P'
+                      : isOnline
+                      ? 'Relay Active'
+                      : 'Wi-Fi Local'}
+                  </span>
                 </div>
-                <div className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-1.5">
+                <div className="text-xs text-slate-600 dark:text-slate-300 flex flex-wrap items-center gap-1.5 mt-0.5">
                   {party.worldData ? (
                     <>
                       <span>
@@ -855,7 +1001,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
                     </>
                   ) : null}
                   <span>
-                    Map: <span className="font-bold">{party.mapData?.title}</span> ({party.mapData?.theme}) · Mode:{' '}
+                    Map: <span className="font-bold">{party.mapData?.title}</span> ({party.mapData?.theme}) · Room:{' '}
                     <span className="font-bold">{modeLabel(party.gameMode)}</span>
                   </span>
                 </div>
@@ -865,15 +1011,48 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
             <div className="flex items-center gap-2 flex-wrap">
               <button
                 type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  void toggleRoomVoice(party.id);
+                }}
+                className={`px-3.5 py-2.5 rounded-2xl border text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer ${
+                  voiceState.enabled && !voiceState.muted
+                    ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-900 dark:text-emerald-100'
+                    : 'bg-white/80 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white dark:border-white/20 text-slate-800 dark:text-white'
+                }`}
+              >
+                {voiceState.enabled && !voiceState.muted ? (
+                  <Mic className="w-4 h-4" />
+                ) : (
+                  <MicOff className="w-4 h-4" />
+                )}
+                <span>{voiceState.enabled && !voiceState.muted ? 'Voice On' : 'Voice'}</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={handleCopyCode}
-                className="px-4 py-2.5 rounded-2xl bg-white/80 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white dark:border-white/20 text-xs font-bold text-slate-800 dark:text-white flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                className="px-3.5 py-2.5 rounded-2xl bg-white/80 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white dark:border-white/20 text-xs font-bold text-slate-800 dark:text-white flex items-center gap-1.5 shadow-sm transition cursor-pointer"
               >
                 {copiedCode ? (
                   <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-300" />
                 ) : (
                   <Copy className="w-4 h-4" />
                 )}
-                <span>{copiedCode ? 'Copied Code' : 'Copy Code'}</span>
+                <span>{copiedCode ? 'Copied' : 'Code'}</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCopyRoomLink}
+                className="px-3.5 py-2.5 rounded-2xl bg-white/80 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white dark:border-white/20 text-xs font-bold text-slate-800 dark:text-white flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+              >
+                {copiedLink ? (
+                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-300" />
+                ) : (
+                  <Link2 className="w-4 h-4" />
+                )}
+                <span>{copiedLink ? 'Copied Link' : 'cubioplay.com Link'}</span>
               </button>
 
               {isHost ? (
@@ -892,7 +1071,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
                   className="px-5 py-2.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  <span>{party.status === 'playing' ? 'Return to Game' : 'Play Together'}</span>
+                  <span>{party.status === 'playing' ? 'Return to Game' : 'Play'}</span>
                 </button>
               ) : party.status === 'playing' ? (
                 <button
@@ -904,37 +1083,98 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
                   className="px-5 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-white text-xs sm:text-sm font-black flex items-center gap-2 shadow-lg transition cursor-pointer"
                 >
                   <Play className="w-4 h-4 fill-current" />
-                  <span>Join Active Game</span>
+                  <span>{myRole === 'phone_controller' ? 'Open Controller' : 'Join Screen'}</span>
                 </button>
               ) : (
                 <div className="px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-white/60 dark:bg-white/10 border border-white/80 dark:border-white/15 text-xs font-bold text-slate-600 dark:text-slate-300">
-                  Waiting for host to press Play...
+                  {myRole === 'phone_controller'
+                    ? 'Controller Ready · Waiting for Host...'
+                    : 'Waiting for host to press Play...'}
                 </div>
               )}
             </div>
           </div>
 
+          {voiceState.error && (
+            <div className="p-3 rounded-2xl backdrop-blur-xl bg-rose-500/15 border border-rose-400/40 text-xs font-semibold text-rose-800 dark:text-rose-200">
+              {voiceState.error}
+            </div>
+          )}
+
           <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
             {/* Players & Mode Panel */}
             <div className="lg:col-span-5 space-y-4">
               <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 shadow-xl space-y-3">
-                <div className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-                  Players in Room
+                <div className="flex items-center justify-between">
+                  <div className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                    Players in Room
+                  </div>
+                  <span className="text-[10px] font-bold text-slate-500 dark:text-slate-400">
+                    Controllers work too!
+                  </span>
                 </div>
+
+                {!isOnline && (
+                  <div className="p-2.5 rounded-2xl backdrop-blur-xl bg-white/45 dark:bg-white/[0.05] border border-white/70 dark:border-white/15 space-y-1.5">
+                    <div className="text-[10px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-300">
+                      My Device Mode
+                    </div>
+                    <div className="grid grid-cols-3 gap-1">
+                      {(
+                        [
+                          { id: 'tv_host', label: 'TV Screen', hostOnly: true },
+                          { id: 'phone_controller', label: 'Phone Pad', hostOnly: false },
+                          { id: 'laptop_independent', label: 'Laptop', hostOnly: false },
+                        ] as const
+                      )
+                        .filter((opt) => !opt.hostOnly || isHost)
+                        .map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              void setPartyDeviceRole(party.id, opt.id);
+                            }}
+                            className={`py-1.5 px-2 rounded-xl text-[10px] font-bold border transition cursor-pointer ${
+                              myRole === opt.id
+                                ? 'bg-indigo-600 text-white border-indigo-400'
+                                : 'bg-white/65 dark:bg-white/10 border-white/75 dark:border-white/15 text-slate-700 dark:text-slate-200'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                )}
+
                 <div className="space-y-2">
                   {playersList.map((p) => (
                     <div
                       key={p.id}
-                      className="p-3 rounded-2xl backdrop-blur-xl bg-white/75 dark:bg-white/10 border border-white dark:border-white/15 flex items-center justify-between gap-3"
+                      className="p-3 rounded-2xl backdrop-blur-xl bg-white/75 dark:bg-white/10 border border-white dark:border-white/15 flex items-center justify-between gap-2"
                     >
                       <div className="flex items-center gap-3 min-w-0">
                         <AvatarRenderer avatar={p.avatar} size={28} />
-                        <span className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                          {p.name}
-                          {p.id === myId ? ' (You)' : ''}
-                        </span>
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                            {p.name}
+                            {p.id === myId ? ' (You)' : ''}
+                          </div>
+                          {!isOnline && (
+                            <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-300">
+                              {roleLabel(p.deviceRole)}
+                            </div>
+                          )}
+                        </div>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {p.voiceEnabled && (
+                          <span className="p-1 rounded-lg bg-emerald-500/20 border border-emerald-400/40 text-emerald-700 dark:text-emerald-200" title="Voice active">
+                            <Mic className="w-3 h-3" />
+                          </span>
+                        )}
                         {p.disconnectedAt && (
                           <span className="px-2 py-0.5 rounded-xl bg-amber-500/15 border border-amber-400/40 text-[10px] font-black uppercase text-amber-700 dark:text-amber-300">
                             Reconnecting

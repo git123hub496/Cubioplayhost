@@ -453,8 +453,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     },
     {
       id: 'friends',
-      title: 'Friends',
-      subtitle: activePartyCode ? `Party ${activePartyCode}` : 'Party & co-op',
+      title: 'Friends & Rooms',
+      subtitle: activePartyCode ? `Room ${activePartyCode}` : 'Wi-Fi TV rooms & co-op',
       icon: Users,
       tint: 'from-blue-400/40 to-cyan-500/40 border-blue-300/70',
       iconColor: 'text-blue-700 dark:text-blue-200',

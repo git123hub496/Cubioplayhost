@@ -1,13 +1,33 @@
-import React, { useState } from 'react';
-import { Lock, Key, Shield, User, Check, Eye, EyeOff, AlertCircle, Mail, ArrowLeft } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import {
+  Lock,
+  Key,
+  Shield,
+  User,
+  Check,
+  Eye,
+  EyeOff,
+  AlertCircle,
+  Mail,
+  ArrowLeft,
+  CheckCircle2,
+  Send,
+} from 'lucide-react';
 import {
   setAccountPassword,
   loginWithAccount,
+  loginWithEmailCode,
   createAccountWithPassword,
   sendAccountPasswordResetEmail,
   signInWithGoogleAccount,
   signInWithAppleGameCenterAccount,
   signInWithMicrosoftAccount,
+  lookupUsernameEmailStatus,
+  getCurrentAccountEmailStatus,
+  requestAccountEmailCode,
+  verifyAndLinkAccountEmail,
+  resetAccountPasswordWithEmailCode,
+  EmailStatusResult,
 } from '../services/authService';
 import { sounds } from '../services/sound';
 import { AvatarConfig } from '../types';
@@ -27,7 +47,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 }) => {
   const [mode, setMode] = useState<'secure' | 'login' | 'register' | 'reset'>(initialMode);
   const [username, setUsername] = useState('');
-  const [resetEmail, setResetEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -37,14 +56,83 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [progressPercent, setProgressPercent] = useState(0);
   const [progressLabel, setProgressLabel] = useState('');
 
+  // Login OTP state
+  const [loginEmailStatus, setLoginEmailStatus] = useState<EmailStatusResult | null>(null);
+  const [useOtpLogin, setUseOtpLogin] = useState(false);
+  const [otpLoginSent, setOtpLoginSent] = useState(false);
+  const [otpLoginCode, setOtpLoginCode] = useState('');
+
+  // Logged-in email linking / verification state
+  const [currentEmailStatus, setCurrentEmailStatus] = useState<EmailStatusResult | null>(null);
+  const [linkEmailInput, setLinkEmailInput] = useState('');
+  const [linkCodeInput, setLinkCodeInput] = useState('');
+  const [linkCodeSent, setLinkCodeSent] = useState(false);
+
+  // Password recovery state (logged-in or logged-out)
+  const [resetIdentifier, setResetIdentifier] = useState('');
+  const [resetResolvedEmail, setResetResolvedEmail] = useState('');
+  const [resetMaskedEmail, setResetMaskedEmail] = useState('');
+  const [resetCodeSent, setResetCodeSent] = useState(false);
+  const [resetCode, setResetCode] = useState('');
+  const [resetNewPassword, setResetNewPassword] = useState('');
+  const [resetConfirmPassword, setResetConfirmPassword] = useState('');
+  const [showFirebaseLinkReset, setShowFirebaseLinkReset] = useState(false);
+  const [firebaseResetEmail, setFirebaseResetEmail] = useState('');
+
   const handleProgress = (pct: number, label: string) => {
     setProgressPercent(pct);
     setProgressLabel(label);
   };
 
+  // Load current logged-in account email verification status
+  const refreshCurrentEmailStatus = async () => {
+    const status = await getCurrentAccountEmailStatus();
+    setCurrentEmailStatus(status);
+    if (status.email && !linkEmailInput) {
+      setLinkEmailInput(status.email);
+    }
+  };
+
+  useEffect(() => {
+    if (mode === 'secure') {
+      void refreshCurrentEmailStatus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [mode]);
+
+  // Debounced lookup on login username to detect linked email for one-time code option
+  useEffect(() => {
+    if (mode !== 'login') return;
+    const trimmed = username.trim();
+    if (trimmed.length < 2) {
+      setLoginEmailStatus(null);
+      setUseOtpLogin(false);
+      setOtpLoginSent(false);
+      return;
+    }
+
+    let cancelled = false;
+    const timer = window.setTimeout(async () => {
+      const status = await lookupUsernameEmailStatus(trimmed);
+      if (!cancelled) {
+        setLoginEmailStatus(status);
+        if (!status.hasEmail) {
+          setUseOtpLogin(false);
+          setOtpLoginSent(false);
+        }
+      }
+    }, 300);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [username, mode]);
+
   const handleSetPassword = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setSuccessMessage(null);
 
     if (password.length < 4) {
       setErrorMessage('Password must be at least 4 characters.');
@@ -78,14 +166,133 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const handleSendEmailVerificationCode = async () => {
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    if (!linkEmailInput.trim()) {
+      setErrorMessage('Please enter an email address to link and verify.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setProgressPercent(40);
+    setProgressLabel('Sending verification code...');
+    sounds.playClick();
+
+    const res = await requestAccountEmailCode(
+      linkEmailInput.trim(),
+      'verify_email',
+      currentEmailStatus?.username
+    );
+    setIsSubmitting(false);
+    setProgressPercent(0);
+
+    if (!res.success) {
+      setErrorMessage(res.error || 'Could not send verification code.');
+    } else {
+      setLinkCodeSent(true);
+      setSuccessMessage('Verification code sent. Check your inbox and enter the 6-digit code below.');
+    }
+  };
+
+  const handleVerifyAndLinkEmail = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    if (!linkEmailInput.trim() || !linkCodeInput.trim()) {
+      setErrorMessage('Enter both your email address and the 6-digit verification code.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setProgressPercent(50);
+    setProgressLabel('Verifying email...');
+    sounds.playClick();
+
+    const res = await verifyAndLinkAccountEmail(linkEmailInput, linkCodeInput);
+    setIsSubmitting(false);
+    setProgressPercent(0);
+
+    if (!res.success) {
+      setErrorMessage(res.error || 'Email verification failed.');
+    } else {
+      setLinkCodeSent(false);
+      setLinkCodeInput('');
+      setSuccessMessage(`Email ${res.email} is now verified and linked to your account.`);
+      await refreshCurrentEmailStatus();
+    }
+  };
+
+  const handleSendOtpLoginCode = async () => {
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    if (!loginEmailStatus?.hasEmail || !loginEmailStatus.email) {
+      setErrorMessage('This username does not have a linked email.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setProgressPercent(35);
+    setProgressLabel('Sending one-time verification code...');
+    sounds.playClick();
+
+    const res = await requestAccountEmailCode(
+      loginEmailStatus.email,
+      'login_code',
+      loginEmailStatus.username || username.trim()
+    );
+    setIsSubmitting(false);
+    setProgressPercent(0);
+
+    if (!res.success) {
+      setErrorMessage(res.error || 'Failed to send one-time verification code.');
+    } else {
+      setOtpLoginSent(true);
+      setSuccessMessage(
+        `One-time verification code sent to ${loginEmailStatus.maskedEmail || 'your linked email'}.`
+      );
+    }
+  };
+
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setSuccessMessage(null);
 
     if (!username.trim()) {
       setErrorMessage('Please enter your username.');
       return;
     }
+
+    if (useOtpLogin) {
+      if (!otpLoginCode.trim()) {
+        setErrorMessage('Please enter the 6-digit verification code sent to your email.');
+        return;
+      }
+      setIsSubmitting(true);
+      setProgressPercent(10);
+      setProgressLabel('Verifying one-time code...');
+      sounds.playClick();
+
+      const res = await loginWithEmailCode(username, otpLoginCode, handleProgress);
+      if (!res.success) {
+        setIsSubmitting(false);
+        setProgressPercent(0);
+        setErrorMessage(res.error || 'One-time code sign-in failed.');
+      } else {
+        setProgressPercent(100);
+        setProgressLabel('Signed in!');
+        setSuccessMessage('Logged in with one-time verification code.');
+        setTimeout(() => {
+          setIsSubmitting(false);
+          onAuthenticated?.(res.profile?.avatar);
+          onClose?.();
+        }, 320);
+      }
+      return;
+    }
+
     if (!password) {
       setErrorMessage('Please enter your password.');
       return;
@@ -122,6 +329,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const handleRegister = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
+    setSuccessMessage(null);
 
     if (username.trim().length < 2) {
       setErrorMessage('Username must be at least 2 characters.');
@@ -159,22 +367,118 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handlePasswordReset = async (e: React.FormEvent) => {
+  const handleSendRecoveryCode = async (e: React.FormEvent) => {
     e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    if (!resetEmail.trim()) {
+    const trimmed = resetIdentifier.trim();
+    if (!trimmed) {
+      setErrorMessage('Please enter your username or verified email address.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setProgressPercent(28);
+    setProgressLabel('Looking up verified email...');
+    sounds.playClick();
+
+    const status = await lookupUsernameEmailStatus(trimmed);
+    if (!status.found) {
+      setIsSubmitting(false);
+      setProgressPercent(0);
+      setErrorMessage('No account was found for that username or email.');
+      return;
+    }
+    if (!status.hasEmail || !status.email || !status.emailVerified) {
+      setIsSubmitting(false);
+      setProgressPercent(0);
+      setErrorMessage(
+        'This account does not have a verified email linked yet. Add and verify an email in Set Password first.'
+      );
+      return;
+    }
+
+    setProgressPercent(60);
+    setProgressLabel('Sending recovery code...');
+    const reqRes = await requestAccountEmailCode(status.email, 'password_reset', status.username);
+    setIsSubmitting(false);
+    setProgressPercent(0);
+
+    if (!reqRes.success) {
+      setErrorMessage(reqRes.error || 'Failed to send recovery code.');
+    } else {
+      setResetResolvedEmail(status.email);
+      setResetMaskedEmail(status.maskedEmail || status.email);
+      setResetCodeSent(true);
+      setSuccessMessage(
+        `6-digit recovery code sent to ${status.maskedEmail || 'your verified email'}. Enter it below with a new password.`
+      );
+    }
+  };
+
+  const handleConfirmResetWithCode = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    if (!resetCode.trim()) {
+      setErrorMessage('Enter the 6-digit verification code from your email.');
+      return;
+    }
+    if (resetNewPassword.length < 4) {
+      setErrorMessage('New password must be at least 4 characters.');
+      return;
+    }
+    if (resetNewPassword !== resetConfirmPassword) {
+      setErrorMessage('Passwords do not match.');
+      return;
+    }
+
+    setIsSubmitting(true);
+    setProgressPercent(55);
+    setProgressLabel('Verifying code and updating password...');
+    sounds.playClick();
+
+    const res = await resetAccountPasswordWithEmailCode(
+      resetIdentifier.trim() || resetResolvedEmail,
+      resetCode.trim(),
+      resetNewPassword
+    );
+
+    setIsSubmitting(false);
+    setProgressPercent(0);
+
+    if (!res.success) {
+      setErrorMessage(res.error || 'Password recovery failed.');
+    } else {
+      setSuccessMessage('Password updated successfully. You can now sign in with your new password.');
+      setResetCodeSent(false);
+      setResetCode('');
+      setResetNewPassword('');
+      setResetConfirmPassword('');
+      setTimeout(() => {
+        setMode('login');
+      }, 900);
+    }
+  };
+
+  const handleFirebasePasswordReset = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    if (!firebaseResetEmail.trim()) {
       setErrorMessage('Please enter your email address.');
       return;
     }
 
     setIsSubmitting(true);
     setProgressPercent(35);
-    setProgressLabel('Sending reset email...');
+    setProgressLabel('Sending Firebase reset link...');
     sounds.playClick();
 
-    const res = await sendAccountPasswordResetEmail(resetEmail);
+    const res = await sendAccountPasswordResetEmail(firebaseResetEmail);
     setIsSubmitting(false);
     setProgressPercent(0);
 
@@ -182,7 +486,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setErrorMessage(res.error || 'Failed to send password reset email.');
     } else {
       setSuccessMessage(
-        `If an account exists for ${resetEmail.trim()}, a password reset email has been sent. Check your inbox and spam folder.`
+        `If a Firebase login exists for ${firebaseResetEmail.trim()}, a password reset email has been sent.`
       );
     }
   };
@@ -290,7 +594,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   return (
     <FullScreenGlassShell
       title="Account & Security"
-      subtitle="Type in the username and password or create a new account to use CubioWorkshop!"
+      subtitle="Sign in with password or one-time email verification code, link and verify your email, or recover your password."
       icon={<Shield className="w-5 h-5 text-indigo-600 dark:text-indigo-300" />}
       onBack={onClose}
       backLabel="Back"
@@ -346,7 +650,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/60 dark:hover:bg-white/10'
             }`}
           >
-            Set Password
+            Security & Email
           </button>
         </div>
 
@@ -361,7 +665,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {isSubmitting && (
           <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-white/45 dark:bg-white/10 border border-white/75 dark:border-white/20 space-y-2 shadow-sm">
             <div className="flex items-center justify-between text-[11px] font-bold text-slate-800 dark:text-slate-100">
-              <span>{progressLabel || 'Signing in...'}</span>
+              <span>{progressLabel || 'Working...'}</span>
               <span className="font-mono tabular-nums">{Math.round(progressPercent)}%</span>
             </div>
             <div className="h-2.5 w-full rounded-full backdrop-blur-md bg-slate-900/10 dark:bg-white/10 border border-white/60 dark:border-white/15 overflow-hidden">
@@ -380,90 +684,168 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           </div>
         )}
 
-        {/* Mode: Secure Account / Add Password */}
+        {/* Mode: Secure Account / Email Verification / Password */}
         {mode === 'secure' && (
-          <form onSubmit={handleSetPassword} className="space-y-4">
-            <div className="p-4 rounded-2xl backdrop-blur-xl bg-indigo-500/10 dark:bg-indigo-500/20 border border-indigo-400/35 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-              <span className="font-bold text-slate-900 dark:text-white block mb-1">
-                Secure your account! Add a password now.
-              </span>
-              To protect your maps and created items across devices, add a password to your account.
-            </div>
+          <div className="space-y-5">
+            {/* Link & Verify Email Card */}
+            <form
+              onSubmit={handleVerifyAndLinkEmail}
+              className="p-4 rounded-2xl backdrop-blur-xl bg-white/50 dark:bg-white/[0.06] border border-white/80 dark:border-white/15 space-y-3"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <Mail className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                  <span className="text-xs font-black text-slate-900 dark:text-white">
+                    Link & Verify Recovery Email
+                  </span>
+                </div>
+                {currentEmailStatus?.emailVerified ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold">
+                    <CheckCircle2 className="w-3 h-3" />
+                    Verified
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-800 dark:text-amber-200 text-[10px] font-bold">
+                    Not verified
+                  </span>
+                )}
+              </div>
 
-            <div className="space-y-3">
-              <div>
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
-                  Create Password
-                </label>
-                <div className="relative">
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                Add and verify an email on your account ({currentEmailStatus?.username || 'Player'}) to enable password recovery and one-time verification code sign-in.
+              </p>
+
+              <div className="flex gap-2">
+                <input
+                  type="email"
+                  value={linkEmailInput}
+                  onChange={(e) => setLinkEmailInput(e.target.value)}
+                  placeholder="you@example.com"
+                  className="flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition"
+                />
+                <button
+                  type="button"
+                  disabled={isSubmitting}
+                  onClick={handleSendEmailVerificationCode}
+                  className="px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs shadow transition cursor-pointer disabled:opacity-50 shrink-0 flex items-center gap-1.5"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{linkCodeSent ? 'Resend' : 'Send Code'}</span>
+                </button>
+              </div>
+
+              {linkCodeSent && (
+                <div className="flex gap-2">
                   <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Enter a secure password"
-                    required
-                    className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition pr-10"
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={linkCodeInput}
+                    onChange={(e) => setLinkCodeInput(e.target.value)}
+                    placeholder="Enter 6-digit code"
+                    className="flex-1 min-w-0 px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs font-mono tracking-widest outline-none transition"
                   />
                   <button
-                    type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-2.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow transition cursor-pointer disabled:opacity-50 shrink-0"
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    Verify Email
                   </button>
+                </div>
+              )}
+
+              {currentEmailStatus?.emailVerified && currentEmailStatus.email && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setErrorMessage(null);
+                    setSuccessMessage(null);
+                    setResetIdentifier(currentEmailStatus.username || currentEmailStatus.email || '');
+                    setResetResolvedEmail(currentEmailStatus.email || '');
+                    setResetMaskedEmail(currentEmailStatus.maskedEmail || currentEmailStatus.email || '');
+                    setResetCodeSent(false);
+                    setMode('reset');
+                  }}
+                  className="w-full py-2.5 px-3 rounded-2xl backdrop-blur-xl bg-white/65 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-indigo-700 dark:text-indigo-200 font-bold text-xs transition cursor-pointer"
+                >
+                  Recover / Reset Password via Verified Email ({currentEmailStatus.maskedEmail})
+                </button>
+              )}
+            </form>
+
+            {/* Set Password Form */}
+            <form onSubmit={handleSetPassword} className="space-y-4">
+              <div className="p-4 rounded-2xl backdrop-blur-xl bg-indigo-500/10 dark:bg-indigo-500/20 border border-indigo-400/35 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+                <span className="font-bold text-slate-900 dark:text-white block mb-1">
+                  Set or Update Account Password
+                </span>
+                To protect your maps and created items across devices, save a password to your account.
+              </div>
+
+              <div className="space-y-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                    Create Password
+                  </label>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Enter a secure password"
+                      required
+                      className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition pr-10"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-2.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                    Confirm Password
+                  </label>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={confirmPassword}
+                    onChange={(e) => setConfirmPassword(e.target.value)}
+                    placeholder="Re-enter password"
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition"
+                  />
                 </div>
               </div>
 
-              <div>
-                <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
-                  Confirm Password
-                </label>
-                <input
-                  type={showPassword ? 'text' : 'password'}
-                  value={confirmPassword}
-                  onChange={(e) => setConfirmPassword(e.target.value)}
-                  placeholder="Re-enter password"
-                  required
-                  className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition"
-                />
-              </div>
-            </div>
-
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full py-3 rounded-2xl backdrop-blur-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs shadow-lg transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              <Lock className="w-3.5 h-3.5" />
-              <span>{isSubmitting ? 'Saving to Firebase...' : 'Save Password & Secure Account'}</span>
-            </button>
-
-            {onClose && (
               <button
-                type="button"
-                onClick={() => {
-                  sounds.playClick();
-                  onClose();
-                }}
-                className="w-full py-2.5 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-white/90 dark:border-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white font-bold text-xs transition cursor-pointer"
+                type="submit"
+                disabled={isSubmitting}
+                className="w-full py-3 rounded-2xl backdrop-blur-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs shadow-lg transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
               >
-                Skip for now
+                <Lock className="w-3.5 h-3.5" />
+                <span>{isSubmitting ? 'Saving...' : 'Save Password & Secure Account'}</span>
               </button>
-            )}
 
-            <div className="text-center pt-1">
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playClick();
-                  setMode('login');
-                }}
-                className="text-xs text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition cursor-pointer font-semibold"
-              >
-                Already have an account? Log in with password
-              </button>
-            </div>
-          </form>
+              {onClose && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    onClose();
+                  }}
+                  className="w-full py-2.5 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-white/90 dark:border-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white font-bold text-xs transition cursor-pointer"
+                >
+                  Done
+                </button>
+              )}
+            </form>
+          </div>
         )}
 
         {/* Mode: Login */}
@@ -487,46 +869,101 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               </div>
 
-              <div>
-                <div className="flex items-center justify-between mb-1">
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
-                    Password
-                  </label>
+              {loginEmailStatus?.hasEmail && (
+                <div className="p-3 rounded-2xl backdrop-blur-xl bg-sky-500/12 dark:bg-sky-500/18 border border-sky-400/40 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <div className="text-[11px] font-bold text-slate-800 dark:text-sky-100 truncate">
+                      Linked email: {loginEmailStatus.maskedEmail}
+                    </div>
+                  </div>
                   <button
                     type="button"
                     onClick={() => {
                       sounds.playClick();
                       setErrorMessage(null);
                       setSuccessMessage(null);
-                      if (username.includes('@')) {
-                        setResetEmail(username.trim());
-                      }
-                      setMode('reset');
+                      setUseOtpLogin((prev) => !prev);
                     }}
-                    className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:text-indigo-600 dark:hover:text-indigo-200 transition cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/75 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-white/80 dark:border-white/20 text-[11px] font-bold text-indigo-700 dark:text-indigo-200 transition cursor-pointer shrink-0"
                   >
-                    Forgot Password?
+                    {useOtpLogin ? 'Use password instead' : 'Use one-time verification code instead'}
                   </button>
                 </div>
-                <div className="relative">
-                  <input
-                    type={showPassword ? 'text' : 'password'}
-                    value={password}
-                    onChange={(e) => setPassword(e.target.value)}
-                    placeholder="Account password"
-                    required
-                    className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition pl-9 pr-10"
-                  />
-                  <Key className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              )}
+
+              {!useOtpLogin ? (
+                <div>
+                  <div className="flex items-center justify-between mb-1">
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block">
+                      Password
+                    </label>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setErrorMessage(null);
+                        setSuccessMessage(null);
+                        setResetIdentifier(username.trim());
+                        setResetCodeSent(false);
+                        setMode('reset');
+                      }}
+                      className="text-[11px] font-bold text-indigo-700 dark:text-indigo-300 hover:text-indigo-600 dark:hover:text-indigo-200 transition cursor-pointer"
+                    >
+                      Forgot Password?
+                    </button>
+                  </div>
+                  <div className="relative">
+                    <input
+                      type={showPassword ? 'text' : 'password'}
+                      value={password}
+                      onChange={(e) => setPassword(e.target.value)}
+                      placeholder="Account password"
+                      required
+                      className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition pl-9 pr-10"
+                    />
+                    <Key className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="absolute right-3 top-2.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    >
+                      {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-3">
                   <button
                     type="button"
-                    onClick={() => setShowPassword(!showPassword)}
-                    className="absolute right-3 top-2.5 text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white"
+                    disabled={isSubmitting}
+                    onClick={handleSendOtpLoginCode}
+                    className="w-full py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-sky-600 hover:bg-sky-500 text-white font-bold text-xs shadow transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
                   >
-                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                    <Send className="w-3.5 h-3.5" />
+                    <span>
+                      {otpLoginSent
+                        ? 'Resend One-Time Verification Code'
+                        : `Send Code to ${loginEmailStatus?.maskedEmail || 'Email'}`}
+                    </span>
                   </button>
+
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                      One-Time Verification Code
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={otpLoginCode}
+                      onChange={(e) => setOtpLoginCode(e.target.value)}
+                      placeholder="Enter 6-digit code from email"
+                      required
+                      className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs font-mono tracking-widest outline-none transition"
+                    />
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
             <button
@@ -535,7 +972,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
               className="w-full py-3 rounded-2xl backdrop-blur-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs shadow-lg transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
             >
               <Lock className="w-3.5 h-3.5" />
-              <span>{isSubmitting ? 'Authenticating...' : 'Log In'}</span>
+              <span>
+                {isSubmitting
+                  ? 'Authenticating...'
+                  : useOtpLogin
+                    ? 'Verify Code & Log In'
+                    : 'Log In'}
+              </span>
             </button>
 
             {googleButtonBlock}
@@ -563,47 +1006,148 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 }}
                 className="text-indigo-700 dark:text-indigo-300 hover:text-indigo-600 dark:hover:text-indigo-200 transition cursor-pointer font-bold"
               >
-                Add a password
+                Add password or email
               </button>
             </div>
           </form>
         )}
 
-        {/* Mode: Forgot Password / Reset Email */}
+        {/* Mode: Forgot / Recover Password via Verified Email */}
         {mode === 'reset' && (
-          <form onSubmit={handlePasswordReset} className="space-y-4">
+          <div className="space-y-4">
             <div className="p-4 rounded-2xl backdrop-blur-xl bg-indigo-500/10 dark:bg-indigo-500/20 border border-indigo-400/35 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
               <span className="font-bold text-slate-900 dark:text-white block mb-1">
-                Reset Password via Email
+                Recover Password via Verified Email
               </span>
-              Enter the email address linked to your Firebase account and we will send you a password reset link.
+              Enter your username or verified email address. We will send a 6-digit recovery code to your verified email so you can set a new password.
             </div>
 
-            <div>
-              <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
-                Email Address
-              </label>
-              <div className="relative">
-                <input
-                  type="email"
-                  value={resetEmail}
-                  onChange={(e) => setResetEmail(e.target.value)}
-                  placeholder="you@example.com"
-                  required
-                  className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition pl-9"
-                />
-                <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
-              </div>
-            </div>
+            {!resetCodeSent ? (
+              <form onSubmit={handleSendRecoveryCode} className="space-y-3">
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                    Username or Verified Email
+                  </label>
+                  <div className="relative">
+                    <input
+                      type="text"
+                      value={resetIdentifier}
+                      onChange={(e) => setResetIdentifier(e.target.value)}
+                      placeholder="Username or verified email"
+                      required
+                      className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition pl-9"
+                    />
+                    <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+                  </div>
+                </div>
 
-            <button
-              type="submit"
-              disabled={isSubmitting}
-              className="w-full py-3 rounded-2xl backdrop-blur-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs shadow-lg transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
-            >
-              <Mail className="w-3.5 h-3.5" />
-              <span>{isSubmitting ? 'Sending Reset Email...' : 'Send Reset Email'}</span>
-            </button>
+                <button
+                  type="submit"
+                  disabled={isSubmitting}
+                  className="w-full py-3 rounded-2xl backdrop-blur-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs shadow-lg transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{isSubmitting ? 'Sending Recovery Code...' : 'Send 6-Digit Recovery Code'}</span>
+                </button>
+              </form>
+            ) : (
+              <form onSubmit={handleConfirmResetWithCode} className="space-y-3">
+                <div className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                  Recovery email: <span className="font-bold text-slate-900 dark:text-white">{resetMaskedEmail}</span>
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                    6-Digit Verification Code
+                  </label>
+                  <input
+                    type="text"
+                    inputMode="numeric"
+                    maxLength={8}
+                    value={resetCode}
+                    onChange={(e) => setResetCode(e.target.value)}
+                    placeholder="Enter 6-digit code"
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs font-mono tracking-widest outline-none transition"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                    New Password
+                  </label>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={resetNewPassword}
+                    onChange={(e) => setResetNewPassword(e.target.value)}
+                    placeholder="Enter new password (min 4 chars)"
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition"
+                  />
+                </div>
+
+                <div>
+                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                    Confirm New Password
+                  </label>
+                  <input
+                    type={showPassword ? 'text' : 'password'}
+                    value={resetConfirmPassword}
+                    onChange={(e) => setResetConfirmPassword(e.target.value)}
+                    placeholder="Re-enter new password"
+                    required
+                    className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition"
+                  />
+                </div>
+
+                <div className="flex gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setResetCodeSent(false)}
+                    className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-white/10 border border-white/80 dark:border-white/20 text-slate-700 dark:text-slate-200 text-xs font-bold cursor-pointer"
+                  >
+                    Back
+                  </button>
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="flex-1 py-3 rounded-2xl backdrop-blur-xl bg-emerald-600 hover:bg-emerald-500 text-white font-black text-xs shadow-lg transition cursor-pointer disabled:opacity-50"
+                  >
+                    Verify Code & Reset Password
+                  </button>
+                </div>
+              </form>
+            )}
+
+            <div className="pt-1 border-t border-white/50 dark:border-white/10 space-y-2">
+              <button
+                type="button"
+                onClick={() => setShowFirebaseLinkReset((prev) => !prev)}
+                className="w-full text-center text-[11px] font-semibold text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white transition cursor-pointer"
+              >
+                {showFirebaseLinkReset ? 'Hide Firebase Reset Link Option' : 'Use Firebase Email Link Instead'}
+              </button>
+
+              {showFirebaseLinkReset && (
+                <form onSubmit={handleFirebasePasswordReset} className="flex gap-2">
+                  <input
+                    type="email"
+                    value={firebaseResetEmail}
+                    onChange={(e) => setFirebaseResetEmail(e.target.value)}
+                    placeholder="Firebase account email"
+                    required
+                    className="flex-1 min-w-0 px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 text-slate-900 dark:text-white text-xs outline-none"
+                  />
+                  <button
+                    type="submit"
+                    disabled={isSubmitting}
+                    className="px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-white/75 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-white/80 dark:border-white/20 text-slate-800 dark:text-white font-bold text-xs cursor-pointer shrink-0"
+                  >
+                    Send Link
+                  </button>
+                </form>
+              )}
+            </div>
 
             <div className="text-center pt-1">
               <button
@@ -620,7 +1164,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 <span>Back to Log In</span>
               </button>
             </div>
-          </form>
+          </div>
         )}
 
         {/* Mode: Register */}
@@ -712,3 +1256,4 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     </FullScreenGlassShell>
   );
 };
+

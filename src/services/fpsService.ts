@@ -1,8 +1,10 @@
 import { useEffect, useState } from 'react';
 
 export type FpsCapOption = 'auto' | 30 | 60 | 120;
+export type LowRamModeOption = 'auto' | 'on' | 'off';
 
 const FPS_STORAGE_KEY = 'cag_fps_cap';
+const LOW_RAM_STORAGE_KEY = 'cag_low_ram_mode';
 
 export function getFpsCap(): FpsCapOption {
   try {
@@ -38,3 +40,66 @@ export function useFpsCap(): FpsCapOption {
 
   return fpsCap;
 }
+
+export function getLowRamMode(): LowRamModeOption {
+  try {
+    const raw = localStorage.getItem(LOW_RAM_STORAGE_KEY);
+    if (raw === 'on' || raw === 'off') return raw;
+    return 'auto';
+  } catch {
+    return 'auto';
+  }
+}
+
+export function setLowRamMode(mode: LowRamModeOption): void {
+  try {
+    localStorage.setItem(LOW_RAM_STORAGE_KEY, mode);
+    window.dispatchEvent(new CustomEvent('cag_low_ram_update'));
+  } catch {}
+}
+
+export function isDeviceLowRamHardware(): boolean {
+  try {
+    const nav = navigator as Navigator & { deviceMemory?: number };
+    const mem = typeof nav.deviceMemory === 'number' ? nav.deviceMemory : undefined;
+    const cores = typeof nav.hardwareConcurrency === 'number' ? nav.hardwareConcurrency : undefined;
+    const ua = String(nav.userAgent || '');
+    const isChromebook = /\bCrOS\b/i.test(ua);
+    if (mem !== undefined && mem <= 4) return true;
+    if (isChromebook && (cores === undefined || cores <= 4)) return true;
+    if (cores !== undefined && cores <= 2) return true;
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function isLowRamModeActive(): boolean {
+  const pref = getLowRamMode();
+  if (pref === 'on') return true;
+  if (pref === 'off') return false;
+  return isDeviceLowRamHardware();
+}
+
+export function useLowRamMode(): {
+  mode: LowRamModeOption;
+  active: boolean;
+  hardwareDetected: boolean;
+} {
+  const [mode, setModeState] = useState<LowRamModeOption>(() => getLowRamMode());
+  const hardwareDetected = isDeviceLowRamHardware();
+
+  useEffect(() => {
+    const sync = () => setModeState(getLowRamMode());
+    window.addEventListener('cag_low_ram_update', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('cag_low_ram_update', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  const active = mode === 'on' ? true : mode === 'off' ? false : hardwareDetected;
+  return { mode, active, hardwareDetected };
+}
+

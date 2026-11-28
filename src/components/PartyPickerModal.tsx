@@ -92,9 +92,11 @@ export const PartyPickerModal: React.FC<PartyPickerModalProps> = ({
                 <Wifi className="w-5 h-5" />
               </div>
               <div>
-                <div className="text-sm font-black text-slate-900 dark:text-white">Wi-Fi Party</div>
+                <div className="text-sm font-black text-slate-900 dark:text-white">
+                  Rooms (Wi-Fi Only)
+                </div>
                 <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                  Scan nearby rooms or share a code on your local Wi-Fi
+                  Wi-Fi only, no cross networking · TV shared screen, phone controllers & laptops
                 </div>
               </div>
             </div>

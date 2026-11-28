@@ -1,6 +1,7 @@
 import 'dotenv/config';
 import express from 'express';
 import http from 'node:http';
+import crypto from 'node:crypto';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -3216,10 +3217,14 @@ Return ONLY valid JSON with:
     updatedAt: number;
   }
 
+  type WifiDeviceRole = 'tv_host' | 'phone_controller' | 'laptop_independent';
+
   interface WifiPlayerRecord {
     id: string;
     name: string;
     avatar: Record<string, any>;
+    deviceRole?: WifiDeviceRole;
+    voiceEnabled?: boolean;
     pos: WifiPlayerPos | null;
     joinedAt: number;
     disconnectedAt?: number;
@@ -3337,16 +3342,30 @@ Return ONLY valid JSON with:
     return netA === netB || (netA === 'local-wifi' && netB === 'local-wifi');
   }
 
+  function normalizeRoomCode(raw: unknown): string {
+    return String(raw || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  }
+
+  function formatRoomCode(raw: string): string {
+    const clean = normalizeRoomCode(raw);
+    if (clean.length === 6) return `${clean.slice(0, 3)}-${clean.slice(3)}`;
+    return clean;
+  }
+
   function generateWifiCode(): string {
-    const chars = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
-    for (let attempt = 0; attempt < 25; attempt++) {
+    const letters = 'ABCDEFGHJKLMNPQRSTUVWXYZ';
+    const digits = '0123456789';
+    for (let attempt = 0; attempt < 40; attempt++) {
       let code = '';
-      for (let i = 0; i < 5; i++) {
-        code += chars[Math.floor(Math.random() * chars.length)];
+      for (let i = 0; i < 3; i++) {
+        code += letters[Math.floor(Math.random() * letters.length)];
+      }
+      for (let i = 0; i < 3; i++) {
+        code += digits[Math.floor(Math.random() * digits.length)];
       }
       if (!wifiRooms.has(code)) return code;
     }
-    return `${Date.now().toString(36).slice(-5).toUpperCase()}`;
+    return `CUB${String(Date.now() % 1000).padStart(3, '0')}`;
   }
 
   function serializeWifiRoom(room: WifiPartyRoom) {
@@ -4179,6 +4198,311 @@ Return ONLY valid JSON with:
     res.json({ ok: true });
   });
 
+  // =========================================================================
+  // Email Verification, Password Recovery & One-Time Sign-In Code Routes
+  // =========================================================================
+  type EmailCodePurpose = 'verify_email' | 'reset_password' | 'login_otp';
+  interface StoredEmailCodeEntry {
+    salt: string;
+    codeHash: string;
+    email: string;
+    usernameLower: string;
+    purpose: EmailCodePurpose;
+    expiresAt: number;
+    attempts: number;
+    lastSentAt: number;
+  }
+
+  const emailOtpStore = new Map<string, StoredEmailCodeEntry>();
+  const EMAIL_CODE_TTL_MS = 10 * 60 * 1000;
+  const EMAIL_CODE_MAX_ATTEMPTS = 5;
+  const EMAIL_CODE_COOLDOWN_MS = 20 * 1000;
+
+  function hashEmailOtp(salt: string, code: string): string {
+    return crypto.createHash('sha256').update(`${salt}:${code}`).digest('hex');
+  }
+
+  function buildEmailOtpKey(purpose: EmailCodePurpose, email: string, usernameLower: string): string {
+    return `${purpose}:${email}:${usernameLower || '_'}`;
+  }
+
+  async function dispatchVerificationEmail(
+    toEmail: string,
+    code: string,
+    purpose: EmailCodePurpose,
+    username?: string
+  ): Promise<{ ok: true } | { ok: false; status: number; error: string }> {
+    const resendKey = (process.env.RESEND_API_KEY || '').trim();
+    const brevoKey = (process.env.BREVO_API_KEY || '').trim();
+    const webhookUrl = (process.env.EMAIL_WEBHOOK_URL || '').trim();
+    const fromAddr = (process.env.EMAIL_FROM || 'Cubio <noreply@cubioplay.com>').trim();
+
+    const safeUser = stripEmojis(String(username || '')).slice(0, 32);
+    const subject =
+      purpose === 'verify_email'
+        ? 'Cubio Email Verification Code'
+        : purpose === 'reset_password'
+        ? 'Cubio Password Recovery Code'
+        : 'Cubio One-Time Sign-In Code';
+    const actionText =
+      purpose === 'verify_email'
+        ? 'verify your email address'
+        : purpose === 'reset_password'
+        ? 'reset your account password'
+        : 'sign in to your account';
+
+    const textBody = [
+      safeUser ? `Hello ${safeUser},` : 'Hello,',
+      '',
+      `Your 6-digit Cubio verification code to ${actionText} is: ${code}`,
+      '',
+      'This code expires in 10 minutes. Never share this code with anyone.',
+      'https://cubioplay.com',
+    ].join('\n');
+
+    const htmlBody = `
+      <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px;border-radius:16px;border:1px solid #e2e8f0;">
+        <h2 style="margin:0 0 8px 0;color:#0f172a;">${subject}</h2>
+        <p style="margin:0 0 16px 0;color:#475569;font-size:14px;">
+          ${safeUser ? `Hello ${safeUser}, use` : 'Use'} this 6-digit code to ${actionText}:
+        </p>
+        <div style="font-size:32px;font-weight:800;letter-spacing:8px;padding:16px;text-align:center;background:#f1f5f9;border-radius:12px;color:#0f172a;font-family:monospace;">
+          ${code}
+        </div>
+        <p style="margin:16px 0 0 0;color:#64748b;font-size:12px;">
+          This code expires in 10 minutes. Sent for cubioplay.com.
+        </p>
+      </div>
+    `;
+
+    if (resendKey) {
+      try {
+        const resp = await fetch('https://api.resend.com/emails', {
+          method: 'POST',
+          headers: {
+            Authorization: `Bearer ${resendKey}`,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            from: fromAddr,
+            to: [toEmail],
+            subject,
+            text: textBody,
+            html: htmlBody,
+          }),
+        });
+        if (resp.ok) return { ok: true };
+        const errBody = await resp.text().catch(() => '');
+        return {
+          ok: false,
+          status: 502,
+          error: `Email delivery provider returned an error (${resp.status}): ${errBody.slice(0, 140)}`,
+        };
+      } catch (err: any) {
+        return {
+          ok: false,
+          status: 502,
+          error: err?.message || 'Failed to reach Resend email service.',
+        };
+      }
+    }
+
+    if (brevoKey) {
+      try {
+        const emailMatch = fromAddr.match(/<([^>]+)>/);
+        const senderEmail = emailMatch ? emailMatch[1].trim() : fromAddr;
+        const senderName = emailMatch ? fromAddr.replace(/<[^>]+>/, '').trim() || 'Cubio' : 'Cubio';
+        const resp = await fetch('https://api.brevo.com/v3/smtp/email', {
+          method: 'POST',
+          headers: {
+            'api-key': brevoKey,
+            'Content-Type': 'application/json',
+          },
+          body: JSON.stringify({
+            sender: { name: senderName, email: senderEmail },
+            to: [{ email: toEmail }],
+            subject,
+            textContent: textBody,
+            htmlContent: htmlBody,
+          }),
+        });
+        if (resp.ok) return { ok: true };
+        const errBody = await resp.text().catch(() => '');
+        return {
+          ok: false,
+          status: 502,
+          error: `Brevo email delivery failed (${resp.status}): ${errBody.slice(0, 140)}`,
+        };
+      } catch (err: any) {
+        return {
+          ok: false,
+          status: 502,
+          error: err?.message || 'Failed to reach Brevo email service.',
+        };
+      }
+    }
+
+    if (webhookUrl) {
+      try {
+        const parsed = new URL(webhookUrl);
+        if (parsed.protocol !== 'https:' && parsed.protocol !== 'http:') {
+          return { ok: false, status: 500, error: 'Invalid EMAIL_WEBHOOK_URL protocol.' };
+        }
+        const hostLower = parsed.hostname.toLowerCase();
+        if (
+          hostLower === 'localhost' ||
+          hostLower === '127.0.0.1' ||
+          hostLower === '::1' ||
+          hostLower === '169.254.169.254' ||
+          hostLower.startsWith('10.') ||
+          hostLower.startsWith('192.168.')
+        ) {
+          return { ok: false, status: 500, error: 'Blocked private EMAIL_WEBHOOK_URL host.' };
+        }
+        const resp = await fetch(parsed.toString(), {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            from: fromAddr,
+            to: toEmail,
+            subject,
+            text: textBody,
+            html: htmlBody,
+            purpose,
+          }),
+        });
+        if (resp.ok) return { ok: true };
+        return {
+          ok: false,
+          status: 502,
+          error: `Email webhook returned HTTP ${resp.status}.`,
+        };
+      } catch (err: any) {
+        return {
+          ok: false,
+          status: 502,
+          error: err?.message || 'Failed to invoke email webhook.',
+        };
+      }
+    }
+
+    return {
+      ok: false,
+      status: 503,
+      error:
+        'Email delivery is not configured on the server yet. Add RESEND_API_KEY, BREVO_API_KEY, or EMAIL_WEBHOOK_URL in Settings -> Secrets.',
+    };
+  }
+
+  app.post('/api/auth/request-email-code', async (req, res) => {
+    const rawEmail = String(req.body?.email || '').trim().toLowerCase();
+    const rawUsername = String(req.body?.username || '').trim();
+    const rawPurpose = String(req.body?.purpose || 'verify_email') as EmailCodePurpose;
+    const purpose: EmailCodePurpose =
+      rawPurpose === 'reset_password' || rawPurpose === 'login_otp' ? rawPurpose : 'verify_email';
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+      res.status(400).json({ error: 'Please enter a valid email address.' });
+      return;
+    }
+
+    const usernameLower = rawUsername.toLowerCase();
+    const key = buildEmailOtpKey(purpose, rawEmail, usernameLower);
+    const existing = emailOtpStore.get(key);
+    const now = Date.now();
+    if (existing && now - existing.lastSentAt < EMAIL_CODE_COOLDOWN_MS) {
+      const waitSec = Math.ceil((EMAIL_CODE_COOLDOWN_MS - (now - existing.lastSentAt)) / 1000);
+      res.status(429).json({ error: `Please wait ${waitSec}s before requesting another code.` });
+      return;
+    }
+
+    const code = String(crypto.randomInt(100000, 1000000));
+    const salt = crypto.randomBytes(16).toString('hex');
+    const codeHash = hashEmailOtp(salt, code);
+
+    const delivery = await dispatchVerificationEmail(rawEmail, code, purpose, rawUsername);
+    if (!delivery.ok) {
+      res.status(delivery.status).json({ error: delivery.error });
+      return;
+    }
+
+    emailOtpStore.set(key, {
+      salt,
+      codeHash,
+      email: rawEmail,
+      usernameLower,
+      purpose,
+      expiresAt: now + EMAIL_CODE_TTL_MS,
+      attempts: 0,
+      lastSentAt: now,
+    });
+
+    // Clean up expired entries opportunistically
+    for (const [k, entry] of emailOtpStore.entries()) {
+      if (entry.expiresAt < now) {
+        emailOtpStore.delete(k);
+      }
+    }
+
+    res.json({ ok: true, expiresInSeconds: Math.round(EMAIL_CODE_TTL_MS / 1000) });
+  });
+
+  app.post('/api/auth/verify-email-code', (req, res) => {
+    const rawEmail = String(req.body?.email || '').trim().toLowerCase();
+    const rawUsername = String(req.body?.username || '').trim();
+    const rawCode = String(req.body?.code || '').trim().replace(/\s+/g, '');
+    const rawPurpose = String(req.body?.purpose || 'verify_email') as EmailCodePurpose;
+    const purpose: EmailCodePurpose =
+      rawPurpose === 'reset_password' || rawPurpose === 'login_otp' ? rawPurpose : 'verify_email';
+
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(rawEmail)) {
+      res.status(400).json({ error: 'Invalid email address.' });
+      return;
+    }
+    if (!/^\d{6}$/.test(rawCode)) {
+      res.status(400).json({ error: 'Enter the 6-digit verification code.' });
+      return;
+    }
+
+    const key = buildEmailOtpKey(purpose, rawEmail, rawUsername.toLowerCase());
+    const entry = emailOtpStore.get(key);
+    if (!entry) {
+      res.status(400).json({ error: 'No active verification code found. Please request a new code.' });
+      return;
+    }
+    if (Date.now() > entry.expiresAt) {
+      emailOtpStore.delete(key);
+      res.status(400).json({ error: 'That verification code has expired. Please request a new one.' });
+      return;
+    }
+    if (entry.attempts >= EMAIL_CODE_MAX_ATTEMPTS) {
+      emailOtpStore.delete(key);
+      res.status(429).json({ error: 'Too many incorrect attempts. Please request a new code.' });
+      return;
+    }
+
+    const candidateHash = hashEmailOtp(entry.salt, rawCode);
+    const matches = crypto.timingSafeEqual(
+      Buffer.from(candidateHash, 'hex'),
+      Buffer.from(entry.codeHash, 'hex')
+    );
+
+    if (!matches) {
+      entry.attempts += 1;
+      const remaining = Math.max(0, EMAIL_CODE_MAX_ATTEMPTS - entry.attempts);
+      res.status(400).json({
+        error: remaining > 0
+          ? `Incorrect code (${remaining} attempt${remaining === 1 ? '' : 's'} remaining).`
+          : 'Too many incorrect attempts. Please request a new code.',
+      });
+      if (remaining <= 0) emailOtpStore.delete(key);
+      return;
+    }
+
+    emailOtpStore.delete(key);
+    res.json({ ok: true, email: rawEmail, purpose });
+  });
+
   // Mount Vite in development or serve built static files in production
   const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(__dirname, 'dist');
@@ -4522,6 +4846,11 @@ Return ONLY valid JSON with:
         const scope: 'wifi' | 'online' = msg.scope === 'online' ? 'online' : 'wifi';
         const gameMode: 'free' | 'coop' | 'race' =
           msg.gameMode === 'race' ? 'race' : msg.gameMode === 'coop' ? 'coop' : 'free';
+        const deviceRole: WifiDeviceRole =
+          msg.deviceRole === 'tv_host' || msg.deviceRole === 'phone_controller' || msg.deviceRole === 'laptop_independent'
+            ? msg.deviceRole
+            : 'laptop_independent';
+        const voiceEnabled = Boolean(msg.voiceEnabled);
         const discoverable = msg.discoverable !== false;
         const maxPlayers = clampMaxPlayers(msg.maxPlayers, 4);
         const code = generateWifiCode();
@@ -4561,6 +4890,8 @@ Return ONLY valid JSON with:
                 id: playerId,
                 name: playerName,
                 avatar,
+                deviceRole,
+                voiceEnabled,
                 pos: null,
                 joinedAt: Date.now(),
               },
@@ -4579,7 +4910,7 @@ Return ONLY valid JSON with:
       }
 
       if (msg.type === 'rejoin_party') {
-        const code = String(msg.code || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+        const code = normalizeRoomCode(msg.code);
         const playerId = String(msg.playerId || '').trim();
         if (!code || !playerId) {
           sendWsJson(ws, { type: 'error', message: 'Missing party code or player ID for rejoin.' });
@@ -4597,6 +4928,10 @@ Return ONLY valid JSON with:
             ? msg.avatar
             : { name: playerName, color: '#38bdf8', eyeStyle: 'normal', hat: 'none', trail: 'none' };
         const incomingOriginalHostId = String(msg.originalHostId || '').trim();
+        const incomingDeviceRole: WifiDeviceRole | undefined =
+          msg.deviceRole === 'tv_host' || msg.deviceRole === 'phone_controller' || msg.deviceRole === 'laptop_independent'
+            ? msg.deviceRole
+            : undefined;
 
         let room = wifiRooms.get(code);
         if (room) {
@@ -4614,6 +4949,8 @@ Return ONLY valid JSON with:
             id: playerId,
             name: playerName,
             avatar,
+            deviceRole: incomingDeviceRole ?? prevPlayer?.deviceRole ?? 'laptop_independent',
+            voiceEnabled: typeof msg.voiceEnabled === 'boolean' ? msg.voiceEnabled : Boolean(prevPlayer?.voiceEnabled),
             pos: prevPlayer?.pos ?? null,
             joinedAt: prevPlayer?.joinedAt ?? Date.now(),
           });
@@ -4642,7 +4979,7 @@ Return ONLY valid JSON with:
         // Room expired (e.g. server restart or long network drop) — deterministically recreate the EXACT same code so every reconnecting peer reunites in one room!
         const mapData = msg.mapData && typeof msg.mapData === 'object' ? msg.mapData : null;
         if (!mapData) {
-          sendWsJson(ws, { type: 'error', message: `Party "${code}" has ended.` });
+          sendWsJson(ws, { type: 'error', message: `Party "${formatRoomCode(code)}" has ended.` });
           return;
         }
         const scope: 'wifi' | 'online' = msg.scope === 'online' ? 'online' : 'wifi';
@@ -4685,6 +5022,8 @@ Return ONLY valid JSON with:
                 id: playerId,
                 name: playerName,
                 avatar,
+                deviceRole: incomingDeviceRole ?? 'laptop_independent',
+                voiceEnabled: Boolean(msg.voiceEnabled),
                 pos: null,
                 joinedAt: Date.now(),
               },
@@ -4702,7 +5041,7 @@ Return ONLY valid JSON with:
       }
 
       if (msg.type === 'rtc_signal') {
-        const code = String(msg.code || '').trim().toUpperCase();
+        const code = normalizeRoomCode(msg.code);
         const fromId = String(msg.fromId || '').trim();
         const targetId = String(msg.targetId || '').trim();
         const room = wifiRooms.get(code);
@@ -4721,22 +5060,80 @@ Return ONLY valid JSON with:
         return;
       }
 
+      if (msg.type === 'set_device_role') {
+        const code = normalizeRoomCode(msg.code);
+        const playerId = String(msg.playerId || '').trim();
+        const room = wifiRooms.get(code);
+        const player = room?.players.get(playerId);
+        if (!room || !player) return;
+        const nextRole: WifiDeviceRole =
+          msg.deviceRole === 'tv_host' || msg.deviceRole === 'phone_controller' || msg.deviceRole === 'laptop_independent'
+            ? msg.deviceRole
+            : 'laptop_independent';
+        player.deviceRole = nextRole;
+        room.updatedAt = new Date().toISOString();
+        broadcastToRoom(code, { type: 'party_state', party: serializeWifiRoom(room) });
+        return;
+      }
+
+      if (msg.type === 'voice_state') {
+        const code = normalizeRoomCode(msg.code);
+        const playerId = String(msg.playerId || '').trim();
+        const room = wifiRooms.get(code);
+        const player = room?.players.get(playerId);
+        if (!room || !player) return;
+        player.voiceEnabled = Boolean(msg.voiceEnabled);
+        room.updatedAt = new Date().toISOString();
+        broadcastToRoom(code, { type: 'party_state', party: serializeWifiRoom(room) });
+        return;
+      }
+
+      if (msg.type === 'controller_input') {
+        const code = normalizeRoomCode(msg.code);
+        const playerId = String(msg.playerId || '').trim();
+        const room = wifiRooms.get(code);
+        if (!room || !playerId || !room.players.has(playerId) || !msg.input) return;
+        const hostSocket = roomSockets.get(code)?.get(room.hostId);
+        if (hostSocket && hostSocket.readyState === WebSocket.OPEN) {
+          sendWsJson(hostSocket, {
+            type: 'controller_input',
+            code,
+            playerId,
+            input: {
+              dx: Math.max(-1, Math.min(1, Number(msg.input.dx || 0))),
+              dy: Math.max(-1, Math.min(1, Number(msg.input.dy || 0))),
+              jump: Boolean(msg.input.jump),
+              reset: Boolean(msg.input.reset),
+              updatedAt: Date.now(),
+            },
+          });
+        }
+        return;
+      }
+
       if (msg.type === 'join_party') {
-        const code = String(msg.code || '').trim().toUpperCase();
+        const code = normalizeRoomCode(msg.code);
         const playerId = String(msg.playerId || '').trim();
         if (!code || !playerId) {
-          sendWsJson(ws, { type: 'error', message: 'Enter a valid Wi-Fi Party code.' });
+          sendWsJson(ws, { type: 'error', message: 'Enter a valid Room code.' });
           return;
         }
         const room = wifiRooms.get(code);
         if (!room) {
-          sendWsJson(ws, { type: 'error', message: `Wi-Fi Party "${code}" was not found.` });
+          sendWsJson(ws, { type: 'error', message: `Room "${formatRoomCode(code)}" was not found.` });
+          return;
+        }
+        if (room.scope === 'wifi' && !isSameWifiNetwork(room.networkKey, clientNetKey)) {
+          sendWsJson(ws, {
+            type: 'error',
+            message: 'Wi-Fi Rooms only allow players on the same Wi-Fi network (no cross networking).',
+          });
           return;
         }
         if (room.players.size >= room.maxPlayers && !room.players.has(playerId)) {
           sendWsJson(ws, {
             type: 'error',
-            message: `This ${room.scope === 'online' ? 'Online' : 'Wi-Fi'} Party is currently full (${room.maxPlayers} players max).`,
+            message: `This ${room.scope === 'online' ? 'Online Party' : 'Room'} is currently full (${room.maxPlayers} players max).`,
           });
           return;
         }
@@ -4748,6 +5145,10 @@ Return ONLY valid JSON with:
 
         const playerName = stripEmojis(String(msg.name || 'Player')).slice(0, 24) || 'Player';
         const avatar = msg.avatar && typeof msg.avatar === 'object' ? msg.avatar : { name: playerName, color: '#38bdf8', eyeStyle: 'normal', hat: 'none', trail: 'none' };
+        const incomingDeviceRole: WifiDeviceRole | undefined =
+          msg.deviceRole === 'tv_host' || msg.deviceRole === 'phone_controller' || msg.deviceRole === 'laptop_independent'
+            ? msg.deviceRole
+            : undefined;
 
         attachPlayerSocket(code, playerId, ws);
         const prevPlayer = room.players.get(playerId);
@@ -4755,6 +5156,8 @@ Return ONLY valid JSON with:
           id: playerId,
           name: playerName,
           avatar,
+          deviceRole: incomingDeviceRole ?? prevPlayer?.deviceRole ?? 'laptop_independent',
+          voiceEnabled: typeof msg.voiceEnabled === 'boolean' ? msg.voiceEnabled : Boolean(prevPlayer?.voiceEnabled),
           pos: prevPlayer?.pos ?? null,
           joinedAt: prevPlayer?.joinedAt ?? Date.now(),
         });
@@ -4775,11 +5178,16 @@ Return ONLY valid JSON with:
       }
 
       if (msg.type === 'update_pos') {
-        const code = String(msg.code || '').trim().toUpperCase();
-        const playerId = String(msg.playerId || '').trim();
+        const code = normalizeRoomCode(msg.code);
+        const senderId = String(msg.playerId || '').trim();
         const room = wifiRooms.get(code);
-        if (!room || !playerId || !msg.pos) return;
-        const player = room.players.get(playerId);
+        if (!room || !senderId || !msg.pos) return;
+        const requestedTargetId = String(msg.targetPlayerId || '').trim();
+        const effectivePlayerId =
+          requestedTargetId && senderId === room.hostId && room.players.has(requestedTargetId)
+            ? requestedTargetId
+            : senderId;
+        const player = room.players.get(effectivePlayerId);
         if (!player) return;
 
         const cleanPos: WifiPlayerPos = {
@@ -4789,6 +5197,7 @@ Return ONLY valid JSON with:
           vy: Number(msg.pos.vy || 0),
           faceRight: Boolean(msg.pos.faceRight),
           isDead: Boolean(msg.pos.isDead),
+          ...(msg.pos.isInvisible ? { isInvisible: true } : {}),
           finished: Boolean(msg.pos.finished),
           ...(typeof msg.pos.finishTime === 'number' ? { finishTime: msg.pos.finishTime } : {}),
           updatedAt: Date.now(),
@@ -4797,14 +5206,14 @@ Return ONLY valid JSON with:
 
         broadcastToRoom(
           code,
-          { type: 'peer_pos', code, playerId, pos: cleanPos },
-          playerId
+          { type: 'peer_pos', code, playerId: effectivePlayerId, pos: cleanPos },
+          senderId
         );
         return;
       }
 
       if (msg.type === 'share_catalog') {
-        const code = String(msg.code || '').trim().toUpperCase();
+        const code = normalizeRoomCode(msg.code);
         const playerId = String(msg.playerId || '').trim();
         const room = wifiRooms.get(code);
         if (!room || !playerId || !room.players.has(playerId)) return;
@@ -4828,7 +5237,7 @@ Return ONLY valid JSON with:
       }
 
       if (msg.type === 'suggest_map') {
-        const code = String(msg.code || '').trim().toUpperCase();
+        const code = normalizeRoomCode(msg.code);
         const playerId = String(msg.playerId || '').trim();
         const room = wifiRooms.get(code);
         if (!room || !playerId || !room.players.has(playerId)) return;
@@ -4865,7 +5274,7 @@ Return ONLY valid JSON with:
       }
 
       if (msg.type === 'dismiss_suggestion') {
-        const code = String(msg.code || '').trim().toUpperCase();
+        const code = normalizeRoomCode(msg.code);
         const playerId = String(msg.playerId || '').trim();
         const room = wifiRooms.get(code);
         if (!room || room.hostId !== playerId) return;
@@ -4876,13 +5285,13 @@ Return ONLY valid JSON with:
       }
 
       if (msg.type === 'update_settings') {
-        const code = String(msg.code || '').trim().toUpperCase();
+        const code = normalizeRoomCode(msg.code);
         const playerId = String(msg.playerId || '').trim();
         const room = wifiRooms.get(code);
         if (!room || room.hostId !== playerId) return;
 
-        if (msg.gameMode === 'free' || msg.gameMode === 'coop' || msg.gameMode === 'race') {
-          room.gameMode = msg.gameMode;
+        if (msg.gameMode === 'free' || msg.gameMode === 'hangout' || msg.gameMode === 'coop' || msg.gameMode === 'race') {
+          room.gameMode = msg.gameMode === 'hangout' ? 'free' : msg.gameMode;
         }
         if (typeof msg.discoverable === 'boolean') {
           room.discoverable = msg.discoverable;
@@ -4929,7 +5338,7 @@ Return ONLY valid JSON with:
       }
 
       if (msg.type === 'select_world_stage') {
-        const code = String(msg.code || '').trim().toUpperCase();
+        const code = normalizeRoomCode(msg.code);
         const playerId = String(msg.playerId || '').trim();
         const room = wifiRooms.get(code);
         if (!room || room.hostId !== playerId || !room.worldData || !Array.isArray(room.worldData.levels)) return;
@@ -4962,7 +5371,7 @@ Return ONLY valid JSON with:
       }
 
       if (msg.type === 'start_game') {
-        const code = String(msg.code || '').trim().toUpperCase();
+        const code = normalizeRoomCode(msg.code);
         const playerId = String(msg.playerId || '').trim();
         const room = wifiRooms.get(code);
         if (!room || room.hostId !== playerId) return;
@@ -5004,7 +5413,7 @@ Return ONLY valid JSON with:
       }
 
       if (msg.type === 'return_lobby') {
-        const code = String(msg.code || '').trim().toUpperCase();
+        const code = normalizeRoomCode(msg.code);
         const playerId = String(msg.playerId || '').trim();
         const room = wifiRooms.get(code);
         if (!room || room.hostId !== playerId) return;
@@ -5020,7 +5429,7 @@ Return ONLY valid JSON with:
       }
 
       if (msg.type === 'player_finish') {
-        const code = String(msg.code || '').trim().toUpperCase();
+        const code = normalizeRoomCode(msg.code);
         const playerId = String(msg.playerId || '').trim();
         const room = wifiRooms.get(code);
         if (!room || room.status !== 'playing') return;
