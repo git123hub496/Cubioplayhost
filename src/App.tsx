@@ -67,7 +67,10 @@ import {
   incrementWorldClears,
   markWorldStageCleared,
 } from './services/worldStorage';
-import { checkCurrentAccountHasPassword } from './services/authService';
+import {
+  checkCurrentAccountHasPassword,
+  completePendingFirebaseEmailLink,
+} from './services/authService';
 import { incrementProfileStat, saveMyProfile } from './services/profileService';
 import {
   getEquippedPetInstances,
@@ -184,6 +187,31 @@ export default function App() {
   // Global controller / D-pad button navigation across all screens and modals
   useEffect(() => {
     return startGlobalGamepadNavigator();
+  }, []);
+
+  // Complete email verification / sign-in / recovery links returned from Firebase
+  useEffect(() => {
+    void completePendingFirebaseEmailLink().then((res) => {
+      if (!res.handled) return;
+      if (res.error) {
+        if (res.purpose === 'verify_email') {
+          setShowForcedPasswordModal(true);
+        } else {
+          setShowFirstTimeLoginModal(true);
+        }
+        return;
+      }
+      if (res.purpose === 'password_reset') {
+        setShowFirstTimeLoginModal(true);
+      } else if (res.purpose === 'verify_email') {
+        setShowForcedPasswordModal(true);
+      } else if (res.purpose === 'login_code') {
+        setShowFirstTimeLoginModal(false);
+        try {
+          localStorage.setItem('cag_first_login_seen', 'true');
+        } catch {}
+      }
+    });
   }, []);
 
   // Subscribe to active Wi-Fi Party updates (auto-launches / switches maps & stages / returns to lobby)

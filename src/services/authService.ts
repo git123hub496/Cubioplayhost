@@ -2,7 +2,10 @@ import { collection, doc, getDoc, getDocs, query, setDoc, where } from 'firebase
 import {
   GoogleAuthProvider,
   OAuthProvider,
+  isSignInWithEmailLink,
   sendPasswordResetEmail,
+  sendSignInLinkToEmail,
+  signInWithEmailLink,
   signInWithPopup,
 } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
@@ -714,11 +717,81 @@ export async function getCurrentAccountEmailStatus(): Promise<EmailStatusResult>
   }
 }
 
+const PENDING_EMAIL_LINK_KEY = 'cag_pending_email_link';
+const VERIFIED_RESET_EMAIL_KEY = 'cag_verified_email_reset';
+const PENDING_EMAIL_LINK_ERROR_KEY = 'cag_pending_email_link_error';
+const PENDING_EMAIL_LINK_NOTICE_KEY = 'cag_pending_email_link_notice';
+
+function getAuthApiUrl(routePath: string): string {
+  const configuredBase = String(
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL || ''
+  )
+    .trim()
+    .replace(/\/$/, '');
+  return configuredBase ? `${configuredBase}${routePath}` : routePath;
+}
+
+async function trySendFirebaseVerificationLink(
+  trimmedEmail: string,
+  purpose: 'verify_email' | 'login_code' | 'password_reset',
+  usernameHint?: string
+): Promise<{ success: boolean; deliveryMethod?: 'firebase_link'; error?: string }> {
+  try {
+    const profile = getMyProfile();
+    const redirectUrl = `${window.location.origin}${window.location.pathname}?cubioEmailAction=${encodeURIComponent(purpose)}`;
+    localStorage.setItem(
+      PENDING_EMAIL_LINK_KEY,
+      JSON.stringify({
+        email: trimmedEmail,
+        purpose,
+        username: usernameHint?.trim() || profile.name || '',
+        profileId: profile.id,
+        ts: Date.now(),
+      })
+    );
+    await sendSignInLinkToEmail(auth, trimmedEmail, {
+      url: redirectUrl,
+      handleCodeInApp: true,
+    });
+    return { success: true, deliveryMethod: 'firebase_link' };
+  } catch (err: unknown) {
+    const code =
+      err && typeof err === 'object' && 'code' in err ? String((err as { code?: string }).code) : '';
+    if (code === 'auth/operation-not-allowed') {
+      return {
+        success: false,
+        error:
+          'This site is running on static hosting without the email API server, and Firebase Email Link sign-in is not enabled in Firebase Console yet. Enable Email/Password -> Email link in Firebase Console or configure VITE_API_BASE_URL.',
+      };
+    }
+    if (code === 'auth/unauthorized-continue-uri' || code === 'auth/invalid-continue-uri') {
+      return {
+        success: false,
+        error:
+          'Add this domain under Authorized domains in Firebase Console -> Authentication -> Settings so verification emails can be sent from static hosting.',
+      };
+    }
+    if (code === 'auth/too-many-requests') {
+      return {
+        success: false,
+        error: 'Too many verification requests. Please wait a few minutes and try again.',
+      };
+    }
+    return {
+      success: false,
+      error:
+        err instanceof Error && err.message
+          ? err.message
+          : 'Could not send verification email from static hosting.',
+    };
+  }
+}
+
 export async function requestAccountEmailCode(
   emailInput: string,
   purpose: 'verify_email' | 'login_code' | 'password_reset',
   usernameHint?: string
-): Promise<{ success: boolean; error?: string }> {
+): Promise<{ success: boolean; deliveryMethod?: 'code' | 'firebase_link'; error?: string }> {
   const trimmedEmail = emailInput.trim().toLowerCase();
   const emailRegex = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
   if (!trimmedEmail || !emailRegex.test(trimmedEmail)) {
@@ -726,7 +799,7 @@ export async function requestAccountEmailCode(
   }
 
   try {
-    const response = await fetch('/api/auth/request-email-code', {
+    const response = await fetch(getAuthApiUrl('/api/auth/request-email-code'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -736,11 +809,8 @@ export async function requestAccountEmailCode(
       }),
     });
 
-    if (response.status === 404) {
-      return {
-        success: false,
-        error: 'Email verification service is unavailable on static hosting without the backend API.',
-      };
+    if (response.status === 404 || response.status === 405) {
+      return await trySendFirebaseVerificationLink(trimmedEmail, purpose, usernameHint);
     }
 
     const rawText = await response.text().catch(() => '');
@@ -756,16 +826,15 @@ export async function requestAccountEmailCode(
         success: false,
         error:
           payload.error ||
-          (response.status ? `Could not send verification code (HTTP ${response.status}).` : 'Could not send verification code.'),
+          (response.status
+            ? `Could not send verification code (HTTP ${response.status}).`
+            : 'Could not send verification code.'),
       };
     }
 
-    return { success: true };
+    return { success: true, deliveryMethod: 'code' };
   } catch {
-    return {
-      success: false,
-      error: 'Unable to reach verification server. Please check your connection.',
-    };
+    return await trySendFirebaseVerificationLink(trimmedEmail, purpose, usernameHint);
   }
 }
 
@@ -781,7 +850,7 @@ async function verifyCodeWithServer(
   }
 
   try {
-    const response = await fetch('/api/auth/verify-email-code', {
+    const response = await fetch(getAuthApiUrl('/api/auth/verify-email-code'), {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
@@ -791,10 +860,10 @@ async function verifyCodeWithServer(
       }),
     });
 
-    if (response.status === 404) {
+    if (response.status === 404 || response.status === 405) {
       return {
         success: false,
-        error: 'Email verification service is unavailable on static hosting.',
+        error: '6-digit code verification requires the backend email API; use the verification link sent to your email instead.',
       };
     }
 
@@ -1061,6 +1130,263 @@ export async function loginWithEmailCode(
     return {
       success: false,
       error: err instanceof Error ? err.message : 'One-time code login failed.',
+    };
+  }
+}
+
+export function getPendingVerifiedResetEmail(): string {
+  try {
+    return sessionStorage.getItem(VERIFIED_RESET_EMAIL_KEY) || '';
+  } catch {
+    return '';
+  }
+}
+
+export function clearPendingVerifiedResetEmail() {
+  try {
+    sessionStorage.removeItem(VERIFIED_RESET_EMAIL_KEY);
+  } catch {}
+}
+
+export function consumePendingEmailLinkError(): string {
+  try {
+    const msg = sessionStorage.getItem(PENDING_EMAIL_LINK_ERROR_KEY) || '';
+    if (msg) sessionStorage.removeItem(PENDING_EMAIL_LINK_ERROR_KEY);
+    return msg;
+  } catch {
+    return '';
+  }
+}
+
+export function consumePendingEmailLinkNotice(): string {
+  try {
+    const msg = sessionStorage.getItem(PENDING_EMAIL_LINK_NOTICE_KEY) || '';
+    if (msg) sessionStorage.removeItem(PENDING_EMAIL_LINK_NOTICE_KEY);
+    return msg;
+  } catch {
+    return '';
+  }
+}
+
+export async function resetAccountPasswordViaEmailLink(
+  newPassword: string
+): Promise<{ success: boolean; error?: string }> {
+  const verifiedEmail = getPendingVerifiedResetEmail().trim().toLowerCase();
+  if (!verifiedEmail) {
+    return { success: false, error: 'Email verification link session expired. Request a new link.' };
+  }
+  if (!newPassword || newPassword.trim().length < 4) {
+    return { success: false, error: 'New password must be at least 4 characters long.' };
+  }
+
+  const resolved = await resolveAccountByUsernameOrEmail(verifiedEmail);
+  if (!resolved) {
+    return { success: false, error: 'Account not found.' };
+  }
+  const data = resolved.data;
+  try {
+    const passwordHash = await hashPassword(newPassword);
+    const now = new Date().toISOString();
+    const userDocId = normalizeAccountId(data.username);
+
+    await Promise.all([
+      setDoc(doc(db, 'accounts', data.profileId), { passwordHash, updatedAt: now }, { merge: true }),
+      userDocId !== data.profileId
+        ? setDoc(doc(db, 'accounts', userDocId), { passwordHash, updatedAt: now }, { merge: true })
+        : Promise.resolve(),
+    ]);
+
+    const currentProfile = getMyProfile();
+    if (currentProfile.id === data.profileId) {
+      localStorage.setItem('cag_local_password_hash', passwordHash);
+      saveStoredAuthSession({
+        username: data.username,
+        profileId: data.profileId,
+        hasPassword: true,
+        authenticated: true,
+      });
+    }
+    clearPendingVerifiedResetEmail();
+    return { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to update password.',
+    };
+  }
+}
+
+export async function completePendingFirebaseEmailLink(): Promise<{
+  handled: boolean;
+  purpose?: 'verify_email' | 'login_code' | 'password_reset';
+  email?: string;
+  error?: string;
+}> {
+  if (typeof window === 'undefined') return { handled: false };
+  const href = window.location.href;
+  if (!isSignInWithEmailLink(auth, href)) {
+    return { handled: false };
+  }
+
+  let pendingRaw = '';
+  try {
+    pendingRaw = localStorage.getItem(PENDING_EMAIL_LINK_KEY) || '';
+  } catch {}
+  let pending: {
+    email?: string;
+    purpose?: 'verify_email' | 'login_code' | 'password_reset';
+    username?: string;
+    profileId?: string;
+  } = {};
+  try {
+    if (pendingRaw) pending = JSON.parse(pendingRaw);
+  } catch {}
+
+  const urlObj = new URL(href);
+  const urlAction = urlObj.searchParams.get('cubioEmailAction');
+  const purpose: 'verify_email' | 'login_code' | 'password_reset' =
+    urlAction === 'login_code' || pending.purpose === 'login_code'
+      ? 'login_code'
+      : urlAction === 'password_reset' || pending.purpose === 'password_reset'
+        ? 'password_reset'
+        : 'verify_email';
+
+  const email = (pending.email || localStorage.getItem('cag_account_email') || '').trim().toLowerCase();
+  if (!email) {
+    const error = 'Please reopen the verification link on the same browser you requested it from.';
+    try {
+      sessionStorage.setItem(PENDING_EMAIL_LINK_ERROR_KEY, error);
+    } catch {}
+    window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+    return {
+      handled: true,
+      purpose,
+      error,
+    };
+  }
+
+  try {
+    await signInWithEmailLink(auth, email, href);
+    try {
+      localStorage.removeItem(PENDING_EMAIL_LINK_KEY);
+    } catch {}
+    // Strip Firebase oobCode parameters cleanly from URL
+    for (const param of ['apiKey', 'oobCode', 'mode', 'lang', 'continueUrl', 'cubioEmailAction']) {
+      urlObj.searchParams.delete(param);
+    }
+    try {
+      window.history.replaceState(null, '', urlObj.pathname + urlObj.search + urlObj.hash);
+    } catch {}
+
+    if (purpose === 'verify_email') {
+      const profile = getMyProfile();
+      const profileId = pending.profileId || profile.id;
+      const username = pending.username || profile.name || 'Player';
+      const userDocId = normalizeAccountId(username);
+      const now = new Date().toISOString();
+      const existingSnap = await getDoc(doc(db, 'accounts', profileId)).catch(() => null);
+      const localHash = localStorage.getItem('cag_local_password_hash') || '';
+      const existing = existingSnap?.exists() ? (existingSnap.data() as Partial<AccountRecord>) : {};
+
+      const patch: Partial<AccountRecord> = {
+        username: existing.username || username,
+        profileId,
+        passwordHash: existing.passwordHash || localHash,
+        email,
+        emailVerified: true,
+        createdAt: existing.createdAt || now,
+        updatedAt: now,
+      };
+      await Promise.all([
+        setDoc(doc(db, 'accounts', profileId), patch, { merge: true }),
+        userDocId !== profileId
+          ? setDoc(doc(db, 'accounts', userDocId), patch, { merge: true })
+          : Promise.resolve(),
+      ]);
+      localStorage.setItem('cag_account_email', email);
+      try {
+        sessionStorage.setItem(
+          PENDING_EMAIL_LINK_NOTICE_KEY,
+          `Email ${email} is now verified and linked to your account.`
+        );
+      } catch {}
+      window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+      return { handled: true, purpose, email };
+    }
+
+    if (purpose === 'login_code') {
+      const resolved = await resolveAccountByUsernameOrEmail(pending.username || email);
+      if (!resolved) {
+        return { handled: true, purpose, error: 'No account was found for that email.' };
+      }
+      const data = resolved.data;
+      const profileId = data.profileId;
+      const [profileSnap] = await Promise.all([
+        getDoc(doc(db, 'profiles', profileId)),
+        import('./mapStorage')
+          .then(({ syncUserOwnedMapsFromCloud }) => syncUserOwnedMapsFromCloud(profileId, data.username))
+          .catch(() => []),
+      ]);
+      const pData = profileSnap.exists() ? profileSnap.data() : {};
+      let avatar: AvatarConfig = {
+        name: data.username,
+        color: '#ffffff',
+        eyeStyle: 'normal',
+        hat: 'none',
+        trail: 'none',
+      };
+      try {
+        if (pData.avatarJson) avatar = JSON.parse(String(pData.avatarJson));
+      } catch {}
+      avatar = { ...avatar, name: data.username };
+
+      const loadedProfile: PlayerProfile = {
+        id: profileId,
+        name: data.username,
+        avatar,
+        isPublic: pData.isPublic !== undefined ? Boolean(pData.isPublic) : true,
+        mapsCleared: Number(pData.mapsCleared || 0),
+        mapsCreated: Number(pData.mapsCreated || 0),
+        partiesPlayed: Number(pData.partiesPlayed || 0),
+        partiesWon: Number(pData.partiesWon || 0),
+        addonsCreated: Number(pData.addonsCreated || 0),
+        updatedAt: String(pData.updatedAt || new Date().toISOString()),
+      };
+      localStorage.setItem('cag_party_player_id', profileId);
+      localStorage.setItem('cag_my_creator_id', profileId);
+      localStorage.setItem('cag_player_profile', JSON.stringify(loadedProfile));
+      localStorage.setItem('cag_player_avatar', JSON.stringify(loadedProfile.avatar));
+      localStorage.setItem('cag_account_email', email);
+      saveStoredAuthSession({
+        username: data.username,
+        profileId,
+        hasPassword: Boolean(data.passwordHash),
+        authenticated: true,
+      });
+      try {
+        const { syncPetWalletFromCloud } = await import('./petService');
+        await syncPetWalletFromCloud();
+      } catch {}
+      window.dispatchEvent(new CustomEvent('cag_profile_update'));
+      window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+      return { handled: true, purpose, email };
+    }
+
+    try {
+      sessionStorage.setItem(VERIFIED_RESET_EMAIL_KEY, email);
+    } catch {}
+    window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+    return { handled: true, purpose: 'password_reset', email };
+  } catch (err) {
+    const error = err instanceof Error ? err.message : 'Email link verification failed or expired.';
+    try {
+      sessionStorage.setItem(PENDING_EMAIL_LINK_ERROR_KEY, error);
+    } catch {}
+    window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+    return {
+      handled: true,
+      purpose,
+      error,
     };
   }
 }

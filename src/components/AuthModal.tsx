@@ -27,6 +27,11 @@ import {
   requestAccountEmailCode,
   verifyAndLinkAccountEmail,
   resetAccountPasswordWithEmailCode,
+  getPendingVerifiedResetEmail,
+  clearPendingVerifiedResetEmail,
+  resetAccountPasswordViaEmailLink,
+  consumePendingEmailLinkError,
+  consumePendingEmailLinkNotice,
   EmailStatusResult,
 } from '../services/authService';
 import { sounds } from '../services/sound';
@@ -84,6 +89,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setProgressLabel(label);
   };
 
+  const [verifiedResetLinkEmail, setVerifiedResetLinkEmail] = useState(() =>
+    getPendingVerifiedResetEmail()
+  );
+
   // Load current logged-in account email verification status
   const refreshCurrentEmailStatus = async () => {
     const status = await getCurrentAccountEmailStatus();
@@ -93,10 +102,43 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const applyPendingEmailLinkState = () => {
+    const pendingError = consumePendingEmailLinkError();
+    if (pendingError) {
+      setErrorMessage(pendingError);
+    }
+    const pendingNotice = consumePendingEmailLinkNotice();
+    if (pendingNotice) {
+      setSuccessMessage(pendingNotice);
+    }
+    const pendingReset = getPendingVerifiedResetEmail();
+    if (pendingReset) {
+      setVerifiedResetLinkEmail(pendingReset);
+      setResetResolvedEmail(pendingReset);
+      setResetMaskedEmail(pendingReset);
+      setResetCodeSent(true);
+      setMode('reset');
+      setSuccessMessage(`Verified ${pendingReset} via email link. Enter your new password below.`);
+    }
+  };
+
+  useEffect(() => {
+    applyPendingEmailLinkState();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   useEffect(() => {
     if (mode === 'secure') {
       void refreshCurrentEmailStatus();
     }
+    const onAuthChanged = () => {
+      applyPendingEmailLinkState();
+      if (mode === 'secure') {
+        void refreshCurrentEmailStatus();
+      }
+    };
+    window.addEventListener('cag_auth_changed', onAuthChanged);
+    return () => window.removeEventListener('cag_auth_changed', onAuthChanged);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mode]);
 
@@ -189,6 +231,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     if (!res.success) {
       setErrorMessage(res.error || 'Could not send verification code.');
+    } else if (res.deliveryMethod === 'firebase_link') {
+      setLinkCodeSent(false);
+      setSuccessMessage(
+        `Verification link sent to ${linkEmailInput.trim()}. Open the link in your email to verify automatically.`
+      );
     } else {
       setLinkCodeSent(true);
       setSuccessMessage('Verification code sent. Check your inbox and enter the 6-digit code below.');
@@ -247,6 +294,11 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     if (!res.success) {
       setErrorMessage(res.error || 'Failed to send one-time verification code.');
+    } else if (res.deliveryMethod === 'firebase_link') {
+      setOtpLoginSent(false);
+      setSuccessMessage(
+        `One-time sign-in link sent to ${loginEmailStatus.maskedEmail || 'your linked email'}. Open the link in your email to sign in.`
+      );
     } else {
       setOtpLoginSent(true);
       setSuccessMessage(
@@ -407,6 +459,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     if (!reqRes.success) {
       setErrorMessage(reqRes.error || 'Failed to send recovery code.');
+    } else if (reqRes.deliveryMethod === 'firebase_link') {
+      setResetResolvedEmail(status.email);
+      setResetMaskedEmail(status.maskedEmail || status.email);
+      setResetCodeSent(false);
+      setSuccessMessage(
+        `Recovery link sent to ${status.maskedEmail || 'your verified email'}. Open the link in your email to choose a new password.`
+      );
     } else {
       setResetResolvedEmail(status.email);
       setResetMaskedEmail(status.maskedEmail || status.email);
@@ -422,7 +481,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    if (!resetCode.trim()) {
+    if (!verifiedResetLinkEmail && !resetCode.trim()) {
       setErrorMessage('Enter the 6-digit verification code from your email.');
       return;
     }
@@ -437,14 +496,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
     setIsSubmitting(true);
     setProgressPercent(55);
-    setProgressLabel('Verifying code and updating password...');
+    setProgressLabel(verifiedResetLinkEmail ? 'Updating password...' : 'Verifying code and updating password...');
     sounds.playClick();
 
-    const res = await resetAccountPasswordWithEmailCode(
-      resetIdentifier.trim() || resetResolvedEmail,
-      resetCode.trim(),
-      resetNewPassword
-    );
+    const res = verifiedResetLinkEmail
+      ? await resetAccountPasswordViaEmailLink(resetNewPassword)
+      : await resetAccountPasswordWithEmailCode(
+          resetIdentifier.trim() || resetResolvedEmail,
+          resetCode.trim(),
+          resetNewPassword
+        );
 
     setIsSubmitting(false);
     setProgressPercent(0);
@@ -453,6 +514,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       setErrorMessage(res.error || 'Password recovery failed.');
     } else {
       setSuccessMessage('Password updated successfully. You can now sign in with your new password.');
+      setVerifiedResetLinkEmail('');
+      clearPendingVerifiedResetEmail();
       setResetCodeSent(false);
       setResetCode('');
       setResetNewPassword('');
@@ -1056,21 +1119,23 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   Recovery email: <span className="font-bold text-slate-900 dark:text-white">{resetMaskedEmail}</span>
                 </div>
 
-                <div>
-                  <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
-                    6-Digit Verification Code
-                  </label>
-                  <input
-                    type="text"
-                    inputMode="numeric"
-                    maxLength={8}
-                    value={resetCode}
-                    onChange={(e) => setResetCode(e.target.value)}
-                    placeholder="Enter 6-digit code"
-                    required
-                    className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs font-mono tracking-widest outline-none transition"
-                  />
-                </div>
+                {!verifiedResetLinkEmail && (
+                  <div>
+                    <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                      6-Digit Verification Code
+                    </label>
+                    <input
+                      type="text"
+                      inputMode="numeric"
+                      maxLength={8}
+                      value={resetCode}
+                      onChange={(e) => setResetCode(e.target.value)}
+                      placeholder="Enter 6-digit code"
+                      required
+                      className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs font-mono tracking-widest outline-none transition"
+                    />
+                  </div>
+                )}
 
                 <div>
                   <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">

@@ -4459,6 +4459,28 @@ Return ONLY valid JSON with:
     };
   }
 
+  const allowedAuthOrigins = new Set([
+    'https://cubioplay.com',
+    'https://www.cubioplay.com',
+    'http://localhost:3000',
+    'http://127.0.0.1:3000',
+  ]);
+
+  app.use('/api/auth', (req, res, next) => {
+    const origin = String(req.headers.origin || '').trim();
+    if (origin && allowedAuthOrigins.has(origin)) {
+      res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Vary', 'Origin');
+      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
+    }
+    if (req.method === 'OPTIONS') {
+      res.status(204).end();
+      return;
+    }
+    next();
+  });
+
   app.post('/api/auth/request-email-code', async (req, res) => {
     const rawEmail = String(req.body?.email || '').trim().toLowerCase();
     const rawUsername = String(req.body?.username || '').trim();
