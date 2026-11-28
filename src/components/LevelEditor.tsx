@@ -1,0 +1,9251 @@
+import React, { useState, useRef, useEffect, useCallback } from 'react';
+import {
+  GameMap,
+  LevelElement,
+  ElementType,
+  SpikeDirection,
+  ThemeType,
+  DifficultyType,
+  MapGameMode,
+  AvatarConfig,
+  CustomTheme,
+  PublishedAddon,
+  ThemeZone,
+  KeyColor,
+  MapCollaborator,
+  TriggerEventType,
+  TriggerShapeType,
+  SpawnableEnemyType,
+  TriggerOutputAction,
+  MapMusicConfig,
+  MapMusicSource,
+  SoundEditorTrack,
+} from '../types';
+import { sounds } from '../services/sound';
+import {
+  BUILTIN_MUSIC_TRACKS,
+  musicPlayer,
+  processUploadedAudioFile,
+} from '../services/musicEngine';
+import { fetchMySoundTracks } from '../services/soundStorage';
+import {
+  importMapFromCagFile,
+  publishMapToCloud,
+  saveLocalMap,
+  deleteMapFromEverywhere,
+  isForbiddenPlayerName,
+  generateMapId,
+  getMapEditPath,
+  getMyCreatorId,
+  getLocalMaps,
+  formatMapAuthors,
+  getMapAuthorList,
+  isOnlineNow,
+  isMapPendingPublish,
+} from '../services/mapStorage';
+import {
+  censorMapTitleForDisplay,
+  checkMapTitleCensor,
+  isCensoredMapTitle,
+} from '../services/profanityFilter';
+import { lookupUserAvatarByUsername, LookedUpShareUser } from '../services/profileService';
+import { isOfficialCubioUser } from '../services/cubioService';
+import {
+  CollabCursor,
+  CollabMetaPatch,
+  CollabOp,
+  CollabScope,
+  CollabTransportStatus,
+  MapCollabSession,
+  createCollabOpId,
+  getCollabPeerId,
+  getCollabScope,
+  joinCollabSession,
+  leaveCollabSession,
+  saveCollabDraftToCloud,
+  sendCollabCursor,
+  sendCollabOp,
+  setCollabScope,
+  shareMapWithUser,
+} from '../services/mapCollabService';
+import { AvatarRenderer } from './AvatarRenderer';
+import { OfficialTag } from './OfficialTag';
+import { ProfileModal } from './ProfileModal';
+import {
+  Play,
+  CheckCircle2,
+  Upload,
+  Cloud,
+  Trash2,
+  Copy,
+  Plus,
+  ArrowLeft,
+  ArrowUp,
+  ArrowDown,
+  Settings,
+  Grid,
+  RotateCw,
+  RotateCcw,
+  Share2,
+  Check,
+  AlertCircle,
+  Eye,
+  X,
+  Palette,
+  Package,
+  Sparkles,
+  Wand2,
+  RefreshCw,
+  Gamepad2,
+  ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  Undo2,
+  Redo2,
+  Users,
+  User,
+  Lock,
+  Search,
+  Loader2,
+  Wifi,
+  Globe,
+  Music,
+  Square,
+} from 'lucide-react';
+import { drawPumpkin, drawJackOLantern, getGrassHalloweenDecorations } from '../services/halloweenDecorations';
+import { drawSnowman, drawChristmasPresent, drawChristmasTree, drawCandyCane } from '../services/christmasDecorations';
+import { drawTurkey, drawCornucopia, drawPumpkinPie, drawHayBale } from '../services/thanksgivingDecorations';
+import { drawChaserEnemy } from '../services/chaserRenderer';
+import {
+  drawHopperEnemy,
+  drawFlyerEnemy,
+  drawTurretEnemy,
+  drawSpikeballEnemy,
+  drawCoinVault,
+} from '../services/enemyRenderer';
+import {
+  drawBlendedSkyAndScenery,
+  getBlendedHorizontalFill,
+  getThemePaletteAtX,
+  getSortedThemeZones,
+  drawPortalElement,
+  drawGravityFlipElement,
+  PORTAL_CHANNEL_COLORS,
+} from '../services/themeRenderer';
+import { drawAdaptiveProp, isAdaptivePropType } from '../services/propRenderer';
+import {
+  drawIceBlock,
+  drawKeyElement,
+  drawLockedDoorElement,
+  KEY_COLOR_PALETTE,
+  resolveKeyColor,
+} from '../services/keyDoorIceRenderer';
+import {
+  drawWaterZone,
+  drawBounceWall,
+  drawBoostPad,
+  drawSawblade,
+  drawScaleBlock,
+  drawInvisibilityToken,
+  getLavaPalette,
+} from '../services/waterBounceBoostSawRenderer';
+import {
+  BeatColor,
+  WindDirection,
+  drawSlimeBlock,
+  drawBeatBlock,
+  drawWindFan,
+  drawBumperOrb,
+  drawSwitchBlock,
+  drawBridgeBlock,
+  isBeatBlockSolid,
+  resolveBeatColor,
+  drawPirateTreasureKey,
+  drawTreasureChest,
+  drawBossEnemy,
+  drawTriggerBlock,
+  drawSpawnerBlock,
+} from '../services/newMechanicsRenderer';
+import { ElementThumbnail } from './ElementThumbnail';
+import {
+  getAllActiveAddonElements,
+  getAllActiveAddonGroups,
+  getAllActiveAddonThemes,
+  ActiveAddonGroup,
+} from '../services/addonService';
+import { getAllActivePluginItems, isAdvancedPluginsEnabled } from '../services/pluginService';
+import { extractPackagableContentFromMap, packageAiPropsIntoAddon } from '../services/gameAiService';
+import { getCachedImage } from '../services/imageCache';
+import { CustomAddonElement, PluginItemDefinition, PluginWordBlock, PublishedPlugin } from '../types';
+import { AddonHubModal } from './AddonHubModal';
+import { FullScreenGlassShell } from './FullScreenGlassShell';
+import {
+  readGamepadSnapshot,
+  registerEditorCanvasCheck,
+  hasControllerFocus,
+  clearControllerFocus,
+  focusFirstEditorUiControl,
+  setConsoleEditorStatus,
+  useConsoleMode,
+} from '../services/gamepadService';
+
+interface LevelEditorProps {
+  initialMap?: GameMap | null;
+  avatar: AvatarConfig;
+  onExit: () => void;
+  onOpenSoundEditor?: (draftMap: GameMap, trackId?: string) => void;
+  onTestPlay: (map: GameMap, isVerification: boolean) => void;
+}
+
+export interface PaletteItem {
+  type: ElementType;
+  label: string;
+  defaultW: number;
+  defaultH: number;
+  color: string;
+  desc: string;
+  customImg?: string;
+  behavior?: 'solid' | 'hazard' | 'spring' | 'decor' | 'coin';
+  pluginId?: string;
+  pluginItemId?: string;
+  pluginBlocks?: PluginWordBlock[];
+  pluginCode?: string;
+  pluginUseCustomCode?: boolean;
+  pluginBaseBehavior?: 'solid' | 'hazard' | 'spring' | 'decor' | 'coin';
+}
+
+const ELEMENT_PALETTE: PaletteItem[] = [
+  { type: 'grass', label: 'Grass Block', defaultW: 160, defaultH: 64, color: '#22c55e', desc: 'Solid terrain with grassy top' },
+  { type: 'ground', label: 'Ground Block', defaultW: 160, defaultH: 64, color: '#78350f', desc: 'Solid dirt/stone block' },
+  { type: 'ice', label: 'Ice Block', defaultW: 160, defaultH: 64, color: '#38bdf8', desc: 'Slippery translucent ice terrain with low friction' },
+  { type: 'slime', label: 'Slime Block', defaultW: 96, defaultH: 64, color: '#22c55e', desc: 'Giggles when touched, slows movement & reduces jump height' },
+  { type: 'beatblock', label: 'Beat Block', defaultW: 64, defaultH: 64, color: '#ef4444', desc: 'Swaps every 3s between solid & hollow (Red/Blue or Green/Purple)' },
+  { type: 'water', label: 'Water / Swim Zone', defaultW: 160, defaultH: 96, color: '#0ea5e9', desc: 'Translucent buoyant swim zone (hold jump to swim up)' },
+  { type: 'platform', label: 'Floating Platform', defaultW: 120, defaultH: 24, color: '#b45309', desc: 'Pass through from below' },
+  { type: 'movingplatform', label: 'Moving Platform', defaultW: 120, defaultH: 24, color: '#0ea5e9', desc: 'Glides along a horizontal or vertical path' },
+  { type: 'fallingplatform', label: 'Falling Platform', defaultW: 96, defaultH: 24, color: '#f59e0b', desc: 'Shakes and drops after you step on it, then respawns' },
+  { type: 'crumble', label: 'Crumble Tile', defaultW: 64, defaultH: 32, color: '#a8a29e', desc: 'Cracks and shatters shortly after standing on it' },
+  { type: 'spike', label: 'Spikes', defaultW: 96, defaultH: 32, color: '#ef4444', desc: 'Scalable sharp spikes hazard' },
+  { type: 'lava', label: 'Lava Pool', defaultW: 192, defaultH: 64, color: '#f97316', desc: 'Scalable sizzling deadly magma' },
+  { type: 'sawblade', label: 'Moving Sawblade', defaultW: 44, defaultH: 44, color: '#f43f5e', desc: 'Spinning circular sawblade gliding along a track' },
+  { type: 'chaser', label: 'Chaser Enemy', defaultW: 30, defaultH: 30, color: '#dc2626', desc: 'Patrols and chases the player on sight' },
+  { type: 'hopper', label: 'Hopper Enemy', defaultW: 30, defaultH: 30, color: '#10b981', desc: 'Leaps toward you; stomp top to defeat' },
+  { type: 'flyer', label: 'Flyer Drone', defaultW: 34, defaultH: 26, color: '#9333ea', desc: 'Airborne swooper; stomp top to defeat' },
+  { type: 'turret', label: 'Plasma Turret', defaultW: 32, defaultH: 34, color: '#ea580c', desc: 'Aims & shoots plasma bolts; stomp to disable' },
+  { type: 'boss', label: 'Boss Enemy', defaultW: 64, defaultH: 64, color: '#991b1b', desc: 'Armored boss (1 per map max); leaps, fires plasma & takes multiple stomps' },
+  { type: 'spikeball', label: 'Saw Spikeball', defaultW: 32, defaultH: 32, color: '#f43f5e', desc: 'Fast rolling saw hazard (do not stomp!)' },
+  { type: 'flag', label: 'Checkered Flag', defaultW: 40, defaultH: 80, color: '#facc15', desc: 'The goal finish line' },
+  { type: 'coinvault', label: 'Coin Vault', defaultW: 48, defaultH: 64, color: '#facc15', desc: 'Unlocks only once all coins are collected' },
+  { type: 'spawn', label: 'Spawn Point', defaultW: 32, defaultH: 32, color: '#38bdf8', desc: 'Player start location' },
+  { type: 'spring', label: 'Spring Pad', defaultW: 32, defaultH: 32, color: '#ec4899', desc: 'Super bounce launch' },
+  { type: 'bouncewall', label: 'Bounce Wall', defaultW: 32, defaultH: 96, color: '#ec4899', desc: 'Elastic wall that kicks players away & up for wall jumps' },
+  { type: 'boostpad', label: 'Boost Pad', defaultW: 64, defaultH: 18, color: '#22d3ee', desc: 'High-speed directional launcher strip' },
+  { type: 'windfan', label: 'Wind Fan', defaultW: 48, defaultH: 32, color: '#38bdf8', desc: 'Blows an air updraft or directional wind stream across gaps' },
+  { type: 'bumperorb', label: 'Bumper Orb', defaultW: 42, defaultH: 42, color: '#ec4899', desc: 'Circular pinball bumper that knocks players away on contact' },
+  { type: 'switchblock', label: 'Floor Switch', defaultW: 44, defaultH: 18, color: '#ef4444', desc: 'Color-coded switch that toggles matching Bridge Blocks open/solid' },
+  { type: 'bridgeblock', label: 'Bridge Block', defaultW: 96, defaultH: 24, color: '#ef4444', desc: 'Retractable bridge/gate toggled solid or hollow by matching Switches' },
+  { type: 'trigger', label: 'Trigger', defaultW: 64, defaultH: 64, color: '#38bdf8', desc: 'Hidden in-game logic block with shape, event trigger, and outputs' },
+  { type: 'spawner', label: 'Enemy Spawner', defaultW: 48, defaultH: 48, color: '#ef4444', desc: 'Spawns chosen enemies every N seconds forever or up to 1-100 max' },
+  { type: 'portal', label: 'Portal', defaultW: 36, defaultH: 56, color: '#06b6d4', desc: 'Teleports to matching channel portal' },
+  { type: 'gravityflip', label: 'Gravity Flip', defaultW: 36, defaultH: 36, color: '#8b5cf6', desc: 'Flips player gravity upside-down or back' },
+  { type: 'scaleblock', label: 'Scale Block', defaultW: 48, defaultH: 48, color: '#10b981', desc: 'Resizes players and enemies 2x bigger, 2x smaller, or back to 1x' },
+  { type: 'invisibilitytoken', label: 'Invisibility Token', defaultW: 32, defaultH: 32, color: '#38bdf8', desc: 'Collectible token that turns the player invisible for a chosen duration' },
+  { type: 'key', label: 'Key', defaultW: 26, defaultH: 26, color: '#facc15', desc: 'Collect to unlock a matching Locked Door or Treasure Chest' },
+  { type: 'lockeddoor', label: 'Locked Door', defaultW: 36, defaultH: 64, color: '#eab308', desc: 'Solid barrier opened with a matching colored Key' },
+  { type: 'chest', label: 'Treasure Chest', defaultW: 48, defaultH: 40, color: '#b45309', desc: 'Unlocked with a Pirate Key to burst out a rain of collectible coins' },
+  { type: 'coin', label: 'Star Coin', defaultW: 24, defaultH: 24, color: '#eab308', desc: 'Collectible bonus' },
+  { type: 'checkpoint', label: 'Checkpoint', defaultW: 32, defaultH: 60, color: '#10b981', desc: 'Mid-stage respawn point' },
+  { type: 'text', label: 'Floating Text', defaultW: 140, defaultH: 40, color: '#38bdf8', desc: 'Rotatable pass-through text' },
+  { type: 'arrow', label: 'Arrow', defaultW: 48, defaultH: 48, color: '#38bdf8', desc: 'Rotatable pass-through arrow' },
+  { type: 'tree', label: 'Adaptive Tree', defaultW: 80, defaultH: 112, color: '#22c55e', desc: 'Lush tree whose leaves adapt to your grass & theme color' },
+  { type: 'pinetree', label: 'Pine Tree', defaultW: 64, defaultH: 112, color: '#16a34a', desc: 'Tall pine tree that adapts to the grass & theme color' },
+  { type: 'bush', label: 'Foliage Bush', defaultW: 64, defaultH: 36, color: '#22c55e', desc: 'Adaptive foliage bush with theme-colored blossoms' },
+  { type: 'flower', label: 'Wildflowers', defaultW: 36, defaultH: 32, color: '#f472b6', desc: 'Decorative blossoms adapting to grass & accent colors' },
+  { type: 'rock', label: 'Mossy Rock', defaultW: 48, defaultH: 34, color: '#64748b', desc: 'Sculpted boulder topped with theme-matching moss' },
+  { type: 'lantern', label: 'Street Lantern', defaultW: 32, defaultH: 72, color: '#fde047', desc: 'Glowing iron lamp post tinted by the zone theme' },
+  { type: 'fence', label: 'Wooden Fence', defaultW: 80, defaultH: 36, color: '#b45309', desc: 'Pass-through wooden fence matching theme wood' },
+  { type: 'signpost', label: 'Signpost', defaultW: 40, defaultH: 48, color: '#b45309', desc: 'Wooden trail sign matching theme platforms' },
+];
+
+const CORE_PALETTE_CATEGORIES: Array<{
+  id: string;
+  label: string;
+  types: ElementType[];
+}> = [
+  {
+    id: 'cat_terrain',
+    label: 'Terrain & Platforms',
+    types: ['grass', 'ground', 'ice', 'slime', 'beatblock', 'water', 'platform', 'movingplatform', 'fallingplatform', 'crumble'],
+  },
+  {
+    id: 'cat_hazards',
+    label: 'Hazards',
+    types: ['spike', 'lava', 'sawblade', 'spikeball'],
+  },
+  {
+    id: 'cat_enemies',
+    label: 'Enemies',
+    types: ['chaser', 'hopper', 'flyer', 'turret', 'boss'],
+  },
+  {
+    id: 'cat_interactive',
+    label: 'Interactive & Goals',
+    types: ['spawn', 'spring', 'bouncewall', 'boostpad', 'windfan', 'bumperorb', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal', 'gravityflip', 'scaleblock', 'invisibilitytoken', 'key', 'lockeddoor', 'chest', 'coin', 'checkpoint', 'flag', 'coinvault'],
+  },
+  {
+    id: 'cat_props',
+    label: 'Props & Visuals',
+    types: ['tree', 'pinetree', 'bush', 'flower', 'rock', 'lantern', 'fence', 'signpost', 'text', 'arrow'],
+  },
+];
+
+
+export const LevelEditor: React.FC<LevelEditorProps> = ({
+  initialMap,
+  avatar,
+  onExit,
+  onOpenSoundEditor,
+  onTestPlay,
+}) => {
+  // Map State (Always has a valid CAG-XXXXX ID so it appears in Explore)
+  const myCreatorId = getMyCreatorId();
+  const [map, setMap] = useState<GameMap>(() => {
+    if (initialMap) {
+      const cloned: GameMap = JSON.parse(JSON.stringify(initialMap));
+      const hasOtherOwner =
+        Boolean(cloned.authorId && cloned.authorId !== 'unknown' && cloned.authorId !== 'imported' && cloned.authorId !== myCreatorId) ||
+        Boolean(cloned.isSharedCollab) ||
+        Boolean(cloned.collaborators && cloned.collaborators.length > 1);
+      return {
+        ...cloned,
+        id: cloned.id || generateMapId(),
+        authorName: hasOtherOwner
+          ? cloned.authorName || 'Creator'
+          : avatar.name || cloned.authorName || 'Creator',
+        authorId: cloned.authorId && cloned.authorId !== 'unknown' ? cloned.authorId : myCreatorId,
+      };
+    }
+    const newId = generateMapId();
+    return {
+      id: newId,
+      title: '', // Require user to add their own custom map name!
+      description: 'Can you beat this challenge?',
+      authorName: avatar.name || 'Creator',
+      authorId: myCreatorId,
+      elements: [
+        { id: 'spawn', type: 'spawn', x: 80, y: 380, width: 32, height: 32 },
+        { id: 'start_grass', type: 'grass', x: 40, y: 440, width: 280, height: 160 },
+        { id: 'end_grass', type: 'grass', x: 600, y: 440, width: 280, height: 160 },
+        { id: 'goal_flag', type: 'flag', x: 740, y: 360, width: 40, height: 80 },
+      ],
+      verified: false,
+      playCount: 0,
+      clearCount: 0,
+      likesCount: 0,
+      difficulty: 'Normal',
+      theme: 'Grassland',
+      createdAt: new Date().toISOString(),
+    };
+  });
+
+  // Keep browser URL synced to /edit/cag-{code} while editing
+  useEffect(() => {
+    if (!map.id) return;
+    const expectedPath = getMapEditPath(map.id);
+    if (window.location.pathname !== expectedPath || window.location.hash) {
+      try {
+        window.history.replaceState(null, '', expectedPath);
+      } catch {}
+    }
+  }, [map.id]);
+
+  // Editor interaction states
+  const [selectedElemId, setSelectedElemId] = useState<string | null>(null);
+  const [selectedTool, setSelectedTool] = useState<ElementType>('grass');
+  const [activeTab, setActiveTab] = useState<'palette' | 'properties' | 'settings'>('palette');
+  const [soundEditorTracks, setSoundEditorTracks] = useState<SoundEditorTrack[]>([]);
+  const [loadingSoundTracks, setLoadingSoundTracks] = useState(false);
+  const [musicPreviewPlaying, setMusicPreviewPlaying] = useState(false);
+  const [musicUploadBusy, setMusicUploadBusy] = useState(false);
+  const [musicUploadError, setMusicUploadError] = useState<string | null>(null);
+  const [triggerMusicUploadError, setTriggerMusicUploadError] = useState<string | null>(null);
+  const musicUploadInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    if (activeTab !== 'settings' && activeTab !== 'properties') return;
+    let active = true;
+    setLoadingSoundTracks(true);
+    fetchMySoundTracks()
+      .then((tracks) => {
+        if (active) setSoundEditorTracks(tracks);
+      })
+      .catch(() => {})
+      .finally(() => {
+        if (active) setLoadingSoundTracks(false);
+      });
+    return () => {
+      active = false;
+    };
+  }, [activeTab]);
+
+  useEffect(() => {
+    return () => {
+      musicPlayer.stop();
+    };
+  }, []);
+
+  const [gridSnap, setGridSnap] = useState(true);
+  const gridSize = 16;
+  const [zoom, setZoom] = useState(() =>
+    typeof window !== 'undefined' && window.innerWidth < 768 ? 0.65 : 1
+  );
+  const [pan, setPan] = useState({ x: 60, y: 40 });
+  const [isPanning, setIsPanning] = useState(false);
+  const panStartRef = useRef({ x: 0, y: 0 });
+
+  // Mobile / Touchscreen camera joystick & 2-finger pan state
+  const [touchEditingEnabled, setTouchEditingEnabled] = useState<boolean>(() => {
+    if (typeof window === 'undefined') return false;
+    return 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+  });
+  const editorJoystickZoneRef = useRef<HTMLDivElement | null>(null);
+  const editorJoystickPointerIdRef = useRef<number | null>(null);
+  const editorJoystickAxisRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
+  const [editorJoystickKnob, setEditorJoystickKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const twoFingerPanRef = useRef<{
+    active: boolean;
+    lastMidX: number;
+    lastMidY: number;
+    lastDist: number;
+  }>({ active: false, lastMidX: 0, lastMidY: 0, lastDist: 0 });
+  const waitForAllFingersUpRef = useRef<boolean>(false);
+  const recentTouchPlaceRef = useRef<{ elemId: string; timestamp: number } | null>(null);
+
+  useEffect(() => {
+    if (touchEditingEnabled) return;
+    const enableOnTouch = () => {
+      setTouchEditingEnabled(true);
+    };
+    window.addEventListener('touchstart', enableOnTouch, { passive: true, once: true });
+    return () => window.removeEventListener('touchstart', enableOnTouch);
+  }, [touchEditingEnabled]);
+
+  const resetEditorJoystick = useCallback(() => {
+    editorJoystickPointerIdRef.current = null;
+    editorJoystickAxisRef.current = { x: 0, y: 0 };
+    setEditorJoystickKnob({ x: 0, y: 0 });
+  }, []);
+
+  const updateEditorJoystickFromPoint = useCallback((clientX: number, clientY: number) => {
+    const zone = editorJoystickZoneRef.current;
+    if (!zone) return;
+    const rect = zone.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const maxRadius = Math.max(24, rect.width * 0.34);
+    const dx = clientX - cx;
+    const dy = clientY - cy;
+    const dist = Math.hypot(dx, dy);
+    const clampedDist = Math.min(dist, maxRadius);
+    const angle = Math.atan2(dy, dx);
+    const kx = dist > 0.001 ? Math.cos(angle) * clampedDist : 0;
+    const ky = dist > 0.001 ? Math.sin(angle) * clampedDist : 0;
+    const nx = kx / maxRadius;
+    const ny = ky / maxRadius;
+    editorJoystickAxisRef.current = { x: nx, y: ny };
+    setEditorJoystickKnob({ x: kx, y: ky });
+  }, []);
+
+  // Dragging & Resizing elements
+  const [isDraggingElem, setIsDraggingElem] = useState(false);
+  const dragOffsetRef = useRef({ x: 0, y: 0 });
+
+  // Customizable Prop Settings (Text & Arrow)
+  const [propColor, setPropColor] = useState<string>('#38bdf8');
+  const [propText, setPropText] = useState<string>('Text');
+  const [propRotation, setPropRotation] = useState<number>(0);
+
+  // Active custom add-on elements, groups, themes, & advanced plugin items
+  const [addonElements, setAddonElements] = useState<CustomAddonElement[]>(() => getAllActiveAddonElements());
+  const [addonGroups, setAddonGroups] = useState<ActiveAddonGroup[]>(() => getAllActiveAddonGroups());
+  const [addonThemes, setAddonThemes] = useState<CustomTheme[]>(() => getAllActiveAddonThemes());
+  const [pluginItems, setPluginItems] = useState<Array<{ plugin: PublishedPlugin; item: PluginItemDefinition }>>(() =>
+    getAllActivePluginItems()
+  );
+  const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
+  const [showAddonHub, setShowAddonHub] = useState(false);
+
+  const toggleCategory = (catId: string) => {
+    sounds.playClick();
+    setCollapsedCategories((prev) => ({
+      ...prev,
+      [catId]: !prev[catId],
+    }));
+  };
+
+  // Package Map into Add-on modal state
+  const [showPackageAddonModal, setShowPackageAddonModal] = useState(false);
+  const [packageAddonTitle, setPackageAddonTitle] = useState('');
+  const [packageAddonDesc, setPackageAddonDesc] = useState('');
+  const [isPackagingMapAddon, setIsPackagingMapAddon] = useState(false);
+  const [packageMapError, setPackageMapError] = useState<string | null>(null);
+  const [packagedMapAddonResult, setPackagedMapAddonResult] = useState<PublishedAddon | null>(null);
+
+  useEffect(() => {
+    const handleAddonUpdate = () => {
+      setAddonElements(getAllActiveAddonElements());
+      setAddonGroups(getAllActiveAddonGroups());
+      setAddonThemes(getAllActiveAddonThemes());
+    };
+    const handlePluginUpdate = () => {
+      setPluginItems(getAllActivePluginItems());
+    };
+    window.addEventListener('cag_addon_update', handleAddonUpdate);
+    window.addEventListener('cag_plugin_update', handlePluginUpdate);
+    return () => {
+      window.removeEventListener('cag_addon_update', handleAddonUpdate);
+      window.removeEventListener('cag_plugin_update', handlePluginUpdate);
+    };
+  }, []);
+
+  const rawCombinedPalette: PaletteItem[] = [
+    ...ELEMENT_PALETTE,
+    ...addonElements.map((ae) => ({
+      type: ae.id,
+      label: ae.name,
+      defaultW: ae.defaultW || 32,
+      defaultH: ae.defaultH || 32,
+      color: '#6366f1',
+      desc: ae.desc || `${ae.behavior} custom element`,
+      customImg: ae.imageDataUrl,
+      behavior: ae.behavior,
+    })),
+    ...(isAdvancedPluginsEnabled() || pluginItems.length > 0
+      ? pluginItems.map(({ plugin, item }) => ({
+          type: item.id,
+          label: item.name,
+          defaultW: item.defaultW || 40,
+          defaultH: item.defaultH || 40,
+          color: '#0ea5e9',
+          desc: item.description || `${plugin.title} (${item.baseBehavior})`,
+          customImg: item.imageDataUrl,
+          behavior: item.baseBehavior,
+          pluginId: plugin.id,
+          pluginItemId: item.id,
+          pluginBlocks: item.blocks,
+          pluginCode: item.code,
+          pluginUseCustomCode: item.useCustomCode,
+          pluginBaseBehavior: item.baseBehavior,
+        }))
+      : []),
+  ];
+
+  // Deduplicate palette items by type so enabled add-ons/plugins never show duplicates
+  const combinedPalette: PaletteItem[] = Array.from(
+    new Map(rawCombinedPalette.map((item) => [item.type, item])).values()
+  );
+
+  // Circular resize handles state ('tl' | 'tr' | 'bl' | 'br' | 't' | 'b' | 'l' | 'r')
+  type ResizeHandle = 'tl' | 'tr' | 'bl' | 'br' | 't' | 'b' | 'l' | 'r';
+  const [activeHandle, setActiveHandle] = useState<ResizeHandle | null>(null);
+  const [hoveredHandle, setHoveredHandle] = useState<ResizeHandle | null>(null);
+  const [draggingZoneId, setDraggingZoneId] = useState<string | null>(null);
+  const [hoveredZoneId, setHoveredZoneId] = useState<string | null>(null);
+  const [canvasCursor, setCanvasCursor] = useState<string>('crosshair');
+  const resizeStartRef = useRef<{
+    startX: number;
+    startY: number;
+    startW: number;
+    startH: number;
+    mouseStartX: number;
+    mouseStartY: number;
+  }>({ startX: 0, startY: 0, startW: 0, startH: 0, mouseStartX: 0, mouseStartY: 0 });
+
+  // Name Required & Delete Map Modals
+  const [showNameModal, setShowNameModal] = useState(false);
+  const [nameModalInput, setNameModalInput] = useState('');
+  const [nameModalError, setNameModalError] = useState('');
+  const [pendingActionAfterName, setPendingActionAfterName] = useState<'verify' | 'save' | 'publish' | null>(null);
+  const [showDeleteMapModal, setShowDeleteMapModal] = useState(false);
+
+  // Publishing & modal states
+  const [isPublishing, setIsPublishing] = useState(false);
+  const [publishedId, setPublishedId] = useState<string | null>(null);
+  const [copiedLink, setCopiedLink] = useState(false);
+  const [publishNotice, setPublishNotice] = useState<string | null>(null);
+  const [isOnline, setIsOnline] = useState<boolean>(() => isOnlineNow());
+  const [isQueuedForPublish, setIsQueuedForPublish] = useState<boolean>(() =>
+    Boolean(initialMap?.id && isMapPendingPublish(initialMap.id))
+  );
+  const prevQueuedRef = useRef(isQueuedForPublish);
+
+  useEffect(() => {
+    const syncNet = () => setIsOnline(isOnlineNow());
+    const syncQueue = () => {
+      const queuedNow = Boolean(map.id && isMapPendingPublish(map.id));
+      if (prevQueuedRef.current && !queuedNow && isOnlineNow() && map.id) {
+        setPublishedId(map.id);
+        setPublishNotice(`Internet connected! Published "${map.title}" to cloud (${map.id}).`);
+      }
+      prevQueuedRef.current = queuedNow;
+      setIsQueuedForPublish(queuedNow);
+    };
+    syncQueue();
+    window.addEventListener('online', syncNet);
+    window.addEventListener('offline', syncNet);
+    window.addEventListener('cag_publish_queue_updated', syncQueue);
+    return () => {
+      window.removeEventListener('online', syncNet);
+      window.removeEventListener('offline', syncNet);
+      window.removeEventListener('cag_publish_queue_updated', syncQueue);
+    };
+  }, [map.id, map.title]);
+
+  // Collaborative Editing & Share Modal states
+  const [collabSession, setCollabSession] = useState<MapCollabSession | null>(null);
+  const [remoteCursors, setRemoteCursors] = useState<CollabCursor[]>([]);
+  const [collabScope, setCollabScopeState] = useState<CollabScope>(() => getCollabScope());
+  const [collabTransport, setCollabTransport] = useState<CollabTransportStatus>({
+    mode: 'wifi-ws',
+    p2pPeers: 0,
+    connected: false,
+  });
+  const [showShareModal, setShowShareModal] = useState(false);
+  const [shareStep, setShareStep] = useState<'private' | 'lookup'>('private');
+  const [shareUsernameInput, setShareUsernameInput] = useState('');
+  const [shareLookupLoading, setShareLookupLoading] = useState(false);
+  const [shareLookupError, setShareLookupError] = useState<string | null>(null);
+  const [shareFoundUser, setShareFoundUser] = useState<LookedUpShareUser | null>(null);
+  const [isSharingWithUser, setIsSharingWithUser] = useState(false);
+  const [shareSuccessMsg, setShareSuccessMsg] = useState<string | null>(null);
+  const [copiedCollabLink, setCopiedCollabLink] = useState(false);
+
+  // Collaborator locator, follow mode, hover info card & profile pop-up
+  const [followingPeerId, setFollowingPeerId] = useState<string | null>(null);
+  const [pingedPeerId, setPingedPeerId] = useState<string | null>(null);
+  const [jumpNotice, setJumpNotice] = useState<string | null>(null);
+  const [hoveredPeerId, setHoveredPeerId] = useState<string | null>(null);
+  const [profileModalTarget, setProfileModalTarget] = useState<{ id?: string; name: string } | null>(null);
+  const jumpCycleIdxRef = useRef<number>(0);
+  const pingTimerRef = useRef<number | null>(null);
+  const jumpNoticeTimerRef = useRef<number | null>(null);
+  const hoverCloseTimerRef = useRef<number | null>(null);
+
+  const localRevisionRef = useRef<number>(0);
+  const isApplyingRemoteRef = useRef<boolean>(false);
+  const lastCursorSentAtRef = useRef<number>(0);
+  const lastMouseWorldRef = useRef<{ x: number; y: number } | null>(null);
+  const activeDragElemIdRef = useRef<string | null>(null);
+  const lastDragOpSentAtRef = useRef<number>(0);
+  const lastZoneOpSentAtRef = useRef<number>(0);
+  const pendingUpsertElemsRef = useRef<Map<string, LevelElement>>(new Map());
+  const elemIdSeqRef = useRef<number>(0);
+
+  const createUniqueElemId = useCallback(() => {
+    elemIdSeqRef.current += 1;
+    const peerTag = getCollabPeerId().slice(-5);
+    return `elem_${peerTag}_${Date.now().toString(36)}_${elemIdSeqRef.current.toString(36)}_${Math.random()
+      .toString(36)
+      .slice(2, 5)}`;
+  }, []);
+
+  const isSharedActive = Boolean(
+    collabSession?.isShared ||
+      map.isSharedCollab ||
+      (map.collaborators && map.collaborators.length > 1) ||
+      (map.collaboratorIds && map.collaboratorIds.length > 1)
+  );
+  const isSharedActiveRef = useRef<boolean>(isSharedActive);
+  isSharedActiveRef.current = isSharedActive;
+
+  const getCursorKey = useCallback((c: CollabCursor) => c.peerId || c.id, []);
+
+  const cancelHoverClose = useCallback(() => {
+    if (hoverCloseTimerRef.current !== null) {
+      window.clearTimeout(hoverCloseTimerRef.current);
+      hoverCloseTimerRef.current = null;
+    }
+  }, []);
+
+  const scheduleHoverClose = useCallback(() => {
+    cancelHoverClose();
+    hoverCloseTimerRef.current = window.setTimeout(() => {
+      setHoveredPeerId(null);
+      hoverCloseTimerRef.current = null;
+    }, 180);
+  }, [cancelHoverClose]);
+
+  const jumpToCollaboratorCursor = useCallback(() => {
+    if (remoteCursors.length === 0) {
+      sounds.playClick();
+      setJumpNotice('Waiting for collaborator cursor');
+      if (jumpNoticeTimerRef.current !== null) window.clearTimeout(jumpNoticeTimerRef.current);
+      jumpNoticeTimerRef.current = window.setTimeout(() => {
+        setJumpNotice(null);
+        jumpNoticeTimerRef.current = null;
+      }, 2000);
+      return;
+    }
+    const idx = jumpCycleIdxRef.current % remoteCursors.length;
+    jumpCycleIdxRef.current = idx + 1;
+    const target = remoteCursors[idx];
+    const targetKey = getCursorKey(target);
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (rect) {
+      const z = zoomRef.current;
+      const nextPan = {
+        x: Math.round(rect.width / 2 - target.x * z),
+        y: Math.round(rect.height / 2 - target.y * z),
+      };
+      panRef.current = nextPan;
+      setPan(nextPan);
+    }
+    setJumpNotice(null);
+    setPingedPeerId(targetKey);
+    if (pingTimerRef.current !== null) window.clearTimeout(pingTimerRef.current);
+    pingTimerRef.current = window.setTimeout(() => {
+      setPingedPeerId(null);
+      pingTimerRef.current = null;
+    }, 1800);
+    sounds.playClick();
+  }, [remoteCursors, getCursorKey]);
+
+  const toggleFollowPeer = useCallback(
+    (cursor: CollabCursor) => {
+      const key = getCursorKey(cursor);
+      sounds.playClick();
+      setFollowingPeerId((prev) => {
+        const next = prev === key ? null : key;
+        if (next) {
+          const rect = canvasRef.current?.getBoundingClientRect();
+          if (rect) {
+            const z = zoomRef.current;
+            const nextPan = {
+              x: Math.round(rect.width / 2 - cursor.x * z),
+              y: Math.round(rect.height / 2 - cursor.y * z),
+            };
+            panRef.current = nextPan;
+            setPan(nextPan);
+          }
+        }
+        return next;
+      });
+    },
+    [getCursorKey]
+  );
+
+  useEffect(() => {
+    return () => {
+      if (pingTimerRef.current !== null) window.clearTimeout(pingTimerRef.current);
+      if (jumpNoticeTimerRef.current !== null) window.clearTimeout(jumpNoticeTimerRef.current);
+      if (hoverCloseTimerRef.current !== null) window.clearTimeout(hoverCloseTimerRef.current);
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!followingPeerId) return;
+    const target = remoteCursors.find((c) => (c.peerId || c.id) === followingPeerId);
+    if (!target) {
+      setFollowingPeerId(null);
+      return;
+    }
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const nextPan = {
+      x: Math.round(rect.width / 2 - target.x * zoom),
+      y: Math.round(rect.height / 2 - target.y * zoom),
+    };
+    panRef.current = nextPan;
+    setPan(nextPan);
+  }, [followingPeerId, remoteCursors, zoom]);
+
+  // Undo / Redo History & Clipboard refs
+  interface EditorSnapshot {
+    elements: LevelElement[];
+    theme: ThemeType;
+    customTheme?: CustomTheme;
+    themeZones?: ThemeZone[];
+    gameMode?: MapGameMode;
+    timeLimitSec?: number;
+    disableBottomDeathLine?: boolean;
+    title: string;
+    description: string;
+    difficulty: DifficultyType;
+  }
+
+  const undoStackRef = useRef<EditorSnapshot[]>([]);
+  const redoStackRef = useRef<EditorSnapshot[]>([]);
+  const dragStartSnapshotRef = useRef<EditorSnapshot | null>(null);
+  const clipboardRef = useRef<LevelElement | null>(null);
+  const pasteCountRef = useRef<number>(0);
+  const [historyCounts, setHistoryCounts] = useState<{ undo: number; redo: number }>({
+    undo: 0,
+    redo: 0,
+  });
+
+  const captureSnapshot = useCallback((m: GameMap): EditorSnapshot => {
+    return {
+      elements: JSON.parse(JSON.stringify(m.elements || [])),
+      theme: m.theme,
+      customTheme: m.customTheme ? JSON.parse(JSON.stringify(m.customTheme)) : undefined,
+      themeZones: m.themeZones ? JSON.parse(JSON.stringify(m.themeZones)) : undefined,
+      gameMode: m.gameMode,
+      timeLimitSec: m.timeLimitSec,
+      disableBottomDeathLine: m.disableBottomDeathLine,
+      title: m.title,
+      description: m.description,
+      difficulty: m.difficulty,
+    };
+  }, []);
+
+  const syncHistoryCounts = useCallback(() => {
+    setHistoryCounts({
+      undo: undoStackRef.current.length,
+      redo: redoStackRef.current.length,
+    });
+  }, []);
+
+  const pushUndoSnapshot = useCallback(
+    (snapShot?: EditorSnapshot) => {
+      const targetSnap = snapShot || captureSnapshot(mapRef.current);
+      const top = undoStackRef.current[undoStackRef.current.length - 1];
+      if (top && JSON.stringify(top) === JSON.stringify(targetSnap)) {
+        return;
+      }
+      undoStackRef.current = [...undoStackRef.current.slice(-59), targetSnap];
+      redoStackRef.current = [];
+      syncHistoryCounts();
+    },
+    [captureSnapshot, syncHistoryCounts]
+  );
+
+  // Condensed Theme & Mode glass dropdown popovers
+  const [openMenu, setOpenMenu] = useState<'theme' | 'mode' | null>(null);
+  const [menuPos, setMenuPos] = useState<{ left: number; top: number }>({ left: 12, top: 56 });
+  const themeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const modeBtnRef = useRef<HTMLButtonElement | null>(null);
+  const toolbarScrollRef = useRef<HTMLDivElement | null>(null);
+  const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const mapRef = useRef<GameMap>(map);
+  mapRef.current = map;
+  const avatarRef = useRef<AvatarConfig>(avatar);
+  avatarRef.current = avatar;
+
+  const selectedElement = map.elements.find((e) => e.id === selectedElemId);
+  const selectedElemIdRef = useRef<string | null>(selectedElemId);
+  selectedElemIdRef.current = selectedElemId;
+  const selectedElemRef = useRef<LevelElement | undefined>(selectedElement);
+  selectedElemRef.current = selectedElement;
+  const selectedToolRef = useRef<ElementType>(selectedTool);
+  selectedToolRef.current = selectedTool;
+
+  // Cursor object-picking state for Trigger blocks (touch block event / delete object output)
+  const [cursorPickMode, setCursorPickMode] = useState<{
+    triggerId: string;
+    kind: 'event_block' | 'delete_object';
+    outputIndex?: number;
+  } | null>(null);
+  const cursorPickModeRef = useRef(cursorPickMode);
+  cursorPickModeRef.current = cursorPickMode;
+
+  useEffect(() => {
+    if (cursorPickMode && selectedElemId !== cursorPickMode.triggerId) {
+      setCursorPickMode(null);
+    }
+  }, [selectedElemId, cursorPickMode]);
+
+  // Gamepad / Controller map editing states
+  type ControllerEdgeKey = 'r' | 'b' | 'l' | 't';
+  const [controllerConnected, setControllerConnected] = useState(false);
+  const consoleMode = useConsoleMode();
+  const [controllerEdge, setControllerEdge] = useState<ControllerEdgeKey | null>(null);
+  const controllerEdgeRef = useRef<ControllerEdgeKey | null>(null);
+  controllerEdgeRef.current = controllerEdge;
+
+  const [cursorWorld, setCursorWorld] = useState<{ x: number; y: number }>({ x: 320, y: 380 });
+  const cursorWorldRef = useRef<{ x: number; y: number }>({ x: 320, y: 380 });
+  const panRef = useRef(pan);
+  panRef.current = pan;
+  const zoomRef = useRef(zoom);
+  zoomRef.current = zoom;
+  const gridSnapRef = useRef(gridSnap);
+  gridSnapRef.current = gridSnap;
+  const combinedPaletteRef = useRef(combinedPalette);
+  combinedPaletteRef.current = combinedPalette;
+  const elementsRef = useRef(map.elements);
+  elementsRef.current = map.elements;
+  const edgeScaleAccumRef = useRef(0);
+
+  const isOverlayBlockingCanvas = Boolean(
+    openMenu ||
+      showAddonHub ||
+      showPackageAddonModal ||
+      showNameModal ||
+      showDeleteMapModal ||
+      showShareModal ||
+      publishedId
+  );
+  const isOverlayBlockingCanvasRef = useRef(isOverlayBlockingCanvas);
+  isOverlayBlockingCanvasRef.current = isOverlayBlockingCanvas;
+
+  useEffect(() => {
+    setControllerEdge(null);
+    edgeScaleAccumRef.current = 0;
+  }, [selectedElemId]);
+
+  useEffect(() => {
+    const toolLabel =
+      combinedPalette.find((p) => p.type === selectedTool)?.label || String(selectedTool);
+    setConsoleEditorStatus({
+      hasSelected: Boolean(selectedElemId),
+      edge: controllerEdge,
+      toolLabel,
+      inUiMode: hasControllerFocus() || isOverlayBlockingCanvas,
+    });
+  }, [selectedElemId, controllerEdge, selectedTool, combinedPalette, isOverlayBlockingCanvas]);
+
+  const prepareMapWithCollaborators = useCallback(
+    (source: GameMap): GameMap => {
+      const myName = (avatar.name || 'Creator').trim();
+      const baseAuthorId =
+        source.authorId && source.authorId !== 'unknown' && source.authorId !== 'imported'
+          ? source.authorId
+          : myCreatorId;
+      const baseAuthorName = (source.authorName || myName || 'Creator').trim();
+      const shared =
+        Boolean(source.isSharedCollab) ||
+        Boolean(collabSession?.isShared) ||
+        (source.collaborators && source.collaborators.length > 1) ||
+        baseAuthorId !== myCreatorId;
+
+      if (!shared) {
+        return {
+          ...source,
+          authorId: baseAuthorId,
+          authorName: baseAuthorName,
+        };
+      }
+
+      const existingCollabs: MapCollaborator[] = Array.isArray(source.collaborators)
+        ? [...source.collaborators]
+        : collabSession?.collaborators?.length
+        ? [...collabSession.collaborators]
+        : [{ id: baseAuthorId, name: baseAuthorName }];
+
+      if (
+        !existingCollabs.some(
+          (c) =>
+            c.id === baseAuthorId ||
+            c.name.trim().toLowerCase() === baseAuthorName.toLowerCase()
+        )
+      ) {
+        existingCollabs.unshift({ id: baseAuthorId, name: baseAuthorName });
+      }
+
+      if (
+        myName &&
+        !existingCollabs.some(
+          (c) =>
+            c.id === myCreatorId || c.name.trim().toLowerCase() === myName.toLowerCase()
+        )
+      ) {
+        existingCollabs.push({ id: myCreatorId, name: myName, avatar });
+      }
+
+      const collabIds = Array.from(
+        new Set(
+          [
+            ...(source.collaboratorIds || []),
+            ...(collabSession?.collaboratorIds || []),
+            ...existingCollabs.map((c) => c.id),
+            baseAuthorId,
+            myCreatorId,
+          ].filter(Boolean)
+        )
+      );
+
+      return {
+        ...source,
+        authorId: baseAuthorId,
+        authorName: baseAuthorName,
+        collaborators: existingCollabs,
+        collaboratorIds: collabIds,
+        isSharedCollab: true,
+      };
+    },
+    [avatar, collabSession, myCreatorId]
+  );
+
+  // Sync authorName with avatar name ONLY when this user is the sole local creator
+  useEffect(() => {
+    const isSoleCreator =
+      (!map.authorId || map.authorId === myCreatorId) &&
+      !isSharedActive &&
+      !(map.collaborators && map.collaborators.length > 1);
+    if (isSoleCreator && avatar.name && map.authorName !== avatar.name) {
+      setMap((prev) => ({ ...prev, authorName: avatar.name }));
+    }
+  }, [avatar.name, map.authorName, map.authorId, isSharedActive, map.collaborators, myCreatorId]);
+
+  const emitCollabOp = useCallback(
+    (op: CollabOp) => {
+      if (!isSharedActiveRef.current || !mapRef.current.id || isApplyingRemoteRef.current) return;
+      sendCollabOp(mapRef.current.id, myCreatorId, avatarRef.current.name || 'Creator', op);
+    },
+    [myCreatorId]
+  );
+
+  const emitUpsertElements = useCallback(
+    (elements: LevelElement[]) => {
+      if (elements.length === 0) return;
+      emitCollabOp({
+        kind: 'upsert_elements',
+        elements,
+        opId: createCollabOpId(),
+        ts: Date.now(),
+      });
+    },
+    [emitCollabOp]
+  );
+
+  const emitDeleteElements = useCallback(
+    (elementIds: string[]) => {
+      if (elementIds.length === 0) return;
+      emitCollabOp({
+        kind: 'delete_elements',
+        elementIds,
+        opId: createCollabOpId(),
+        ts: Date.now(),
+      });
+    },
+    [emitCollabOp]
+  );
+
+  const emitMetaPatch = useCallback(
+    (patch: CollabMetaPatch) => {
+      emitCollabOp({
+        kind: 'update_meta',
+        patch,
+        opId: createCollabOpId(),
+        ts: Date.now(),
+      });
+    },
+    [emitCollabOp]
+  );
+
+  const emitFullSync = useCallback(
+    (nextMap: GameMap) => {
+      emitCollabOp({
+        kind: 'sync_full',
+        map: {
+          title: nextMap.title,
+          description: nextMap.description,
+          difficulty: nextMap.difficulty,
+          theme: nextMap.theme,
+          gameMode: nextMap.gameMode,
+          timeLimitSec: nextMap.timeLimitSec,
+          disableBottomDeathLine: Boolean(nextMap.disableBottomDeathLine),
+          customTheme: nextMap.customTheme,
+          themeZones: nextMap.themeZones,
+          verified: Boolean(nextMap.verified),
+          elements: nextMap.elements,
+        },
+        opId: createCollabOpId(),
+        ts: Date.now(),
+      });
+    },
+    [emitCollabOp]
+  );
+
+  // Auto-save map to device and automatically sync shared 2+ player collaborative drafts to Cloud Firestore
+  useEffect(() => {
+    if (!map.id) return;
+    const prepared = prepareMapWithCollaborators(map);
+    const localTimer = setTimeout(() => {
+      saveLocalMap(prepared);
+    }, 400);
+
+    let cloudTimer: number | null = null;
+    if (isSharedActive) {
+      cloudTimer = window.setTimeout(() => {
+        saveCollabDraftToCloud(prepared, {
+          revision: localRevisionRef.current || 1,
+          updatedById: myCreatorId,
+          updatedByName: avatarRef.current.name || 'Creator',
+        }).catch(() => {});
+      }, 1100);
+    }
+
+    return () => {
+      clearTimeout(localTimer);
+      if (cloudTimer !== null) window.clearTimeout(cloudTimer);
+    };
+  }, [map, isSharedActive, myCreatorId, prepareMapWithCollaborators]);
+
+  // Flush shared collaborative draft to cloud on unmount / tab close
+  useEffect(() => {
+    const flushCloudDraft = () => {
+      const curr = mapRef.current;
+      if (!curr?.id) return;
+      const shared = Boolean(
+        curr.isSharedCollab ||
+          (curr.collaborators && curr.collaborators.length > 1) ||
+          (curr.collaboratorIds && curr.collaboratorIds.length > 1)
+      );
+      if (shared) {
+        saveCollabDraftToCloud(prepareMapWithCollaborators(curr), {
+          revision: localRevisionRef.current || 1,
+          updatedById: myCreatorId,
+          updatedByName: avatarRef.current.name || 'Creator',
+        }).catch(() => {});
+      }
+    };
+    window.addEventListener('beforeunload', flushCloudDraft);
+    return () => {
+      window.removeEventListener('beforeunload', flushCloudDraft);
+      flushCloudDraft();
+    };
+  }, [myCreatorId, prepareMapWithCollaborators]);
+
+  // Connect real-time Wi-Fi WebSocket + Online WebRTC P2P collaborative editing session
+  useEffect(() => {
+    if (!map.id || !isSharedActive) {
+      leaveCollabSession();
+      setRemoteCursors([]);
+      return;
+    }
+
+    let unmounted = false;
+    const initialPrepared = prepareMapWithCollaborators(mapRef.current);
+
+    joinCollabSession(
+      {
+        mapId: map.id,
+        creatorId: myCreatorId,
+        name: avatarRef.current.name || 'Creator',
+        avatar: avatarRef.current,
+        scope: collabScope,
+        initialMap: initialPrepared,
+      },
+      {
+        onSession: (session) => {
+          if (unmounted) return;
+          setCollabSession(session);
+          if (session.scope === 'wifi' || session.scope === 'online') {
+            setCollabScopeState(session.scope);
+          }
+
+          if (session.revision > localRevisionRef.current) {
+            localRevisionRef.current = session.revision;
+            const activeDragId = activeDragElemIdRef.current;
+            isApplyingRemoteRef.current = true;
+            setMap((prev) => {
+              let mergedElements = prev.elements;
+              if (Array.isArray(session.elements) && session.elements.length > 0) {
+                const draggedLocal = activeDragId
+                  ? prev.elements.find((e) => e.id === activeDragId)
+                  : undefined;
+                mergedElements = session.elements.map((re) =>
+                  draggedLocal && re.id === draggedLocal.id ? draggedLocal : re
+                );
+                if (draggedLocal && !mergedElements.some((e) => e.id === draggedLocal.id)) {
+                  mergedElements = [...mergedElements, draggedLocal];
+                }
+              }
+              return {
+                ...prev,
+                title: session.title || prev.title,
+                description: session.description ?? prev.description,
+                difficulty: session.difficulty || prev.difficulty,
+                theme: session.theme || prev.theme,
+                gameMode: session.gameMode || prev.gameMode,
+                ...(session.timeLimitSec ? { timeLimitSec: session.timeLimitSec } : {}),
+                disableBottomDeathLine: Boolean(session.disableBottomDeathLine),
+                customTheme: session.customTheme,
+                themeZones: session.themeZones,
+                verified: typeof session.verified === 'boolean' ? session.verified : prev.verified,
+                elements: mergedElements,
+                collaborators:
+                  session.collaborators.length > 0 ? session.collaborators : prev.collaborators,
+                collaboratorIds:
+                  session.collaboratorIds.length > 0
+                    ? session.collaboratorIds
+                    : prev.collaboratorIds,
+                isSharedCollab: true,
+              };
+            });
+            isApplyingRemoteRef.current = false;
+          } else if (
+            session.collaborators.length > 0 &&
+            session.collaborators.length !== (mapRef.current.collaborators?.length || 0)
+          ) {
+            setMap((prev) => ({
+              ...prev,
+              collaborators: session.collaborators,
+              collaboratorIds: session.collaboratorIds,
+              isSharedCollab: true,
+            }));
+          }
+        },
+        onRemoteOp: (op, _fromPeerId, revision) => {
+          if (unmounted) return;
+          if (typeof revision === 'number' && revision > localRevisionRef.current) {
+            localRevisionRef.current = revision;
+          }
+          const activeDragId = activeDragElemIdRef.current;
+          isApplyingRemoteRef.current = true;
+
+          if (op.kind === 'upsert_elements') {
+            const incomingById = new Map<string, LevelElement>();
+            let incomingSpawn: LevelElement | null = null;
+            for (const el of op.elements) {
+              if (!el?.id) continue;
+              if (activeDragId && el.id === activeDragId) continue;
+              incomingById.set(el.id, el);
+              if (el.type === 'spawn') incomingSpawn = el;
+            }
+            if (incomingById.size > 0) {
+              setMap((prev) => {
+                const seen = new Set<string>();
+                const nextElements: LevelElement[] = [];
+                for (const existing of prev.elements) {
+                  if (incomingSpawn && existing.type === 'spawn' && existing.id !== incomingSpawn.id) {
+                    continue;
+                  }
+                  const updated = incomingById.get(existing.id);
+                  if (updated) {
+                    nextElements.push(updated);
+                    seen.add(existing.id);
+                  } else {
+                    nextElements.push(existing);
+                  }
+                }
+                for (const el of incomingById.values()) {
+                  if (!seen.has(el.id)) {
+                    nextElements.push(el);
+                  }
+                }
+                return {
+                  ...prev,
+                  verified: false,
+                  elements: nextElements,
+                };
+              });
+            }
+          } else if (op.kind === 'delete_elements') {
+            const delSet = new Set(op.elementIds || []);
+            if (activeDragId) delSet.delete(activeDragId);
+            if (delSet.size > 0) {
+              setMap((prev) => ({
+                ...prev,
+                verified: false,
+                elements: prev.elements.filter((el) => !delSet.has(el.id)),
+              }));
+              if (selectedElemIdRef.current && delSet.has(selectedElemIdRef.current)) {
+                setSelectedElemId(null);
+              }
+            }
+          } else if (op.kind === 'update_meta') {
+            setMap((prev) => ({
+              ...prev,
+              ...op.patch,
+            }));
+          } else if (op.kind === 'sync_full') {
+            setMap((prev) => ({
+              ...prev,
+              ...op.map,
+              elements: Array.isArray(op.map.elements) ? op.map.elements : prev.elements,
+            }));
+          }
+
+          isApplyingRemoteRef.current = false;
+        },
+        onCursors: (cursors) => {
+          if (!unmounted) {
+            setRemoteCursors(cursors);
+          }
+        },
+        onTransport: (status) => {
+          if (!unmounted) {
+            setCollabTransport(status);
+          }
+        },
+      }
+    );
+
+    return () => {
+      unmounted = true;
+      leaveCollabSession();
+    };
+  }, [map.id, isSharedActive, myCreatorId]);
+
+  // Snap helper
+  const snap = useCallback((val: number) => {
+    if (!gridSnap) return Math.round(val);
+    return Math.round(val / gridSize) * gridSize;
+  }, [gridSnap]);
+
+  // Add Element
+  const addElementAt = (type: ElementType, worldX: number, worldY: number): string => {
+    pushUndoSnapshot();
+    sounds.playPlace();
+    const preset = combinedPalette.find((p) => p.type === type) || {
+      type,
+      label: 'Custom Element',
+      defaultW: 32,
+      defaultH: 32,
+      color: '#6366f1',
+      desc: '',
+    };
+
+    // Only one spawn allowed
+    if (type === 'spawn') {
+      const existingSpawn = mapRef.current.elements.find((e) => e.type === 'spawn');
+      if (existingSpawn) {
+        const movedSpawn: LevelElement = {
+          ...existingSpawn,
+          x: snap(worldX),
+          y: snap(worldY),
+        };
+        setMap((prev) => ({
+          ...prev,
+          verified: false,
+          elements: prev.elements.map((e) =>
+            e.type === 'spawn' ? movedSpawn : e
+          ),
+        }));
+        emitUpsertElements([movedSpawn]);
+        setSelectedElemId(existingSpawn.id);
+        return existingSpawn.id;
+      }
+    }
+
+    // Only one boss allowed per map — reposition existing boss instead of adding a second
+    if (type === 'boss') {
+      const existingBoss = mapRef.current.elements.find((e) => e.type === 'boss');
+      if (existingBoss) {
+        const movedBoss: LevelElement = {
+          ...existingBoss,
+          x: snap(worldX - existingBoss.width / 2),
+          y: snap(worldY - existingBoss.height / 2),
+        };
+        setMap((prev) => ({
+          ...prev,
+          verified: false,
+          elements: prev.elements.map((e) => (e.type === 'boss' ? movedBoss : e)),
+        }));
+        emitUpsertElements([movedBoss]);
+        setSelectedElemId(existingBoss.id);
+        setActiveTab('properties');
+        return existingBoss.id;
+      }
+    }
+
+    const newId = createUniqueElemId();
+    const isTextOrArrow = type === 'text' || type === 'arrow';
+    const isProp = isTextOrArrow || isAdaptivePropType(type);
+    const newElement: LevelElement = {
+      id: newId,
+      type,
+      x: snap(worldX - preset.defaultW / 2),
+      y: snap(worldY - preset.defaultH / 2),
+      width: preset.defaultW,
+      height: preset.defaultH,
+      spikeDir: type === 'spike' ? 'up' : undefined,
+      customImg: preset.customImg,
+      customName: preset.label,
+      behavior: isProp ? 'decor' : preset.behavior,
+      pluginId: preset.pluginId,
+      pluginItemId: preset.pluginItemId,
+      pluginBlocks: preset.pluginBlocks,
+      pluginCode: preset.pluginCode,
+      pluginUseCustomCode: preset.pluginUseCustomCode,
+      pluginBaseBehavior: preset.pluginBaseBehavior,
+      text: type === 'text' ? propText : undefined,
+      color:
+        type === 'slime'
+          ? '#22c55e'
+          : type === 'lava'
+          ? '#f97316'
+          : type === 'water'
+          ? '#0ea5e9'
+          : isTextOrArrow
+          ? propColor
+          : undefined,
+      scaleMode: type === 'scaleblock' ? 'grow' : undefined,
+      invisDurationSec: type === 'invisibilitytoken' ? 8 : undefined,
+      beatColor: type === 'beatblock' ? 'red' : undefined,
+      windDir: type === 'windfan' ? 'up' : undefined,
+      windRange: type === 'windfan' ? 180 : undefined,
+      windStrength: type === 'windfan' ? 100 : undefined,
+      switchColor: type === 'switchblock' || type === 'bridgeblock' ? 'red' : undefined,
+      bridgeDefaultOpen: type === 'bridgeblock' ? true : undefined,
+      triggerShape: type === 'trigger' ? 'diamond' : undefined,
+      triggerEvent: type === 'trigger' ? 'on_touch_trigger' : undefined,
+      triggerOnce: type === 'trigger' ? true : undefined,
+      triggerOutputs:
+        type === 'trigger'
+          ? [{ id: 'out_1', action: 'say', text: 'Watch out!' }]
+          : undefined,
+      spawnEnemyType: type === 'spawner' ? 'chaser' : undefined,
+      spawnerMode: type === 'spawner' ? 'forever' : undefined,
+      spawnerIntervalSec: type === 'spawner' ? 3 : undefined,
+      spawnerMaxCount: type === 'spawner' ? 5 : undefined,
+      spawnerDurationSec: type === 'spawner' ? 20 : undefined,
+      chestCoins: type === 'chest' ? 15 : undefined,
+      bossHp: type === 'boss' ? 120 : undefined,
+      rotation: isTextOrArrow ? propRotation : 0,
+      fontSize: type === 'text' ? 22 : undefined,
+      fireIntervalMs: type === 'turret' ? 1800 : type === 'boss' ? 2200 : undefined,
+      portalChannel: type === 'portal' ? 'A' : undefined,
+      flipDirection: type === 'gravityflip' ? 'toggle' : undefined,
+      keyColor: type === 'key' || type === 'lockeddoor' ? 'gold' : undefined,
+      boostDir: type === 'boostpad' ? 'right' : undefined,
+      moving: type === 'movingplatform' ? true : undefined,
+      moveAxis: type === 'movingplatform' || type === 'sawblade' ? 'horizontal' : undefined,
+      moveRange: type === 'movingplatform' || type === 'sawblade' ? 120 : undefined,
+      moveSpeed: type === 'movingplatform' ? 2 : type === 'sawblade' ? 2.4 : undefined,
+      fallDelayMs:
+        type === 'fallingplatform' ? 250 : type === 'crumble' ? 450 : undefined,
+      respawnDelayMs:
+        type === 'fallingplatform' || type === 'crumble' ? 3000 : undefined,
+    };
+
+    setMap((prev) => ({
+      ...prev,
+      verified: false, // Invalidate verification when map changes
+      elements: [...prev.elements, newElement],
+    }));
+    emitUpsertElements([newElement]);
+    setSelectedElemId(newId);
+    setActiveTab('properties');
+    return newId;
+  };
+
+  // Delete Element
+  const deleteSelected = () => {
+    const targetId = selectedElemIdRef.current || selectedElemId;
+    if (!targetId) return;
+    pushUndoSnapshot();
+    sounds.playErase();
+    setMap((prev) => ({
+      ...prev,
+      verified: false,
+      elements: prev.elements.filter((e) => e.id !== targetId),
+    }));
+    emitDeleteElements([targetId]);
+    setSelectedElemId(null);
+  };
+
+  // Duplicate Element
+  const duplicateSelected = () => {
+    const target = selectedElemRef.current || selectedElement;
+    if (!target || target.type === 'spawn' || target.type === 'boss') return;
+    pushUndoSnapshot();
+    sounds.playPlace();
+    const dupId = createUniqueElemId();
+    const dup: LevelElement = {
+      ...JSON.parse(JSON.stringify(target)),
+      id: dupId,
+      x: target.x + 32,
+      y: target.y + 32,
+    };
+    setMap((prev) => ({
+      ...prev,
+      verified: false,
+      elements: [...prev.elements, dup],
+    }));
+    emitUpsertElements([dup]);
+    setSelectedElemId(dupId);
+  };
+
+  // Clipboard & Undo/Redo Keyboard Actions
+  const copySelected = () => {
+    const target = selectedElemRef.current || selectedElement;
+    if (!target) return;
+    clipboardRef.current = JSON.parse(JSON.stringify(target));
+    pasteCountRef.current = 0;
+    sounds.playClick();
+  };
+
+  const cutSelected = () => {
+    const target = selectedElemRef.current || selectedElement;
+    if (!target) return;
+    clipboardRef.current = JSON.parse(JSON.stringify(target));
+    pasteCountRef.current = 0;
+    if (target.type !== 'spawn') {
+      deleteSelected();
+    } else {
+      sounds.playClick();
+    }
+  };
+
+  const pasteClipboard = () => {
+    const clip = clipboardRef.current;
+    if (!clip) return;
+    pushUndoSnapshot();
+    sounds.playPlace();
+    pasteCountRef.current += 1;
+    const offset = pasteCountRef.current * 24;
+
+    if (clip.type === 'spawn') {
+      const existingSpawn = mapRef.current.elements.find((e) => e.type === 'spawn');
+      if (existingSpawn) {
+        const targetX = lastMouseWorldRef.current
+          ? snap(lastMouseWorldRef.current.x - existingSpawn.width / 2)
+          : snap(existingSpawn.x + 24);
+        const targetY = lastMouseWorldRef.current
+          ? snap(lastMouseWorldRef.current.y - existingSpawn.height / 2)
+          : snap(existingSpawn.y + 24);
+        const movedSpawn: LevelElement = { ...existingSpawn, x: targetX, y: targetY };
+        setMap((prev) => ({
+          ...prev,
+          verified: false,
+          elements: prev.elements.map((e) =>
+            e.type === 'spawn' ? movedSpawn : e
+          ),
+        }));
+        emitUpsertElements([movedSpawn]);
+        setSelectedElemId(existingSpawn.id);
+        return;
+      }
+    }
+
+    if (clip.type === 'boss') {
+      const existingBoss = mapRef.current.elements.find((e) => e.type === 'boss');
+      if (existingBoss) {
+        const targetX = lastMouseWorldRef.current
+          ? snap(lastMouseWorldRef.current.x - existingBoss.width / 2)
+          : snap(existingBoss.x + 24);
+        const targetY = lastMouseWorldRef.current
+          ? snap(lastMouseWorldRef.current.y - existingBoss.height / 2)
+          : snap(existingBoss.y + 24);
+        const movedBoss: LevelElement = { ...existingBoss, x: targetX, y: targetY };
+        setMap((prev) => ({
+          ...prev,
+          verified: false,
+          elements: prev.elements.map((e) =>
+            e.type === 'boss' ? movedBoss : e
+          ),
+        }));
+        emitUpsertElements([movedBoss]);
+        setSelectedElemId(existingBoss.id);
+        return;
+      }
+    }
+
+    const newId = createUniqueElemId();
+    const baseX = lastMouseWorldRef.current && pasteCountRef.current === 1
+      ? snap(lastMouseWorldRef.current.x - clip.width / 2)
+      : snap(clip.x + offset);
+    const baseY = lastMouseWorldRef.current && pasteCountRef.current === 1
+      ? snap(lastMouseWorldRef.current.y - clip.height / 2)
+      : snap(clip.y + offset);
+
+    const pasted: LevelElement = {
+      ...JSON.parse(JSON.stringify(clip)),
+      id: newId,
+      x: baseX,
+      y: baseY,
+    };
+
+    setMap((prev) => ({
+      ...prev,
+      verified: false,
+      elements: [...prev.elements, pasted],
+    }));
+    emitUpsertElements([pasted]);
+    setSelectedElemId(newId);
+    setActiveTab('properties');
+  };
+
+  const undoAction = () => {
+    if (undoStackRef.current.length === 0) return;
+    const currentSnap = captureSnapshot(mapRef.current);
+    const prevSnap = undoStackRef.current[undoStackRef.current.length - 1];
+    undoStackRef.current = undoStackRef.current.slice(0, -1);
+    redoStackRef.current = [...redoStackRef.current.slice(-59), currentSnap];
+    syncHistoryCounts();
+    sounds.playClick();
+    const clonedSnap: EditorSnapshot = JSON.parse(JSON.stringify(prevSnap));
+    const nextMap: GameMap = {
+      ...mapRef.current,
+      verified: false,
+      ...clonedSnap,
+    };
+    setMap(nextMap);
+    emitFullSync(nextMap);
+    if (
+      selectedElemIdRef.current &&
+      !prevSnap.elements.some((e) => e.id === selectedElemIdRef.current)
+    ) {
+      setSelectedElemId(null);
+    }
+  };
+
+  const redoAction = () => {
+    if (redoStackRef.current.length === 0) return;
+    const currentSnap = captureSnapshot(mapRef.current);
+    const nextSnap = redoStackRef.current[redoStackRef.current.length - 1];
+    redoStackRef.current = redoStackRef.current.slice(0, -1);
+    undoStackRef.current = [...undoStackRef.current.slice(-59), currentSnap];
+    syncHistoryCounts();
+    sounds.playClick();
+    const clonedSnap: EditorSnapshot = JSON.parse(JSON.stringify(nextSnap));
+    const nextMap: GameMap = {
+      ...mapRef.current,
+      verified: false,
+      ...clonedSnap,
+    };
+    setMap(nextMap);
+    emitFullSync(nextMap);
+    if (
+      selectedElemIdRef.current &&
+      !nextSnap.elements.some((e) => e.id === selectedElemIdRef.current)
+    ) {
+      setSelectedElemId(null);
+    }
+  };
+
+  const saveQuickAction = () => {
+    const censorCheck = checkMapTitleCensor(mapRef.current.title);
+    if (!censorCheck.allowed) {
+      sounds.playSpikeDeath();
+      setPublishNotice('Please rename your map! That map name is not allowed.');
+      setActiveTab('settings');
+      return;
+    }
+    const prepared = prepareMapWithCollaborators(mapRef.current);
+    saveLocalMap(prepared);
+    if (isSharedActiveRef.current && prepared.id) {
+      emitFullSync(prepared);
+    }
+    sounds.playCoin();
+    setPublishNotice('Map saved to device!');
+    window.setTimeout(() => {
+      setPublishNotice((cur) => (cur === 'Map saved to device!' ? null : cur));
+    }, 2000);
+  };
+
+  // Update selected element property
+  const updateSelected = (partial: Partial<LevelElement>) => {
+    const targetId = selectedElemIdRef.current || selectedElemId;
+    if (!targetId) return;
+    const curTarget = mapRef.current.elements.find((e) => e.id === targetId);
+    setMap((prev) => ({
+      ...prev,
+      verified: false,
+      elements: prev.elements.map((e) => (e.id === targetId ? { ...e, ...partial } : e)),
+    }));
+    if (curTarget) {
+      emitUpsertElements([{ ...curTarget, ...partial }]);
+    }
+  };
+
+  // Rotate spike direction
+  const rotateSpike = () => {
+    if (!selectedElement || selectedElement.type !== 'spike') return;
+    pushUndoSnapshot();
+    sounds.playClick();
+    const dirs: SpikeDirection[] = ['up', 'right', 'down', 'left'];
+    const curIdx = dirs.indexOf(selectedElement.spikeDir || 'up');
+    const nextDir = dirs[(curIdx + 1) % dirs.length];
+
+    // Swap width and height if changing between vertical and horizontal
+    const isCurVertical = selectedElement.spikeDir === 'up' || selectedElement.spikeDir === 'down';
+    const isNextVertical = nextDir === 'up' || nextDir === 'down';
+    let w = selectedElement.width;
+    let h = selectedElement.height;
+    if (isCurVertical !== isNextVertical) {
+      w = selectedElement.height;
+      h = selectedElement.width;
+    }
+
+    updateSelected({ spikeDir: nextDir, width: w, height: h });
+  };
+
+  // Circular resize handles definition
+  const getResizeHandles = (elem: LevelElement) => {
+    const x = elem.x;
+    const y = elem.y;
+    const w = elem.width;
+    const h = elem.height;
+    return [
+      { key: 'tl' as const, x, y, cursor: 'nwse-resize' },
+      { key: 't' as const, x: x + w / 2, y, cursor: 'ns-resize' },
+      { key: 'tr' as const, x: x + w, y, cursor: 'nesw-resize' },
+      { key: 'r' as const, x: x + w, y: y + h / 2, cursor: 'ew-resize' },
+      { key: 'br' as const, x: x + w, y: y + h, cursor: 'nwse-resize' },
+      { key: 'b' as const, x: x + w / 2, y: y + h, cursor: 'ns-resize' },
+      { key: 'bl' as const, x, y: y + h, cursor: 'nesw-resize' },
+      { key: 'l' as const, x, y: y + h / 2, cursor: 'ew-resize' },
+    ];
+  };
+
+  const getHandleAt = (worldX: number, worldY: number, elem: LevelElement, currentZoom: number) => {
+    if (elem.type === 'spawn') return null;
+    const handles = getResizeHandles(elem);
+    // Large, generous hit threshold so circles are easy to drag and expand
+    const threshold = Math.max(16, 20 / currentZoom);
+    for (const h of handles) {
+      const dist = Math.hypot(worldX - h.x, worldY - h.y);
+      if (dist <= threshold) {
+        return h;
+      }
+    }
+    return null;
+  };
+
+  // Hit-test Multi-Theme Divider Line & Yellow Handle
+  const getThemeZoneAt = useCallback(
+    (worldX: number, worldY: number): ThemeZone | null => {
+      const zones = map.themeZones || [];
+      if (zones.length === 0) return null;
+      const canvasH = canvasRef.current?.height || 600;
+      const handleWorldY = (-pan.y + canvasH * 0.5) / zoom;
+      const handleRadiusWorld = Math.max(24, 28 / zoom);
+      const lineHalfHit = Math.max(10, 12 / zoom);
+
+      for (const z of zones) {
+        const distToYellowHandle = Math.hypot(worldX - z.x, worldY - handleWorldY);
+        if (distToYellowHandle <= handleRadiusWorld) {
+          return z;
+        }
+        if (Math.abs(worldX - z.x) <= lineHalfHit) {
+          return z;
+        }
+      }
+      return null;
+    },
+    [map.themeZones, pan.y, zoom]
+  );
+
+  // Canvas Mouse / Touch Handlers for Editing & Selection
+  const screenToWorld = useCallback((screenX: number, screenY: number) => {
+    return {
+      x: (screenX - pan.x) / zoom,
+      y: (screenY - pan.y) / zoom,
+    };
+  }, [pan, zoom]);
+
+  const handlePointerDown = (clientX: number, clientY: number, isRightOrMiddleClick: boolean) => {
+    // Middle click or drag for Panning
+    if (isRightOrMiddleClick) {
+      setFollowingPeerId(null);
+      setIsPanning(true);
+      panStartRef.current = { x: clientX - pan.x, y: clientY - pan.y };
+      return;
+    }
+
+    const world = screenToWorld(clientX, clientY);
+    lastMouseWorldRef.current = world;
+
+    // -1. Cursor object-picking mode for Trigger target block or delete target
+    const activePick = cursorPickModeRef.current;
+    if (activePick) {
+      let pickedElem: LevelElement | null = null;
+      for (let i = mapRef.current.elements.length - 1; i >= 0; i--) {
+        const el = mapRef.current.elements[i];
+        if (
+          el.id !== activePick.triggerId &&
+          world.x >= el.x &&
+          world.x <= el.x + el.width &&
+          world.y >= el.y &&
+          world.y <= el.y + el.height
+        ) {
+          pickedElem = el;
+          break;
+        }
+      }
+      if (!pickedElem) {
+        for (let i = mapRef.current.elements.length - 1; i >= 0; i--) {
+          const el = mapRef.current.elements[i];
+          if (
+            world.x >= el.x &&
+            world.x <= el.x + el.width &&
+            world.y >= el.y &&
+            world.y <= el.y + el.height
+          ) {
+            pickedElem = el;
+            break;
+          }
+        }
+      }
+      if (pickedElem) {
+        const triggerElem = mapRef.current.elements.find((e) => e.id === activePick.triggerId);
+        if (triggerElem) {
+          pushUndoSnapshot();
+          sounds.playClick();
+          let updatedTrigger: LevelElement;
+          if (activePick.kind === 'event_block') {
+            updatedTrigger = {
+              ...triggerElem,
+              triggerTargetBlockId: pickedElem.id,
+            };
+          } else {
+            const existingOuts = [...(triggerElem.triggerOutputs || [])];
+            const idx = activePick.outputIndex ?? 0;
+            if (existingOuts[idx]) {
+              existingOuts[idx] = {
+                ...existingOuts[idx],
+                targetElementId: pickedElem.id,
+              };
+            }
+            updatedTrigger = {
+              ...triggerElem,
+              triggerOutputs: existingOuts,
+            };
+          }
+          setMap((prev) => ({
+            ...prev,
+            verified: false,
+            elements: prev.elements.map((e) =>
+              e.id === updatedTrigger.id ? updatedTrigger : e
+            ),
+          }));
+          emitUpsertElements([updatedTrigger]);
+        }
+        setSelectedElemId(activePick.triggerId);
+        setActiveTab('properties');
+        setCursorPickMode(null);
+      }
+      return null;
+    }
+
+    // 0. Check if user grabbed a Multi-Theme yellow handle / divider line
+    const hitZone = getThemeZoneAt(world.x, world.y);
+    if (hitZone) {
+      sounds.playClick();
+      dragStartSnapshotRef.current = captureSnapshot(mapRef.current);
+      setDraggingZoneId(hitZone.id);
+      setCanvasCursor('ew-resize');
+      return;
+    }
+
+    // 1. Check if user clicked directly on one of the CIRCLE HANDLES of the selected element!
+    if (selectedElement) {
+      const hitHandle = getHandleAt(world.x, world.y, selectedElement, zoom);
+      if (hitHandle) {
+        sounds.playClick();
+        dragStartSnapshotRef.current = captureSnapshot(mapRef.current);
+        activeDragElemIdRef.current = selectedElement.id;
+        setActiveHandle(hitHandle.key);
+        setCanvasCursor(hitHandle.cursor);
+        resizeStartRef.current = {
+          startX: selectedElement.x,
+          startY: selectedElement.y,
+          startW: selectedElement.width,
+          startH: selectedElement.height,
+          mouseStartX: world.x,
+          mouseStartY: world.y,
+        };
+        return;
+      }
+    }
+
+    // 2. Check if clicked an existing element (search top-to-bottom)
+    let clickedId: string | null = null;
+    for (let i = map.elements.length - 1; i >= 0; i--) {
+      const el = map.elements[i];
+      if (
+        world.x >= el.x &&
+        world.x <= el.x + el.width &&
+        world.y >= el.y &&
+        world.y <= el.y + el.height
+      ) {
+        clickedId = el.id;
+        break;
+      }
+    }
+
+    if (clickedId) {
+      sounds.playClick();
+      dragStartSnapshotRef.current = captureSnapshot(mapRef.current);
+      activeDragElemIdRef.current = clickedId;
+      setSelectedElemId(clickedId);
+      setIsDraggingElem(true);
+      setCanvasCursor('move');
+      const el = map.elements.find((e) => e.id === clickedId)!;
+      dragOffsetRef.current = { x: world.x - el.x, y: world.y - el.y };
+      setActiveTab('properties');
+      return null;
+    } else {
+      // Clicked on empty canvas space -> Place currently selected tool element!
+      return addElementAt(selectedTool, world.x, world.y);
+    }
+  };
+
+  const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const clientX = e.clientX - rect.left;
+    const clientY = e.clientY - rect.top;
+    handlePointerDown(clientX, clientY, e.button === 1 || e.altKey);
+  };
+
+  const handlePointerMove = (clientX: number, clientY: number) => {
+    const worldHover = screenToWorld(clientX, clientY);
+    lastMouseWorldRef.current = worldHover;
+    if (isSharedActiveRef.current && mapRef.current.id) {
+      const now = Date.now();
+      if (now - lastCursorSentAtRef.current >= 25) {
+        lastCursorSentAtRef.current = now;
+        sendCollabCursor(
+          mapRef.current.id,
+          avatarRef.current,
+          worldHover.x,
+          worldHover.y,
+          selectedToolRef.current,
+          { creatorId: myCreatorId, mode: 'editing' }
+        );
+      }
+    }
+
+    if (isPanning) {
+      setPan({
+        x: clientX - panStartRef.current.x,
+        y: clientY - panStartRef.current.y,
+      });
+      return;
+    }
+
+    const world = worldHover;
+
+    // 0. Actively dragging a Multi-Theme yellow divider handle!
+    if (draggingZoneId) {
+      const newZoneX = snap(world.x);
+      const nextZones = (mapRef.current.themeZones || []).map((z) =>
+        z.id === draggingZoneId ? { ...z, x: newZoneX } : z
+      );
+      setMap((prev) => ({
+        ...prev,
+        verified: false,
+        themeZones: (prev.themeZones || []).map((z) =>
+          z.id === draggingZoneId ? { ...z, x: newZoneX } : z
+        ),
+      }));
+      const now = Date.now();
+      if (now - lastZoneOpSentAtRef.current >= 40) {
+        lastZoneOpSentAtRef.current = now;
+        emitMetaPatch({ themeZones: nextZones, verified: false });
+      }
+      return;
+    }
+
+    // 1. Actively dragging a CIRCLE RESIZE HANDLE to expand/shrink element!
+    if (activeHandle && selectedElement) {
+      const rawDx = world.x - resizeStartRef.current.mouseStartX;
+      const rawDy = world.y - resizeStartRef.current.mouseStartY;
+      const dx = snap(rawDx);
+      const dy = snap(rawDy);
+
+      let newX = resizeStartRef.current.startX;
+      let newY = resizeStartRef.current.startY;
+      let newW = resizeStartRef.current.startW;
+      let newH = resizeStartRef.current.startH;
+      const minSize = 16;
+
+      if (activeHandle === 'r' || activeHandle === 'tr' || activeHandle === 'br') {
+        newW = Math.max(minSize, resizeStartRef.current.startW + dx);
+      }
+      if (activeHandle === 'l' || activeHandle === 'tl' || activeHandle === 'bl') {
+        const attemptedW = resizeStartRef.current.startW - dx;
+        newW = Math.max(minSize, attemptedW);
+        newX = resizeStartRef.current.startX + (resizeStartRef.current.startW - newW);
+      }
+      if (activeHandle === 'b' || activeHandle === 'bl' || activeHandle === 'br') {
+        newH = Math.max(minSize, resizeStartRef.current.startH + dy);
+      }
+      if (activeHandle === 't' || activeHandle === 'tl' || activeHandle === 'tr') {
+        const attemptedH = resizeStartRef.current.startH - dy;
+        newH = Math.max(minSize, attemptedH);
+        newY = resizeStartRef.current.startY + (resizeStartRef.current.startH - newH);
+      }
+
+      const updatedElem: LevelElement = {
+        ...selectedElement,
+        x: newX,
+        y: newY,
+        width: newW,
+        height: newH,
+      };
+      setMap((prev) => ({
+        ...prev,
+        verified: false,
+        elements: prev.elements.map((el) =>
+          el.id === selectedElemId ? updatedElem : el
+        ),
+      }));
+      pendingUpsertElemsRef.current.set(updatedElem.id, updatedElem);
+      const now = Date.now();
+      if (now - lastDragOpSentAtRef.current >= 32) {
+        lastDragOpSentAtRef.current = now;
+        emitUpsertElements([updatedElem]);
+        pendingUpsertElemsRef.current.delete(updatedElem.id);
+      }
+      return;
+    }
+
+    // 2. Dragging whole element to move it
+    if (isDraggingElem && selectedElemId) {
+      const newX = snap(world.x - dragOffsetRef.current.x);
+      const newY = snap(world.y - dragOffsetRef.current.y);
+      const curTarget = mapRef.current.elements.find((el) => el.id === selectedElemId);
+
+      setMap((prev) => ({
+        ...prev,
+        verified: false,
+        elements: prev.elements.map((el) =>
+          el.id === selectedElemId ? { ...el, x: newX, y: newY } : el
+        ),
+      }));
+      if (curTarget) {
+        const updatedElem: LevelElement = { ...curTarget, x: newX, y: newY };
+        pendingUpsertElemsRef.current.set(updatedElem.id, updatedElem);
+        const now = Date.now();
+        if (now - lastDragOpSentAtRef.current >= 32) {
+          lastDragOpSentAtRef.current = now;
+          emitUpsertElements([updatedElem]);
+          pendingUpsertElemsRef.current.delete(updatedElem.id);
+        }
+      }
+      return;
+    }
+
+    // 3. Hover detection for theme zone handle, dynamic circle handles, and cursor update
+    const hoverZone = getThemeZoneAt(world.x, world.y);
+    if (hoverZone) {
+      setHoveredZoneId(hoverZone.id);
+      setHoveredHandle(null);
+      setCanvasCursor('ew-resize');
+      return;
+    } else if (hoveredZoneId) {
+      setHoveredZoneId(null);
+    }
+
+    if (selectedElement) {
+      const hitHandle = getHandleAt(world.x, world.y, selectedElement, zoom);
+      if (hitHandle) {
+        setHoveredHandle(hitHandle.key);
+        setCanvasCursor(hitHandle.cursor);
+        return;
+      } else {
+        setHoveredHandle(null);
+      }
+
+      // Check if hovering over element body
+      if (
+        world.x >= selectedElement.x &&
+        world.x <= selectedElement.x + selectedElement.width &&
+        world.y >= selectedElement.y &&
+        world.y <= selectedElement.y + selectedElement.height
+      ) {
+        setCanvasCursor('move');
+        return;
+      }
+    }
+
+    // Check if hovering over another unselected element
+    let hoveringElement = false;
+    for (const el of map.elements) {
+      if (
+        world.x >= el.x &&
+        world.x <= el.x + el.width &&
+        world.y >= el.y &&
+        world.y <= el.y + el.height
+      ) {
+        hoveringElement = true;
+        break;
+      }
+    }
+
+    setCanvasCursor(hoveringElement ? 'pointer' : 'crosshair');
+  };
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const clientX = e.clientX - rect.left;
+    const clientY = e.clientY - rect.top;
+    handlePointerMove(clientX, clientY);
+  };
+
+  const handlePointerUp = () => {
+    if (pendingUpsertElemsRef.current.size > 0) {
+      emitUpsertElements(Array.from(pendingUpsertElemsRef.current.values()));
+      pendingUpsertElemsRef.current.clear();
+    }
+    if (draggingZoneId && mapRef.current.themeZones) {
+      emitMetaPatch({ themeZones: mapRef.current.themeZones, verified: false });
+    }
+    activeDragElemIdRef.current = null;
+
+    if ((isDraggingElem || activeHandle || draggingZoneId) && dragStartSnapshotRef.current) {
+      const startSnap = dragStartSnapshotRef.current;
+      const curSnap = captureSnapshot(mapRef.current);
+      if (JSON.stringify(startSnap) !== JSON.stringify(curSnap)) {
+        pushUndoSnapshot(startSnap);
+      }
+      dragStartSnapshotRef.current = null;
+    }
+    setIsPanning(false);
+    setIsDraggingElem(false);
+    if (draggingZoneId) {
+      sounds.playPlace();
+      setDraggingZoneId(null);
+    }
+    if (activeHandle) {
+      sounds.playPlace();
+      setActiveHandle(null);
+    }
+  };
+
+  const handleMouseUp = () => {
+    handlePointerUp();
+  };
+
+  // Touch event handlers for mobile (1 finger edits/places, 2 fingers pan & pinch-zoom)
+  const getTouchMidAndDist = (touches: React.TouchList | TouchList, rect: DOMRect) => {
+    const t0 = touches[0];
+    const t1 = touches[1];
+    const x0 = t0.clientX - rect.left;
+    const y0 = t0.clientY - rect.top;
+    const x1 = t1.clientX - rect.left;
+    const y1 = t1.clientY - rect.top;
+    return {
+      midX: (x0 + x1) / 2,
+      midY: (y0 + y1) / 2,
+      dist: Math.hypot(x1 - x0, y1 - y0),
+    };
+  };
+
+  const handleTouchStart = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    setTouchEditingEnabled(true);
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+
+    if (e.touches.length >= 2) {
+      // 2-finger gesture: cancel any accidental 1-finger placement/drag and start panning
+      const { midX, midY, dist } = getTouchMidAndDist(e.touches, rect);
+      twoFingerPanRef.current = {
+        active: true,
+        lastMidX: midX,
+        lastMidY: midY,
+        lastDist: dist,
+      };
+      waitForAllFingersUpRef.current = true;
+      activeDragElemIdRef.current = null;
+      pendingUpsertElemsRef.current.clear();
+      setIsPanning(false);
+      setIsDraggingElem(false);
+      setActiveHandle(null);
+      setDraggingZoneId(null);
+
+      // Undo accidental block placed by first finger split-second before second finger landed
+      const recent = recentTouchPlaceRef.current;
+      if (recent && Date.now() - recent.timestamp < 240) {
+        const undoId = recent.elemId;
+        recentTouchPlaceRef.current = null;
+        setMap((prev) => ({
+          ...prev,
+          elements: prev.elements.filter((el) => el.id !== undoId),
+        }));
+        emitDeleteElements([undoId]);
+        if (selectedElemIdRef.current === undoId) {
+          setSelectedElemId(null);
+        }
+      }
+      return;
+    }
+
+    if (e.touches.length === 1) {
+      if (waitForAllFingersUpRef.current || twoFingerPanRef.current.active) return;
+      const clientX = e.touches[0].clientX - rect.left;
+      const clientY = e.touches[0].clientY - rect.top;
+      const placedId = handlePointerDown(clientX, clientY, false);
+      if (typeof placedId === 'string') {
+        recentTouchPlaceRef.current = { elemId: placedId, timestamp: Date.now() };
+      } else {
+        recentTouchPlaceRef.current = null;
+      }
+    }
+  };
+
+  const handleTouchMove = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+
+    if (e.touches.length >= 2) {
+      const { midX, midY, dist } = getTouchMidAndDist(e.touches, rect);
+      if (!twoFingerPanRef.current.active) {
+        twoFingerPanRef.current = {
+          active: true,
+          lastMidX: midX,
+          lastMidY: midY,
+          lastDist: dist,
+        };
+        waitForAllFingersUpRef.current = true;
+        return;
+      }
+
+      const dx = midX - twoFingerPanRef.current.lastMidX;
+      const dy = midY - twoFingerPanRef.current.lastMidY;
+      const prevDist = twoFingerPanRef.current.lastDist;
+      const curZoom = zoomRef.current;
+      const curPan = panRef.current;
+
+      let nextZoom = curZoom;
+      if (prevDist > 12 && dist > 12 && Math.abs(dist - prevDist) > 1.5) {
+        nextZoom = Math.min(Math.max(curZoom * (dist / prevDist), 0.4), 2.5);
+      }
+
+      const worldAtPrevMidX = (twoFingerPanRef.current.lastMidX - curPan.x) / curZoom;
+      const worldAtPrevMidY = (twoFingerPanRef.current.lastMidY - curPan.y) / curZoom;
+
+      const nextPanX =
+        nextZoom !== curZoom
+          ? Math.round(midX - worldAtPrevMidX * nextZoom)
+          : Math.round(curPan.x + dx);
+      const nextPanY =
+        nextZoom !== curZoom
+          ? Math.round(midY - worldAtPrevMidY * nextZoom)
+          : Math.round(curPan.y + dy);
+
+      if (nextZoom !== curZoom) {
+        setZoom(nextZoom);
+      }
+      setFollowingPeerId(null);
+      setPan({ x: nextPanX, y: nextPanY });
+
+      twoFingerPanRef.current.lastMidX = midX;
+      twoFingerPanRef.current.lastMidY = midY;
+      twoFingerPanRef.current.lastDist = dist;
+      return;
+    }
+
+    if (e.touches.length === 1) {
+      if (twoFingerPanRef.current.active || waitForAllFingersUpRef.current) return;
+      const clientX = e.touches[0].clientX - rect.left;
+      const clientY = e.touches[0].clientY - rect.top;
+      handlePointerMove(clientX, clientY);
+    }
+  };
+
+  const handleTouchEnd = (e: React.TouchEvent<HTMLCanvasElement>) => {
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (e.touches.length >= 2 && rect) {
+      const { midX, midY, dist } = getTouchMidAndDist(e.touches, rect);
+      twoFingerPanRef.current = {
+        active: true,
+        lastMidX: midX,
+        lastMidY: midY,
+        lastDist: dist,
+      };
+      return;
+    }
+
+    if (e.touches.length === 1) {
+      if (twoFingerPanRef.current.active) {
+        twoFingerPanRef.current.active = false;
+        waitForAllFingersUpRef.current = true;
+      }
+      return;
+    }
+
+    // All fingers lifted
+    twoFingerPanRef.current.active = false;
+    waitForAllFingersUpRef.current = false;
+    recentTouchPlaceRef.current = null;
+    handlePointerUp();
+  };
+
+  // Global pointer tracking when actively dragging a circle resize handle, element, pan, or theme zone divider
+  useEffect(() => {
+    if (!activeHandle && !isDraggingElem && !isPanning && !draggingZoneId) return;
+
+    const onGlobalMouseMove = (e: MouseEvent) => {
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (!rect) return;
+      handlePointerMove(e.clientX - rect.left, e.clientY - rect.top);
+    };
+
+    const onGlobalTouchMove = (e: TouchEvent) => {
+      if (e.touches.length === 1 && !twoFingerPanRef.current.active && !waitForAllFingersUpRef.current) {
+        const rect = canvasRef.current?.getBoundingClientRect();
+        if (!rect) return;
+        handlePointerMove(e.touches[0].clientX - rect.left, e.touches[0].clientY - rect.top);
+      }
+    };
+
+    const onGlobalPointerEnd = (e?: TouchEvent | MouseEvent) => {
+      if (e && 'touches' in e && e.touches.length > 0) return;
+      twoFingerPanRef.current.active = false;
+      waitForAllFingersUpRef.current = false;
+      handlePointerUp();
+    };
+
+    window.addEventListener('mousemove', onGlobalMouseMove);
+    window.addEventListener('mouseup', onGlobalPointerEnd);
+    window.addEventListener('touchmove', onGlobalTouchMove, { passive: false });
+    window.addEventListener('touchend', onGlobalPointerEnd);
+
+    return () => {
+      window.removeEventListener('mousemove', onGlobalMouseMove);
+      window.removeEventListener('mouseup', onGlobalPointerEnd);
+      window.removeEventListener('touchmove', onGlobalTouchMove);
+      window.removeEventListener('touchend', onGlobalPointerEnd);
+    };
+  }, [activeHandle, isDraggingElem, isPanning, draggingZoneId, handlePointerMove, handlePointerUp]);
+
+  // Wheel to Zoom
+  const handleWheel = (e: React.WheelEvent) => {
+    e.preventDefault();
+    const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
+    setZoom((z) => Math.min(Math.max(z * zoomFactor, 0.4), 2.5));
+  };
+
+  // Continuous WASD, Arrow Keys, and Touchscreen Joystick Camera Panning in Editor
+  const heldPanKeysRef = useRef<{ [key: string]: boolean }>({});
+
+  useEffect(() => {
+    let animId: number;
+    let lastPanTime: number | null = null;
+
+    const tickPan = (time: number) => {
+      if (lastPanTime === null) lastPanTime = time;
+      const dt60 = Math.min(Math.max(0, (time - lastPanTime) / (1000 / 60)), 3);
+      lastPanTime = time;
+
+      const keys = heldPanKeysRef.current;
+      let dx = 0;
+      let dy = 0;
+      const speed = keys['Shift'] ? 22 : 12;
+
+      // W / Up -> Move Camera Up (World moves down -> pan.y increases)
+      if (keys['KeyW'] || keys['w'] || keys['W'] || keys['ArrowUp']) {
+        dy += speed;
+      }
+      // S / Down -> Move Camera Down (World moves up -> pan.y decreases)
+      if (keys['KeyS'] || keys['s'] || keys['S'] || keys['ArrowDown']) {
+        dy -= speed;
+      }
+      // A / Left -> Move Camera Left (World moves right -> pan.x increases)
+      if (keys['KeyA'] || keys['a'] || keys['A'] || keys['ArrowLeft']) {
+        dx += speed;
+      }
+      // D / Right -> Move Camera Right (World moves left -> pan.x decreases)
+      if ((keys['KeyD'] || keys['d'] || keys['D'] || keys['ArrowRight']) && !keys['Control'] && !keys['Meta']) {
+        dx -= speed;
+      }
+
+      // Touchscreen Camera Joystick analog panning
+      const joy = editorJoystickAxisRef.current;
+      if (Math.abs(joy.x) > 0.12) {
+        dx += -joy.x * 16;
+      }
+      if (Math.abs(joy.y) > 0.12) {
+        dy += -joy.y * 16;
+      }
+
+      if ((dx !== 0 || dy !== 0) && dt60 > 0) {
+        const scaledDx = dx * dt60;
+        const scaledDy = dy * dt60;
+        setFollowingPeerId(null);
+        setPan((prev) => ({
+          x: Math.round(prev.x + scaledDx),
+          y: Math.round(prev.y + scaledDy),
+        }));
+      }
+
+      animId = requestAnimationFrame(tickPan);
+    };
+
+    animId = requestAnimationFrame(tickPan);
+
+    const onKeyDown = (e: KeyboardEvent) => {
+      const targetEl = e.target as HTMLElement | null;
+      if (
+        targetEl instanceof HTMLInputElement ||
+        targetEl instanceof HTMLTextAreaElement ||
+        targetEl instanceof HTMLSelectElement ||
+        targetEl?.isContentEditable
+      ) {
+        return;
+      }
+
+      const code = e.code;
+      const key = e.key;
+      const lowerKey = key.toLowerCase();
+      const isMod = e.ctrlKey || e.metaKey;
+
+      if (e.shiftKey) heldPanKeysRef.current['Shift'] = true;
+      if (e.ctrlKey) heldPanKeysRef.current['Control'] = true;
+      if (e.metaKey) heldPanKeysRef.current['Meta'] = true;
+
+      // Standard Keyboard Shortcuts (Undo, Redo, Copy, Cut, Paste, Duplicate, Save)
+      if (isMod) {
+        if (lowerKey === 'z' && !e.shiftKey) {
+          e.preventDefault();
+          undoRef.current();
+          return;
+        }
+        if (lowerKey === 'y' || (lowerKey === 'z' && e.shiftKey)) {
+          e.preventDefault();
+          redoRef.current();
+          return;
+        }
+        if (lowerKey === 'c') {
+          e.preventDefault();
+          copySelectedRef.current();
+          return;
+        }
+        if (lowerKey === 'x') {
+          e.preventDefault();
+          cutSelectedRef.current();
+          return;
+        }
+        if (lowerKey === 'v') {
+          e.preventDefault();
+          pasteClipboardRef.current();
+          return;
+        }
+        if (lowerKey === 'd') {
+          e.preventDefault();
+          duplicateSelectedRef.current();
+          return;
+        }
+        if (lowerKey === 's') {
+          e.preventDefault();
+          saveQuickRef.current();
+          return;
+        }
+        // Ignore WASD panning when holding Ctrl/Cmd
+        return;
+      }
+
+      // Escape -> cancel cursor pick mode or deselect element
+      if (key === 'Escape') {
+        if (cursorPickModeRef.current) {
+          setCursorPickMode(null);
+          return;
+        }
+        if (selectedElemIdRef.current) {
+          setSelectedElemId(null);
+        }
+        return;
+      }
+
+      // Delete shortcut
+      if (key === 'Delete' || key === 'Backspace') {
+        e.preventDefault();
+        deleteSelectedRef.current();
+        return;
+      }
+
+      // Rotate Text & Arrow shortcut with Q and E (strictly for text and arrow ONLY)
+      if (key === 'q' || key === 'Q' || code === 'KeyQ') {
+        const curElem = selectedElemRef.current;
+        if (curElem) {
+          if (curElem.type === 'text' || curElem.type === 'arrow') {
+            e.preventDefault();
+            sounds.playClick();
+            const curRot = curElem.rotation || 0;
+            const nextRot = (curRot - 15 + 360) % 360;
+            updateSelectedRef.current({ rotation: nextRot });
+          }
+          return;
+        } else if (selectedToolRef.current === 'text' || selectedToolRef.current === 'arrow') {
+          e.preventDefault();
+          sounds.playClick();
+          setPropRotation((prev) => (prev - 15 + 360) % 360);
+          return;
+        }
+      }
+
+      if (key === 'e' || key === 'E' || code === 'KeyE') {
+        const curElem = selectedElemRef.current;
+        if (curElem) {
+          if (curElem.type === 'text' || curElem.type === 'arrow') {
+            e.preventDefault();
+            sounds.playClick();
+            const curRot = curElem.rotation || 0;
+            const nextRot = (curRot + 15) % 360;
+            updateSelectedRef.current({ rotation: nextRot });
+          }
+          return;
+        } else if (selectedToolRef.current === 'text' || selectedToolRef.current === 'arrow') {
+          e.preventDefault();
+          sounds.playClick();
+          setPropRotation((prev) => (prev + 15) % 360);
+          return;
+        }
+      }
+
+      // WASD / Arrow keys camera panning
+      if (
+        code === 'KeyW' ||
+        code === 'KeyA' ||
+        code === 'KeyS' ||
+        code === 'KeyD' ||
+        key === 'ArrowUp' ||
+        key === 'ArrowDown' ||
+        key === 'ArrowLeft' ||
+        key === 'ArrowRight'
+      ) {
+        e.preventDefault();
+        heldPanKeysRef.current[code] = true;
+        heldPanKeysRef.current[key] = true;
+      }
+    };
+
+    const onKeyUp = (e: KeyboardEvent) => {
+      const code = e.code;
+      const key = e.key;
+      delete heldPanKeysRef.current[code];
+      delete heldPanKeysRef.current[key];
+      if (!e.shiftKey) delete heldPanKeysRef.current['Shift'];
+      if (!e.ctrlKey) delete heldPanKeysRef.current['Control'];
+      if (!e.metaKey) delete heldPanKeysRef.current['Meta'];
+    };
+
+    const onWindowBlur = () => {
+      heldPanKeysRef.current = {};
+    };
+
+    window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('keyup', onKeyUp);
+    window.addEventListener('blur', onWindowBlur);
+
+    return () => {
+      cancelAnimationFrame(animId);
+      window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keyup', onKeyUp);
+      window.removeEventListener('blur', onWindowBlur);
+    };
+  }, []);
+
+  // Refs to keep keyboard & controller actions fresh inside listeners / 60fps Gamepad loop
+  const addElementAtRef = useRef(addElementAt);
+  addElementAtRef.current = addElementAt;
+  const deleteSelectedRef = useRef(deleteSelected);
+  deleteSelectedRef.current = deleteSelected;
+  const duplicateSelectedRef = useRef(duplicateSelected);
+  duplicateSelectedRef.current = duplicateSelected;
+  const copySelectedRef = useRef(copySelected);
+  copySelectedRef.current = copySelected;
+  const cutSelectedRef = useRef(cutSelected);
+  cutSelectedRef.current = cutSelected;
+  const pasteClipboardRef = useRef(pasteClipboard);
+  pasteClipboardRef.current = pasteClipboard;
+  const undoRef = useRef(undoAction);
+  undoRef.current = undoAction;
+  const redoRef = useRef(redoAction);
+  redoRef.current = redoAction;
+  const saveQuickRef = useRef(saveQuickAction);
+  saveQuickRef.current = saveQuickAction;
+  const updateSelectedRef = useRef(updateSelected);
+  updateSelectedRef.current = updateSelected;
+
+  // Gamepad / Controller Map Maker loop:
+  // - Canvas Mode (!hasControllerFocus && no open overlay):
+  //   * Left Stick moves placement reticle (auto-pans near canvas edges)
+  //   * A places active tool or selects hovered element
+  //   * D-pad moves selected element (or enters UI navigation when nothing is selected)
+  //   * LT / RT cycles edge handle (Right / Bottom / Left / Top) on selected element
+  //   * Right Stick scales selected edge (or pans camera when no edge is active)
+  //   * LB / RB cycles palette tool, X deletes, B clears edge/selection, Y toggles UI Mode
+  useEffect(() => {
+    registerEditorCanvasCheck(() => !isOverlayBlockingCanvasRef.current && !hasControllerFocus());
+
+    const EDGE_ORDER: Array<'r' | 'b' | 'l' | 't'> = ['r', 'b', 'l', 't'];
+    let rafId = 0;
+    let lastTime = performance.now();
+    let prevConnected = false;
+    let prevA = false;
+    let prevB = false;
+    let prevX = false;
+    let prevY = false;
+    let prevLB = false;
+    let prevRB = false;
+    let prevLT = false;
+    let prevRT = false;
+    let activeDpadDir: 'up' | 'down' | 'left' | 'right' | null = null;
+    let dpadHeldSince = 0;
+    let dpadLastRepeat = 0;
+
+    const nudgeSelectedElement = (dir: 'up' | 'down' | 'left' | 'right') => {
+      const target = selectedElemRef.current;
+      if (!target) return;
+      const step = gridSnapRef.current ? gridSize : 4;
+      const dx = dir === 'left' ? -step : dir === 'right' ? step : 0;
+      const dy = dir === 'up' ? -step : dir === 'down' ? step : 0;
+      const snapVal = (v: number) =>
+        gridSnapRef.current ? Math.round(v / gridSize) * gridSize : Math.round(v);
+      const curTarget = elementsRef.current.find((el) => el.id === target.id) || target;
+      const movedElem: LevelElement = {
+        ...curTarget,
+        x: snapVal(curTarget.x + dx),
+        y: snapVal(curTarget.y + dy),
+      };
+
+      setMap((prev) => ({
+        ...prev,
+        verified: false,
+        elements: prev.elements.map((el) => (el.id === target.id ? movedElem : el)),
+      }));
+      emitUpsertElements([movedElem]);
+    };
+
+    const tickController = (now: number) => {
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTime) / 1000));
+      lastTime = now;
+
+      const snapPad = readGamepadSnapshot();
+      if (snapPad.connected !== prevConnected) {
+        prevConnected = snapPad.connected;
+        setControllerConnected(snapPad.connected);
+        if (snapPad.connected && canvasRef.current) {
+          // Initialize reticle comfortably near center of visible viewport
+          const rect = canvasRef.current.getBoundingClientRect();
+          const curZoom = zoomRef.current;
+          const curPan = panRef.current;
+          const initWorld = {
+            x: Math.round((rect.width / 2 - curPan.x) / curZoom),
+            y: Math.round((rect.height / 2 - curPan.y) / curZoom),
+          };
+          cursorWorldRef.current = initWorld;
+          setCursorWorld(initWorld);
+        }
+      }
+
+      if (!snapPad.connected || isOverlayBlockingCanvasRef.current || hasControllerFocus()) {
+        prevA = snapPad.jumpA;
+        prevB = snapPad.backB;
+        prevX = snapPad.buttonX;
+        prevY = snapPad.buttonY;
+        prevLB = snapPad.lb;
+        prevRB = snapPad.rb;
+        prevLT = snapPad.lt;
+        prevRT = snapPad.rt;
+        activeDpadDir = null;
+        edgeScaleAccumRef.current = 0;
+        rafId = requestAnimationFrame(tickController);
+        return;
+      }
+
+      // 1. Left Stick -> Move Controller Cursor Reticle (with automatic edge camera panning)
+      if (Math.abs(snapPad.leftX) > 0 || Math.abs(snapPad.leftY) > 0) {
+        const curZoom = zoomRef.current;
+        const speed = 420 / curZoom;
+        let nextX = cursorWorldRef.current.x + snapPad.leftX * speed * dt;
+        let nextY = cursorWorldRef.current.y + snapPad.leftY * speed * dt;
+
+        const canvasEl = canvasRef.current;
+        if (canvasEl) {
+          const margin = 56;
+          const w = canvasEl.width || 800;
+          const h = canvasEl.height || 600;
+          let pX = panRef.current.x;
+          let pY = panRef.current.y;
+          const sx = nextX * curZoom + pX;
+          const sy = nextY * curZoom + pY;
+          let panChanged = false;
+
+          if (sx < margin) {
+            pX += margin - sx;
+            panChanged = true;
+          } else if (sx > w - margin) {
+            pX -= sx - (w - margin);
+            panChanged = true;
+          }
+          if (sy < margin) {
+            pY += margin - sy;
+            panChanged = true;
+          } else if (sy > h - margin) {
+            pY -= sy - (h - margin);
+            panChanged = true;
+          }
+          if (panChanged) {
+            const nextPan = { x: Math.round(pX), y: Math.round(pY) };
+            panRef.current = nextPan;
+            setPan(nextPan);
+          }
+        }
+
+        const updatedCursor = { x: Math.round(nextX), y: Math.round(nextY) };
+        cursorWorldRef.current = updatedCursor;
+        setCursorWorld(updatedCursor);
+      }
+
+      // 2. LT / RT -> Select or cycle edge on currently selected element
+      const selElem = selectedElemRef.current;
+      if (selElem && selElem.type !== 'spawn') {
+        if (snapPad.rt && !prevRT) {
+          sounds.playClick();
+          edgeScaleAccumRef.current = 0;
+          setControllerEdge((cur) => {
+            if (!cur) return 'r';
+            return EDGE_ORDER[(EDGE_ORDER.indexOf(cur) + 1) % EDGE_ORDER.length];
+          });
+        } else if (snapPad.lt && !prevLT) {
+          sounds.playClick();
+          edgeScaleAccumRef.current = 0;
+          setControllerEdge((cur) => {
+            if (!cur) return 'l';
+            return EDGE_ORDER[(EDGE_ORDER.indexOf(cur) + EDGE_ORDER.length - 1) % EDGE_ORDER.length];
+          });
+        }
+      }
+
+      // 3. Right Stick -> Scale active edge if edge is selected, otherwise pan camera
+      const activeEdge = controllerEdgeRef.current;
+      if (selElem && selElem.type !== 'spawn' && activeEdge) {
+        const axisVal =
+          activeEdge === 'l' || activeEdge === 'r' ? snapPad.rightX : snapPad.rightY;
+        if (Math.abs(axisVal) > 0) {
+          const SCALE_SPEED = 260;
+          edgeScaleAccumRef.current += axisVal * SCALE_SPEED * dt;
+          const step = gridSnapRef.current ? gridSize : 2;
+          if (Math.abs(edgeScaleAccumRef.current) >= step) {
+            const steps = Math.trunc(edgeScaleAccumRef.current / step);
+            const deltaPx = steps * step;
+            edgeScaleAccumRef.current -= deltaPx;
+            const minSize = 16;
+
+            const curTarget = elementsRef.current.find((el) => el.id === selElem.id) || selElem;
+            let newX = curTarget.x;
+            let newY = curTarget.y;
+            let newW = curTarget.width;
+            let newH = curTarget.height;
+            if (activeEdge === 'r') {
+              newW = Math.max(minSize, curTarget.width + deltaPx);
+            } else if (activeEdge === 'l') {
+              newW = Math.max(minSize, curTarget.width - deltaPx);
+              newX = curTarget.x + (curTarget.width - newW);
+            } else if (activeEdge === 'b') {
+              newH = Math.max(minSize, curTarget.height + deltaPx);
+            } else if (activeEdge === 't') {
+              newH = Math.max(minSize, curTarget.height - deltaPx);
+              newY = curTarget.y + (curTarget.height - newH);
+            }
+            const scaledElem: LevelElement = {
+              ...curTarget,
+              x: newX,
+              y: newY,
+              width: newW,
+              height: newH,
+            };
+
+            setMap((prev) => ({
+              ...prev,
+              verified: false,
+              elements: prev.elements.map((el) => (el.id === selElem.id ? scaledElem : el)),
+            }));
+            emitUpsertElements([scaledElem]);
+          }
+        } else {
+          edgeScaleAccumRef.current = 0;
+        }
+      } else if (Math.abs(snapPad.rightX) > 0 || Math.abs(snapPad.rightY) > 0) {
+        const panSpeed = 520 * dt;
+        setFollowingPeerId(null);
+        setPan((prev) => ({
+          x: Math.round(prev.x - snapPad.rightX * panSpeed),
+          y: Math.round(prev.y - snapPad.rightY * panSpeed),
+        }));
+      }
+
+      // 4. D-Pad -> Move selected element (if one is selected), or focus UI buttons (if nothing selected)
+      let reqDpad: 'up' | 'down' | 'left' | 'right' | null = null;
+      if (snapPad.dpadUp) reqDpad = 'up';
+      else if (snapPad.dpadDown) reqDpad = 'down';
+      else if (snapPad.dpadLeft) reqDpad = 'left';
+      else if (snapPad.dpadRight) reqDpad = 'right';
+
+      if (reqDpad) {
+        if (selElem) {
+          if (reqDpad !== activeDpadDir) {
+            activeDpadDir = reqDpad;
+            dpadHeldSince = now;
+            dpadLastRepeat = now;
+            sounds.playClick();
+            nudgeSelectedElement(reqDpad);
+          } else if (now - dpadHeldSince >= 280 && now - dpadLastRepeat >= 90) {
+            dpadLastRepeat = now;
+            nudgeSelectedElement(reqDpad);
+          }
+        } else if (reqDpad !== activeDpadDir) {
+          activeDpadDir = reqDpad;
+          sounds.playClick();
+          focusFirstEditorUiControl();
+        }
+      } else {
+        activeDpadDir = null;
+      }
+
+      // 5. LB / RB -> Quick-switch active palette block/item
+      if ((snapPad.lb && !prevLB) || (snapPad.rb && !prevRB)) {
+        const list = combinedPaletteRef.current;
+        if (list.length > 0) {
+          const curIdx = list.findIndex((p) => p.type === selectedToolRef.current);
+          const dir = snapPad.rb && !prevRB ? 1 : -1;
+          const nextIdx = curIdx === -1 ? 0 : (curIdx + dir + list.length) % list.length;
+          sounds.playClick();
+          setSelectedTool(list[nextIdx].type);
+        }
+      }
+
+      // 6. A Button -> Select hovered element or place currently selected tool
+      if (snapPad.jumpA && !prevA) {
+        const { x: cx, y: cy } = cursorWorldRef.current;
+        const elems = elementsRef.current;
+        let hitElem: LevelElement | null = null;
+        for (let i = elems.length - 1; i >= 0; i--) {
+          const el = elems[i];
+          if (cx >= el.x && cx <= el.x + el.width && cy >= el.y && cy <= el.y + el.height) {
+            hitElem = el;
+            break;
+          }
+        }
+
+        if (hitElem) {
+          if (hitElem.id !== selectedElemIdRef.current) {
+            sounds.playClick();
+            setSelectedElemId(hitElem.id);
+            setActiveTab('properties');
+            setControllerEdge(null);
+          }
+        } else {
+          addElementAtRef.current(selectedToolRef.current, cx, cy);
+        }
+      }
+
+      // 7. X Button -> Delete selected (or element under cursor)
+      if (snapPad.buttonX && !prevX) {
+        if (selectedElemIdRef.current) {
+          deleteSelectedRef.current();
+        } else {
+          const { x: cx, y: cy } = cursorWorldRef.current;
+          const elems = elementsRef.current;
+          let hitElem: LevelElement | null = null;
+          for (let i = elems.length - 1; i >= 0; i--) {
+            const el = elems[i];
+            if (cx >= el.x && cx <= el.x + el.width && cy >= el.y && cy <= el.y + el.height) {
+              hitElem = el;
+              break;
+            }
+          }
+          if (hitElem) {
+            sounds.playErase();
+            setMap((prev) => ({
+              ...prev,
+              verified: false,
+              elements: prev.elements.filter((e) => e.id !== hitElem!.id),
+            }));
+            emitDeleteElements([hitElem.id]);
+          }
+        }
+      }
+
+      // 8. B Button -> Clear edge selection -> deselect element -> enter UI focus
+      if (snapPad.backB && !prevB) {
+        if (controllerEdgeRef.current) {
+          sounds.playClick();
+          setControllerEdge(null);
+        } else if (selectedElemIdRef.current) {
+          sounds.playClick();
+          setSelectedElemId(null);
+        } else {
+          sounds.playClick();
+          focusFirstEditorUiControl();
+        }
+      }
+
+      // 9. Y Button -> Jump to UI button focus (Palette / Toolbar)
+      if (snapPad.buttonY && !prevY) {
+        sounds.playClick();
+        focusFirstEditorUiControl();
+      }
+
+      prevA = snapPad.jumpA;
+      prevB = snapPad.backB;
+      prevX = snapPad.buttonX;
+      prevY = snapPad.buttonY;
+      prevLB = snapPad.lb;
+      prevRB = snapPad.rb;
+      prevLT = snapPad.lt;
+      prevRT = snapPad.rt;
+
+      rafId = requestAnimationFrame(tickController);
+    };
+
+    rafId = requestAnimationFrame(tickController);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      registerEditorCanvasCheck(null);
+    };
+  }, []);
+
+  // Render Editor Canvas
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    // Sizing
+    canvas.width = canvas.parentElement?.clientWidth || 800;
+    canvas.height = canvas.parentElement?.clientHeight || 600;
+
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // 1. Theme-Aware Blended Multi-Theme Live Background Sky & Scenery
+    const theme = map.theme || 'Grassland';
+    const activeCustomTheme =
+      map.customTheme &&
+      (!['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving'].includes(theme) ||
+        theme === map.customTheme.name)
+        ? map.customTheme
+        : undefined;
+
+    drawBlendedSkyAndScenery(
+      ctx,
+      canvas.width,
+      canvas.height,
+      -pan.x / zoom,
+      zoom,
+      pan.x * 0.2,
+      theme,
+      activeCustomTheme,
+      map.themeZones,
+      addonThemes
+    );
+
+
+    // Pan & Zoom
+    ctx.translate(pan.x, pan.y);
+    ctx.scale(zoom, zoom);
+
+    // Draw Grid
+    if (gridSnap) {
+      const startX = -pan.x / zoom;
+      const startY = -pan.y / zoom;
+      const endX = startX + canvas.width / zoom;
+      const endY = startY + canvas.height / zoom;
+
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+      ctx.lineWidth = 1;
+      const step = 32;
+
+      for (let x = Math.floor(startX / step) * step; x < endX; x += step) {
+        ctx.beginPath();
+        ctx.moveTo(x, startY);
+        ctx.lineTo(x, endY);
+        ctx.stroke();
+      }
+      for (let y = Math.floor(startY / step) * step; y < endY; y += step) {
+        ctx.beginPath();
+        ctx.moveTo(startX, y);
+        ctx.lineTo(endX, y);
+        ctx.stroke();
+      }
+    }
+
+    // World bottom death line indicator (hidden when disabled)
+    if (!map.disableBottomDeathLine) {
+      ctx.strokeStyle = 'rgba(239, 68, 68, 0.35)';
+      ctx.lineWidth = 2;
+      ctx.setLineDash([8, 8]);
+      ctx.beginPath();
+      ctx.moveTo(-1000, 1800);
+      ctx.lineTo(5000, 1800);
+      ctx.stroke();
+      ctx.setLineDash([]);
+    }
+
+    const editorGameMode = map.gameMode || 'classic';
+    const editorTotalCoins = map.elements.filter(
+      (e) => e.type === 'coin' || e.type === 'present' || e.type === 'pumpkinpie' || e.behavior === 'coin'
+    ).length;
+
+    // Draw Map Elements
+    for (const elem of map.elements) {
+      const isSelected = elem.id === selectedElemId;
+
+      // Draw each element type cleanly with blended multi-theme awareness
+      if (elem.type === 'grass' || elem.type === 'ground') {
+        ctx.fillStyle = getBlendedHorizontalFill(
+          ctx,
+          elem.x,
+          elem.width,
+          theme,
+          activeCustomTheme,
+          map.themeZones,
+          (p) => p.groundColor,
+          addonThemes
+        );
+        ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+
+        if (elem.type === 'grass') {
+          ctx.fillStyle = getBlendedHorizontalFill(
+            ctx,
+            elem.x,
+            elem.width,
+            theme,
+            activeCustomTheme,
+            map.themeZones,
+            (p) => p.grassTopColor,
+            addonThemes
+          );
+          ctx.fillRect(elem.x, elem.y, elem.width, 14);
+          ctx.fillStyle = getBlendedHorizontalFill(
+            ctx,
+            elem.x,
+            elem.width,
+            theme,
+            activeCustomTheme,
+            map.themeZones,
+            (p) => p.grassHighlight,
+            addonThemes
+          );
+          ctx.fillRect(elem.x, elem.y, elem.width, 5);
+        }
+      } else if (elem.type === 'platform' || elem.type === 'movingplatform') {
+        const isMovingPlat = elem.type === 'movingplatform' || Boolean(elem.moving);
+        if (isMovingPlat) {
+          const range = elem.moveRange || 120;
+          const axis = elem.moveAxis || 'horizontal';
+          const cx = elem.x + elem.width / 2;
+          const cy = elem.y + elem.height / 2;
+          ctx.save();
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.55)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 5]);
+          ctx.beginPath();
+          if (axis === 'vertical') {
+            ctx.moveTo(cx, cy - range);
+            ctx.lineTo(cx, cy + range);
+          } else {
+            ctx.moveTo(cx - range, cy);
+            ctx.lineTo(cx + range, cy);
+          }
+          ctx.stroke();
+          ctx.setLineDash([]);
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.75)';
+          if (axis === 'vertical') {
+            ctx.beginPath();
+            ctx.arc(cx, cy - range, 3.5, 0, Math.PI * 2);
+            ctx.arc(cx, cy + range, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.arc(cx - range, cy, 3.5, 0, Math.PI * 2);
+            ctx.arc(cx + range, cy, 3.5, 0, Math.PI * 2);
+            ctx.fill();
+          }
+          ctx.restore();
+        }
+
+        ctx.fillStyle =
+          elem.type === 'movingplatform'
+            ? '#0284c7'
+            : getBlendedHorizontalFill(
+                ctx,
+                elem.x,
+                elem.width,
+                theme,
+                activeCustomTheme,
+                map.themeZones,
+                (p) => p.platformColor,
+                addonThemes
+              );
+        ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+        ctx.fillStyle =
+          elem.type === 'movingplatform'
+            ? '#7dd3fc'
+            : getBlendedHorizontalFill(
+                ctx,
+                elem.x,
+                elem.width,
+                theme,
+                activeCustomTheme,
+                map.themeZones,
+                (p) => p.platformHighlight,
+                addonThemes
+              );
+        ctx.fillRect(elem.x, elem.y, elem.width, 4);
+
+        if (isMovingPlat) {
+          const midX = elem.x + elem.width / 2;
+          const midY = elem.y + elem.height / 2 + 1;
+          ctx.fillStyle = '#e0f2fe';
+          if ((elem.moveAxis || 'horizontal') === 'vertical') {
+            ctx.beginPath();
+            ctx.moveTo(midX - 5, midY - 2);
+            ctx.lineTo(midX, midY - 7);
+            ctx.lineTo(midX + 5, midY - 2);
+            ctx.moveTo(midX - 5, midY + 2);
+            ctx.lineTo(midX, midY + 7);
+            ctx.lineTo(midX + 5, midY + 2);
+            ctx.fill();
+          } else {
+            ctx.beginPath();
+            ctx.moveTo(midX - 8, midY);
+            ctx.lineTo(midX - 3, midY - 4);
+            ctx.lineTo(midX - 3, midY + 4);
+            ctx.moveTo(midX + 8, midY);
+            ctx.lineTo(midX + 3, midY - 4);
+            ctx.lineTo(midX + 3, midY + 4);
+            ctx.fill();
+          }
+        }
+      } else if (elem.type === 'fallingplatform') {
+        ctx.fillStyle = '#d97706';
+        ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+        ctx.fillStyle = '#fbbf24';
+        ctx.fillRect(elem.x, elem.y, elem.width, 4);
+        ctx.fillStyle = '#78350f';
+        ctx.beginPath();
+        ctx.arc(elem.x + 8, elem.y + elem.height / 2 + 1, 2.5, 0, Math.PI * 2);
+        ctx.arc(elem.x + elem.width - 8, elem.y + elem.height / 2 + 1, 2.5, 0, Math.PI * 2);
+        ctx.fill();
+        // Down indicator chevron
+        const cx = elem.x + elem.width / 2;
+        const cy = elem.y + elem.height / 2 + 1;
+        ctx.strokeStyle = '#fef3c7';
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.moveTo(cx - 6, cy - 2);
+        ctx.lineTo(cx, cy + 4);
+        ctx.lineTo(cx + 6, cy - 2);
+        ctx.stroke();
+      } else if (elem.type === 'crumble') {
+        ctx.fillStyle = '#78716c';
+        ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+        ctx.fillStyle = '#a8a29e';
+        ctx.fillRect(elem.x, elem.y, elem.width, 5);
+        ctx.strokeStyle = '#1c1917';
+        ctx.lineWidth = 1.6;
+        ctx.beginPath();
+        const cx = elem.x + elem.width * 0.45;
+        const cy = elem.y + elem.height * 0.5;
+        ctx.moveTo(cx, elem.y + 2);
+        ctx.lineTo(cx - 5, cy - 2);
+        ctx.lineTo(cx + 4, cy + 4);
+        ctx.lineTo(cx - 2, elem.y + elem.height - 2);
+        ctx.moveTo(cx - 5, cy - 2);
+        ctx.lineTo(elem.x + 8, cy + 3);
+        ctx.moveTo(cx + 4, cy + 4);
+        ctx.lineTo(elem.x + elem.width - 10, cy - 3);
+        ctx.stroke();
+      } else if (elem.type === 'ice') {
+        drawIceBlock(ctx, elem.x, elem.y, elem.width, elem.height, 0);
+      } else if (elem.type === 'slime') {
+        drawSlimeBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color, 0, 0);
+      } else if (elem.type === 'beatblock') {
+        drawBeatBlock(
+          ctx,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          elem.beatColor,
+          isBeatBlockSolid(elem.beatColor, 0),
+          0
+        );
+      } else if (elem.type === 'water') {
+        drawWaterZone(ctx, elem.x, elem.y, elem.width, elem.height, 0, elem.color);
+      } else if (elem.type === 'bouncewall') {
+        drawBounceWall(ctx, elem.x, elem.y, elem.width, elem.height, 0, 0);
+      } else if (elem.type === 'boostpad') {
+        drawBoostPad(ctx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', 0);
+      } else if (elem.type === 'windfan') {
+        drawWindFan(
+          ctx,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          elem.windDir || 'up',
+          elem.windRange ?? 180,
+          0,
+          true
+        );
+      } else if (elem.type === 'bumperorb') {
+        drawBumperOrb(ctx, elem.x, elem.y, elem.width, elem.height, 0, 0);
+      } else if (elem.type === 'switchblock') {
+        drawSwitchBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.switchColor, false, 0);
+      } else if (elem.type === 'bridgeblock') {
+        drawBridgeBlock(
+          ctx,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          elem.switchColor,
+          !elem.bridgeDefaultOpen,
+          0
+        );
+      } else if (elem.type === 'trigger') {
+        drawTriggerBlock(
+          ctx,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          elem.triggerShape || 'diamond',
+          0
+        );
+      } else if (elem.type === 'spawner') {
+        drawSpawnerBlock(
+          ctx,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          elem.spawnEnemyType || 'chaser',
+          0,
+          true
+        );
+      } else if (elem.type === 'sawblade') {
+        drawSawblade(
+          ctx,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          0,
+          elem.x,
+          elem.y,
+          elem.moveAxis || 'horizontal',
+          elem.moveRange ?? 120,
+          true
+        );
+      } else if (elem.type === 'key') {
+        drawKeyElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.keyColor, 0);
+      } else if (elem.type === 'lockeddoor') {
+        drawLockedDoorElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.keyColor, 0, 0);
+      } else if (elem.type === 'chest') {
+        drawTreasureChest(
+          ctx,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          false,
+          0,
+          elem.chestCoins ?? 15
+        );
+      } else if (elem.type === 'spike') {
+
+        const dir = elem.spikeDir || 'up';
+        const count = Math.max(1, Math.round(dir === 'up' || dir === 'down' ? elem.width / 16 : elem.height / 16));
+        const step = (dir === 'up' || dir === 'down' ? elem.width : elem.height) / count;
+
+        ctx.fillStyle = '#cbd5e1';
+        for (let i = 0; i < count; i++) {
+          ctx.beginPath();
+          if (dir === 'up') {
+            const sx = elem.x + i * step;
+            ctx.moveTo(sx, elem.y + elem.height);
+            ctx.lineTo(sx + step / 2, elem.y);
+            ctx.lineTo(sx + step, elem.y + elem.height);
+          } else if (dir === 'down') {
+            const sx = elem.x + i * step;
+            ctx.moveTo(sx, elem.y);
+            ctx.lineTo(sx + step / 2, elem.y + elem.height);
+            ctx.lineTo(sx + step, elem.y);
+          } else if (dir === 'left') {
+            const sy = elem.y + i * step;
+            ctx.moveTo(elem.x + elem.width, sy);
+            ctx.lineTo(elem.x, sy + step / 2);
+            ctx.lineTo(elem.x + elem.width, sy + step);
+          } else {
+            const sy = elem.y + i * step;
+            ctx.moveTo(elem.x, sy);
+            ctx.lineTo(elem.x + elem.width, sy + step / 2);
+            ctx.lineTo(elem.x, sy + step);
+          }
+          ctx.closePath();
+          ctx.fill();
+        }
+      } else if (elem.type === 'lava') {
+        const lavaPal = getLavaPalette(elem.color);
+        ctx.fillStyle = lavaPal.top;
+        ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+        ctx.fillStyle = lavaPal.surface;
+        ctx.fillRect(elem.x, elem.y, elem.width, 5);
+      } else if (elem.type === 'spring') {
+        ctx.fillStyle = '#475569';
+        ctx.fillRect(elem.x + 2, elem.y + elem.height - 6, elem.width - 4, 6);
+        ctx.fillStyle = '#ef4444';
+        ctx.fillRect(elem.x + 4, elem.y + 2, elem.width - 8, 8);
+      } else if (elem.type === 'portal') {
+        drawPortalElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.portalChannel || 'A', 0);
+      } else if (elem.type === 'gravityflip') {
+        drawGravityFlipElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.flipDirection || 'toggle', 0);
+      } else if (elem.type === 'scaleblock') {
+        drawScaleBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.scaleMode || 'grow', 0);
+      } else if (elem.type === 'invisibilitytoken') {
+        drawInvisibilityToken(ctx, elem.x, elem.y, elem.width, elem.height, elem.invisDurationSec ?? 8, 0, true);
+      } else if (elem.type === 'coin') {
+        ctx.fillStyle = '#facc15';
+        ctx.beginPath();
+        ctx.arc(elem.x + elem.width / 2, elem.y + elem.height / 2, elem.width / 2, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (elem.type === 'checkpoint') {
+        ctx.fillStyle = '#94a3b8';
+        ctx.fillRect(elem.x + 4, elem.y, 4, elem.height);
+        ctx.fillStyle = '#10b981';
+        ctx.beginPath();
+        ctx.moveTo(elem.x + 8, elem.y + 4);
+        ctx.lineTo(elem.x + elem.width, elem.y + 16);
+        ctx.lineTo(elem.x + 8, elem.y + 28);
+        ctx.closePath();
+        ctx.fill();
+      } else if (elem.type === 'flag') {
+        if (editorGameMode === 'coin_hunt') {
+          drawCoinVault(
+            ctx,
+            elem.x - 4,
+            elem.y + elem.height - 64,
+            48,
+            64,
+            0,
+            editorTotalCoins,
+            editorTotalCoins === 0,
+            0
+          );
+        } else {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(elem.x + 4, elem.y, 4, elem.height);
+          // Checkered pattern
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(elem.x + 8, elem.y + 4, elem.width - 8, 30);
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(elem.x + 8, elem.y + 4, (elem.width - 8) / 2, 15);
+          ctx.fillRect(elem.x + 8 + (elem.width - 8) / 2, elem.y + 19, (elem.width - 8) / 2, 15);
+        }
+      } else if (elem.type === 'coinvault') {
+        drawCoinVault(
+          ctx,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          0,
+          editorTotalCoins,
+          editorTotalCoins === 0,
+          0
+        );
+      } else if (elem.type === 'spawn') {
+        // 3D Glossy Rounded-Square Player Spawn Preview
+        const r = Math.max(5, Math.min(elem.width, elem.height) * 0.25);
+        const faceH = elem.height * 0.87;
+        ctx.fillStyle = '#cbd5e1';
+        ctx.beginPath();
+        ctx.roundRect(elem.x, elem.y, elem.width, elem.height, r);
+        ctx.fill();
+
+        ctx.fillStyle = '#ffffff';
+        ctx.beginPath();
+        ctx.roundRect(elem.x, elem.y, elem.width, faceH, r);
+        ctx.fill();
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = 2;
+        ctx.stroke();
+
+        // Cute dome eyes & U-smile
+        const fcx = elem.x + elem.width * 0.5;
+        const fcy = elem.y + faceH * 0.55;
+        const eyeSep = elem.width * 0.22;
+        [fcx - eyeSep, fcx + eyeSep].forEach((ex) => {
+          ctx.fillStyle = '#162436';
+          ctx.beginPath();
+          ctx.moveTo(ex - 3.2, fcy + 2);
+          ctx.bezierCurveTo(ex - 3.2, fcy - 4.8, ex + 3.2, fcy - 4.8, ex + 3.2, fcy + 2);
+          ctx.quadraticCurveTo(ex, fcy + 0.6, ex - 3.2, fcy + 2);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(ex - 1.1, fcy - 1.4, 1.1, 0, Math.PI * 2);
+          ctx.fill();
+        });
+        ctx.strokeStyle = '#162436';
+        ctx.lineWidth = 1.8;
+        ctx.lineCap = 'round';
+        ctx.beginPath();
+        ctx.moveTo(fcx - 2.6, fcy + 1.2);
+        ctx.bezierCurveTo(fcx - 1.8, fcy + 4.4, fcx + 1.8, fcy + 4.4, fcx + 2.6, fcy + 1.2);
+        ctx.stroke();
+      } else if (elem.type === 'snowman') {
+        drawSnowman(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+      } else if (elem.type === 'present') {
+        drawChristmasPresent(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+      } else if (elem.type === 'christmastree') {
+        drawChristmasTree(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.height);
+      } else if (elem.type === 'candycane') {
+        drawCandyCane(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.height);
+      } else if (elem.type === 'pumpkin') {
+        drawPumpkin(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+      } else if (elem.type === 'jackolantern') {
+        drawJackOLantern(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, 0);
+      } else if (elem.type === 'turkey') {
+        drawTurkey(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+      } else if (elem.type === 'cornucopia') {
+        drawCornucopia(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+      } else if (elem.type === 'pumpkinpie') {
+        drawPumpkinPie(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+      } else if (elem.type === 'haybale') {
+        drawHayBale(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+      } else if (elem.type === 'chaser') {
+        drawChaserEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 'right', false, false, 1, 0);
+        if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
+      } else if (elem.type === 'hopper') {
+        drawHopperEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 'left', false, false, 1, 0);
+        if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
+      } else if (elem.type === 'flyer') {
+        drawFlyerEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 'left', false, false, 1, 0);
+        if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
+      } else if (elem.type === 'turret') {
+        drawTurretEnemy(ctx, elem.x, elem.y, elem.width, elem.height, -0.35, false, false, 1);
+        if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
+      } else if (elem.type === 'spikeball') {
+        drawSpikeballEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 0);
+        if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
+      } else if (elem.type === 'boss') {
+        const bhp = elem.bossHp ?? 120;
+        drawBossEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 0, bhp, bhp, -1, Boolean(elem.hasKey));
+      } else if (elem.type === 'text') {
+
+        ctx.save();
+        const cx = elem.x + elem.width / 2;
+        const cy = elem.y + elem.height / 2;
+        ctx.translate(cx, cy);
+        ctx.rotate(((elem.rotation || 0) * Math.PI) / 180);
+        const content = elem.text !== undefined ? elem.text : 'Text';
+        const textColor = elem.color || '#38bdf8';
+        const fontSize = elem.fontSize || Math.max(14, Math.floor(elem.height * 0.65));
+        ctx.font = `bold ${fontSize}px sans-serif`;
+        ctx.fillStyle = textColor;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.shadowColor = 'rgba(0, 0, 0, 0.8)';
+        ctx.shadowBlur = 4;
+        ctx.fillText(content, 0, 0);
+        ctx.restore();
+      } else if (elem.type === 'arrow') {
+        ctx.save();
+        const cx = elem.x + elem.width / 2;
+        const cy = elem.y + elem.height / 2;
+        ctx.translate(cx, cy);
+        ctx.rotate(((elem.rotation || 0) * Math.PI) / 180);
+        const arrowColor = elem.color || '#38bdf8';
+
+        const hw = elem.width * 0.44;
+        const hh = elem.height * 0.44;
+        const shaftH = hh * 0.46;
+        const headW = hw * 0.88;
+
+        ctx.fillStyle = arrowColor;
+        ctx.beginPath();
+        ctx.moveTo(-hw, -shaftH / 2);
+        ctx.lineTo(hw - headW, -shaftH / 2);
+        ctx.lineTo(hw - headW, -hh);
+        ctx.lineTo(hw, 0);
+        ctx.lineTo(hw - headW, hh);
+        ctx.lineTo(hw - headW, shaftH / 2);
+        ctx.lineTo(-hw, shaftH / 2);
+        ctx.closePath();
+        ctx.fill();
+
+        ctx.strokeStyle = 'rgba(0, 0, 0, 0.45)';
+        ctx.lineWidth = Math.max(1.5, 1.5 / zoom);
+        ctx.stroke();
+        ctx.restore();
+      } else if (isAdaptivePropType(elem.type)) {
+        const localPal = getThemePaletteAtX(
+          theme,
+          activeCustomTheme,
+          map.themeZones,
+          elem.x + elem.width * 0.5,
+          addonThemes
+        );
+        drawAdaptiveProp(ctx, elem, localPal, 0);
+      } else if (elem.customImg) {
+        const imgObj = getCachedImage(elem.customImg);
+        if (imgObj && imgObj.complete && imgObj.naturalWidth > 0) {
+          ctx.drawImage(imgObj, elem.x, elem.y, elem.width, elem.height);
+        } else {
+          ctx.fillStyle = '#6366f1';
+          ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+        }
+      }
+
+      // Border outline for elements
+      if (isSelected) {
+        ctx.strokeStyle = '#38bdf8';
+        ctx.lineWidth = Math.max(2, 2 / zoom);
+        ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+      } else if (elem.type === 'text' || elem.type === 'arrow' || isAdaptivePropType(elem.type)) {
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
+        ctx.lineWidth = 1;
+        ctx.setLineDash([4, 4]);
+        ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+        ctx.setLineDash([]);
+      } else {
+        ctx.strokeStyle = 'rgba(0,0,0,0.3)';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+      }
+    }
+
+    // In Halloween theme zones: render decorative pumpkins and glowing jack-o'-lanterns on top of grass
+    for (const elem of map.elements) {
+      if (elem.type === 'grass') {
+        const localPal = getThemePaletteAtX(theme, activeCustomTheme, map.themeZones, elem.x + elem.width * 0.5, addonThemes);
+        if (localPal.name === 'Halloween') {
+          const decors = getGrassHalloweenDecorations(elem);
+          for (const dec of decors) {
+            if (dec.type === 'jackolantern') {
+              drawJackOLantern(ctx, dec.x, dec.y, 24, 0);
+            } else {
+              drawPumpkin(ctx, dec.x, dec.y, 22);
+            }
+          }
+        }
+      }
+    }
+
+    // CIRCULAR RESIZE HANDLES & DIMENSIONS PILL
+    for (const elem of map.elements) {
+      const isSelected = elem.id === selectedElemId;
+
+      // CIRCULAR RESIZE HANDLES & DIMENSIONS PILL
+      if (isSelected && elem.type !== 'spawn') {
+        const handles = getResizeHandles(elem);
+        const handleRadius = Math.max(6, 7.5 / zoom);
+
+        // 1. Draw active selected edge highlight glow if controller edge is active
+        if (controllerEdge) {
+          ctx.save();
+          ctx.strokeStyle = '#facc15';
+          ctx.lineWidth = Math.max(4, 5 / zoom);
+          ctx.shadowColor = 'rgba(250, 204, 21, 0.85)';
+          ctx.shadowBlur = 10;
+          ctx.beginPath();
+          if (controllerEdge === 'r') {
+            ctx.moveTo(elem.x + elem.width, elem.y);
+            ctx.lineTo(elem.x + elem.width, elem.y + elem.height);
+          } else if (controllerEdge === 'l') {
+            ctx.moveTo(elem.x, elem.y);
+            ctx.lineTo(elem.x, elem.y + elem.height);
+          } else if (controllerEdge === 't') {
+            ctx.moveTo(elem.x, elem.y);
+            ctx.lineTo(elem.x + elem.width, elem.y);
+          } else if (controllerEdge === 'b') {
+            ctx.moveTo(elem.x, elem.y + elem.height);
+            ctx.lineTo(elem.x + elem.width, elem.y + elem.height);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+
+        // 2. Draw all 8 circular handles around the element perimeter
+        for (const h of handles) {
+          const isCtrlEdge = controllerEdge === h.key;
+          const isInteracting = activeHandle === h.key || hoveredHandle === h.key || isCtrlEdge;
+
+          // Glowing aura ring around circle
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, handleRadius + (isInteracting ? 6 : 2.5), 0, Math.PI * 2);
+          ctx.fillStyle = isCtrlEdge
+            ? 'rgba(250, 204, 21, 0.5)'
+            : isInteracting
+            ? 'rgba(56, 189, 248, 0.45)'
+            : 'rgba(2, 132, 199, 0.25)';
+          ctx.fill();
+
+          // Main Circle Handle Body
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, handleRadius, 0, Math.PI * 2);
+          ctx.fillStyle = isCtrlEdge ? '#facc15' : isInteracting ? '#38bdf8' : '#ffffff';
+          ctx.fill();
+
+          // Crisp Circle Border
+          ctx.lineWidth = Math.max(2, 2 / zoom);
+          ctx.strokeStyle = isCtrlEdge ? '#b45309' : '#0284c7';
+          ctx.stroke();
+
+          // Inner bullseye center
+          ctx.beginPath();
+          ctx.arc(h.x, h.y, handleRadius * 0.35, 0, Math.PI * 2);
+          ctx.fillStyle = isCtrlEdge ? '#0f172a' : isInteracting ? '#ffffff' : '#0284c7';
+          ctx.fill();
+        }
+
+        // 3. Floating Dimensions & Drag Hint Badge above element
+        ctx.save();
+        const isRotatableProp = elem.type === 'text' || elem.type === 'arrow';
+        const edgeLabelMap: Record<'r' | 'b' | 'l' | 't', string> = {
+          r: 'Right',
+          b: 'Bottom',
+          l: 'Left',
+          t: 'Top',
+        };
+        const badgeText = controllerEdge
+          ? `${elem.width} × ${elem.height} px • ${edgeLabelMap[controllerEdge]} Edge • R-Stick: Scale`
+          : isRotatableProp
+          ? `${elem.width} × ${elem.height} px • ${elem.rotation || 0}° • [Q / E] Rotate`
+          : `${elem.width} × ${elem.height} px • Drag circles to expand`;
+        ctx.font = `bold ${Math.max(10, 11 / zoom)}px monospace`;
+        const textMetrics = ctx.measureText(badgeText);
+        const badgeW = textMetrics.width + 16;
+        const badgeH = Math.max(18, 20 / zoom);
+        const badgeX = elem.x + elem.width / 2 - badgeW / 2;
+        const badgeY = elem.y - badgeH - 8;
+
+        // Badge pill background
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.9)';
+        ctx.beginPath();
+        ctx.roundRect(badgeX, badgeY, badgeW, badgeH, 6);
+        ctx.fill();
+        ctx.strokeStyle = controllerEdge ? '#facc15' : '#38bdf8';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        // Badge text
+        ctx.fillStyle = controllerEdge ? '#fde047' : '#38bdf8';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(badgeText, elem.x + elem.width / 2, badgeY + badgeH / 2);
+        ctx.restore();
+      }
+    }
+
+    // Highlight linked targets when a Trigger element is selected
+    if (selectedElement?.type === 'trigger') {
+      const trigCx = selectedElement.x + selectedElement.width / 2;
+      const trigCy = selectedElement.y + selectedElement.height / 2;
+      const linkTargets: Array<{ targetId: string; color: string; label: string }> = [];
+      if (
+        (selectedElement.triggerEvent || 'on_touch_trigger') === 'on_touch_block' &&
+        selectedElement.triggerTargetBlockId
+      ) {
+        linkTargets.push({
+          targetId: selectedElement.triggerTargetBlockId,
+          color: '#38bdf8',
+          label: 'Touch Target',
+        });
+      }
+      for (const out of selectedElement.triggerOutputs || []) {
+        if (out.action === 'delete' && out.targetElementId) {
+          linkTargets.push({
+            targetId: out.targetElementId,
+            color: '#fb7185',
+            label: 'Delete Target',
+          });
+        }
+      }
+      for (const link of linkTargets) {
+        const targetEl = map.elements.find((e) => e.id === link.targetId);
+        if (!targetEl) continue;
+        const tCx = targetEl.x + targetEl.width / 2;
+        const tCy = targetEl.y + targetEl.height / 2;
+        ctx.save();
+        ctx.strokeStyle = link.color;
+        ctx.lineWidth = Math.max(2, 2.5 / zoom);
+        ctx.setLineDash([7 / zoom, 5 / zoom]);
+        ctx.beginPath();
+        ctx.moveTo(trigCx, trigCy);
+        ctx.lineTo(tCx, tCy);
+        ctx.stroke();
+        ctx.strokeRect(targetEl.x - 3, targetEl.y - 3, targetEl.width + 6, targetEl.height + 6);
+        ctx.setLineDash([]);
+        ctx.font = `bold ${Math.max(10, 11 / zoom)}px sans-serif`;
+        const lw = ctx.measureText(link.label).width + 12;
+        const lh = Math.max(18, 19 / zoom);
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(tCx - lw / 2, targetEl.y - lh - 6, lw, lh, 6);
+        ctx.fill();
+        ctx.strokeStyle = link.color;
+        ctx.lineWidth = 1.2;
+        ctx.stroke();
+        ctx.fillStyle = link.color;
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(link.label, tCx, targetEl.y - lh / 2 - 6);
+        ctx.restore();
+      }
+    }
+
+    // Controller Placement / Selection Reticle & Tool Ghost Preview
+    if (controllerConnected && !hasControllerFocus()) {
+      const cx = cursorWorld.x;
+      const cy = cursorWorld.y;
+      const preset = combinedPalette.find((p) => p.type === selectedTool);
+      const pw = preset?.defaultW || 32;
+      const ph = preset?.defaultH || 32;
+      const gx = snap(cx - pw / 2);
+      const gy = snap(cy - ph / 2);
+
+      const hoveredUnderCursor = [...map.elements]
+        .reverse()
+        .find((el) => cx >= el.x && cx <= el.x + el.width && cy >= el.y && cy <= el.y + el.height);
+
+      if (!hoveredUnderCursor) {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(56, 189, 248, 0.75)';
+        ctx.fillStyle = 'rgba(56, 189, 248, 0.14)';
+        ctx.lineWidth = Math.max(1.5, 1.5 / zoom);
+        ctx.setLineDash([5, 4]);
+        ctx.fillRect(gx, gy, pw, ph);
+        ctx.strokeRect(gx, gy, pw, ph);
+        ctx.restore();
+      }
+
+      // Crisp Controller Crosshair Reticle
+      ctx.save();
+      const arm = Math.max(9, 10 / zoom);
+      ctx.strokeStyle = hoveredUnderCursor ? '#facc15' : '#38bdf8';
+      ctx.lineWidth = Math.max(2, 2 / zoom);
+      ctx.shadowColor = 'rgba(15, 23, 42, 0.9)';
+      ctx.shadowBlur = 4;
+      ctx.beginPath();
+      ctx.arc(cx, cy, arm * 0.55, 0, Math.PI * 2);
+      ctx.moveTo(cx - arm, cy);
+      ctx.lineTo(cx - arm * 0.35, cy);
+      ctx.moveTo(cx + arm * 0.35, cy);
+      ctx.lineTo(cx + arm, cy);
+      ctx.moveTo(cx, cy - arm);
+      ctx.lineTo(cx, cy - arm * 0.35);
+      ctx.moveTo(cx, cy + arm * 0.35);
+      ctx.lineTo(cx, cy + arm);
+      ctx.stroke();
+
+      ctx.fillStyle = hoveredUnderCursor ? '#facc15' : '#ffffff';
+      ctx.beginPath();
+      ctx.arc(cx, cy, Math.max(2, 2.2 / zoom), 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // Multi-Theme Divider Lines & Yellow Draggable Handles
+    const sortedZones = getSortedThemeZones(map.themeZones);
+    if (sortedZones.length > 0) {
+      const viewTopY = -pan.y / zoom;
+      const viewBottomY = viewTopY + canvas.height / zoom;
+      const handleWorldY = viewTopY + (canvas.height / zoom) * 0.5;
+
+      for (const z of sortedZones) {
+        const isZoneActive = draggingZoneId === z.id || hoveredZoneId === z.id;
+        const fadeW = Math.max(48, z.fadeWidth || 320);
+
+        // Translucent yellow-tinted fade range band
+        ctx.save();
+        const bandGrad = ctx.createLinearGradient(z.x - fadeW / 2, 0, z.x + fadeW / 2, 0);
+        bandGrad.addColorStop(0, 'rgba(250, 204, 21, 0)');
+        bandGrad.addColorStop(0.5, isZoneActive ? 'rgba(250, 204, 21, 0.22)' : 'rgba(250, 204, 21, 0.12)');
+        bandGrad.addColorStop(1, 'rgba(250, 204, 21, 0)');
+        ctx.fillStyle = bandGrad;
+        ctx.fillRect(z.x - fadeW / 2, viewTopY, fadeW, viewBottomY - viewTopY);
+
+        // Vertical glowing yellow divider line
+        ctx.strokeStyle = isZoneActive ? '#fef08a' : '#facc15';
+        ctx.lineWidth = Math.max(2.5, (isZoneActive ? 3.5 : 2.5) / zoom);
+        ctx.shadowColor = 'rgba(250, 204, 21, 0.85)';
+        ctx.shadowBlur = isZoneActive ? 14 : 8;
+        ctx.setLineDash([10 / zoom, 6 / zoom]);
+        ctx.beginPath();
+        ctx.moveTo(z.x, viewTopY);
+        ctx.lineTo(z.x, viewBottomY);
+        ctx.stroke();
+        ctx.setLineDash([]);
+
+        // Prominent Yellow Draggable Handle ("the yellow thing")
+        const hr = Math.max(15, 18 / zoom);
+        ctx.beginPath();
+        ctx.arc(z.x, handleWorldY, hr + (isZoneActive ? 7 / zoom : 3.5 / zoom), 0, Math.PI * 2);
+        ctx.fillStyle = isZoneActive ? 'rgba(250, 204, 21, 0.45)' : 'rgba(250, 204, 21, 0.28)';
+        ctx.fill();
+
+        ctx.beginPath();
+        ctx.arc(z.x, handleWorldY, hr, 0, Math.PI * 2);
+        ctx.fillStyle = '#facc15';
+        ctx.fill();
+        ctx.lineWidth = Math.max(2.5, 2.5 / zoom);
+        ctx.strokeStyle = '#92400e';
+        ctx.stroke();
+
+        // Left-Right drag arrows inside yellow handle
+        ctx.shadowBlur = 0;
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = Math.max(2, 2.2 / zoom);
+        ctx.lineCap = 'round';
+        ctx.lineJoin = 'round';
+        const aOff = hr * 0.42;
+        const aTip = hr * 0.24;
+        ctx.beginPath();
+        ctx.moveTo(z.x - aOff + aTip, handleWorldY - aTip);
+        ctx.lineTo(z.x - aOff, handleWorldY);
+        ctx.lineTo(z.x - aOff + aTip, handleWorldY + aTip);
+        ctx.moveTo(z.x + aOff - aTip, handleWorldY - aTip);
+        ctx.lineTo(z.x + aOff, handleWorldY);
+        ctx.lineTo(z.x + aOff - aTip, handleWorldY + aTip);
+        ctx.stroke();
+
+        // Theme label pill above yellow handle
+        const label = `${z.theme} • Fade ${fadeW}px`;
+        ctx.font = `bold ${Math.max(10, 11 / zoom)}px sans-serif`;
+        const lw = ctx.measureText(label).width + 16 / zoom;
+        const lh = Math.max(20, 22 / zoom);
+        const lx = z.x - lw / 2;
+        const ly = handleWorldY - hr - lh - 8 / zoom;
+
+        ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
+        ctx.beginPath();
+        ctx.roundRect(lx, ly, lw, lh, 8 / zoom);
+        ctx.fill();
+        ctx.strokeStyle = '#facc15';
+        ctx.lineWidth = Math.max(1.2, 1.2 / zoom);
+        ctx.stroke();
+
+        ctx.fillStyle = '#fef08a';
+        ctx.textAlign = 'center';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(label, z.x, ly + lh / 2);
+        ctx.restore();
+      }
+    }
+
+    ctx.restore();
+  }, [map, selectedElemId, selectedTool, pan, zoom, gridSnap, activeHandle, hoveredHandle, draggingZoneId, hoveredZoneId, addonThemes, controllerConnected, controllerEdge, cursorWorld, consoleMode]);
+
+  useEffect(() => {
+    if (!openMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (
+        popoverRef.current?.contains(target) ||
+        themeBtnRef.current?.contains(target) ||
+        modeBtnRef.current?.contains(target)
+      ) {
+        return;
+      }
+      setOpenMenu(null);
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenMenu(null);
+    };
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('keydown', handleEsc);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('keydown', handleEsc);
+    };
+  }, [openMenu]);
+
+  const toggleToolbarMenu = (kind: 'theme' | 'mode') => {
+    sounds.playClick();
+    if (openMenu === kind) {
+      setOpenMenu(null);
+      return;
+    }
+    const btn = kind === 'theme' ? themeBtnRef.current : modeBtnRef.current;
+    if (btn) {
+      const rect = btn.getBoundingClientRect();
+      const menuWidth = Math.min(288, window.innerWidth - 16);
+      const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
+      setMenuPos({ left: clampedLeft, top: rect.bottom + 8 });
+    }
+    setOpenMenu(kind);
+  };
+
+  const handleConfirmDeleteMap = async () => {
+    sounds.playErase();
+    if (map.id) {
+      await deleteMapFromEverywhere(map.id);
+    }
+    setShowDeleteMapModal(false);
+    musicPlayer.stop();
+    setMusicPreviewPlaying(false);
+    onExit();
+  };
+
+  // Handle Publish to Cloud
+  const handlePublish = async () => {
+    sounds.playClick();
+    const cleanTitle = (map.title || '').trim() || 'My Platformer';
+
+    const censorCheck = checkMapTitleCensor(cleanTitle);
+    if (!censorCheck.allowed) {
+      setPublishNotice('Cannot publish: that map name contains inappropriate language. Please choose another name.');
+      setActiveTab('settings');
+      sounds.playSpikeDeath();
+      return;
+    }
+
+    // Verification check
+    if (!map.verified) {
+      setPublishNotice('Beat your map from start to goal before publishing! Click "Verify".');
+      sounds.playSpikeDeath();
+      return;
+    }
+
+    const hasFlag = map.elements.some((e) => e.type === 'flag' || e.type === 'coinvault');
+    if (!hasFlag) {
+      setPublishNotice('Your map needs a Checkered Flag or Coin Vault at the end so players can finish it!');
+      sounds.playSpikeDeath();
+      return;
+    }
+
+    setIsPublishing(true);
+    setPublishNotice(null);
+
+    try {
+      const mapToPublish = prepareMapWithCollaborators({
+        ...map,
+        id: map.id || generateMapId(),
+        title: cleanTitle,
+      });
+      const res = await publishMapToCloud(mapToPublish);
+      setPublishedId(res.mapId);
+      setMap(mapToPublish);
+      if (res.queued) {
+        prevQueuedRef.current = true;
+        setIsQueuedForPublish(true);
+        sounds.playClick();
+        setPublishNotice(
+          `Offline right now — "${mapToPublish.title}" is saved locally and waiting for internet to publish (${res.mapId}).`
+        );
+      } else {
+        prevQueuedRef.current = false;
+        setIsQueuedForPublish(false);
+        sounds.playVictory();
+        setPublishNotice(`Published to cloud with ID: ${res.mapId}`);
+      }
+    } catch (err) {
+      setPublishNotice(
+        err instanceof Error && err.message.toLowerCase().includes('inappropriate')
+          ? err.message
+          : 'Saved to your local storage!'
+      );
+    } finally {
+      setIsPublishing(false);
+    }
+  };
+
+  const handleConfirmMapName = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const clean = nameModalInput.trim();
+    if (!clean || clean.toLowerCase() === 'untitled map' || clean.toLowerCase() === 'my custom platformer') {
+      setNameModalError('Please enter a valid name for your map!');
+      sounds.playSpikeDeath();
+      return;
+    }
+    const censorCheck = checkMapTitleCensor(clean);
+    if (!censorCheck.allowed) {
+      setNameModalError('That map name contains inappropriate language. Please choose another name.');
+      sounds.playSpikeDeath();
+      return;
+    }
+    sounds.playClick();
+    const updatedMap = prepareMapWithCollaborators({
+      ...map,
+      id: map.id || generateMapId(),
+      title: clean,
+    });
+    setMap(updatedMap);
+    saveLocalMap(updatedMap);
+    if (isSharedActive) {
+      saveCollabDraftToCloud(updatedMap, {
+        revision: localRevisionRef.current || 1,
+        updatedById: myCreatorId,
+        updatedByName: avatarRef.current.name || 'Creator',
+      }).catch(() => {});
+    }
+    emitMetaPatch({ title: clean });
+    setShowNameModal(false);
+    setNameModalError('');
+
+    if (pendingActionAfterName === 'save') {
+      sounds.playVictory();
+      setPublishNotice(`Map "${clean}" saved to device!`);
+    } else if (pendingActionAfterName === 'verify') {
+      const hasFlag = updatedMap.elements.some((el) => el.type === 'flag' || el.type === 'coinvault');
+      if (!hasFlag) {
+        setPublishNotice('Your map needs a Checkered Flag or Coin Vault at the end so players can finish it!');
+        sounds.playSpikeDeath();
+        return;
+      }
+      musicPlayer.stop();
+      setMusicPreviewPlaying(false);
+      onTestPlay(updatedMap, true);
+    } else if (pendingActionAfterName === 'publish') {
+      handlePublish();
+    }
+    setPendingActionAfterName(null);
+  };
+
+  // Handle Import .cag
+  const handleImportFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    try {
+      const rawImported = await importMapFromCagFile(file);
+      const imported: GameMap = isCensoredMapTitle(rawImported.title)
+        ? { ...rawImported, title: censorMapTitleForDisplay(rawImported.title, 'Untitled Map') }
+        : rawImported;
+      pushUndoSnapshot();
+      setMap(imported);
+      emitFullSync(imported);
+      setSelectedElemId(null);
+      sounds.playVictory();
+      setPublishNotice(`Loaded map: "${imported.title}" successfully!`);
+    } catch (err) {
+      setPublishNotice(err instanceof Error ? err.message : 'Invalid .cag file');
+    }
+  };
+
+  const getShareLink = () => {
+    const id = publishedId || map.id;
+    return `${window.location.origin}${window.location.pathname}#/play/${id}`;
+  };
+
+  const getCollabEditLink = () => {
+    return `${window.location.origin}${getMapEditPath(map.id)}`;
+  };
+
+  const openShareModal = () => {
+    sounds.playClick();
+    setShareStep(isSharedActive ? 'lookup' : 'private');
+    setShareUsernameInput('');
+    setShareFoundUser(null);
+    setShareLookupError(null);
+    setShareSuccessMsg(null);
+    setShowShareModal(true);
+  };
+
+  useEffect(() => {
+    if (!showShareModal || shareStep !== 'lookup') return;
+    const clean = shareUsernameInput.trim();
+    if (!clean) {
+      setShareFoundUser(null);
+      setShareLookupLoading(false);
+      return;
+    }
+    let cancelled = false;
+    setShareLookupLoading(true);
+    const timer = window.setTimeout(async () => {
+      try {
+        const found = await lookupUserAvatarByUsername(clean);
+        if (cancelled) return;
+        if (found) {
+          setShareFoundUser(found);
+        } else {
+          const normalizedId = clean.toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'player';
+          setShareFoundUser({
+            id: normalizedId,
+            name: clean,
+            avatar: {
+              name: clean,
+              color: '#38bdf8',
+              eyeStyle: 'normal',
+              hat: 'none',
+              trail: 'none',
+            },
+          });
+        }
+        setShareLookupError(null);
+      } catch {
+        if (!cancelled) {
+          setShareFoundUser(null);
+        }
+      } finally {
+        if (!cancelled) {
+          setShareLookupLoading(false);
+        }
+      }
+    }, 260);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(timer);
+    };
+  }, [showShareModal, shareStep, shareUsernameInput]);
+
+  const handleLookupShareUsername = async (e?: React.FormEvent) => {
+    e?.preventDefault();
+    const clean = shareUsernameInput.trim();
+    if (!clean) {
+      setShareLookupError('Type a username first.');
+      setShareFoundUser(null);
+      return;
+    }
+    setShareLookupLoading(true);
+    setShareLookupError(null);
+    setShareSuccessMsg(null);
+    try {
+      const found = await lookupUserAvatarByUsername(clean);
+      if (found) {
+        setShareFoundUser(found);
+      } else {
+        const normalizedId = clean.toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'player';
+        setShareFoundUser({
+          id: normalizedId,
+          name: clean,
+          avatar: {
+            name: clean,
+            color: '#38bdf8',
+            eyeStyle: 'normal',
+            hat: 'none',
+            trail: 'none',
+          },
+        });
+      }
+    } catch {
+      setShareLookupError('Could not look up that user right now.');
+      setShareFoundUser(null);
+    } finally {
+      setShareLookupLoading(false);
+    }
+  };
+
+  const handleConfirmShareWithUser = async () => {
+    if (!shareFoundUser) return;
+    setIsSharingWithUser(true);
+    setShareLookupError(null);
+    sounds.playClick();
+    try {
+      const prepared = prepareMapWithCollaborators(map);
+      const { collaborators, collaboratorIds, session } = await shareMapWithUser(
+        prepared,
+        avatar,
+        shareFoundUser,
+        collabScope
+      );
+      const nextRev = Math.max(localRevisionRef.current + 1, session?.revision || 1);
+      localRevisionRef.current = nextRev;
+      const updated: GameMap = {
+        ...prepared,
+        collaborators,
+        collaboratorIds,
+        isSharedCollab: true,
+      };
+      setMap(updated);
+      saveLocalMap(updated);
+      emitMetaPatch({ collaborators, collaboratorIds, isSharedCollab: true });
+      setCollabSession(
+        session || {
+          mapId: updated.id,
+          scope: collabScope,
+          ownerId: updated.authorId || myCreatorId,
+          ownerName: updated.authorName || avatar.name || 'Creator',
+          isShared: true,
+          collaborators,
+          collaboratorIds,
+          title: updated.title,
+          description: updated.description,
+          difficulty: updated.difficulty,
+          theme: updated.theme,
+          gameMode: updated.gameMode || 'classic',
+          disableBottomDeathLine: Boolean(updated.disableBottomDeathLine),
+          elements: updated.elements,
+          cursors: {},
+          revision: nextRev,
+          updatedById: myCreatorId,
+          updatedByName: avatar.name || 'Creator',
+          updatedAt: new Date().toISOString(),
+        }
+      );
+      sounds.playVictory();
+      setShareSuccessMsg(`Shared with ${shareFoundUser.name}`);
+      setShareFoundUser(null);
+      setShareUsernameInput('');
+    } catch {
+      setShareLookupError('Could not share right now. Check connection and try again.');
+    } finally {
+      setIsSharingWithUser(false);
+    }
+  };
+
+  const copyShareLink = () => {
+    navigator.clipboard.writeText(getShareLink());
+    sounds.playCoin();
+    setCopiedLink(true);
+    setTimeout(() => setCopiedLink(false), 2500);
+  };
+
+  const GAME_MODE_LIST: { id: MapGameMode; label: string; desc: string; dot: string }[] = [
+    { id: 'classic', label: 'Classic Flag', desc: 'Reach the flag to clear', dot: 'bg-emerald-400' },
+    { id: 'coin_hunt', label: 'Coin Vault Hunt', desc: 'Collect all coins to unlock vault', dot: 'bg-amber-400' },
+    { id: 'speed_trial', label: 'Speed Trial', desc: 'Beat the level before time runs out', dot: 'bg-cyan-400' },
+    { id: 'hardcore', label: 'One-Life Hardcore', desc: 'No checkpoints; death resets all', dot: 'bg-rose-400' },
+    { id: 'low_gravity', label: 'Low Gravity', desc: 'Floatier moon-physics jumps', dot: 'bg-violet-400' },
+  ];
+
+  const BUILTIN_THEMES: { name: string; color: string }[] = [
+    { name: 'Grassland', color: '#22c55e' },
+    { name: 'Thanksgiving', color: '#b45309' },
+    { name: 'Christmas', color: '#dc2626' },
+    { name: 'Halloween', color: '#f97316' },
+    { name: 'Volcano', color: '#ef4444' },
+    { name: 'Cyber', color: '#22d3ee' },
+    { name: 'Underground', color: '#a8a29e' },
+  ];
+
+  const activeModeObj = GAME_MODE_LIST.find((m) => m.id === (map.gameMode || 'classic')) || GAME_MODE_LIST[0];
+
+  const selectTheme = (chosen: string) => {
+    pushUndoSnapshot();
+    sounds.playClick();
+    const isBuiltin = ['Grassland', 'Thanksgiving', 'Christmas', 'Halloween', 'Volcano', 'Cyber', 'Underground'].includes(chosen);
+    if (isBuiltin) {
+      setMap((prev) => ({ ...prev, theme: chosen as ThemeType, customTheme: undefined }));
+      emitMetaPatch({ theme: chosen as ThemeType, customTheme: undefined });
+    } else {
+      const matchedAddonTheme = addonThemes.find((at) => at.name === chosen);
+      const resolvedCustom =
+        matchedAddonTheme || (mapRef.current.customTheme?.name === chosen ? mapRef.current.customTheme : undefined);
+      setMap((prev) => ({
+        ...prev,
+        theme: chosen as ThemeType,
+        customTheme: resolvedCustom,
+      }));
+      emitMetaPatch({ theme: chosen as ThemeType, customTheme: resolvedCustom });
+    }
+    setOpenMenu(null);
+  };
+
+  const addThemeZone = () => {
+    pushUndoSnapshot();
+    sounds.playClick();
+    const canvasEl = canvasRef.current;
+    const viewCenterX = canvasEl ? (canvasEl.width * 0.5 - pan.x) / zoom : 480;
+    const existing = map.themeZones || [];
+    const maxExistingX = existing.reduce((mx, z) => Math.max(mx, z.x), -Infinity);
+    const nextX =
+      existing.length === 0
+        ? snap(viewCenterX)
+        : snap(Math.max(viewCenterX, maxExistingX + 320));
+
+    const currentPrimary = map.theme || 'Grassland';
+    const nextDefaultTheme =
+      currentPrimary === 'Grassland'
+        ? 'Volcano'
+        : currentPrimary === 'Volcano'
+        ? 'Cyber'
+        : 'Grassland';
+
+    const newZone: ThemeZone = {
+      id: `tz_${Date.now()}_${Math.floor(Math.random() * 1000)}`,
+      x: nextX,
+      fadeWidth: 320,
+      theme: nextDefaultTheme,
+    };
+
+    const nextZones = [...(mapRef.current.themeZones || []), newZone];
+    setMap((prev) => ({
+      ...prev,
+      verified: false,
+      themeZones: nextZones,
+    }));
+    emitMetaPatch({ themeZones: nextZones, verified: false });
+  };
+
+  const updateThemeZone = (zoneId: string, partial: Partial<ThemeZone>) => {
+    const computeNextZones = (zones: ThemeZone[] | undefined) =>
+      (zones || []).map((z) => {
+        if (z.id !== zoneId) return z;
+        const updated = { ...z, ...partial };
+        if (partial.theme) {
+          const isBuiltin = ['Grassland', 'Thanksgiving', 'Christmas', 'Halloween', 'Volcano', 'Cyber', 'Underground'].includes(partial.theme);
+          if (isBuiltin) {
+            updated.customTheme = undefined;
+          } else {
+            const matched = addonThemes.find((at) => at.name === partial.theme);
+            updated.customTheme = matched || (map.customTheme?.name === partial.theme ? map.customTheme : undefined);
+          }
+        }
+        return updated;
+      });
+    const nextZones = computeNextZones(mapRef.current.themeZones);
+    setMap((prev) => ({
+      ...prev,
+      verified: false,
+      themeZones: computeNextZones(prev.themeZones),
+    }));
+    emitMetaPatch({ themeZones: nextZones, verified: false });
+  };
+
+  const removeThemeZone = (zoneId: string) => {
+    pushUndoSnapshot();
+    sounds.playErase();
+    const nextZones = (mapRef.current.themeZones || []).filter((z) => z.id !== zoneId);
+    setMap((prev) => ({
+      ...prev,
+      verified: false,
+      themeZones: prev.themeZones?.filter((z) => z.id !== zoneId),
+    }));
+    emitMetaPatch({ themeZones: nextZones, verified: false });
+  };
+
+  return (
+    <div className="flex flex-col h-full w-full overflow-hidden bg-neutral-950 text-white select-none">
+      {/* Condensed Adaptive Horizontally-Scrollable Top Bar */}
+      <header className="w-full border-b border-white/15 backdrop-blur-2xl bg-slate-950/75 z-30 shrink-0">
+        <div
+          ref={toolbarScrollRef}
+          onWheel={(e) => {
+            if (toolbarScrollRef.current && Math.abs(e.deltaY) > Math.abs(e.deltaX)) {
+              toolbarScrollRef.current.scrollLeft += e.deltaY;
+            }
+          }}
+          className="flex items-center gap-1.5 px-2.5 sm:px-3 py-2 overflow-x-auto"
+        >
+          <button
+            onClick={() => {
+              sounds.playClick();
+              const prepared = prepareMapWithCollaborators(map);
+              saveLocalMap(prepared);
+              if (isSharedActive) {
+                saveCollabDraftToCloud(prepared, {
+                  revision: localRevisionRef.current || 1,
+                  updatedById: myCreatorId,
+                  updatedByName: avatarRef.current.name || 'Creator',
+                }).catch(() => {});
+              }
+              leaveCollabSession();
+              musicPlayer.stop();
+              setMusicPreviewPlaying(false);
+              onExit();
+            }}
+            className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 text-neutral-200 hover:text-white text-xs font-bold border border-white/15 transition cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Home</span>
+          </button>
+
+          <div className="h-4 w-px bg-white/15 shrink-0" />
+
+          <input
+            type="text"
+            value={map.title}
+            maxLength={40}
+            onChange={(e) => {
+              const val = e.target.value;
+              setMap((prev) => ({ ...prev, title: val }));
+              if (!isCensoredMapTitle(val)) {
+                emitMetaPatch({ title: val });
+              }
+            }}
+            placeholder="Map Name..."
+            className={`shrink-0 w-28 sm:w-40 font-bold text-xs text-white px-2.5 py-1.5 rounded-xl backdrop-blur-md border transition focus:outline-none ${
+              isCensoredMapTitle(map.title)
+                ? 'border-rose-400/90 bg-rose-950/40 focus:border-rose-300'
+                : !map.title.trim() || map.title === 'My Custom Platformer'
+                ? 'border-amber-400/70 bg-amber-950/30 placeholder-amber-300/70'
+                : 'bg-white/10 border-white/15 focus:border-indigo-400'
+            }`}
+          />
+
+          {map.isAiGenerated && (
+            <span className="shrink-0 px-2 py-0.5 rounded-full backdrop-blur-md bg-violet-500/25 border border-violet-400/40 text-violet-200 text-[10px] font-black uppercase flex items-center gap-1">
+              <Sparkles className="w-2.5 h-2.5" />
+              AI
+            </span>
+          )}
+
+          {map.remixedFrom && (
+            <span
+              title={`Remixed from ${map.remixedFrom.title} by ${map.remixedFrom.authorName}`}
+              className="shrink-0 px-2 py-0.5 rounded-full backdrop-blur-md bg-amber-500/20 border border-amber-400/40 text-amber-200 text-[10px] font-black uppercase"
+            >
+              Remix
+            </span>
+          )}
+
+          {map.verified && (
+            <span
+              title="Verified map"
+              className="shrink-0 flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-400/30 text-[11px] font-bold"
+            >
+              <CheckCircle2 className="w-3 h-3" />
+              <span className="hidden md:inline">Verified</span>
+            </span>
+          )}
+
+          {/* Theme Button ("Theme" -> click to view active & switch) */}
+          <button
+            ref={themeBtnRef}
+            onClick={() => toggleToolbarMenu('theme')}
+            title={`Active Theme: ${map.theme || 'Grassland'}`}
+            className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl backdrop-blur-md border text-xs font-bold transition cursor-pointer ${
+              openMenu === 'theme'
+                ? 'bg-indigo-500/30 border-indigo-400 text-white'
+                : 'bg-white/10 hover:bg-white/20 border-white/15 text-neutral-100'
+            }`}
+          >
+            <Palette className="w-3.5 h-3.5 text-indigo-300" />
+            <span>Theme</span>
+            <ChevronDown className="w-3 h-3 opacity-75" />
+          </button>
+
+          {/* Mode Button ("Mode" -> click to view active & switch) */}
+          <button
+            ref={modeBtnRef}
+            onClick={() => toggleToolbarMenu('mode')}
+            title={`Active Mode: ${activeModeObj.label}`}
+            className={`shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl backdrop-blur-md border text-xs font-bold transition cursor-pointer ${
+              openMenu === 'mode'
+                ? 'bg-amber-500/25 border-amber-400 text-white'
+                : 'bg-white/10 hover:bg-white/20 border-white/15 text-neutral-100'
+            }`}
+          >
+            <Gamepad2 className="w-3.5 h-3.5 text-amber-300" />
+            <span>Mode</span>
+            <ChevronDown className="w-3 h-3 opacity-75" />
+          </button>
+
+          {/* Undo & Redo */}
+          <button
+            type="button"
+            onClick={undoAction}
+            disabled={historyCounts.undo === 0}
+            title="Undo (Ctrl+Z)"
+            className="shrink-0 p-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 disabled:opacity-40 text-neutral-100 border border-white/15 transition cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Undo2 className="w-3.5 h-3.5" />
+          </button>
+          <button
+            type="button"
+            onClick={redoAction}
+            disabled={historyCounts.redo === 0}
+            title="Redo (Ctrl+Y / Ctrl+Shift+Z)"
+            className="shrink-0 p-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 disabled:opacity-40 text-neutral-100 border border-white/15 transition cursor-pointer disabled:cursor-not-allowed"
+          >
+            <Redo2 className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="h-4 w-px bg-white/15 shrink-0" />
+
+          {/* Practice Play */}
+          <button
+            onClick={() => {
+              sounds.playClick();
+              const prepared = prepareMapWithCollaborators(map);
+              if (isSharedActive) {
+                saveCollabDraftToCloud(prepared, {
+                  revision: localRevisionRef.current || 1,
+                  updatedById: myCreatorId,
+                  updatedByName: avatarRef.current.name || 'Creator',
+                }).catch(() => {});
+              }
+              musicPlayer.stop();
+              setMusicPreviewPlaying(false);
+              onTestPlay(prepared, false);
+            }}
+            title="Quick Practice Test"
+            className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 text-neutral-100 text-xs font-bold border border-white/15 transition cursor-pointer"
+          >
+            <Eye className="w-3.5 h-3.5 text-sky-300" />
+            <span>Practice</span>
+          </button>
+
+          {/* Verify button ONLY shown when unverified (never Re-Verify Run) */}
+          {!map.verified && (
+            <button
+              onClick={() => {
+                const cleanTitle = (map.title || '').trim() || 'My Platformer';
+                const censorCheck = checkMapTitleCensor(cleanTitle);
+                if (!censorCheck.allowed) {
+                  sounds.playSpikeDeath();
+                  setPublishNotice('Please rename your map! That map name contains inappropriate language.');
+                  setActiveTab('settings');
+                  return;
+                }
+                sounds.playClick();
+                const prepared = prepareMapWithCollaborators({ ...map, title: cleanTitle });
+                if (isSharedActive) {
+                  saveCollabDraftToCloud(prepared, {
+                    revision: localRevisionRef.current || 1,
+                    updatedById: myCreatorId,
+                    updatedByName: avatarRef.current.name || 'Creator',
+                  }).catch(() => {});
+                }
+                musicPlayer.stop();
+                setMusicPreviewPlaying(false);
+                onTestPlay(prepared, true);
+              }}
+              title="Beat the map once to verify for publishing"
+              className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/90 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer shadow"
+            >
+              <Play className="w-3 h-3 fill-current" />
+              <span>Verify</span>
+            </button>
+          )}
+
+          {/* Publish to Cloud (queues offline until internet returns) */}
+          <button
+            onClick={handlePublish}
+            disabled={isPublishing}
+            title={
+              isCensoredMapTitle(map.title)
+                ? 'Rename your map to remove inappropriate language before publishing'
+                : !map.verified
+                ? 'Verify your map first to publish'
+                : !isOnline
+                ? 'Offline: click Publish to save locally and wait for internet to publish'
+                : 'Publish map to community cloud'
+            }
+            className={`shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow cursor-pointer ${
+              isCensoredMapTitle(map.title)
+                ? 'backdrop-blur-md bg-rose-500/20 text-rose-200 border border-rose-400/50'
+                : isQueuedForPublish
+                ? 'backdrop-blur-md bg-amber-500/25 hover:bg-amber-500/35 text-amber-100 border border-amber-300/60'
+                : map.verified
+                ? 'bg-indigo-600/90 hover:bg-indigo-500 text-white border border-indigo-400/40'
+                : 'backdrop-blur-md bg-white/5 text-neutral-400 border border-white/10 cursor-not-allowed'
+            }`}
+          >
+            <Cloud className="w-3.5 h-3.5" />
+            <span>
+              {isPublishing
+                ? 'Publishing...'
+                : isQueuedForPublish
+                ? 'Waiting for Net'
+                : !isOnline && map.verified
+                ? 'Queue Publish'
+                : 'Publish'}
+            </span>
+          </button>
+
+          {/* Import .cag */}
+          <button
+            onClick={() => fileInputRef.current?.click()}
+            title="Import an existing .cag map file"
+            className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 text-neutral-200 text-xs font-bold border border-white/15 transition cursor-pointer"
+          >
+            <Upload className="w-3.5 h-3.5 text-indigo-300" />
+            <span>Import</span>
+          </button>
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept=".cag,.json"
+            onChange={handleImportFile}
+            className="hidden"
+          />
+
+          {/* Package Custom Props & Theme into Add-on */}
+          {extractPackagableContentFromMap(map).hasContent && (
+            <button
+              onClick={() => {
+                sounds.playClick();
+                setPackageAddonTitle(`${map.title.trim() || 'Custom Map'} Add-on`);
+                setPackageAddonDesc(
+                  map.isAiGenerated
+                    ? `Custom objects and theme coded by Game.ai in "${map.title.trim() || 'AI Map'}".`
+                    : `Custom blocks and theme packaged from "${map.title.trim() || 'My Map'}".`
+                );
+                setPackageMapError(null);
+                setPackagedMapAddonResult(null);
+                setShowPackageAddonModal(true);
+              }}
+              title="Package custom props and theme from this map into an add-on"
+              className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-violet-600/75 hover:bg-violet-500 text-white text-xs font-bold border border-violet-400/40 transition cursor-pointer"
+            >
+              <Package className="w-3.5 h-3.5" />
+              <span>Add-on</span>
+            </button>
+          )}
+
+          {/* Delete Map */}
+          <button
+            onClick={() => setShowDeleteMapModal(true)}
+            title="Delete this map"
+            className="shrink-0 p-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-rose-500/25 text-neutral-300 hover:text-rose-300 border border-white/15 hover:border-rose-400/40 transition cursor-pointer"
+          >
+            <Trash2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      </header>
+
+      {/* Blurred Transparent Glass Theme Popover */}
+      {openMenu === 'theme' && (
+        <div
+          ref={popoverRef}
+          data-gamepad-scope="true"
+          style={{ left: menuPos.left, top: menuPos.top }}
+          className="fixed z-50 w-72 max-w-[calc(100vw-16px)] rounded-2xl backdrop-blur-2xl bg-slate-900/80 border border-white/20 shadow-2xl p-2.5 text-white"
+        >
+          <div className="px-2 py-1.5 mb-1.5 rounded-xl bg-white/10 border border-white/10 flex items-center justify-between text-xs">
+            <span className="text-neutral-300 font-semibold">Active Theme</span>
+            <span className="font-black text-indigo-300 truncate max-w-[145px]">
+              {map.theme || 'Grassland'}
+            </span>
+          </div>
+          <div className="max-h-64 overflow-y-auto space-y-1 pr-0.5">
+            {BUILTIN_THEMES.map((t) => {
+              const isActive = (map.theme || 'Grassland') === t.name;
+              return (
+                <button
+                  key={t.name}
+                  onClick={() => selectTheme(t.name)}
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    isActive
+                      ? 'bg-indigo-500/30 border border-indigo-400/60 text-white'
+                      : 'hover:bg-white/10 border border-transparent text-neutral-200'
+                  }`}
+                >
+                  <span className="flex items-center gap-2">
+                    <span
+                      className="w-3 h-3 rounded-full border border-white/30 shrink-0"
+                      style={{ backgroundColor: t.color }}
+                    />
+                    <span>{t.name}</span>
+                  </span>
+                  {isActive && <Check className="w-3.5 h-3.5 text-indigo-300 shrink-0" />}
+                </button>
+              );
+            })}
+            {map.customTheme &&
+              !BUILTIN_THEMES.some((b) => b.name === map.customTheme?.name) && (
+                <button
+                  onClick={() => selectTheme(map.customTheme!.name)}
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                    map.theme === map.customTheme.name
+                      ? 'bg-violet-500/30 border border-violet-400/60 text-white'
+                      : 'hover:bg-white/10 border border-transparent text-violet-200'
+                  }`}
+                >
+                  <span className="flex items-center gap-2 truncate">
+                    <span
+                      className="w-3 h-3 rounded-full border border-white/30 shrink-0"
+                      style={{ backgroundColor: map.customTheme.accentColor }}
+                    />
+                    <span className="truncate">{map.customTheme.name} (Custom)</span>
+                  </span>
+                  {map.theme === map.customTheme.name && (
+                    <Check className="w-3.5 h-3.5 text-violet-300 shrink-0" />
+                  )}
+                </button>
+              )}
+            {addonThemes
+              .filter((at) => at.name !== map.customTheme?.name)
+              .map((at) => {
+                const isActive = map.theme === at.name;
+                return (
+                  <button
+                    key={at.id}
+                    onClick={() => selectTheme(at.name)}
+                    className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-xs font-bold transition cursor-pointer ${
+                      isActive
+                        ? 'bg-cyan-500/30 border border-cyan-400/60 text-white'
+                        : 'hover:bg-white/10 border border-transparent text-cyan-200'
+                    }`}
+                  >
+                    <span className="flex items-center gap-2 truncate">
+                      <span
+                        className="w-3 h-3 rounded-full border border-white/30 shrink-0"
+                        style={{ backgroundColor: at.accentColor }}
+                      />
+                      <span className="truncate">{at.name} (Add-on)</span>
+                    </span>
+                    {isActive && <Check className="w-3.5 h-3.5 text-cyan-300 shrink-0" />}
+                  </button>
+                );
+              })}
+          </div>
+
+          {/* Multi-Theme Fade Divider Controls */}
+          <div className="mt-2 pt-2 border-t border-white/15 space-y-2">
+            <button
+              type="button"
+              onClick={addThemeZone}
+              className="w-full flex items-center justify-center gap-1.5 px-3 py-2 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/50 text-amber-200 text-xs font-black transition cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5 text-amber-300" />
+              <span>
+                {(map.themeZones?.length || 0) === 0 ? 'Add Second Theme' : 'Add Another Theme'}
+              </span>
+            </button>
+
+            {map.themeZones && map.themeZones.length > 0 && (
+              <div className="max-h-44 overflow-y-auto space-y-1.5 pr-0.5">
+                {map.themeZones.map((zone, idx) => (
+                  <div
+                    key={zone.id}
+                    className="p-2 rounded-xl bg-white/5 border border-amber-400/30 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-1.5">
+                      <span className="text-[10px] font-black text-amber-300 uppercase">
+                        Zone {idx + 2} (X: {zone.x})
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => removeThemeZone(zone.id)}
+                        title="Remove theme zone"
+                        className="p-1 rounded-lg hover:bg-rose-500/20 text-neutral-400 hover:text-rose-300 transition cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                      </button>
+                    </div>
+                    <select
+                      value={zone.theme}
+                      onChange={(e) => updateThemeZone(zone.id, { theme: e.target.value })}
+                      className="w-full bg-slate-950/75 border border-white/15 rounded-lg px-2 py-1 text-[11px] font-bold text-white focus:outline-none focus:border-amber-400"
+                    >
+                      {BUILTIN_THEMES.map((bt) => (
+                        <option key={bt.name} value={bt.name}>
+                          {bt.name}
+                        </option>
+                      ))}
+                      {map.customTheme &&
+                        !BUILTIN_THEMES.some((b) => b.name === map.customTheme?.name) && (
+                          <option value={map.customTheme.name}>{map.customTheme.name}</option>
+                        )}
+                      {addonThemes.map((at) => (
+                        <option key={at.id} value={at.name}>
+                          {at.name} (Add-on)
+                        </option>
+                      ))}
+                    </select>
+                    <div>
+                      <div className="flex items-center justify-between text-[10px] text-neutral-300">
+                        <span>Fade Width</span>
+                        <span className="font-mono text-amber-300">{zone.fadeWidth}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={64}
+                        max={720}
+                        step={16}
+                        value={zone.fadeWidth}
+                        onChange={(e) =>
+                          updateThemeZone(zone.id, { fadeWidth: Number(e.target.value) })
+                        }
+                        className="w-full accent-amber-400 cursor-pointer"
+                      />
+                    </div>
+                  </div>
+                ))}
+                <div className="text-[10px] text-amber-200/80 text-center">
+                  Drag the yellow handle on the canvas to slide the blend line!
+                </div>
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {/* Blurred Transparent Glass Mode Popover */}
+      {openMenu === 'mode' && (
+        <div
+          ref={popoverRef}
+          data-gamepad-scope="true"
+          style={{ left: menuPos.left, top: menuPos.top }}
+          className="fixed z-50 w-72 max-w-[calc(100vw-16px)] rounded-2xl backdrop-blur-2xl bg-slate-900/80 border border-white/20 shadow-2xl p-2.5 text-white"
+        >
+          <div className="px-2 py-1.5 mb-1.5 rounded-xl bg-white/10 border border-white/10 flex items-center justify-between text-xs">
+            <span className="text-neutral-300 font-semibold">Active Mode</span>
+            <span className="font-black text-amber-300 truncate max-w-[145px]">
+              {activeModeObj.label}
+            </span>
+          </div>
+          <div className="space-y-1">
+            {GAME_MODE_LIST.map((m) => {
+              const isActive = (map.gameMode || 'classic') === m.id;
+              return (
+                <button
+                  key={m.id}
+                  onClick={() => {
+                    sounds.playClick();
+                    const patch: CollabMetaPatch = {
+                      verified: false,
+                      gameMode: m.id,
+                      ...(m.id === 'speed_trial' && !mapRef.current.timeLimitSec
+                        ? { timeLimitSec: 45 }
+                        : {}),
+                    };
+                    setMap((prev) => ({
+                      ...prev,
+                      ...patch,
+                    }));
+                    emitMetaPatch(patch);
+                    if (m.id !== 'speed_trial') setOpenMenu(null);
+                  }}
+                  className={`w-full flex items-center justify-between px-2.5 py-2 rounded-xl text-left transition cursor-pointer ${
+                    isActive
+                      ? 'bg-amber-500/25 border border-amber-400/60 text-white'
+                      : 'hover:bg-white/10 border border-transparent text-neutral-200'
+                  }`}
+                >
+                  <div className="min-w-0 pr-2">
+                    <div className="text-xs font-bold flex items-center gap-1.5">
+                      <span className={`w-2 h-2 rounded-full shrink-0 ${m.dot}`} />
+                      <span>{m.label}</span>
+                    </div>
+                    <div className="text-[10px] text-neutral-400 truncate pl-3.5">{m.desc}</div>
+                  </div>
+                  {isActive && <Check className="w-3.5 h-3.5 text-amber-300 shrink-0" />}
+                </button>
+              );
+            })}
+          </div>
+          {map.gameMode === 'speed_trial' && (
+            <div className="mt-2 pt-2 border-t border-white/15 px-1">
+              <div className="flex items-center justify-between text-[11px] text-cyan-200 mb-1">
+                <span>Time Limit</span>
+                <span className="font-mono font-bold">{map.timeLimitSec || 45}s</span>
+              </div>
+              <input
+                type="range"
+                min={15}
+                max={180}
+                step={5}
+                value={map.timeLimitSec || 45}
+                onChange={(e) => {
+                  const limit = Number(e.target.value);
+                  setMap((prev) => ({
+                    ...prev,
+                    verified: false,
+                    timeLimitSec: limit,
+                  }));
+                  emitMetaPatch({ verified: false, timeLimitSec: limit });
+                }}
+                className="w-full accent-cyan-400 cursor-pointer"
+              />
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Live Censor Warning banner if map title contains disallowed words */}
+      {isCensoredMapTitle(map.title) && (
+        <div className="backdrop-blur-2xl bg-rose-950/55 border-b border-rose-400/50 px-4 py-2 flex items-center justify-between text-xs text-rose-100">
+          <div className="flex items-center gap-2 font-bold">
+            <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
+            <span>Map name contains inappropriate language. Choose a different name before saving, verifying, or publishing.</span>
+          </div>
+        </div>
+      )}
+
+      {/* Verification Notice banner if triggered */}
+      {publishNotice && (
+        <div className="backdrop-blur-2xl bg-amber-950/60 border-b border-amber-400/40 px-4 py-2 flex items-center justify-between text-xs text-amber-100">
+          <div className="flex items-center gap-2">
+            <AlertCircle className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>{publishNotice}</span>
+          </div>
+          <button
+            onClick={() => setPublishNotice(null)}
+            className="text-amber-300 hover:text-white p-1 rounded cursor-pointer"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Main Workspace */}
+      <div className="flex flex-1 overflow-hidden relative">
+        {/* Left Side: Responsive Condensed Element Palette & Tools */}
+        <div className="w-44 sm:w-56 md:w-64 border-r border-white/15 backdrop-blur-xl bg-black/60 flex flex-col shrink-0">
+          {/* Tab buttons */}
+          <div className="flex border-b border-white/10 backdrop-blur-md bg-white/5">
+            <button
+              onClick={() => setActiveTab('palette')}
+              className={`flex-1 py-2 text-xs font-bold transition border-b-2 ${
+                activeTab === 'palette'
+                  ? 'border-indigo-500 text-white bg-white/10'
+                  : 'border-transparent text-neutral-400 hover:text-white'
+              }`}
+            >
+              Palette
+            </button>
+            <button
+              onClick={() => setActiveTab('properties')}
+              className={`flex-1 py-2 text-xs font-bold transition border-b-2 ${
+                activeTab === 'properties'
+                  ? 'border-indigo-500 text-white bg-neutral-800/50'
+                  : 'border-transparent text-neutral-400 hover:text-white'
+              }`}
+            >
+              Inspector
+            </button>
+            <button
+              onClick={() => setActiveTab('settings')}
+              className={`flex-1 py-2 text-xs font-bold transition border-b-2 ${
+                activeTab === 'settings'
+                  ? 'border-indigo-500 text-white bg-neutral-800/50'
+                  : 'border-transparent text-neutral-400 hover:text-white'
+              }`}
+            >
+              Settings
+            </button>
+          </div>
+
+          {/* Tab 1: Condensed Palette */}
+          {activeTab === 'palette' && (
+            <div className="p-2 flex-1 overflow-y-auto flex flex-col gap-1.5">
+              <div className="flex items-center justify-between px-1 mb-0.5">
+                <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider">
+                  Blocks &amp; Items
+                </span>
+                <button
+                  onClick={() => setShowAddonHub(true)}
+                  className="text-[10px] font-bold text-purple-400 hover:text-purple-300 flex items-center gap-1 cursor-pointer transition"
+                  title="Open Add-on Studio (Create & Install custom blocks)"
+                >
+                  <Package className="w-3 h-3" />
+                  <span>Add-on Studio</span>
+                </button>
+              </div>
+              <div className="flex flex-col gap-1.5">
+                {CORE_PALETTE_CATEGORIES.map((cat) => {
+                  const catItems = cat.types
+                    .map((t) => combinedPalette.find((p) => p.type === t))
+                    .filter((p): p is PaletteItem => Boolean(p));
+                  if (catItems.length === 0) return null;
+                  const isOpen = !collapsedCategories[cat.id];
+                  return (
+                    <div
+                      key={cat.id}
+                      className="backdrop-blur-md bg-white/[0.05] border border-white/15 rounded-xl overflow-hidden"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => toggleCategory(cat.id)}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 text-left hover:bg-white/[0.07] transition cursor-pointer"
+                      >
+                        <span className="flex items-center gap-1.5 text-[11px] font-bold text-white tracking-wide">
+                          {isOpen ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                          )}
+                          <span>{cat.label}</span>
+                        </span>
+                        <span className="text-[10px] font-mono text-neutral-300 px-1.5 py-0.5 rounded-md bg-black/30 border border-white/10">
+                          {catItems.length}
+                        </span>
+                      </button>
+                      {isOpen && (
+                        <div className="px-1.5 pb-1.5 pt-0.5 flex flex-col gap-1 border-t border-white/10">
+                          {catItems.map((item) => {
+                            const isSelected = selectedTool === item.type;
+                            return (
+                              <button
+                                key={item.type}
+                                data-gamepad-editor-start={isSelected ? 'true' : undefined}
+                                onClick={() => {
+                                  sounds.playClick();
+                                  setSelectedTool(item.type);
+                                  if (hasControllerFocus()) {
+                                    clearControllerFocus();
+                                  }
+                                }}
+                                title={item.desc}
+                                className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition border cursor-pointer backdrop-blur-sm ${
+                                  isSelected
+                                    ? 'border-cyan-400/70 bg-cyan-500/20 text-white'
+                                    : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.1] text-neutral-200'
+                                }`}
+                              >
+                                <ElementThumbnail type={item.type} customImg={item.customImg} size={22} />
+                                <div className="flex-1 min-w-0">
+                                  <div className="text-[11px] font-bold truncate">{item.label}</div>
+                                </div>
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
+
+                {/* Nested Addons > {Addon Name} > {Items Inside} */}
+                <div className="backdrop-blur-md bg-white/[0.05] border border-purple-400/25 rounded-xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleCategory('cat_addons')}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 text-left hover:bg-white/[0.07] transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold text-purple-200 tracking-wide">
+                      {!collapsedCategories['cat_addons'] ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-purple-300 shrink-0" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                      )}
+                      <span>Addons</span>
+                    </span>
+                    <span className="text-[10px] font-mono text-purple-200 px-1.5 py-0.5 rounded-md bg-black/30 border border-white/10">
+                      {addonGroups.length}
+                    </span>
+                  </button>
+                  {!collapsedCategories['cat_addons'] && (
+                    <div className="px-1.5 pb-1.5 pt-1 flex flex-col gap-1.5 border-t border-white/10">
+                      {addonGroups.length === 0 ? (
+                        <div className="px-2 py-2 rounded-lg backdrop-blur-md bg-black/25 border border-white/10 text-[10px] text-neutral-300 text-center">
+                          No active add-on blocks enabled.
+                        </div>
+                      ) : (
+                        addonGroups.map((group) => {
+                          const subKey = `addon_grp_${group.addonId}`;
+                          const isGroupOpen = !collapsedCategories[subKey];
+                          return (
+                            <div
+                              key={group.addonId}
+                              className="ml-1.5 pl-1.5 border-l border-purple-400/35"
+                            >
+                              <div className="backdrop-blur-md bg-white/[0.04] border border-white/15 rounded-lg overflow-hidden">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCategory(subKey)}
+                                  className="w-full flex items-center justify-between px-2 py-1 text-left hover:bg-white/[0.08] transition cursor-pointer"
+                                >
+                                  <span className="flex items-center gap-1.5 min-w-0 text-[10px] font-bold text-white">
+                                    {isGroupOpen ? (
+                                      <ChevronDown className="w-3 h-3 text-purple-300 shrink-0" />
+                                    ) : (
+                                      <ChevronRight className="w-3 h-3 text-neutral-400 shrink-0" />
+                                    )}
+                                    <span className="truncate">{group.addonTitle}</span>
+                                  </span>
+                                  <span className="text-[9px] font-mono text-neutral-300 px-1 py-0.5 rounded bg-black/30 border border-white/10 shrink-0">
+                                    {group.elements.length}
+                                  </span>
+                                </button>
+                                {isGroupOpen && (
+                                  <div className="px-1 pb-1 pt-0.5 flex flex-col gap-1 border-t border-white/10">
+                                    {group.elements.map((ae) => {
+                                      const item = combinedPalette.find((p) => p.type === ae.id);
+                                      if (!item) return null;
+                                      const isSelected = selectedTool === item.type;
+                                      return (
+                                        <button
+                                          key={item.type}
+                                          onClick={() => {
+                                            sounds.playClick();
+                                            setSelectedTool(item.type);
+                                            if (hasControllerFocus()) {
+                                              clearControllerFocus();
+                                            }
+                                          }}
+                                          title={item.desc}
+                                          className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition border cursor-pointer backdrop-blur-sm ${
+                                            isSelected
+                                              ? 'border-purple-400/80 bg-purple-500/25 text-white'
+                                              : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.1] text-neutral-200'
+                                          }`}
+                                        >
+                                          <ElementThumbnail type={item.type} customImg={item.customImg} size={20} />
+                                          <div className="flex-1 min-w-0">
+                                            <div className="text-[11px] font-bold truncate">{item.label}</div>
+                                          </div>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Nested Plugins > {Plugin Title} > {Items Inside} */}
+                {pluginItems.length > 0 && (() => {
+                  const pluginGroupMap = new Map<string, { plugin: PublishedPlugin; items: PluginItemDefinition[] }>();
+                  for (const { plugin, item } of pluginItems) {
+                    const existing = pluginGroupMap.get(plugin.id);
+                    if (existing) {
+                      existing.items.push(item);
+                    } else {
+                      pluginGroupMap.set(plugin.id, { plugin, items: [item] });
+                    }
+                  }
+                  const pluginGroups = Array.from(pluginGroupMap.values());
+                  return (
+                    <div className="backdrop-blur-md bg-white/[0.05] border border-sky-400/25 rounded-xl overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => toggleCategory('cat_plugins')}
+                        className="w-full flex items-center justify-between px-2.5 py-1.5 text-left hover:bg-white/[0.07] transition cursor-pointer"
+                      >
+                        <span className="flex items-center gap-1.5 text-[11px] font-bold text-sky-200 tracking-wide">
+                          {!collapsedCategories['cat_plugins'] ? (
+                            <ChevronDown className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                          ) : (
+                            <ChevronRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                          )}
+                          <span>Plugins</span>
+                        </span>
+                        <span className="text-[10px] font-mono text-sky-200 px-1.5 py-0.5 rounded-md bg-black/30 border border-white/10">
+                          {pluginGroups.length}
+                        </span>
+                      </button>
+                      {!collapsedCategories['cat_plugins'] && (
+                        <div className="px-1.5 pb-1.5 pt-1 flex flex-col gap-1.5 border-t border-white/10">
+                          {pluginGroups.map(({ plugin, items }) => {
+                            const subKey = `plugin_grp_${plugin.id}`;
+                            const isPluginOpen = !collapsedCategories[subKey];
+                            return (
+                              <div
+                                key={plugin.id}
+                                className="ml-1.5 pl-1.5 border-l border-sky-400/35"
+                              >
+                                <div className="backdrop-blur-md bg-white/[0.04] border border-white/15 rounded-lg overflow-hidden">
+                                  <button
+                                    type="button"
+                                    onClick={() => toggleCategory(subKey)}
+                                    className="w-full flex items-center justify-between px-2 py-1 text-left hover:bg-white/[0.08] transition cursor-pointer"
+                                  >
+                                    <span className="flex items-center gap-1.5 min-w-0 text-[10px] font-bold text-white">
+                                      {isPluginOpen ? (
+                                        <ChevronDown className="w-3 h-3 text-sky-300 shrink-0" />
+                                      ) : (
+                                        <ChevronRight className="w-3 h-3 text-neutral-400 shrink-0" />
+                                      )}
+                                      <span className="truncate">{plugin.title}</span>
+                                    </span>
+                                    <span className="text-[9px] font-mono text-neutral-300 px-1 py-0.5 rounded bg-black/30 border border-white/10 shrink-0">
+                                      {items.length}
+                                    </span>
+                                  </button>
+                                  {isPluginOpen && (
+                                    <div className="px-1 pb-1 pt-0.5 flex flex-col gap-1 border-t border-white/10">
+                                      {items.map((pi) => {
+                                        const item = combinedPalette.find((p) => p.type === pi.id);
+                                        if (!item) return null;
+                                        const isSelected = selectedTool === item.type;
+                                        return (
+                                          <button
+                                            key={item.type}
+                                            onClick={() => {
+                                              sounds.playClick();
+                                              setSelectedTool(item.type);
+                                              if (hasControllerFocus()) {
+                                                clearControllerFocus();
+                                              }
+                                            }}
+                                            title={item.desc}
+                                            className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition border cursor-pointer backdrop-blur-sm ${
+                                              isSelected
+                                                ? 'border-sky-400/80 bg-sky-500/25 text-white'
+                                                : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.1] text-neutral-200'
+                                            }`}
+                                          >
+                                            <ElementThumbnail type={item.type} customImg={item.customImg} size={20} />
+                                            <div className="flex-1 min-w-0">
+                                              <div className="text-[11px] font-bold truncate">{item.label}</div>
+                                            </div>
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+                                  )}
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  );
+                })()}
+              </div>
+
+              {/* Active Tool Setup Card when Text or Arrow is selected */}
+              {(selectedTool === 'text' || selectedTool === 'arrow') && (
+                <div className="backdrop-blur-md bg-white/5 border border-white/10 rounded-xl p-3 flex flex-col gap-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-bold text-white uppercase tracking-wider">
+                      {selectedTool === 'text' ? 'Text Setup' : 'Arrow Setup'}
+                    </span>
+                    <span className="text-[10px] font-mono text-cyan-300 font-bold px-1.5 py-0.5 rounded backdrop-blur-md bg-black/40 border border-white/10">
+                      {propRotation}°
+                    </span>
+                  </div>
+
+                  {selectedTool === 'text' && (
+                    <div>
+                      <label className="text-[11px] text-neutral-300 block mb-1">Text String</label>
+                      <input
+                        type="text"
+                        value={propText}
+                        onChange={(e) => setPropText(e.target.value)}
+                        placeholder="Text to place..."
+                        maxLength={60}
+                        className="w-full backdrop-blur-md bg-black/40 border border-white/20 rounded-lg px-2.5 py-1 text-white text-xs font-semibold focus:outline-none focus:border-cyan-400 focus:bg-white/10 transition"
+                      />
+                    </div>
+                  )}
+
+                  <div>
+                    <label className="text-[11px] text-neutral-300 block mb-1">Color</label>
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {['#ffffff', '#38bdf8', '#22c55e', '#facc15', '#f97316', '#ef4444', '#ec4899', '#a855f7'].map((c) => (
+                        <button
+                          key={c}
+                          onClick={() => {
+                            sounds.playClick();
+                            setPropColor(c);
+                          }}
+                          className={`w-5 h-5 rounded border transition cursor-pointer hover:scale-110 ${
+                            propColor.toLowerCase() === c.toLowerCase()
+                              ? 'border-white ring-1 ring-cyan-400 scale-105'
+                              : 'border-white/20'
+                          }`}
+                          style={{ backgroundColor: c }}
+                          title={c}
+                        />
+                      ))}
+                      <label
+                        className="relative w-5 h-5 rounded border border-white/30 backdrop-blur-md bg-white/10 flex items-center justify-center cursor-pointer hover:bg-white/20 transition overflow-hidden"
+                        title="Custom Color"
+                      >
+                        <input
+                          type="color"
+                          value={propColor}
+                          onChange={(e) => setPropColor(e.target.value)}
+                          className="absolute -top-4 -left-4 w-12 h-12 cursor-pointer opacity-0"
+                        />
+                        <div
+                          className="w-2.5 h-2.5 rounded-xs border border-white/40"
+                          style={{ backgroundColor: propColor }}
+                        />
+                      </label>
+                    </div>
+                  </div>
+
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] text-neutral-300 mb-1">
+                      <span>Rotation</span>
+                      <span className="text-[10px] text-cyan-300 font-mono">Q / E</span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-1.5">
+                      <button
+                        onClick={() => {
+                          sounds.playClick();
+                          setPropRotation((prev) => (prev - 15 + 360) % 360);
+                        }}
+                        className="flex items-center justify-center gap-1 py-1 rounded backdrop-blur-md bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white border border-white/15 transition active:scale-95 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3 text-cyan-400" />
+                        <span>-15° (Q)</span>
+                      </button>
+                      <button
+                        onClick={() => {
+                          sounds.playClick();
+                          setPropRotation((prev) => (prev + 15) % 360);
+                        }}
+                        className="flex items-center justify-center gap-1 py-1 rounded backdrop-blur-md bg-white/10 hover:bg-white/20 text-[11px] font-semibold text-white border border-white/15 transition active:scale-95 cursor-pointer"
+                      >
+                        <RotateCw className="w-3 h-3 text-cyan-400" />
+                        <span>+15° (E)</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* Quick instructions hint */}
+              <div className="mt-auto pt-3 border-t border-neutral-800/60 text-[11px] text-neutral-400 space-y-1">
+                <div>• WASD or Arrow Keys to move camera view</div>
+                <div>• Click canvas to place selected tool</div>
+                <div>• Q / E to rotate Text & Arrow props</div>
+                <div>• Click element to inspect & scale</div>
+                <div>• Middle-click or Alt+Drag to pan</div>
+              </div>
+            </div>
+          )}
+
+          {/* Tab 2: Properties Inspector */}
+          {activeTab === 'properties' && (
+            <div className="p-3 flex-1 overflow-y-auto flex flex-col gap-4">
+              {selectedElement ? (
+                <>
+                  <div className="flex items-center justify-between pb-2 border-b border-neutral-800">
+                    <span className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
+                      <ElementThumbnail type={selectedElement.type} customImg={selectedElement.customImg} size={22} />
+                      <span>{selectedElement.customName || selectedElement.type}</span>
+                    </span>
+                    <button
+                      onClick={deleteSelected}
+                      title="Delete element (Del)"
+                      className="p-1 rounded hover:bg-red-500/20 text-red-400 transition"
+                    >
+                      <Trash2 className="w-4 h-4" />
+                    </button>
+                  </div>
+
+                  {/* Width Slider / Scaler */}
+                  <div>
+                    <label className="text-xs text-neutral-400 flex items-center justify-between mb-1">
+                      <span>Width</span>
+                      <span className="font-mono text-white">{selectedElement.width}px</span>
+                    </label>
+                    <input
+                      type="range"
+                      min={16}
+                      max={800}
+                      step={16}
+                      value={selectedElement.width}
+                      onChange={(e) => updateSelected({ width: Number(e.target.value) })}
+                      className="w-full accent-indigo-500 cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Height Slider / Scaler */}
+                  <div>
+                    <label className="text-xs text-neutral-400 flex items-center justify-between mb-1">
+                      <span>Height</span>
+                      <span className="font-mono text-white">{selectedElement.height}px</span>
+                    </label>
+                    <input
+                      type="range"
+                      min={16}
+                      max={600}
+                      step={16}
+                      value={selectedElement.height}
+                      onChange={(e) => updateSelected({ height: Number(e.target.value) })}
+                      className="w-full accent-indigo-500 cursor-pointer"
+                    />
+                  </div>
+
+                  {/* Spike Orientation Toggle */}
+                  {selectedElement.type === 'spike' && (
+                    <div>
+                      <label className="text-xs text-neutral-400 block mb-1.5">Spike Point Direction</label>
+                      <button
+                        onClick={rotateSpike}
+                        className="w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-white transition border border-neutral-700"
+                      >
+                        <RotateCw className="w-3.5 h-3.5" />
+                        <span>Direction: {selectedElement.spikeDir?.toUpperCase() || 'UP'}</span>
+                      </button>
+                    </div>
+                  )}
+
+                  {/* Text Prop Content */}
+                  {selectedElement.type === 'text' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-white/10 rounded-xl p-3 flex flex-col gap-2.5">
+                      <label className="text-xs text-neutral-300 font-semibold block">Text Content</label>
+                      <input
+                        type="text"
+                        value={selectedElement.text !== undefined ? selectedElement.text : ''}
+                        onChange={(e) => updateSelected({ text: e.target.value })}
+                        placeholder="Type text message..."
+                        maxLength={60}
+                        className="w-full backdrop-blur-md bg-black/40 border border-white/20 rounded-lg px-2.5 py-1.5 text-white text-xs font-semibold focus:outline-none focus:border-cyan-400 focus:bg-white/10 transition"
+                      />
+
+                      <div className="flex items-center justify-between text-xs text-neutral-400">
+                        <span>Font Size</span>
+                        <span className="font-mono text-white">{selectedElement.fontSize || 22}px</span>
+                      </div>
+                      <input
+                        type="range"
+                        min={12}
+                        max={64}
+                        step={2}
+                        value={selectedElement.fontSize || 22}
+                        onChange={(e) => updateSelected({ fontSize: Number(e.target.value) })}
+                        className="w-full accent-cyan-400 cursor-pointer"
+                      />
+                    </div>
+                  )}
+
+                  {/* Color Customization (Text & Arrow) */}
+                  {(selectedElement.type === 'text' || selectedElement.type === 'arrow') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-white/10 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-neutral-300 font-semibold">Color</span>
+                        <span className="text-[10px] font-mono text-cyan-300 uppercase">{selectedElement.color || '#38bdf8'}</span>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {['#ffffff', '#38bdf8', '#22c55e', '#facc15', '#f97316', '#ef4444', '#ec4899', '#a855f7'].map((col) => (
+                          <button
+                            key={col}
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ color: col });
+                              setPropColor(col);
+                            }}
+                            className={`w-6 h-6 rounded-md border transition cursor-pointer hover:scale-110 ${
+                              (selectedElement.color || '#38bdf8').toLowerCase() === col.toLowerCase()
+                                ? 'border-white ring-2 ring-cyan-400 ring-offset-1 ring-offset-black scale-105'
+                                : 'border-white/20'
+                            }`}
+                            style={{ backgroundColor: col }}
+                            title={col}
+                          />
+                        ))}
+                        <label
+                          className="relative w-6 h-6 rounded-md border border-white/30 backdrop-blur-md bg-white/10 flex items-center justify-center cursor-pointer hover:bg-white/20 transition overflow-hidden"
+                          title="Custom Color"
+                        >
+                          <input
+                            type="color"
+                            value={selectedElement.color || '#38bdf8'}
+                            onChange={(e) => {
+                              updateSelected({ color: e.target.value });
+                              setPropColor(e.target.value);
+                            }}
+                            className="absolute -top-4 -left-4 w-14 h-14 cursor-pointer opacity-0"
+                          />
+                          <div
+                            className="w-3.5 h-3.5 rounded-sm border border-white/40"
+                            style={{ backgroundColor: selectedElement.color || '#38bdf8' }}
+                          />
+                        </label>
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Rotation Controls: STRICTLY for Text and Arrow ONLY */}
+                  {(selectedElement.type === 'text' || selectedElement.type === 'arrow') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-white/10 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-neutral-300 font-semibold">Rotation</span>
+                        <span className="text-xs font-mono font-bold text-cyan-400 backdrop-blur-md bg-black/40 px-2 py-0.5 rounded border border-white/10">
+                          {selectedElement.rotation || 0}°
+                        </span>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
+                        <button
+                          onClick={() => {
+                            sounds.playClick();
+                            const cur = selectedElement.rotation || 0;
+                            updateSelected({ rotation: (cur - 15 + 360) % 360 });
+                          }}
+                          className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg backdrop-blur-md bg-white/10 hover:bg-white/20 text-xs font-semibold text-white border border-white/15 transition active:scale-95 cursor-pointer"
+                        >
+                          <RotateCcw className="w-3.5 h-3.5 text-cyan-400" />
+                          <span>-15° (Q)</span>
+                        </button>
+                        <button
+                          onClick={() => {
+                            sounds.playClick();
+                            const cur = selectedElement.rotation || 0;
+                            updateSelected({ rotation: (cur + 15) % 360 });
+                          }}
+                          className="flex items-center justify-center gap-1.5 py-1.5 rounded-lg backdrop-blur-md bg-white/10 hover:bg-white/20 text-xs font-semibold text-white border border-white/15 transition active:scale-95 cursor-pointer"
+                        >
+                          <RotateCw className="w-3.5 h-3.5 text-cyan-400" />
+                          <span>+15° (E)</span>
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-4 gap-1">
+                        {[0, 90, 180, 270].map((deg) => (
+                          <button
+                            key={deg}
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ rotation: deg });
+                            }}
+                            className={`py-1 rounded text-[11px] font-mono font-semibold transition border ${
+                              (selectedElement.rotation || 0) === deg
+                                ? 'border-cyan-400 bg-cyan-500/20 text-cyan-300'
+                                : 'border-white/10 bg-black/30 hover:bg-white/10 text-neutral-300'
+                            }`}
+                          >
+                            {deg}°
+                          </button>
+                        ))}
+                      </div>
+
+                      <input
+                        type="range"
+                        min={0}
+                        max={345}
+                        step={15}
+                        value={selectedElement.rotation || 0}
+                        onChange={(e) => updateSelected({ rotation: Number(e.target.value) })}
+                        className="w-full accent-cyan-400 cursor-pointer"
+                      />
+
+                      <div className="text-[10px] text-cyan-300/80 backdrop-blur-md bg-cyan-950/30 border border-cyan-800/40 rounded px-2 py-1 text-center">
+                        Keyboard: Press Q or E to rotate
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Slime Block Color Controls */}
+                  {selectedElement.type === 'slime' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-emerald-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-emerald-300 font-bold uppercase tracking-wide">
+                          Slime Color
+                        </span>
+                        <input
+                          type="color"
+                          value={selectedElement.color || '#22c55e'}
+                          onChange={(e) => updateSelected({ color: e.target.value })}
+                          className="w-8 h-6 rounded border border-white/20 bg-transparent cursor-pointer"
+                        />
+                      </div>
+                      <div className="grid grid-cols-5 gap-1.5">
+                        {[
+                          { hex: '#22c55e', label: 'Green' },
+                          { hex: '#38bdf8', label: 'Blue' },
+                          { hex: '#ec4899', label: 'Pink' },
+                          { hex: '#a855f7', label: 'Purple' },
+                          { hex: '#facc15', label: 'Gold' },
+                        ].map((preset) => {
+                          const active = (selectedElement.color || '#22c55e').toLowerCase() === preset.hex;
+                          return (
+                            <button
+                              key={preset.hex}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ color: preset.hex });
+                              }}
+                              className={`py-1.5 rounded-lg text-[10px] font-bold border flex flex-col items-center gap-1 transition cursor-pointer ${
+                                active
+                                  ? 'bg-white/20 border-white text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              <span
+                                className="w-3 h-3 rounded-full border border-white/40"
+                                style={{ backgroundColor: preset.hex }}
+                              />
+                              <span>{preset.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="text-[10px] text-emerald-200/85 text-center leading-relaxed">
+                        Jiggles on contact, slows horizontal speed, and lowers jump height.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Lava & Water Custom Color Controls */}
+                  {(selectedElement.type === 'lava' || selectedElement.type === 'water') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-sky-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-sky-200 font-bold uppercase tracking-wide">
+                          {selectedElement.type === 'lava' ? 'Lava Color' : 'Water Color'}
+                        </span>
+                        <input
+                          type="color"
+                          value={
+                            selectedElement.color ||
+                            (selectedElement.type === 'lava' ? '#f97316' : '#0ea5e9')
+                          }
+                          onChange={(e) => updateSelected({ color: e.target.value })}
+                          className="w-8 h-6 rounded border border-white/20 bg-transparent cursor-pointer"
+                        />
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {(selectedElement.type === 'lava'
+                          ? [
+                              { hex: '#f97316', label: 'Magma' },
+                              { hex: '#3b82f6', label: 'Blue' },
+                              { hex: '#a855f7', label: 'Plasma' },
+                              { hex: '#22c55e', label: 'Acid' },
+                            ]
+                          : [
+                              { hex: '#0ea5e9', label: 'Ocean' },
+                              { hex: '#14b8a6', label: 'Lagoon' },
+                              { hex: '#6366f1', label: 'Deep' },
+                              { hex: '#ec4899', label: 'Neon' },
+                            ]
+                        ).map((preset) => {
+                          const defaultHex =
+                            selectedElement.type === 'lava' ? '#f97316' : '#0ea5e9';
+                          const active =
+                            (selectedElement.color || defaultHex).toLowerCase() === preset.hex;
+                          return (
+                            <button
+                              key={preset.hex}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ color: preset.hex });
+                              }}
+                              className={`py-1.5 rounded-lg text-[10px] font-bold border flex flex-col items-center gap-1 transition cursor-pointer ${
+                                active
+                                  ? 'bg-white/20 border-white text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              <span
+                                className="w-3 h-3 rounded-full border border-white/40"
+                                style={{ backgroundColor: preset.hex }}
+                              />
+                              <span>{preset.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Scale Block Controls */}
+                  {selectedElement.type === 'scaleblock' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-emerald-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-emerald-300 font-bold uppercase tracking-wide">
+                          Scale Size Mode
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'grow', label: '2x Bigger' },
+                            { id: 'shrink', label: '2x Smaller' },
+                            { id: 'reset', label: '1x Normal' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = (selectedElement.scaleMode || 'grow') === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ scaleMode: opt.id });
+                              }}
+                              className={`py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                                active
+                                  ? 'bg-emerald-500/35 border-emerald-300 text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="text-[10px] text-emerald-200/85 text-center leading-relaxed">
+                        Resizes both players and enemies 2x bigger, 2x smaller, or back to 1x on touch.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Invisibility Token Duration Controls */}
+                  {selectedElement.type === 'invisibilitytoken' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-cyan-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs text-cyan-200 font-bold uppercase tracking-wide">
+                          Invisibility Duration
+                        </span>
+                        <span className="text-xs font-mono font-bold text-cyan-300">
+                          {Number(selectedElement.invisDurationSec ?? 8).toFixed(
+                            Number.isInteger(selectedElement.invisDurationSec ?? 8) ? 0 : 1
+                          )}s
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={60}
+                        step={0.5}
+                        value={Math.min(60, Math.max(0.5, Number(selectedElement.invisDurationSec ?? 8)))}
+                        onChange={(e) => {
+                          const val = Math.max(0.5, Math.min(300, Number(e.target.value) || 8));
+                          updateSelected({ invisDurationSec: val });
+                        }}
+                        className="w-full accent-cyan-400 cursor-pointer"
+                      />
+                      <div className="flex items-center gap-2">
+                        <label className="text-[10px] text-neutral-300 font-semibold whitespace-nowrap">
+                          Custom Seconds
+                        </label>
+                        <input
+                          type="number"
+                          min={0.5}
+                          max={300}
+                          step={0.5}
+                          value={selectedElement.invisDurationSec ?? 8}
+                          onChange={(e) => {
+                            const parsed = parseFloat(e.target.value);
+                            if (!Number.isNaN(parsed)) {
+                              updateSelected({
+                                invisDurationSec: Math.max(0.5, Math.min(300, parsed)),
+                              });
+                            }
+                          }}
+                          className="w-full px-2.5 py-1 rounded-lg backdrop-blur-md bg-black/35 border border-white/15 text-xs font-mono text-white focus:outline-none focus:border-cyan-400"
+                        />
+                      </div>
+                      <div className="grid grid-cols-6 gap-1">
+                        {[3, 5, 8, 15, 30, 60].map((sec) => {
+                          const active = Math.abs((selectedElement.invisDurationSec ?? 8) - sec) < 0.01;
+                          return (
+                            <button
+                              key={sec}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ invisDurationSec: sec });
+                              }}
+                              className={`py-1 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                                active
+                                  ? 'bg-cyan-500/35 border-cyan-300 text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              {sec}s
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="text-[10px] text-cyan-100/80 text-center leading-relaxed">
+                        Hides the player from enemies and other players for {Number(selectedElement.invisDurationSec ?? 8)}s when collected.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Beat Block Pair Controls */}
+                  {selectedElement.type === 'beatblock' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-rose-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-rose-300 font-bold uppercase tracking-wide">
+                          Beat Block Color
+                        </span>
+                        <span className="text-[10px] font-mono text-rose-200 uppercase">
+                          {resolveBeatColor(selectedElement.beatColor)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: 'red', label: 'Red (Phase A)', hex: '#ef4444' },
+                            { id: 'blue', label: 'Blue (Phase B)', hex: '#3b82f6' },
+                            { id: 'green', label: 'Green (Phase A)', hex: '#22c55e' },
+                            { id: 'purple', label: 'Purple (Phase B)', hex: '#a855f7' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = resolveBeatColor(selectedElement.beatColor) === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ beatColor: opt.id as BeatColor });
+                              }}
+                              className={`py-1.5 px-2 rounded-lg text-[10px] font-bold border flex items-center gap-1.5 transition cursor-pointer ${
+                                active
+                                  ? 'bg-white/20 border-white text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/40"
+                                style={{ backgroundColor: opt.hex }}
+                              />
+                              <span className="truncate">{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="text-[10px] text-rose-200/85 text-center leading-relaxed">
+                        Red/Blue and Green/Purple swap between solid and hollow outline every 3 seconds.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Treasure Chest Coin Controls */}
+                  {selectedElement.type === 'chest' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-amber-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-amber-300 font-bold uppercase tracking-wide">
+                          Treasure Chest Coins
+                        </span>
+                        <span className="text-xs font-mono font-bold text-amber-200">
+                          {selectedElement.chestCoins ?? 15} coins
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={1}
+                        max={100}
+                        step={1}
+                        value={selectedElement.chestCoins ?? 15}
+                        onChange={(e) =>
+                          updateSelected({ chestCoins: Math.max(1, Math.min(100, Number(e.target.value))) })
+                        }
+                        className="w-full accent-amber-400 cursor-pointer"
+                      />
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] text-neutral-300">Exact count:</span>
+                        <input
+                          type="number"
+                          min={1}
+                          max={100}
+                          value={selectedElement.chestCoins ?? 15}
+                          onChange={(e) => {
+                            const val = Number(e.target.value);
+                            if (!Number.isNaN(val)) {
+                              updateSelected({ chestCoins: Math.max(1, Math.min(100, Math.round(val))) });
+                            }
+                          }}
+                          className="w-20 bg-black/40 border border-white/15 rounded-lg px-2 py-1 text-xs font-mono text-amber-200 focus:outline-none focus:border-amber-400"
+                        />
+                      </div>
+                      <div className="text-[10px] text-amber-200/85 text-center leading-relaxed">
+                        Opens with a Pirate Key to burst out coins that rain down around the chest.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Enemy AI Properties (Chaser, Hopper, Flyer, Turret, Spikeball, Boss) */}
+                  {(selectedElement.type === 'chaser' ||
+                    selectedElement.type === 'hopper' ||
+                    selectedElement.type === 'flyer' ||
+                    selectedElement.type === 'turret' ||
+                    selectedElement.type === 'spikeball' ||
+                    selectedElement.type === 'boss') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-red-500/30 rounded-xl p-3 flex flex-col gap-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-red-300 font-bold uppercase tracking-wide">
+                          {selectedElement.type} AI
+                        </span>
+                        <span className="text-[10px] text-neutral-400">
+                          {selectedElement.type === 'spikeball'
+                            ? 'Invincible Hazard'
+                            : selectedElement.type === 'boss'
+                            ? 'Multi-Stomp Boss (1 Max)'
+                            : 'Stomp to Defeat'}
+                        </span>
+                      </div>
+
+                      {/* Attach Pirate Key Toggle */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          updateSelected({ hasKey: !selectedElement.hasKey });
+                        }}
+                        className={`w-full py-2 px-2.5 rounded-xl text-xs font-bold border flex items-center justify-between transition cursor-pointer ${
+                          selectedElement.hasKey
+                            ? 'bg-amber-500/25 border-amber-400/70 text-amber-200'
+                            : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                        }`}
+                      >
+                        <span>Attach Pirate Key</span>
+                        <span className="text-[10px] font-black uppercase px-2 py-0.5 rounded bg-black/30">
+                          {selectedElement.hasKey ? 'Attached' : 'Off'}
+                        </span>
+                      </button>
+
+                      {selectedElement.type === 'boss' && (
+                        <div>
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="text-neutral-300">Boss Health</span>
+                            <span className="font-mono text-amber-300 font-bold">
+                              {selectedElement.bossHp ?? 120} HP
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={60}
+                            max={300}
+                            step={30}
+                            value={selectedElement.bossHp ?? 120}
+                            onChange={(e) => updateSelected({ bossHp: Number(e.target.value) })}
+                            className="w-full accent-red-500 cursor-pointer"
+                          />
+                        </div>
+                      )}
+
+                      {selectedElement.type !== 'turret' && (
+                        <div>
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="text-neutral-300">Move Speed</span>
+                            <span className="font-mono text-red-400 font-bold">
+                              {(selectedElement.chaseSpeed || 2.4).toFixed(1)}x
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={1.0}
+                            max={5.0}
+                            step={0.2}
+                            value={selectedElement.chaseSpeed || 2.4}
+                            onChange={(e) => updateSelected({ chaseSpeed: Number(e.target.value) })}
+                            className="w-full accent-red-500 cursor-pointer"
+                          />
+                        </div>
+                      )}
+
+                      {selectedElement.type !== 'turret' && (
+                        <div>
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="text-neutral-300">Patrol Range</span>
+                            <span className="font-mono text-red-400 font-bold">
+                              {selectedElement.patrolRange || 120}px
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={30}
+                            max={360}
+                            step={10}
+                            value={selectedElement.patrolRange || 120}
+                            onChange={(e) => updateSelected({ patrolRange: Number(e.target.value) })}
+                            className="w-full accent-red-500 cursor-pointer"
+                          />
+                        </div>
+                      )}
+
+                      {(selectedElement.type === 'chaser' ||
+                        selectedElement.type === 'hopper' ||
+                        selectedElement.type === 'flyer' ||
+                        selectedElement.type === 'turret' ||
+                        selectedElement.type === 'boss') && (
+                        <div>
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="text-neutral-300">Detection Range</span>
+                            <span className="font-mono text-red-400 font-bold">
+                              {selectedElement.detectionRange || 360}px
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={120}
+                            max={600}
+                            step={20}
+                            value={selectedElement.detectionRange || 360}
+                            onChange={(e) => updateSelected({ detectionRange: Number(e.target.value) })}
+                            className="w-full accent-red-500 cursor-pointer"
+                          />
+                        </div>
+                      )}
+
+                      {selectedElement.type === 'turret' && (
+                        <div>
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="text-neutral-300">Fire Rate</span>
+                            <span className="font-mono text-orange-400 font-bold">
+                              {((selectedElement.fireIntervalMs || 1800) / 1000).toFixed(1)}s
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={700}
+                            max={3500}
+                            step={100}
+                            value={selectedElement.fireIntervalMs || 1800}
+                            onChange={(e) => updateSelected({ fireIntervalMs: Number(e.target.value) })}
+                            className="w-full accent-orange-500 cursor-pointer"
+                          />
+                        </div>
+                      )}
+
+                      <div className="text-[10px] text-red-300/80 backdrop-blur-md bg-red-950/30 border border-red-800/40 rounded px-2 py-1 text-center leading-relaxed">
+                        {selectedElement.type === 'boss'
+                          ? 'Only one boss can be placed per map. Stomp its head or use pets to deplete its health!'
+                          : selectedElement.type === 'hopper'
+                          ? 'Leaps after the player on sight. Stomp on top to defeat!'
+                          : selectedElement.type === 'flyer'
+                          ? 'Hovers & swoops through the air. Stomp on top to defeat!'
+                          : selectedElement.type === 'turret'
+                          ? 'Locks onto the player and fires plasma bolts. Stomp top to disable!'
+                          : selectedElement.type === 'spikeball'
+                          ? 'Fast rolling saw blade. Lethal on all sides — jump over it!'
+                          : 'Chases when player is in sight. Stomp on top to defeat it!'}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Portal Channel Controls */}
+                  {selectedElement.type === 'portal' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-cyan-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-cyan-300 font-bold uppercase tracking-wide">
+                          Portal Channel
+                        </span>
+                        <span className="text-[10px] font-mono text-cyan-200">
+                          Pair {selectedElement.portalChannel || 'A'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {(['A', 'B', 'C', 'D'] as const).map((ch) => {
+                          const chColor = PORTAL_CHANNEL_COLORS[ch];
+                          const active = (selectedElement.portalChannel || 'A') === ch;
+                          return (
+                            <button
+                              key={ch}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ portalChannel: ch });
+                              }}
+                              className={`py-1.5 rounded-lg text-xs font-black border flex items-center justify-center gap-1 transition cursor-pointer ${
+                                active
+                                  ? 'bg-white/20 border-white text-white shadow-sm'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0"
+                                style={{ backgroundColor: chColor.primary }}
+                              />
+                              <span>{ch}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="text-[10px] text-cyan-200/85 text-center leading-relaxed">
+                        Place 2 or more portals on the same channel to warp between them!
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Gravity Flip Block Controls */}
+                  {selectedElement.type === 'gravityflip' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-violet-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-violet-300 font-bold uppercase tracking-wide">
+                          Gravity Mode
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(
+                          [
+                            { id: 'toggle', label: 'Toggle' },
+                            { id: 'up', label: 'Ceiling' },
+                            { id: 'down', label: 'Normal' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = (selectedElement.flipDirection || 'toggle') === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ flipDirection: opt.id });
+                              }}
+                              className={`py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                active
+                                  ? 'bg-violet-500/35 border-violet-300 text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="text-[10px] text-violet-200/85 text-center leading-relaxed">
+                        Touching this block flips gravity so players walk on ceilings or flip back!
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Key & Locked Door Color Channel Controls */}
+                  {(selectedElement.type === 'key' || selectedElement.type === 'lockeddoor') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-amber-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-amber-300 font-bold uppercase tracking-wide">
+                          {selectedElement.type === 'key' ? 'Key Color' : 'Door Lock Color'}
+                        </span>
+                        <span className="text-[10px] font-mono text-amber-200">
+                          {KEY_COLOR_PALETTE[resolveKeyColor(selectedElement.keyColor)].label}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5">
+                        {(['gold', 'red', 'blue', 'green', 'purple', 'treasure'] as KeyColor[]).map((kc) => {
+                          const pal = KEY_COLOR_PALETTE[kc];
+                          const active = resolveKeyColor(selectedElement.keyColor) === kc;
+                          return (
+                            <button
+                              key={kc}
+                              type="button"
+                              title={pal.label}
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ keyColor: kc });
+                              }}
+                              className={`py-1.5 rounded-lg text-[10px] font-black border flex flex-col items-center justify-center gap-1 transition cursor-pointer ${
+                                active
+                                  ? 'bg-white/20 border-white text-white shadow-sm'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              <span
+                                className="w-3 h-3 rounded-full shrink-0 border border-white/40"
+                                style={{ backgroundColor: pal.primary }}
+                              />
+                              <span>{kc === 'treasure' ? 'Pirate' : pal.label.slice(0, 6)}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div className="text-[10px] text-amber-200/85 text-center leading-relaxed">
+                        Matching colored keys open matching doors; Pirate keys also unlock Treasure Chests!
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Boost Pad Direction Controls */}
+                  {selectedElement.type === 'boostpad' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-cyan-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-cyan-300 font-bold uppercase tracking-wide">
+                          Boost Direction
+                        </span>
+                        <span className="text-[10px] font-mono text-cyan-200 uppercase">
+                          {selectedElement.boostDir || 'right'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(['left', 'right'] as const).map((dir) => {
+                          const active = (selectedElement.boostDir || 'right') === dir;
+                          return (
+                            <button
+                              key={dir}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ boostDir: dir });
+                              }}
+                              className={`py-1.5 rounded-lg text-[11px] font-bold border capitalize transition cursor-pointer ${
+                                active
+                                  ? 'bg-cyan-500/30 border-cyan-300 text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              {dir}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Wind Fan / Updraft Controls */}
+                  {selectedElement.type === 'windfan' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-sky-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-sky-300 font-bold uppercase tracking-wide">
+                          Wind Fan Stream
+                        </span>
+                        <span className="text-[10px] font-mono text-sky-200 uppercase">
+                          {selectedElement.windDir || 'up'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-4 gap-1.5">
+                        {(['up', 'down', 'left', 'right'] as WindDirection[]).map((dir) => {
+                          const active = (selectedElement.windDir || 'up') === dir;
+                          return (
+                            <button
+                              key={dir}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ windDir: dir });
+                              }}
+                              className={`py-1.5 rounded-lg text-[11px] font-bold border capitalize transition cursor-pointer ${
+                                active
+                                  ? 'bg-sky-500/35 border-sky-300 text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              {dir}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">Stream Reach</span>
+                          <span className="font-mono text-sky-300 font-bold">
+                            {selectedElement.windRange ?? 180}px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={64}
+                          max={360}
+                          step={16}
+                          value={selectedElement.windRange ?? 180}
+                          onChange={(e) => updateSelected({ windRange: Number(e.target.value) })}
+                          className="w-full accent-sky-400 cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">Wind Power</span>
+                          <span className="font-mono text-sky-300 font-bold">
+                            {selectedElement.windStrength ?? 100}%
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={50}
+                          max={180}
+                          step={10}
+                          value={selectedElement.windStrength ?? 100}
+                          onChange={(e) => updateSelected({ windStrength: Number(e.target.value) })}
+                          className="w-full accent-sky-400 cursor-pointer"
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Switch & Bridge Block Controls */}
+                  {(selectedElement.type === 'switchblock' || selectedElement.type === 'bridgeblock') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-rose-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-rose-300 font-bold uppercase tracking-wide">
+                          {selectedElement.type === 'switchblock' ? 'Switch Color' : 'Bridge Color'}
+                        </span>
+                        <span className="text-[10px] font-mono text-rose-200 uppercase">
+                          {resolveBeatColor(selectedElement.switchColor)}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(
+                          [
+                            { id: 'red', label: 'Red', hex: '#ef4444' },
+                            { id: 'blue', label: 'Blue', hex: '#3b82f6' },
+                            { id: 'green', label: 'Green', hex: '#22c55e' },
+                            { id: 'purple', label: 'Purple', hex: '#a855f7' },
+                          ] as const
+                        ).map((opt) => {
+                          const active = resolveBeatColor(selectedElement.switchColor) === opt.id;
+                          return (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ switchColor: opt.id as BeatColor });
+                              }}
+                              className={`py-1.5 px-2 rounded-lg text-[10px] font-bold border flex items-center gap-1.5 transition cursor-pointer ${
+                                active
+                                  ? 'bg-white/20 border-white text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              <span
+                                className="w-2.5 h-2.5 rounded-full shrink-0 border border-white/40"
+                                style={{ backgroundColor: opt.hex }}
+                              />
+                              <span>{opt.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {selectedElement.type === 'bridgeblock' && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ bridgeDefaultOpen: true });
+                            }}
+                            className={`py-1.5 px-2 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                              selectedElement.bridgeDefaultOpen !== false
+                                ? 'bg-white/20 border-white text-white'
+                                : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                            }`}
+                          >
+                            Starts Dashed
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ bridgeDefaultOpen: false });
+                            }}
+                            className={`py-1.5 px-2 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                              selectedElement.bridgeDefaultOpen === false
+                                ? 'bg-white/20 border-white text-white'
+                                : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                            }`}
+                          >
+                            Starts Solid
+                          </button>
+                        </div>
+                      )}
+                      <div className="text-[10px] text-rose-200/85 text-center leading-relaxed">
+                        Stepping on a colored Floor Switch toggles all matching Bridge Blocks open or solid.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Moving Platform & Moving Sawblade Motion Properties */}
+                  {(selectedElement.type === 'movingplatform' ||
+                    selectedElement.type === 'platform' ||
+                    selectedElement.type === 'sawblade') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-sky-400/30 rounded-xl p-3 flex flex-col gap-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-sky-300 font-bold uppercase tracking-wide">
+                          {selectedElement.type === 'sawblade' ? 'Sawblade Track' : 'Platform Motion'}
+                        </span>
+                        {selectedElement.type === 'platform' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              const nextMoving = !selectedElement.moving;
+                              updateSelected({
+                                moving: nextMoving,
+                                moveAxis: selectedElement.moveAxis || 'horizontal',
+                                moveRange: selectedElement.moveRange || 120,
+                                moveSpeed: selectedElement.moveSpeed || 2,
+                              });
+                            }}
+                            className={`px-2 py-0.5 rounded-md text-[10px] font-bold border transition cursor-pointer ${
+                              selectedElement.moving
+                                ? 'bg-sky-500/30 border-sky-300 text-white'
+                                : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                            }`}
+                          >
+                            {selectedElement.moving ? 'Moving On' : 'Static'}
+                          </button>
+                        )}
+                      </div>
+
+                      {(selectedElement.type === 'movingplatform' ||
+                        selectedElement.type === 'sawblade' ||
+                        selectedElement.moving) && (
+                        <>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            {(['horizontal', 'vertical'] as const).map((axis) => {
+                              const active = (selectedElement.moveAxis || 'horizontal') === axis;
+                              return (
+                                <button
+                                  key={axis}
+                                  type="button"
+                                  onClick={() => {
+                                    sounds.playClick();
+                                    updateSelected({ moveAxis: axis });
+                                  }}
+                                  className={`py-1.5 rounded-lg text-[11px] font-bold border capitalize transition cursor-pointer ${
+                                    active
+                                      ? 'bg-sky-500/30 border-sky-300 text-white'
+                                      : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                                  }`}
+                                >
+                                  {axis}
+                                </button>
+                              );
+                            })}
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between text-xs mb-1">
+                              <span className="text-neutral-300">Travel Range</span>
+                              <span className="font-mono text-sky-300 font-bold">
+                                {selectedElement.moveRange ?? 120}px
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={selectedElement.type === 'sawblade' ? 0 : 32}
+                              max={400}
+                              step={16}
+                              value={selectedElement.moveRange ?? 120}
+                              onChange={(e) => updateSelected({ moveRange: Number(e.target.value) })}
+                              className="w-full accent-sky-400 cursor-pointer"
+                            />
+                          </div>
+
+                          <div>
+                            <div className="flex items-center justify-between text-xs mb-1">
+                              <span className="text-neutral-300">Speed</span>
+                              <span className="font-mono text-sky-300 font-bold">
+                                {(selectedElement.moveSpeed ?? (selectedElement.type === 'sawblade' ? 2.4 : 2)).toFixed(1)}x
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0.5}
+                              max={6}
+                              step={0.5}
+                              value={selectedElement.moveSpeed ?? (selectedElement.type === 'sawblade' ? 2.4 : 2)}
+                              onChange={(e) => updateSelected({ moveSpeed: Number(e.target.value) })}
+                              className="w-full accent-sky-400 cursor-pointer"
+                            />
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  )}
+
+                  {/* Falling Platform & Crumble Tile Properties */}
+                  {(selectedElement.type === 'fallingplatform' || selectedElement.type === 'crumble') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-amber-400/30 rounded-xl p-3 flex flex-col gap-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-amber-300 font-bold uppercase tracking-wide">
+                          {selectedElement.type === 'fallingplatform' ? 'Falling Behavior' : 'Crumble Behavior'}
+                        </span>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">
+                            {selectedElement.type === 'fallingplatform' ? 'Drop Delay' : 'Break Delay'}
+                          </span>
+                          <span className="font-mono text-amber-300 font-bold">
+                            {(
+                              (selectedElement.fallDelayMs ??
+                                (selectedElement.type === 'fallingplatform' ? 250 : 450)) / 1000
+                            ).toFixed(2)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={100}
+                          max={1500}
+                          step={50}
+                          value={
+                            selectedElement.fallDelayMs ??
+                            (selectedElement.type === 'fallingplatform' ? 250 : 450)
+                          }
+                          onChange={(e) => updateSelected({ fallDelayMs: Number(e.target.value) })}
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">Respawn Delay</span>
+                          <span className="font-mono text-amber-300 font-bold">
+                            {((selectedElement.respawnDelayMs ?? 3000) / 1000).toFixed(1)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1000}
+                          max={8000}
+                          step={250}
+                          value={selectedElement.respawnDelayMs ?? 3000}
+                          onChange={(e) => updateSelected({ respawnDelayMs: Number(e.target.value) })}
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="text-[10px] text-amber-200/85 text-center leading-relaxed">
+                        {selectedElement.type === 'fallingplatform'
+                          ? 'Shakes briefly when stepped on, drops down, and respawns automatically.'
+                          : 'Shakes and shatters into fragments when stood on, then reforms after respawn delay.'}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Trigger Logic Block Controls */}
+                  {selectedElement.type === 'trigger' && (() => {
+                    const shapeOpts: Array<{ id: TriggerShapeType; label: string }> = [
+                      { id: 'diamond', label: 'Diamond' },
+                      { id: 'bolt', label: 'Bolt' },
+                      { id: 'star', label: 'Star' },
+                      { id: 'triangle', label: 'Triangle' },
+                      { id: 'circle', label: 'Circle' },
+                    ];
+                    const eventOpts: Array<{ id: TriggerEventType; label: string }> = [
+                      { id: 'on_touch_trigger', label: 'Touch Trigger' },
+                      { id: 'on_start', label: 'Game Starts' },
+                      { id: 'on_touch_block', label: 'Touch Block' },
+                      { id: 'on_near_trigger', label: 'Near Trigger' },
+                      { id: 'on_collect_all_coins', label: 'All Coins Collected' },
+                      { id: 'on_jump', label: 'Player Jumps' },
+                    ];
+                    const enemyOpts: Array<{ id: SpawnableEnemyType; label: string }> = [
+                      { id: 'chaser', label: 'Chaser' },
+                      { id: 'hopper', label: 'Hopper' },
+                      { id: 'flyer', label: 'Flyer Drone' },
+                      { id: 'turret', label: 'Plasma Turret' },
+                      { id: 'spikeball', label: 'Saw Spikeball' },
+                      { id: 'boss', label: 'Boss Enemy' },
+                    ];
+                    const curShape = selectedElement.triggerShape || 'diamond';
+                    const curEvent = selectedElement.triggerEvent || 'on_touch_trigger';
+                    const curOnce = selectedElement.triggerOnce !== false;
+                    const outputs: TriggerOutputAction[] =
+                      selectedElement.triggerOutputs && selectedElement.triggerOutputs.length > 0
+                        ? selectedElement.triggerOutputs
+                        : [{ id: 'out_1', action: 'say', text: 'Watch out!' }];
+
+                    const patchOutputs = (nextOutputs: TriggerOutputAction[]) => {
+                      updateSelected({ triggerOutputs: nextOutputs });
+                    };
+
+                    const describeTarget = (id?: string) => {
+                      if (!id) return null;
+                      const el = map.elements.find((e) => e.id === id);
+                      if (!el) return 'Missing object (re-select)';
+                      const label =
+                        el.customName ||
+                        combinedPalette.find((p) => p.type === el.type)?.label ||
+                        el.type;
+                      return `${label} (${Math.round(el.x)}, ${Math.round(el.y)})`;
+                    };
+
+                    return (
+                      <div className="backdrop-blur-xl bg-white/10 border border-sky-300/35 rounded-xl p-3 flex flex-col gap-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs text-sky-200 font-bold uppercase tracking-wide">
+                            Trigger Setup
+                          </span>
+                          <span className="text-[10px] font-mono text-sky-100/80">
+                            Hidden In Game
+                          </span>
+                        </div>
+
+                        {/* Shape Selector */}
+                        <div>
+                          <div className="text-[11px] font-semibold text-neutral-200 mb-1.5">
+                            Editor Shape
+                          </div>
+                          <div className="grid grid-cols-3 gap-1">
+                            {shapeOpts.map((sh) => {
+                              const active = curShape === sh.id;
+                              return (
+                                <button
+                                  key={sh.id}
+                                  type="button"
+                                  onClick={() => {
+                                    sounds.playClick();
+                                    updateSelected({ triggerShape: sh.id });
+                                  }}
+                                  className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                                    active
+                                      ? 'backdrop-blur-md bg-sky-400/35 border-sky-200 text-white'
+                                      : 'backdrop-blur-md bg-white/5 border-white/15 text-neutral-300 hover:bg-white/15'
+                                  }`}
+                                >
+                                  {sh.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Event Selector */}
+                        <div>
+                          <div className="text-[11px] font-semibold text-neutral-200 mb-1.5">
+                            When Event Happens
+                          </div>
+                          <select
+                            value={curEvent}
+                            onChange={(e) => {
+                              sounds.playClick();
+                              const nextEv = e.target.value as TriggerEventType;
+                              updateSelected({ triggerEvent: nextEv });
+                            }}
+                            className="w-full rounded-lg backdrop-blur-md bg-slate-950/60 border border-white/25 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-sky-300"
+                          >
+                            {eventOpts.map((ev) => (
+                              <option key={ev.id} value={ev.id} className="bg-slate-900 text-white">
+                                {ev.label}
+                              </option>
+                            ))}
+                          </select>
+
+                          {curEvent === 'on_touch_block' && (
+                            <div className="mt-2 rounded-lg backdrop-blur-md bg-white/5 border border-sky-300/30 p-2 flex flex-col gap-1.5">
+                              <div className="text-[10px] text-sky-100/90">
+                                {selectedElement.triggerTargetBlockId
+                                  ? `Linked: ${describeTarget(selectedElement.triggerTargetBlockId)}`
+                                  : 'No block linked yet'}
+                              </div>
+                              <div className="flex gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => {
+                                    sounds.playClick();
+                                    setCursorPickMode({
+                                      triggerId: selectedElement.id,
+                                      kind: 'event_block',
+                                    });
+                                  }}
+                                  className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                                    cursorPickMode?.kind === 'event_block' &&
+                                    cursorPickMode?.triggerId === selectedElement.id
+                                      ? 'bg-sky-400/40 border-sky-200 text-white'
+                                      : 'bg-white/10 hover:bg-white/20 border-white/25 text-sky-100'
+                                  }`}
+                                >
+                                  {cursorPickMode?.kind === 'event_block' &&
+                                  cursorPickMode?.triggerId === selectedElement.id
+                                    ? 'Click Block on Canvas...'
+                                    : 'Select Block with Cursor'}
+                                </button>
+                                {selectedElement.triggerTargetBlockId && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      sounds.playClick();
+                                      updateSelected({ triggerTargetBlockId: undefined });
+                                    }}
+                                    className="px-2 py-1 rounded-lg text-[10px] font-bold bg-white/10 hover:bg-rose-500/30 border border-white/20 text-neutral-200 cursor-pointer"
+                                  >
+                                    Clear
+                                  </button>
+                                )}
+                              </div>
+                            </div>
+                          )}
+                        </div>
+
+                        {/* Fire Mode */}
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ triggerOnce: true });
+                            }}
+                            className={`py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                              curOnce
+                                ? 'bg-sky-400/35 border-sky-200 text-white'
+                                : 'bg-white/5 border-white/15 text-neutral-300 hover:bg-white/10'
+                            }`}
+                          >
+                            Run Once
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ triggerOnce: false });
+                            }}
+                            className={`py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                              !curOnce
+                                ? 'bg-sky-400/35 border-sky-200 text-white'
+                                : 'bg-white/5 border-white/15 text-neutral-300 hover:bg-white/10'
+                            }`}
+                          >
+                            Repeat
+                          </button>
+                        </div>
+
+                        {/* Trigger Outputs */}
+                        <div className="flex flex-col gap-2">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] font-semibold text-neutral-200">
+                              Outputs ({outputs.length})
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                patchOutputs([
+                                  ...outputs,
+                                  {
+                                    id: `out_${Date.now().toString(36)}_${outputs.length}`,
+                                    action: 'say',
+                                    text: 'Triggered!',
+                                  },
+                                ]);
+                              }}
+                              className="px-2 py-1 rounded-lg backdrop-blur-md bg-white/15 hover:bg-white/25 border border-white/25 text-[10px] font-bold text-white cursor-pointer"
+                            >
+                              + Add Output
+                            </button>
+                          </div>
+
+                          {outputs.map((out, idx) => (
+                            <div
+                              key={out.id || idx}
+                              className="rounded-xl backdrop-blur-md bg-slate-950/45 border border-white/20 p-2.5 flex flex-col gap-2"
+                            >
+                              <div className="flex items-center justify-between gap-1">
+                                <div className="grid grid-cols-4 gap-1 flex-1">
+                                  {(
+                                    [
+                                      { id: 'say', label: 'Say' },
+                                      { id: 'spawn', label: 'Spawn' },
+                                      { id: 'delete', label: 'Delete' },
+                                      { id: 'music', label: 'Music' },
+                                    ] as const
+                                  ).map((act) => {
+                                    const isAct = out.action === act.id;
+                                    return (
+                                      <button
+                                        key={act.id}
+                                        type="button"
+                                        onClick={() => {
+                                          sounds.playClick();
+                                          const next = [...outputs];
+                                          next[idx] = {
+                                            ...out,
+                                            action: act.id,
+                                            text: act.id === 'say' ? out.text ?? 'Watch out!' : out.text,
+                                            spawnEnemyType:
+                                              act.id === 'spawn'
+                                                ? out.spawnEnemyType || 'chaser'
+                                                : out.spawnEnemyType,
+                                            spawnCount:
+                                              act.id === 'spawn' ? out.spawnCount || 3 : out.spawnCount,
+                                            music:
+                                              act.id === 'music'
+                                                ? out.music || {
+                                                    source: 'builtin',
+                                                    builtinId: BUILTIN_MUSIC_TRACKS[0].id,
+                                                    volume: 0.72,
+                                                    loop: true,
+                                                  }
+                                                : out.music,
+                                          };
+                                          patchOutputs(next);
+                                        }}
+                                        className={`py-1 rounded-md text-[10px] font-bold border transition cursor-pointer ${
+                                          isAct
+                                            ? 'bg-sky-400/35 border-sky-200 text-white'
+                                            : 'bg-white/5 border-white/15 text-neutral-300 hover:bg-white/10'
+                                        }`}
+                                      >
+                                        {act.label}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                                {outputs.length > 1 && (
+                                  <button
+                                    type="button"
+                                    onClick={() => {
+                                      sounds.playClick();
+                                      patchOutputs(outputs.filter((_, i) => i !== idx));
+                                    }}
+                                    className="px-1.5 py-1 rounded-md bg-rose-500/20 hover:bg-rose-500/35 border border-rose-300/30 text-[10px] font-bold text-rose-200 cursor-pointer"
+                                  >
+                                    Remove
+                                  </button>
+                                )}
+                              </div>
+
+                              {out.action === 'say' && (
+                                <input
+                                  type="text"
+                                  maxLength={120}
+                                  value={out.text ?? ''}
+                                  onChange={(e) => {
+                                    const next = [...outputs];
+                                    next[idx] = { ...out, text: e.target.value };
+                                    patchOutputs(next);
+                                  }}
+                                  placeholder="Message shown on screen..."
+                                  className="w-full rounded-lg backdrop-blur-md bg-white/10 border border-white/20 px-2.5 py-1.5 text-xs text-white placeholder-neutral-400 focus:outline-none focus:border-sky-300"
+                                />
+                              )}
+
+                              {out.action === 'spawn' && (
+                                <div className="flex flex-col gap-2">
+                                  <div className="flex gap-1.5 items-center">
+                                    <select
+                                      value={out.spawnEnemyType || 'chaser'}
+                                      onChange={(e) => {
+                                        const next = [...outputs];
+                                        next[idx] = {
+                                          ...out,
+                                          spawnEnemyType: e.target.value as SpawnableEnemyType,
+                                        };
+                                        patchOutputs(next);
+                                      }}
+                                      className="flex-1 rounded-lg backdrop-blur-md bg-slate-950/60 border border-white/20 px-2 py-1.5 text-xs text-white focus:outline-none focus:border-sky-300"
+                                    >
+                                      {enemyOpts.map((en) => (
+                                        <option key={en.id} value={en.id} className="bg-slate-900 text-white">
+                                          {en.label}
+                                        </option>
+                                      ))}
+                                    </select>
+                                    <input
+                                      type="number"
+                                      min={1}
+                                      max={100}
+                                      value={out.spawnCount ?? 3}
+                                      onChange={(e) => {
+                                        const val = Math.max(1, Math.min(100, Number(e.target.value) || 1));
+                                        const next = [...outputs];
+                                        next[idx] = { ...out, spawnCount: val };
+                                        patchOutputs(next);
+                                      }}
+                                      className="w-16 rounded-lg backdrop-blur-md bg-white/10 border border-white/20 px-2 py-1.5 text-xs font-mono text-white text-center focus:outline-none focus:border-sky-300"
+                                    />
+                                  </div>
+                                </div>
+                              )}
+
+                              {out.action === 'delete' && (
+                                <div className="flex flex-col gap-1.5">
+                                  <div className="text-[10px] text-rose-100/90">
+                                    {out.targetElementId
+                                      ? `Will hide: ${describeTarget(out.targetElementId)}`
+                                      : 'No object selected yet'}
+                                  </div>
+                                  <div className="flex gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        sounds.playClick();
+                                        setCursorPickMode({
+                                          triggerId: selectedElement.id,
+                                          kind: 'delete_object',
+                                          outputIndex: idx,
+                                        });
+                                      }}
+                                      className={`flex-1 py-1.5 px-2 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                                        cursorPickMode?.kind === 'delete_object' &&
+                                        cursorPickMode?.triggerId === selectedElement.id &&
+                                        cursorPickMode?.outputIndex === idx
+                                          ? 'bg-rose-400/40 border-rose-200 text-white'
+                                          : 'bg-white/10 hover:bg-white/20 border-white/25 text-rose-100'
+                                      }`}
+                                    >
+                                      {cursorPickMode?.kind === 'delete_object' &&
+                                      cursorPickMode?.triggerId === selectedElement.id &&
+                                      cursorPickMode?.outputIndex === idx
+                                        ? 'Click Object on Canvas...'
+                                        : 'Select Object with Cursor'}
+                                    </button>
+                                    {out.targetElementId && (
+                                      <button
+                                        type="button"
+                                        onClick={() => {
+                                          sounds.playClick();
+                                          const next = [...outputs];
+                                          next[idx] = { ...out, targetElementId: undefined };
+                                          patchOutputs(next);
+                                        }}
+                                        className="px-2 py-1 rounded-lg text-[10px] font-bold bg-white/10 hover:bg-rose-500/30 border border-white/20 text-neutral-200 cursor-pointer"
+                                      >
+                                        Clear
+                                      </button>
+                                    )}
+                                  </div>
+                                </div>
+                              )}
+
+                              {out.action === 'music' && (() => {
+                                const trigMusic: MapMusicConfig = out.music || {
+                                  source: 'builtin',
+                                  builtinId: BUILTIN_MUSIC_TRACKS[0].id,
+                                  volume: 0.72,
+                                  loop: true,
+                                };
+                                const updateTriggerMusic = (nextMusic: MapMusicConfig) => {
+                                  const next = [...outputs];
+                                  next[idx] = { ...out, music: nextMusic };
+                                  patchOutputs(next);
+                                };
+                                return (
+                                  <div className="flex flex-col gap-2">
+                                    <div className="grid grid-cols-2 gap-1 p-1 rounded-lg backdrop-blur-md bg-white/5 border border-white/15">
+                                      {(
+                                        [
+                                          { id: 'builtin', label: 'Built-In' },
+                                          { id: 'sound_editor', label: 'Sound Editor' },
+                                          { id: 'upload', label: 'Upload File' },
+                                          { id: 'none', label: 'Stop Music' },
+                                        ] as { id: MapMusicSource; label: string }[]
+                                      ).map((srcOpt) => {
+                                        const isSrc = trigMusic.source === srcOpt.id;
+                                        return (
+                                          <button
+                                            key={srcOpt.id}
+                                            type="button"
+                                            onClick={() => {
+                                              sounds.playClick();
+                                              musicPlayer.stop();
+                                              setMusicPreviewPlaying(false);
+                                              setTriggerMusicUploadError(null);
+                                              if (srcOpt.id === 'none') {
+                                                updateTriggerMusic({ source: 'none' });
+                                              } else if (srcOpt.id === 'builtin') {
+                                                updateTriggerMusic({
+                                                  source: 'builtin',
+                                                  builtinId: trigMusic.builtinId || BUILTIN_MUSIC_TRACKS[0].id,
+                                                  volume: trigMusic.volume ?? 0.72,
+                                                  loop: trigMusic.loop ?? true,
+                                                });
+                                              } else if (srcOpt.id === 'sound_editor') {
+                                                const picked =
+                                                  soundEditorTracks.find((t) => t.id === trigMusic.soundTrackId) ||
+                                                  soundEditorTracks[0];
+                                                updateTriggerMusic({
+                                                  source: 'sound_editor',
+                                                  soundTrackId: picked?.id,
+                                                  soundTrackTitle: picked?.title,
+                                                  soundTrack: picked,
+                                                  volume: trigMusic.volume ?? 0.72,
+                                                  loop: trigMusic.loop ?? true,
+                                                });
+                                              } else {
+                                                updateTriggerMusic({
+                                                  source: 'upload',
+                                                  uploadedFileName: trigMusic.uploadedFileName,
+                                                  uploadedAudioDataUrl: trigMusic.uploadedAudioDataUrl,
+                                                  volume: trigMusic.volume ?? 0.72,
+                                                  loop: trigMusic.loop ?? true,
+                                                });
+                                              }
+                                            }}
+                                            className={`py-1 px-1.5 rounded-md text-[10px] font-bold transition cursor-pointer ${
+                                              isSrc
+                                                ? 'bg-violet-500/45 border border-violet-300/60 text-white'
+                                                : 'text-neutral-300 hover:bg-white/10 border border-transparent'
+                                            }`}
+                                          >
+                                            {srcOpt.label}
+                                          </button>
+                                        );
+                                      })}
+                                    </div>
+
+                                    {trigMusic.source === 'builtin' && (
+                                      <select
+                                        value={trigMusic.builtinId || BUILTIN_MUSIC_TRACKS[0].id}
+                                        onChange={(e) => {
+                                          const nextMusic: MapMusicConfig = {
+                                            ...trigMusic,
+                                            source: 'builtin',
+                                            builtinId: e.target.value,
+                                          };
+                                          updateTriggerMusic(nextMusic);
+                                          if (musicPreviewPlaying) {
+                                            musicPlayer.playMapMusic(nextMusic);
+                                          }
+                                        }}
+                                        className="w-full backdrop-blur-md bg-slate-950/60 border border-white/20 rounded-lg px-2 py-1.5 text-white text-[11px] font-bold focus:outline-none focus:border-violet-400"
+                                      >
+                                        {BUILTIN_MUSIC_TRACKS.map((t) => (
+                                          <option key={t.id} value={t.id} className="bg-slate-900 text-white">
+                                            {t.title} ({t.mood})
+                                          </option>
+                                        ))}
+                                      </select>
+                                    )}
+
+                                    {trigMusic.source === 'sound_editor' && (
+                                      <div className="space-y-1.5">
+                                        {loadingSoundTracks ? (
+                                          <div className="text-[10px] text-neutral-300">
+                                            Loading Sound Editor tracks...
+                                          </div>
+                                        ) : soundEditorTracks.length > 0 ? (
+                                          <select
+                                            value={trigMusic.soundTrackId || soundEditorTracks[0]?.id || ''}
+                                            onChange={(e) => {
+                                              const picked = soundEditorTracks.find(
+                                                (t) => t.id === e.target.value
+                                              );
+                                              const nextMusic: MapMusicConfig = {
+                                                ...trigMusic,
+                                                source: 'sound_editor',
+                                                soundTrackId: picked?.id,
+                                                soundTrackTitle: picked?.title,
+                                                soundTrack: picked,
+                                              };
+                                              updateTriggerMusic(nextMusic);
+                                              if (musicPreviewPlaying) {
+                                                musicPlayer.playMapMusic(nextMusic);
+                                              }
+                                            }}
+                                            className="w-full backdrop-blur-md bg-slate-950/60 border border-white/20 rounded-lg px-2 py-1.5 text-white text-[11px] font-bold focus:outline-none focus:border-violet-400"
+                                          >
+                                            {soundEditorTracks.map((t) => (
+                                              <option key={t.id} value={t.id} className="bg-slate-900 text-white">
+                                                {t.title} ({t.bpm} BPM)
+                                              </option>
+                                            ))}
+                                          </select>
+                                        ) : (
+                                          <div className="text-[10px] text-neutral-300 backdrop-blur-md bg-white/5 border border-white/10 rounded-lg p-1.5">
+                                            No saved Sound Editor tracks yet.
+                                          </div>
+                                        )}
+
+                                        {onOpenSoundEditor && (
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              sounds.playClick();
+                                              musicPlayer.stop();
+                                              setMusicPreviewPlaying(false);
+                                              onOpenSoundEditor(mapRef.current, trigMusic.soundTrackId);
+                                            }}
+                                            className="w-full py-1.5 rounded-lg backdrop-blur-md bg-violet-500/35 hover:bg-violet-500/50 border border-violet-300/50 text-white text-[10px] font-black flex items-center justify-center gap-1.5 cursor-pointer"
+                                          >
+                                            <Music className="w-3 h-3" />
+                                            <span>Open Sound Editor</span>
+                                          </button>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {trigMusic.source === 'upload' && (
+                                      <div className="space-y-1.5">
+                                        <label className="w-full py-1.5 rounded-lg backdrop-blur-md bg-white/10 hover:bg-white/20 border border-white/25 text-white text-[10px] font-bold flex items-center justify-center gap-1.5 cursor-pointer">
+                                          <Upload className="w-3 h-3" />
+                                          <span>
+                                            {trigMusic.uploadedAudioDataUrl
+                                              ? 'Replace Audio File'
+                                              : 'Upload Audio File'}
+                                          </span>
+                                          <input
+                                            type="file"
+                                            accept="audio/*,.mp3,.wav,.ogg,.m4a,.webm"
+                                            className="hidden"
+                                            onChange={async (e) => {
+                                              const file = e.target.files?.[0];
+                                              e.target.value = '';
+                                              if (!file) return;
+                                              setTriggerMusicUploadError(null);
+                                              try {
+                                                const processed = await processUploadedAudioFile(file);
+                                                const nextMusic: MapMusicConfig = {
+                                                  source: 'upload',
+                                                  uploadedFileName: processed.fileName,
+                                                  uploadedAudioDataUrl: processed.dataUrl,
+                                                  volume: trigMusic.volume ?? 0.72,
+                                                  loop: trigMusic.loop ?? true,
+                                                };
+                                                updateTriggerMusic(nextMusic);
+                                                if (musicPreviewPlaying) {
+                                                  musicPlayer.playMapMusic(nextMusic);
+                                                }
+                                              } catch (err) {
+                                                setTriggerMusicUploadError(
+                                                  err instanceof Error
+                                                    ? err.message
+                                                    : 'Could not load audio file.'
+                                                );
+                                              }
+                                            }}
+                                          />
+                                        </label>
+
+                                        {trigMusic.uploadedFileName && (
+                                          <div className="px-2 py-1 rounded-lg backdrop-blur-md bg-white/5 border border-white/15 text-[10px] text-violet-100 font-bold truncate">
+                                            {trigMusic.uploadedFileName}
+                                          </div>
+                                        )}
+
+                                        {triggerMusicUploadError && (
+                                          <div className="px-2 py-1 rounded-lg bg-rose-500/20 border border-rose-400/40 text-[10px] text-rose-200 font-semibold">
+                                            {triggerMusicUploadError}
+                                          </div>
+                                        )}
+                                      </div>
+                                    )}
+
+                                    {trigMusic.source !== 'none' && (
+                                      <div className="space-y-1.5 pt-1 border-t border-white/10">
+                                        <div className="flex items-center justify-between text-[10px] text-neutral-300">
+                                          <span>Volume</span>
+                                          <span className="font-mono font-bold">
+                                            {Math.round((trigMusic.volume ?? 0.72) * 100)}%
+                                          </span>
+                                        </div>
+                                        <input
+                                          type="range"
+                                          min={10}
+                                          max={100}
+                                          step={5}
+                                          value={Math.round((trigMusic.volume ?? 0.72) * 100)}
+                                          onChange={(e) => {
+                                            const vol = Number(e.target.value) / 100;
+                                            musicPlayer.setVolume(vol);
+                                            updateTriggerMusic({
+                                              ...trigMusic,
+                                              volume: vol,
+                                            });
+                                          }}
+                                          className="w-full accent-violet-400 cursor-pointer"
+                                        />
+                                        <div className="flex items-center gap-1.5">
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              sounds.playClick();
+                                              if (musicPreviewPlaying) {
+                                                musicPlayer.stop();
+                                                setMusicPreviewPlaying(false);
+                                              } else {
+                                                musicPlayer.playMapMusic(trigMusic);
+                                                setMusicPreviewPlaying(true);
+                                              }
+                                            }}
+                                            className={`flex-1 py-1 px-2 rounded-lg backdrop-blur-md border text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer ${
+                                              musicPreviewPlaying
+                                                ? 'bg-rose-500/40 border-rose-300/60 text-white'
+                                                : 'bg-emerald-500/35 border-emerald-300/60 text-white'
+                                            }`}
+                                          >
+                                            {musicPreviewPlaying ? (
+                                              <>
+                                                <Square className="w-2.5 h-2.5 fill-current" />
+                                                <span>Stop</span>
+                                              </>
+                                            ) : (
+                                              <>
+                                                <Play className="w-2.5 h-2.5 fill-current" />
+                                                <span>Preview</span>
+                                              </>
+                                            )}
+                                          </button>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              sounds.playClick();
+                                              updateTriggerMusic({
+                                                ...trigMusic,
+                                                loop: trigMusic.loop === false,
+                                              });
+                                            }}
+                                            className={`py-1 px-2 rounded-lg backdrop-blur-md border text-[10px] font-bold cursor-pointer ${
+                                              trigMusic.loop !== false
+                                                ? 'bg-sky-500/30 border-sky-300/50 text-sky-100'
+                                                : 'bg-white/10 border-white/15 text-neutral-300'
+                                            }`}
+                                          >
+                                            {trigMusic.loop !== false ? 'Loop On' : 'Once'}
+                                          </button>
+                                        </div>
+                                      </div>
+                                    )}
+                                  </div>
+                                );
+                              })()}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Enemy Spawner Controls */}
+                  {selectedElement.type === 'spawner' && (() => {
+                    const enemyOpts: Array<{ id: SpawnableEnemyType; label: string }> = [
+                      { id: 'chaser', label: 'Chaser' },
+                      { id: 'hopper', label: 'Hopper' },
+                      { id: 'flyer', label: 'Flyer Drone' },
+                      { id: 'turret', label: 'Plasma Turret' },
+                      { id: 'spikeball', label: 'Saw Spikeball' },
+                      { id: 'boss', label: 'Boss Enemy' },
+                    ];
+                    const curMode = selectedElement.spawnerMode || 'forever';
+                    const curInterval = selectedElement.spawnerIntervalSec ?? 3;
+                    const curMaxCount = selectedElement.spawnerMaxCount ?? 5;
+                    const curDuration = selectedElement.spawnerDurationSec ?? 20;
+
+                    return (
+                      <div className="backdrop-blur-xl bg-white/10 border border-rose-300/35 rounded-xl p-3 flex flex-col gap-3">
+                        <div className="flex items-center justify-between">
+                          <span className="text-xs text-rose-200 font-bold uppercase tracking-wide">
+                            Enemy Spawner
+                          </span>
+                          <span className="text-[10px] font-mono text-rose-100/80 uppercase">
+                            {curMode === 'forever' ? 'Forever' : `Max ${curMaxCount}`}
+                          </span>
+                        </div>
+
+                        <div>
+                          <div className="text-[11px] font-semibold text-neutral-200 mb-1">
+                            Enemy Type
+                          </div>
+                          <select
+                            value={selectedElement.spawnEnemyType || 'chaser'}
+                            onChange={(e) => {
+                              sounds.playClick();
+                              updateSelected({
+                                spawnEnemyType: e.target.value as SpawnableEnemyType,
+                              });
+                            }}
+                            className="w-full rounded-lg backdrop-blur-md bg-slate-950/60 border border-white/25 px-2.5 py-1.5 text-xs text-white focus:outline-none focus:border-rose-300"
+                          >
+                            {enemyOpts.map((en) => (
+                              <option key={en.id} value={en.id} className="bg-slate-900 text-white">
+                                {en.label}
+                              </option>
+                            ))}
+                          </select>
+                        </div>
+
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ spawnerMode: 'forever' });
+                            }}
+                            className={`py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                              curMode === 'forever'
+                                ? 'bg-rose-500/35 border-rose-200 text-white'
+                                : 'bg-white/5 border-white/15 text-neutral-300 hover:bg-white/10'
+                            }`}
+                          >
+                            Forever
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ spawnerMode: 'max_duration' });
+                            }}
+                            className={`py-1.5 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                              curMode === 'max_duration'
+                                ? 'bg-rose-500/35 border-rose-200 text-white'
+                                : 'bg-white/5 border-white/15 text-neutral-300 hover:bg-white/10'
+                            }`}
+                          >
+                            Max 1-100 & Time
+                          </button>
+                        </div>
+
+                        <div>
+                          <div className="flex items-center justify-between text-xs mb-1">
+                            <span className="text-neutral-200">Spawn Every</span>
+                            <span className="font-mono text-rose-200 font-bold">
+                              {curInterval}s
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-2">
+                            <input
+                              type="range"
+                              min={0.5}
+                              max={30}
+                              step={0.5}
+                              value={Math.min(30, curInterval)}
+                              onChange={(e) =>
+                                updateSelected({ spawnerIntervalSec: Number(e.target.value) })
+                              }
+                              className="flex-1 accent-rose-400 cursor-pointer"
+                            />
+                            <input
+                              type="number"
+                              min={0.5}
+                              max={120}
+                              step={0.5}
+                              value={curInterval}
+                              onChange={(e) =>
+                                updateSelected({
+                                  spawnerIntervalSec: Math.max(
+                                    0.5,
+                                    Math.min(120, Number(e.target.value) || 0.5)
+                                  ),
+                                })
+                              }
+                              className="w-16 rounded-lg backdrop-blur-md bg-white/10 border border-white/20 px-2 py-1 text-xs font-mono text-white text-center focus:outline-none"
+                            />
+                          </div>
+                        </div>
+
+                        {curMode === 'max_duration' && (
+                          <>
+                            <div>
+                              <div className="flex items-center justify-between text-xs mb-1">
+                                <span className="text-neutral-200">Max Spawns (1-100)</span>
+                                <span className="font-mono text-rose-200 font-bold">
+                                  {curMaxCount}
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="range"
+                                  min={1}
+                                  max={100}
+                                  step={1}
+                                  value={curMaxCount}
+                                  onChange={(e) =>
+                                    updateSelected({ spawnerMaxCount: Number(e.target.value) })
+                                  }
+                                  className="flex-1 accent-rose-400 cursor-pointer"
+                                />
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={100}
+                                  value={curMaxCount}
+                                  onChange={(e) =>
+                                    updateSelected({
+                                      spawnerMaxCount: Math.max(
+                                        1,
+                                        Math.min(100, Number(e.target.value) || 1)
+                                      ),
+                                    })
+                                  }
+                                  className="w-16 rounded-lg backdrop-blur-md bg-white/10 border border-white/20 px-2 py-1 text-xs font-mono text-white text-center focus:outline-none"
+                                />
+                              </div>
+                            </div>
+
+                            <div>
+                              <div className="flex items-center justify-between text-xs mb-1">
+                                <span className="text-neutral-200">Active Duration</span>
+                                <span className="font-mono text-rose-200 font-bold">
+                                  {curDuration}s
+                                </span>
+                              </div>
+                              <div className="flex items-center gap-2">
+                                <input
+                                  type="range"
+                                  min={1}
+                                  max={180}
+                                  step={1}
+                                  value={Math.min(180, curDuration)}
+                                  onChange={(e) =>
+                                    updateSelected({ spawnerDurationSec: Number(e.target.value) })
+                                  }
+                                  className="flex-1 accent-rose-400 cursor-pointer"
+                                />
+                                <input
+                                  type="number"
+                                  min={1}
+                                  max={600}
+                                  value={curDuration}
+                                  onChange={(e) =>
+                                    updateSelected({
+                                      spawnerDurationSec: Math.max(
+                                        1,
+                                        Math.min(600, Number(e.target.value) || 1)
+                                      ),
+                                    })
+                                  }
+                                  className="w-16 rounded-lg backdrop-blur-md bg-white/10 border border-white/20 px-2 py-1 text-xs font-mono text-white text-center focus:outline-none"
+                                />
+                              </div>
+                            </div>
+                          </>
+                        )}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Coin Vault Info */}
+                  {selectedElement.type === 'coinvault' && (
+                    <div className="backdrop-blur-md bg-amber-500/10 border border-amber-400/30 rounded-xl p-3 text-[11px] text-amber-200 leading-relaxed">
+                      <div className="font-bold text-amber-300 mb-1">Coin Vault Finish Gate</div>
+                      Remains locked until the player collects every coin, Christmas Present, and custom coin object on the map!
+                    </div>
+                  )}
+
+                  {/* Pass-through Notice */}
+                  {(selectedElement.type === 'text' ||
+                    selectedElement.type === 'arrow' ||
+                    isAdaptivePropType(selectedElement.type)) && (
+                    <div className="backdrop-blur-md bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] text-neutral-300 flex items-center justify-between">
+                      <span className="font-semibold text-white">Collision:</span>
+                      <span className="text-emerald-400 font-bold">Pass-through</span>
+                    </div>
+                  )}
+
+                  {/* Action buttons */}
+                  <div className="flex gap-2 pt-2 border-t border-neutral-800">
+                    <button
+                      onClick={duplicateSelected}
+                      className="flex-1 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-semibold text-neutral-200 transition"
+                    >
+                      Duplicate
+                    </button>
+                    <button
+                      onClick={deleteSelected}
+                      className="flex-1 py-1.5 rounded-lg bg-red-950/40 hover:bg-red-900/50 text-xs font-semibold text-red-300 border border-red-900/40 transition"
+                    >
+                      Delete
+                    </button>
+                  </div>
+                </>
+              ) : (
+                <div className="text-center py-12 text-neutral-500 text-xs">
+                  Click an element on the canvas to inspect and scale it.
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Tab 3: Level Settings */}
+          {activeTab === 'settings' && (
+            <div className="p-3 flex-1 overflow-y-auto flex flex-col gap-4 text-xs">
+              <div>
+                <label className="font-semibold text-neutral-300 block mb-1 flex items-center justify-between">
+                  <span>Map Title <strong className="text-amber-400">*</strong></span>
+                  {isCensoredMapTitle(map.title) ? (
+                    <span className="text-[10px] text-rose-300 font-bold">Not Allowed</span>
+                  ) : !map.title.trim() ? (
+                    <span className="text-[10px] text-amber-400 font-bold">Required</span>
+                  ) : null}
+                </label>
+                <input
+                  type="text"
+                  maxLength={50}
+                  value={map.title}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setMap((prev) => ({ ...prev, title: val }));
+                    if (!isCensoredMapTitle(val)) {
+                      emitMetaPatch({ title: val });
+                    }
+                  }}
+                  placeholder="Give your map a unique name..."
+                  className={`w-full backdrop-blur-md rounded px-2.5 py-1.5 text-white border focus:outline-none ${
+                    isCensoredMapTitle(map.title)
+                      ? 'bg-rose-950/40 border-rose-400/80 focus:border-rose-300'
+                      : !map.title.trim()
+                      ? 'bg-neutral-900 border-amber-500/80 focus:border-amber-500'
+                      : 'bg-neutral-900 border-neutral-700 focus:border-indigo-500'
+                  }`}
+                />
+                {isCensoredMapTitle(map.title) && (
+                  <div className="mt-1.5 px-2.5 py-1.5 rounded-lg backdrop-blur-md bg-rose-500/15 border border-rose-400/40 text-[10px] font-bold text-rose-200">
+                    That map name contains inappropriate language and cannot be published.
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="font-semibold text-neutral-300 block mb-1">Description</label>
+                <textarea
+                  rows={2}
+                  maxLength={200}
+                  value={map.description}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setMap((prev) => ({ ...prev, description: val }));
+                    emitMetaPatch({ description: val });
+                  }}
+                  placeholder="Optional challenge description..."
+                  className="w-full bg-neutral-900 border border-neutral-700 rounded px-2.5 py-1.5 text-white focus:outline-none focus:border-indigo-500 resize-none"
+                />
+              </div>
+
+              <div>
+                <label className="font-semibold text-neutral-300 block mb-1 flex items-center justify-between">
+                  <span>{getMapAuthorList(map).length > 1 ? 'Authors' : 'Author Name'}</span>
+                  <span className="text-[10px] text-indigo-400 font-medium">
+                    {getMapAuthorList(map).length > 1 ? 'Co-created map' : 'Uses your avatar name'}
+                  </span>
+                </label>
+                <div className="w-full backdrop-blur-md bg-white/5 border border-white/15 rounded-xl px-2.5 py-2 text-white font-bold text-xs flex items-center justify-between gap-2">
+                  <span className="truncate">
+                    {getMapAuthorList(map).length > 1
+                      ? formatMapAuthors(map)
+                      : map.authorName || avatar.name || 'Creator'}
+                  </span>
+                  <span className="text-[10px] text-neutral-400 shrink-0">
+                    {getMapAuthorList(map).length > 1 ? `${getMapAuthorList(map).length} Creators` : 'Locked'}
+                  </span>
+                </div>
+              </div>
+
+              <div>
+                <label className="font-semibold text-neutral-300 block mb-1">Visual Theme</label>
+                <select
+                  value={map.theme}
+                  onChange={(e) => {
+                    const chosen = e.target.value;
+                    const isBuiltin = ['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving'].includes(chosen);
+                    if (isBuiltin) {
+                      setMap((prev) => ({ ...prev, theme: chosen as ThemeType, customTheme: undefined }));
+                      emitMetaPatch({ theme: chosen as ThemeType, customTheme: undefined });
+                    } else {
+                      const matchedAddonTheme = addonThemes.find((at) => at.name === chosen);
+                      const resolvedCustom =
+                        matchedAddonTheme || (mapRef.current.customTheme?.name === chosen ? mapRef.current.customTheme : undefined);
+                      setMap((prev) => ({
+                        ...prev,
+                        theme: chosen as ThemeType,
+                        customTheme: resolvedCustom,
+                      }));
+                      emitMetaPatch({ theme: chosen as ThemeType, customTheme: resolvedCustom });
+                    }
+                  }}
+                  className="w-full bg-neutral-900 border border-neutral-700 rounded px-2.5 py-1.5 text-white focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="Grassland">Grassland (Sunny Sky & Lush Hills)</option>
+                  <option value="Thanksgiving">Thanksgiving (Harvest Sunset & Falling Leaves)</option>
+                  <option value="Volcano">Volcano (Burning Magma & Smoke)</option>
+                  <option value="Cyber">Cyber (Synthwave Neon Night)</option>
+                  <option value="Underground">Underground (Cavern Rocks)</option>
+                  <option value="Halloween">Halloween (Spooky Midnight & Harvest Moon)</option>
+                  <option value="Christmas">Christmas (Snowy Winter & Pine Forest)</option>
+                  {map.customTheme &&
+                    !['Grassland', 'Thanksgiving', 'Christmas', 'Halloween', 'Volcano', 'Cyber', 'Underground'].includes(map.customTheme.name) && (
+                      <option value={map.customTheme.name}>
+                        {map.customTheme.name} (Custom Theme)
+                      </option>
+                    )}
+                  {addonThemes
+                    .filter((at) => at.name !== map.customTheme?.name)
+                    .map((at) => (
+                      <option key={at.id} value={at.name}>
+                        {at.name} (Add-on Theme)
+                      </option>
+                    ))}
+                </select>
+              </div>
+
+              {map.customTheme && (
+                <div className="p-2.5 rounded-xl backdrop-blur-md bg-white/5 border border-white/10 space-y-2">
+                  <div className="flex items-center justify-between text-[11px] font-bold text-white">
+                    <span className="truncate">{map.customTheme.name}</span>
+                    {map.isAiGenerated && (
+                      <span className="px-1.5 py-0.5 rounded-full bg-violet-500/25 border border-violet-400/40 text-violet-200 text-[9px] font-black uppercase">
+                        AI
+                      </span>
+                    )}
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {[
+                      map.customTheme.skyTop,
+                      map.customTheme.skyBottom,
+                      map.customTheme.grassTopColor,
+                      map.customTheme.platformColor,
+                      map.customTheme.accentColor,
+                    ].map((hex, idx) => (
+                      <span
+                        key={`${hex}_${idx}`}
+                        className="w-4 h-4 rounded-md border border-white/25"
+                        style={{ backgroundColor: hex }}
+                        title={hex}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* Multi-Theme Fade Divider Zones */}
+              <div className="p-3 rounded-xl backdrop-blur-md bg-white/5 border border-amber-400/30 space-y-2.5">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-amber-200 flex items-center gap-1.5">
+                    <Palette className="w-3.5 h-3.5 text-amber-300" />
+                    <span>Multi-Theme Zones</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-amber-300">
+                    {(map.themeZones?.length || 0) + 1} Themes
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={addThemeZone}
+                  className="w-full py-2 rounded-lg bg-amber-400/20 hover:bg-amber-400/30 border border-amber-400/50 text-amber-200 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>
+                    {(map.themeZones?.length || 0) === 0 ? 'Add Second Theme' : 'Add Another Theme'}
+                  </span>
+                </button>
+
+                {map.themeZones && map.themeZones.length > 0 && (
+                  <div className="space-y-2">
+                    {map.themeZones.map((zone, idx) => (
+                      <div
+                        key={zone.id}
+                        className="p-2 rounded-lg bg-black/30 border border-white/10 space-y-1.5"
+                      >
+                        <div className="flex items-center justify-between">
+                          <span className="text-[10px] font-bold text-amber-300">
+                            Zone {idx + 2} • X: {zone.x}px
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => removeThemeZone(zone.id)}
+                            className="p-1 rounded hover:bg-rose-500/20 text-neutral-400 hover:text-rose-300 transition cursor-pointer"
+                          >
+                            <Trash2 className="w-3 h-3" />
+                          </button>
+                        </div>
+                        <select
+                          value={zone.theme}
+                          onChange={(e) => updateThemeZone(zone.id, { theme: e.target.value })}
+                          className="w-full bg-neutral-900 border border-neutral-700 rounded px-2 py-1 text-[11px] text-white focus:outline-none focus:border-amber-400"
+                        >
+                          {BUILTIN_THEMES.map((bt) => (
+                            <option key={bt.name} value={bt.name}>
+                              {bt.name}
+                            </option>
+                          ))}
+                          {map.customTheme &&
+                            !BUILTIN_THEMES.some((b) => b.name === map.customTheme?.name) && (
+                              <option value={map.customTheme.name}>{map.customTheme.name}</option>
+                            )}
+                          {addonThemes.map((at) => (
+                            <option key={at.id} value={at.name}>
+                              {at.name} (Add-on)
+                            </option>
+                          ))}
+                        </select>
+                        <div>
+                          <div className="flex items-center justify-between text-[10px] text-neutral-300">
+                            <span>Fade Width</span>
+                            <span className="font-mono text-amber-300">{zone.fadeWidth}px</span>
+                          </div>
+                          <input
+                            type="range"
+                            min={64}
+                            max={720}
+                            step={16}
+                            value={zone.fadeWidth}
+                            onChange={(e) =>
+                              updateThemeZone(zone.id, { fadeWidth: Number(e.target.value) })
+                            }
+                            className="w-full accent-amber-400 cursor-pointer"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div>
+                <label className="font-semibold text-neutral-300 block mb-1">Difficulty Rating</label>
+                <select
+                  value={map.difficulty}
+                  onChange={(e) => {
+                    const diff = e.target.value as DifficultyType;
+                    setMap((prev) => ({ ...prev, difficulty: diff }));
+                    emitMetaPatch({ difficulty: diff });
+                  }}
+                  className="w-full bg-neutral-900 border border-neutral-700 rounded px-2.5 py-1.5 text-white focus:outline-none focus:border-indigo-500"
+                >
+                  <option value="Easy">Easy</option>
+                  <option value="Normal">Normal</option>
+                  <option value="Hard">Hard</option>
+                  <option value="Insane">Insane</option>
+                </select>
+              </div>
+
+              {/* Game Mode Selector */}
+              <div className="p-3 rounded-xl backdrop-blur-md bg-white/5 border border-white/10 space-y-2.5">
+                <label className="font-semibold text-neutral-200 flex items-center gap-1.5">
+                  <Gamepad2 className="w-3.5 h-3.5 text-amber-400" />
+                  <span>Game Mode</span>
+                </label>
+                <select
+                  value={map.gameMode || 'classic'}
+                  onChange={(e) => {
+                    const chosen = e.target.value as MapGameMode;
+                    sounds.playClick();
+                    const patch: CollabMetaPatch = {
+                      verified: false,
+                      gameMode: chosen,
+                      ...(chosen === 'speed_trial' && !mapRef.current.timeLimitSec
+                        ? { timeLimitSec: 45 }
+                        : {}),
+                    };
+                    setMap((prev) => ({
+                      ...prev,
+                      ...patch,
+                    }));
+                    emitMetaPatch(patch);
+                  }}
+                  className="w-full bg-neutral-900 border border-neutral-700 rounded px-2.5 py-1.5 text-white focus:outline-none focus:border-amber-400"
+                >
+                  <option value="classic">Classic Flag (Reach the Goal)</option>
+                  <option value="coin_hunt">Find All Coins (Coin Vault Replaces Flag)</option>
+                  <option value="speed_trial">Speed Trial (Beat the Clock)</option>
+                  <option value="hardcore">One-Life Hardcore (No Checkpoints)</option>
+                  <option value="low_gravity">Low Gravity (Moon Physics)</option>
+                </select>
+
+                {(map.gameMode || 'classic') === 'coin_hunt' && (
+                  <div className="text-[11px] text-amber-200/90 leading-relaxed bg-amber-500/10 border border-amber-400/30 rounded-lg p-2">
+                    Coin Vault automatically replaces the flag! Players must collect all coins, presents, pumpkin pies, and custom coin objects to unlock the vault and win.
+                    {map.elements.filter((e) => e.type === 'coin' || e.type === 'present' || e.type === 'pumpkinpie' || e.behavior === 'coin').length === 0 && (
+                      <div className="mt-1 text-rose-300 font-bold">
+                        Tip: Place at least 1 Star Coin or custom coin object on your map!
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {map.gameMode === 'speed_trial' && (
+                  <div>
+                    <div className="flex items-center justify-between text-[11px] text-cyan-200 mb-1">
+                      <span>Time Limit</span>
+                      <span className="font-mono font-bold">{map.timeLimitSec || 45}s</span>
+                    </div>
+                    <input
+                      type="range"
+                      min={15}
+                      max={180}
+                      step={5}
+                      value={map.timeLimitSec || 45}
+                      onChange={(e) => {
+                        const limit = Number(e.target.value);
+                        setMap((prev) => ({
+                          ...prev,
+                          verified: false,
+                          timeLimitSec: limit,
+                        }));
+                        emitMetaPatch({ verified: false, timeLimitSec: limit });
+                      }}
+                      className="w-full accent-cyan-400 cursor-pointer"
+                    />
+                  </div>
+                )}
+
+                {map.gameMode === 'hardcore' && (
+                  <div className="text-[11px] text-rose-200/90 leading-relaxed bg-rose-500/10 border border-rose-400/30 rounded-lg p-2">
+                    Checkpoints are disabled. Every death restarts the entire level and resets collected coins!
+                  </div>
+                )}
+
+                {map.gameMode === 'low_gravity' && (
+                  <div className="text-[11px] text-violet-200/90 leading-relaxed bg-violet-500/10 border border-violet-400/30 rounded-lg p-2">
+                    Reduced moon gravity gives higher, floatier jumps across wide gaps.
+                  </div>
+                )}
+              </div>
+
+              {/* Bottom Death Line Toggle */}
+              <div className="p-3 rounded-xl backdrop-blur-md bg-white/5 border border-white/15 space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="font-semibold text-neutral-200">Bottom Death Line</div>
+                    <div className="text-[10px] text-neutral-400">
+                      {map.disableBottomDeathLine
+                        ? 'Disabled (players will not die falling below the bottom)'
+                        : 'Enabled (falling below the red boundary kills players)'}
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(map.disableBottomDeathLine)}
+                    onClick={() => {
+                      pushUndoSnapshot();
+                      sounds.playClick();
+                      const nextVal = !mapRef.current.disableBottomDeathLine;
+                      setMap((prev) => ({
+                        ...prev,
+                        verified: false,
+                        disableBottomDeathLine: nextVal,
+                      }));
+                      emitMetaPatch({ verified: false, disableBottomDeathLine: nextVal });
+                    }}
+                    className={`px-3 py-1.5 rounded-xl backdrop-blur-md border text-[11px] font-black transition cursor-pointer shrink-0 ${
+                      map.disableBottomDeathLine
+                        ? 'bg-emerald-500/25 border-emerald-400/60 text-emerald-200'
+                        : 'bg-rose-500/20 border-rose-400/50 text-rose-200'
+                    }`}
+                  >
+                    {map.disableBottomDeathLine ? 'Disabled' : 'Enabled'}
+                  </button>
+                </div>
+              </div>
+
+              {/* Real-Time Collaborative Share Section */}
+              <div className="p-3 rounded-xl backdrop-blur-md bg-white/5 border border-sky-400/30 space-y-2.5">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-semibold text-sky-200 flex items-center gap-1.5">
+                    <Users className="w-3.5 h-3.5 text-sky-300" />
+                    <span>Share &amp; Collaborate</span>
+                  </span>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                      isSharedActive
+                        ? 'bg-emerald-500/20 border-emerald-400/40 text-emerald-200'
+                        : 'bg-white/10 border-white/15 text-neutral-300'
+                    }`}
+                  >
+                    {isSharedActive ? 'Shared' : 'Private'}
+                  </span>
+                </div>
+
+                {/* Instant Transport Mode (Wi-Fi LAN WebSocket vs Online WebRTC P2P) */}
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl backdrop-blur-md bg-white/5 border border-white/15">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setCollabScopeState('wifi');
+                      if (map.id) setCollabScope(map.id, 'wifi');
+                    }}
+                    className={`py-1.5 px-2 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition cursor-pointer ${
+                      collabScope === 'wifi'
+                        ? 'bg-sky-500/30 border border-sky-400/60 text-white shadow-sm'
+                        : 'text-neutral-300 hover:bg-white/10 border border-transparent'
+                    }`}
+                  >
+                    <Wifi className="w-3 h-3" />
+                    <span>Wi-Fi</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setCollabScopeState('online');
+                      if (map.id) setCollabScope(map.id, 'online');
+                    }}
+                    className={`py-1.5 px-2 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 transition cursor-pointer ${
+                      collabScope === 'online'
+                        ? 'bg-indigo-500/30 border border-indigo-400/60 text-white shadow-sm'
+                        : 'text-neutral-300 hover:bg-white/10 border border-transparent'
+                    }`}
+                  >
+                    <Globe className="w-3 h-3" />
+                    <span>Online P2P</span>
+                  </button>
+                </div>
+
+                <div className="text-[10px] text-neutral-300 leading-relaxed">
+                  {isSharedActive
+                    ? `Made by ${formatMapAuthors(map)}`
+                    : 'Share this map with another player to edit together instantly on Wi-Fi or Online P2P.'}
+                </div>
+
+                {isSharedActive && getMapAuthorList(map).length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {getMapAuthorList(map).map((collab) => (
+                      <span
+                        key={`${collab.id}_${collab.name}`}
+                        className="inline-flex items-center gap-1.5 px-2 py-1 rounded-lg backdrop-blur-md bg-white/10 border border-white/15 text-[10px] font-bold text-white"
+                      >
+                        {collab.avatar && <AvatarRenderer avatar={collab.avatar} size={14} />}
+                        <span>{collab.name}</span>
+                        {isOfficialCubioUser(collab.name, collab.id) && <OfficialTag size="xs" />}
+                      </span>
+                    ))}
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={openShareModal}
+                  className="w-full py-2 rounded-xl backdrop-blur-md bg-sky-500/25 hover:bg-sky-500/35 border border-sky-400/50 text-sky-100 font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Share</span>
+                </button>
+              </div>
+
+              {/* Elements summary */}
+              <div className="pt-2 border-t border-neutral-800 text-[11px] text-neutral-400 flex items-center justify-between">
+                <span>Total Placed Elements:</span>
+                <span className="font-mono text-white font-bold">{map.elements.length}</span>
+              </div>
+
+              {/* Package into Add-on card */}
+              {extractPackagableContentFromMap(map).hasContent && (
+                <div className="pt-2 border-t border-neutral-800">
+                  <button
+                    onClick={() => {
+                      sounds.playClick();
+                      setPackageAddonTitle(`${map.title.trim() || 'Custom Map'} Add-on`);
+                      setPackageAddonDesc(
+                        map.isAiGenerated
+                          ? `Custom objects and theme coded by Game.ai in "${map.title.trim() || 'AI Map'}".`
+                          : `Custom blocks and theme packaged from "${map.title.trim() || 'My Map'}".`
+                      );
+                      setPackageMapError(null);
+                      setPackagedMapAddonResult(null);
+                      setShowPackageAddonModal(true);
+                    }}
+                    className="w-full py-2.5 rounded-xl backdrop-blur-md bg-violet-600/80 hover:bg-violet-500 text-white border border-violet-400/40 text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                  >
+                    <Package className="w-3.5 h-3.5" />
+                    <span>Package Map into Add-on</span>
+                  </button>
+                </div>
+              )}
+
+              {/* Delete map button */}
+              <div className="pt-3 border-t border-neutral-800">
+                <button
+                  onClick={() => setShowDeleteMapModal(true)}
+                  className="w-full py-2.5 rounded-xl bg-rose-950/40 hover:bg-rose-900/60 text-rose-300 border border-rose-800/60 text-xs font-bold transition flex items-center justify-center gap-1.5 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>Delete This Map</span>
+                </button>
+              </div>
+
+              {/* Map Music Section (At the end of Settings tab) */}
+              <div className="p-3 rounded-2xl backdrop-blur-xl bg-white/10 border border-violet-300/35 space-y-3 shadow-lg">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-violet-200 flex items-center gap-1.5">
+                    <Music className="w-3.5 h-3.5 text-violet-300" />
+                    <span>Map Music</span>
+                  </span>
+                  <span className="text-[10px] font-semibold text-violet-200/80 truncate max-w-[130px]">
+                    {!map.music || map.music.source === 'none'
+                      ? 'Silent'
+                      : map.music.source === 'builtin'
+                      ? BUILTIN_MUSIC_TRACKS.find((t) => t.id === map.music?.builtinId)?.title || 'Built-In'
+                      : map.music.source === 'sound_editor'
+                      ? map.music.soundTrackTitle || map.music.soundTrack?.title || 'Sound Editor'
+                      : map.music.uploadedFileName || 'Uploaded Audio'}
+                  </span>
+                </div>
+
+                {/* Source Picker */}
+                <div className="grid grid-cols-2 gap-1.5 p-1 rounded-xl backdrop-blur-md bg-white/5 border border-white/15">
+                  {(
+                    [
+                      { id: 'none', label: 'None' },
+                      { id: 'builtin', label: 'Built-In' },
+                      { id: 'sound_editor', label: 'Sound Editor' },
+                      { id: 'upload', label: 'Upload File' },
+                    ] as { id: MapMusicSource; label: string }[]
+                  ).map((opt) => {
+                    const activeSrc = (map.music?.source || 'none') === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          musicPlayer.stop();
+                          setMusicPreviewPlaying(false);
+                          setMusicUploadError(null);
+                          let nextMusic: MapMusicConfig | undefined;
+                          if (opt.id === 'none') {
+                            nextMusic = { source: 'none' };
+                          } else if (opt.id === 'builtin') {
+                            const fallbackId =
+                              map.music?.builtinId || BUILTIN_MUSIC_TRACKS[0].id;
+                            nextMusic = {
+                              source: 'builtin',
+                              builtinId: fallbackId,
+                              volume: map.music?.volume ?? 0.72,
+                              loop: map.music?.loop ?? true,
+                            };
+                          } else if (opt.id === 'sound_editor') {
+                            const chosen =
+                              soundEditorTracks.find((t) => t.id === map.music?.soundTrackId) ||
+                              soundEditorTracks[0];
+                            nextMusic = {
+                              source: 'sound_editor',
+                              soundTrackId: chosen?.id,
+                              soundTrackTitle: chosen?.title,
+                              soundTrack: chosen,
+                              volume: map.music?.volume ?? 0.72,
+                              loop: map.music?.loop ?? true,
+                            };
+                          } else {
+                            nextMusic = {
+                              source: 'upload',
+                              uploadedFileName: map.music?.uploadedFileName,
+                              uploadedAudioDataUrl: map.music?.uploadedAudioDataUrl,
+                              volume: map.music?.volume ?? 0.72,
+                              loop: map.music?.loop ?? true,
+                            };
+                          }
+                          setMap((prev) => ({ ...prev, music: nextMusic }));
+                          emitMetaPatch({ music: nextMusic });
+                        }}
+                        className={`py-1.5 px-2 rounded-lg text-[10px] font-bold transition cursor-pointer ${
+                          activeSrc
+                            ? 'backdrop-blur-md bg-violet-500/45 border border-violet-300/60 text-white shadow-sm'
+                            : 'text-neutral-300 hover:bg-white/10 border border-transparent'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                {/* Built-In Music Picker */}
+                {map.music?.source === 'builtin' && (
+                  <div className="space-y-2">
+                    <select
+                      value={map.music.builtinId || BUILTIN_MUSIC_TRACKS[0].id}
+                      onChange={(e) => {
+                        const builtinId = e.target.value;
+                        const nextMusic: MapMusicConfig = {
+                          ...map.music,
+                          source: 'builtin',
+                          builtinId,
+                        };
+                        setMap((prev) => ({ ...prev, music: nextMusic }));
+                        emitMetaPatch({ music: nextMusic });
+                        if (musicPreviewPlaying) {
+                          musicPlayer.playMapMusic(nextMusic);
+                        }
+                      }}
+                      className="w-full backdrop-blur-md bg-slate-950/60 border border-white/20 rounded-xl px-2.5 py-2 text-white text-[11px] font-bold focus:outline-none focus:border-violet-400"
+                    >
+                      {BUILTIN_MUSIC_TRACKS.map((t) => (
+                        <option key={t.id} value={t.id}>
+                          {t.title} ({t.mood})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+
+                {/* Sound Editor Track Picker + Launch Studio */}
+                {map.music?.source === 'sound_editor' && (
+                  <div className="space-y-2">
+                    {loadingSoundTracks ? (
+                      <div className="text-[11px] text-neutral-300 py-1">
+                        Loading your Sound Editor tracks...
+                      </div>
+                    ) : soundEditorTracks.length > 0 ? (
+                      <select
+                        value={map.music.soundTrackId || soundEditorTracks[0]?.id || ''}
+                        onChange={(e) => {
+                          const trackId = e.target.value;
+                          const picked = soundEditorTracks.find((t) => t.id === trackId);
+                          const nextMusic: MapMusicConfig = {
+                            ...map.music,
+                            source: 'sound_editor',
+                            soundTrackId: picked?.id,
+                            soundTrackTitle: picked?.title,
+                            soundTrack: picked,
+                          };
+                          setMap((prev) => ({ ...prev, music: nextMusic }));
+                          emitMetaPatch({ music: nextMusic });
+                          if (musicPreviewPlaying) {
+                            musicPlayer.playMapMusic(nextMusic);
+                          }
+                        }}
+                        className="w-full backdrop-blur-md bg-slate-950/60 border border-white/20 rounded-xl px-2.5 py-2 text-white text-[11px] font-bold focus:outline-none focus:border-violet-400"
+                      >
+                        {soundEditorTracks.map((t) => (
+                          <option key={t.id} value={t.id}>
+                            {t.title} ({t.bpm} BPM)
+                          </option>
+                        ))}
+                      </select>
+                    ) : (
+                      <div className="text-[11px] text-neutral-300 leading-relaxed backdrop-blur-md bg-white/5 border border-white/10 rounded-xl p-2">
+                        You have not saved any Sound Editor tracks yet.
+                      </div>
+                    )}
+
+                    {onOpenSoundEditor && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          musicPlayer.stop();
+                          setMusicPreviewPlaying(false);
+                          onOpenSoundEditor(mapRef.current, map.music?.soundTrackId);
+                        }}
+                        className="w-full py-2 rounded-xl backdrop-blur-md bg-violet-500/35 hover:bg-violet-500/50 border border-violet-300/50 text-white text-[11px] font-black flex items-center justify-center gap-1.5 transition cursor-pointer"
+                      >
+                        <Music className="w-3.5 h-3.5" />
+                        <span>
+                          {soundEditorTracks.length > 0 ? 'Make or Edit in Sound Editor' : 'Create in Sound Editor'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Upload Audio File */}
+                {map.music?.source === 'upload' && (
+                  <div className="space-y-2">
+                    <input
+                      ref={musicUploadInputRef}
+                      type="file"
+                      accept="audio/*,.mp3,.wav,.ogg,.m4a,.webm"
+                      className="hidden"
+                      onChange={async (e) => {
+                        const file = e.target.files?.[0];
+                        e.target.value = '';
+                        if (!file) return;
+                        setMusicUploadBusy(true);
+                        setMusicUploadError(null);
+                        try {
+                          const processed = await processUploadedAudioFile(file);
+                          const nextMusic: MapMusicConfig = {
+                            source: 'upload',
+                            uploadedFileName: processed.fileName,
+                            uploadedAudioDataUrl: processed.dataUrl,
+                            volume: map.music?.volume ?? 0.72,
+                            loop: map.music?.loop ?? true,
+                          };
+                          setMap((prev) => ({ ...prev, music: nextMusic }));
+                          emitMetaPatch({ music: nextMusic });
+                          if (musicPreviewPlaying) {
+                            musicPlayer.playMapMusic(nextMusic);
+                          }
+                        } catch (err) {
+                          setMusicUploadError(
+                            err instanceof Error ? err.message : 'Could not load audio file.'
+                          );
+                        } finally {
+                          setMusicUploadBusy(false);
+                        }
+                      }}
+                    />
+
+                    <button
+                      type="button"
+                      disabled={musicUploadBusy}
+                      onClick={() => {
+                        sounds.playClick();
+                        musicUploadInputRef.current?.click();
+                      }}
+                      className="w-full py-2 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 border border-white/25 text-white text-[11px] font-bold flex items-center justify-center gap-1.5 transition cursor-pointer disabled:opacity-50"
+                    >
+                      <Upload className="w-3.5 h-3.5" />
+                      <span>
+                        {musicUploadBusy
+                          ? 'Processing Audio...'
+                          : map.music.uploadedAudioDataUrl
+                          ? 'Replace Audio File'
+                          : 'Upload Audio File'}
+                      </span>
+                    </button>
+
+                    {map.music.uploadedFileName && (
+                      <div className="px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-white/5 border border-white/15 flex items-center justify-between gap-2 text-[10px]">
+                        <span className="truncate font-bold text-violet-100">
+                          {map.music.uploadedFileName}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            musicPlayer.stop();
+                            setMusicPreviewPlaying(false);
+                            const nextMusic: MapMusicConfig = { source: 'none' };
+                            setMap((prev) => ({ ...prev, music: nextMusic }));
+                            emitMetaPatch({ music: nextMusic });
+                          }}
+                          className="text-rose-300 hover:text-rose-200 font-bold shrink-0 cursor-pointer"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    )}
+
+                    {musicUploadError && (
+                      <div className="px-2.5 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/40 text-[10px] text-rose-200 font-semibold">
+                        {musicUploadError}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {/* Preview, Volume & Loop Controls */}
+                {map.music && map.music.source !== 'none' && (
+                  <div className="space-y-2 pt-1 border-t border-white/10">
+                    <div>
+                      <div className="flex items-center justify-between text-[10px] text-neutral-300 mb-0.5">
+                        <span>Music Volume</span>
+                        <span className="font-mono font-bold">
+                          {Math.round((map.music.volume ?? 0.72) * 100)}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={10}
+                        max={100}
+                        step={5}
+                        value={Math.round((map.music.volume ?? 0.72) * 100)}
+                        onChange={(e) => {
+                          const volume = Number(e.target.value) / 100;
+                          musicPlayer.setVolume(volume);
+                          const nextMusic: MapMusicConfig = {
+                            ...map.music!,
+                            volume,
+                          };
+                          setMap((prev) => ({ ...prev, music: nextMusic }));
+                          emitMetaPatch({ music: nextMusic });
+                        }}
+                        className="w-full accent-violet-400 cursor-pointer"
+                      />
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          if (musicPreviewPlaying) {
+                            musicPlayer.stop();
+                            setMusicPreviewPlaying(false);
+                          } else {
+                            musicPlayer.playMapMusic(map.music);
+                            setMusicPreviewPlaying(true);
+                          }
+                        }}
+                        className={`flex-1 py-1.5 px-2.5 rounded-xl backdrop-blur-md border text-[11px] font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                          musicPreviewPlaying
+                            ? 'bg-rose-500/40 hover:bg-rose-500/55 border-rose-300/60 text-white'
+                            : 'bg-emerald-500/35 hover:bg-emerald-500/50 border-emerald-300/60 text-white'
+                        }`}
+                      >
+                        {musicPreviewPlaying ? (
+                          <>
+                            <Square className="w-3 h-3 fill-current" />
+                            <span>Stop Preview</span>
+                          </>
+                        ) : (
+                          <>
+                            <Play className="w-3 h-3 fill-current" />
+                            <span>Preview Music</span>
+                          </>
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          const nextLoop = map.music?.loop === false;
+                          const nextMusic: MapMusicConfig = {
+                            ...map.music!,
+                            loop: nextLoop,
+                          };
+                          setMap((prev) => ({ ...prev, music: nextMusic }));
+                          emitMetaPatch({ music: nextMusic });
+                        }}
+                        className={`py-1.5 px-2.5 rounded-xl backdrop-blur-md border text-[10px] font-bold transition cursor-pointer ${
+                          map.music.loop !== false
+                            ? 'bg-sky-500/30 border-sky-300/50 text-sky-100'
+                            : 'bg-white/10 border-white/15 text-neutral-300'
+                        }`}
+                      >
+                        {map.music.loop !== false ? 'Loop On' : 'Once'}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+        </div>
+
+        {/* Center: Canvas Area */}
+        <div className="flex-1 relative overflow-hidden bg-neutral-950">
+          <canvas
+            ref={canvasRef}
+            data-editor-canvas="true"
+            data-gamepad-focusable="true"
+            onMouseDown={handleMouseDown}
+            onMouseMove={handleMouseMove}
+            onMouseUp={handleMouseUp}
+            onTouchStart={handleTouchStart}
+            onTouchMove={handleTouchMove}
+            onTouchEnd={handleTouchEnd}
+            onTouchCancel={handleTouchEnd}
+            onWheel={handleWheel}
+            style={{ cursor: cursorPickMode ? 'crosshair' : canvasCursor, touchAction: 'none' }}
+            className="w-full h-full block touch-none focus:outline-none"
+          />
+
+          {cursorPickMode && (
+            <div className="pointer-events-auto absolute top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2 rounded-2xl backdrop-blur-2xl bg-slate-950/55 border border-sky-300/45 shadow-2xl text-xs font-bold text-white">
+              <span>
+                {cursorPickMode.kind === 'event_block'
+                  ? 'Click any block on the canvas to trigger when touched'
+                  : 'Click any object on the canvas to delete from view when triggered'}
+              </span>
+              <button
+                type="button"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  sounds.playClick();
+                  setCursorPickMode(null);
+                }}
+                className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-bold text-white cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          {/* Real-Time Collaborator Cursors & Live Verifying Avatars Overlay */}
+          {remoteCursors.length > 0 && (
+            <div className="absolute inset-0 pointer-events-none overflow-hidden z-20">
+              {remoteCursors.map((rc) => {
+                const peerKey = getCursorKey(rc);
+                const sx = rc.x * zoom + pan.x;
+                const sy = rc.y * zoom + pan.y;
+                const isFollowed = followingPeerId === peerKey;
+                const isPinged = pingedPeerId === peerKey;
+                const peerAvatar: AvatarConfig = rc.avatar || {
+                  name: rc.name,
+                  color: '#38bdf8',
+                  eyeStyle: 'normal',
+                  hat: 'none',
+                  trail: 'none',
+                };
+
+                if (rc.mode === 'verifying') {
+                  const playerPx = Math.max(16, Math.round(30 * zoom));
+                  const flipped = rc.facing === 'left';
+                  return (
+                    <div
+                      key={rc.id}
+                      style={{
+                        transform: `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0)`,
+                      }}
+                      className={`absolute top-0 left-0 transition-transform duration-75 ease-linear will-change-transform ${
+                        rc.isDead ? 'opacity-40' : 'opacity-100'
+                      }`}
+                    >
+                      {isPinged && (
+                        <div
+                          style={{
+                            width: `${playerPx + 26}px`,
+                            height: `${playerPx + 26}px`,
+                            transform: 'translate(-13px, -13px)',
+                          }}
+                          className="absolute top-0 left-0 rounded-2xl border-2 border-sky-300/90 bg-sky-400/20 backdrop-blur-sm animate-ping pointer-events-none"
+                        />
+                      )}
+                      <div
+                        style={{
+                          transform: `translate(-50%, -100%) translate(${Math.round(playerPx / 2)}px, -6px)`,
+                        }}
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          toggleFollowPeer(rc);
+                        }}
+                        onMouseEnter={() => {
+                          cancelHoverClose();
+                          setHoveredPeerId(peerKey);
+                        }}
+                        onMouseLeave={scheduleHoverClose}
+                        className={`pointer-events-auto cursor-pointer select-none mb-1 inline-flex items-center gap-1.5 px-2 py-0.5 rounded-xl backdrop-blur-xl shadow-lg whitespace-nowrap border transition-colors ${
+                          isFollowed
+                            ? 'bg-sky-500/25 border-sky-300/80'
+                            : 'bg-slate-950/65 border-amber-400/50 hover:border-white/50'
+                        }`}
+                      >
+                        <span className="w-1.5 h-1.5 rounded-full bg-amber-400 animate-pulse shrink-0" />
+                        <span className="text-[10px] font-black text-white max-w-[96px] truncate">
+                          {rc.name}
+                        </span>
+                        {isOfficialCubioUser(rc.name) && <OfficialTag />}
+                        <span className="text-[9px] font-bold text-amber-300 uppercase tracking-wider">
+                          {rc.isDead ? 'Respawning' : 'Verifying'}
+                        </span>
+                      </div>
+                      <div
+                        onMouseDown={(e) => e.stopPropagation()}
+                        onTouchStart={(e) => e.stopPropagation()}
+                        onClick={(e) => e.stopPropagation()}
+                        onDoubleClick={(e) => {
+                          e.preventDefault();
+                          e.stopPropagation();
+                          toggleFollowPeer(rc);
+                        }}
+                        onMouseEnter={() => {
+                          cancelHoverClose();
+                          setHoveredPeerId(peerKey);
+                        }}
+                        onMouseLeave={scheduleHoverClose}
+                        style={{
+                          width: `${playerPx}px`,
+                          height: `${playerPx}px`,
+                          transform: flipped ? 'scaleX(-1)' : undefined,
+                        }}
+                        className={`pointer-events-auto cursor-pointer drop-shadow-[0_4px_12px_rgba(0,0,0,0.45)] ${
+                          isFollowed ? 'ring-2 ring-sky-300 rounded-[4px]' : ''
+                        }`}
+                      >
+                        <AvatarRenderer avatar={peerAvatar} size={playerPx} />
+                      </div>
+                    </div>
+                  );
+                }
+
+                return (
+                  <div
+                    key={rc.id}
+                    style={{
+                      transform: `translate3d(${Math.round(sx)}px, ${Math.round(sy)}px, 0)`,
+                    }}
+                    className="absolute top-0 left-0 transition-transform duration-75 ease-out will-change-transform"
+                  >
+                    {isPinged && (
+                      <div
+                        style={{ transform: 'translate(-18px, -18px)' }}
+                        className="absolute top-0 left-0 w-9 h-9 rounded-xl border-2 border-sky-300/90 bg-sky-400/20 backdrop-blur-sm animate-ping pointer-events-none"
+                      />
+                    )}
+                    <svg
+                      width="18"
+                      height="18"
+                      viewBox="0 0 18 18"
+                      className="drop-shadow-md -translate-x-0.5 -translate-y-0.5 pointer-events-none"
+                    >
+                      <path
+                        d="M2 2 L15 7.5 L9.5 9.5 L7.5 15 Z"
+                        fill={peerAvatar.color || '#38bdf8'}
+                        stroke="#ffffff"
+                        strokeWidth="1.5"
+                        strokeLinejoin="round"
+                      />
+                    </svg>
+                    <div
+                      onMouseDown={(e) => e.stopPropagation()}
+                      onTouchStart={(e) => e.stopPropagation()}
+                      onClick={(e) => e.stopPropagation()}
+                      onDoubleClick={(e) => {
+                        e.preventDefault();
+                        e.stopPropagation();
+                        toggleFollowPeer(rc);
+                      }}
+                      onMouseEnter={() => {
+                        cancelHoverClose();
+                        setHoveredPeerId(peerKey);
+                      }}
+                      onMouseLeave={scheduleHoverClose}
+                      className={`pointer-events-auto cursor-pointer select-none ml-3 -mt-1 inline-flex items-center gap-1.5 px-2 py-1 rounded-xl backdrop-blur-xl border shadow-lg transition-colors ${
+                        isFollowed
+                          ? 'bg-sky-500/25 border-sky-300/80'
+                          : 'bg-slate-900/65 hover:bg-slate-900/80 border-white/25 hover:border-white/50'
+                      }`}
+                    >
+                      <div className={`rounded-[3px] shrink-0 ${isFollowed ? 'ring-2 ring-sky-300' : ''}`}>
+                        <AvatarRenderer avatar={peerAvatar} size={18} />
+                      </div>
+                      <span className="text-[11px] font-bold text-white whitespace-nowrap max-w-[110px] truncate">
+                        {rc.name}
+                      </span>
+                      {isOfficialCubioUser(rc.name) && <OfficialTag />}
+                    </div>
+                  </div>
+                );
+              })}
+
+              {/* Hovered Collaborator Blurred Glass Info Card */}
+              {(() => {
+                if (!hoveredPeerId) return null;
+                const hoveredCursor = remoteCursors.find((c) => getCursorKey(c) === hoveredPeerId);
+                if (!hoveredCursor) return null;
+                const canvasRect = canvasRef.current?.getBoundingClientRect();
+                const viewW = canvasRect?.width || 800;
+                const viewH = canvasRect?.height || 600;
+                const sx = hoveredCursor.x * zoom + pan.x;
+                const sy = hoveredCursor.y * zoom + pan.y;
+                const cardW = 228;
+                const cardH = 152;
+                const leftPx = Math.min(Math.max(12, Math.round(sx + 18)), Math.max(12, Math.round(viewW - cardW - 12)));
+                const topPx =
+                  sy + cardH + 28 > viewH
+                    ? Math.max(12, Math.round(sy - cardH - 16))
+                    : Math.max(12, Math.round(sy + 26));
+                const hoveredAvatar: AvatarConfig = hoveredCursor.avatar || {
+                  name: hoveredCursor.name,
+                  color: '#38bdf8',
+                  eyeStyle: 'normal',
+                  hat: 'none',
+                  trail: 'none',
+                };
+                const toolPreset = hoveredCursor.tool
+                  ? combinedPalette.find((p) => p.type === hoveredCursor.tool)
+                  : null;
+                const isFollowed = followingPeerId === hoveredPeerId;
+
+                return (
+                  <div
+                    onMouseEnter={cancelHoverClose}
+                    onMouseLeave={scheduleHoverClose}
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onTouchStart={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    style={{ left: `${leftPx}px`, top: `${topPx}px`, width: `${cardW}px` }}
+                    className="pointer-events-auto absolute z-30 p-3 rounded-2xl backdrop-blur-2xl bg-slate-950/65 border border-white/25 shadow-2xl text-white space-y-2.5"
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div className="shrink-0 rounded-md overflow-hidden ring-1 ring-white/25">
+                        <AvatarRenderer avatar={hoveredAvatar} size={34} />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <span className="text-xs font-black text-white truncate">
+                            {hoveredCursor.name}
+                          </span>
+                          {isOfficialCubioUser(hoveredCursor.name) && <OfficialTag />}
+                        </div>
+                        <div className="text-[10px] font-bold text-slate-300 truncate">
+                          {hoveredCursor.mode === 'verifying'
+                            ? hoveredCursor.isDead
+                              ? 'Respawning in playtest'
+                              : 'Verifying live'
+                            : toolPreset
+                            ? `Editing · ${toolPreset.label}`
+                            : 'Editing map'}
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="px-2 py-1 rounded-xl backdrop-blur-md bg-white/10 border border-white/15 flex items-center justify-between text-[10px] font-bold text-slate-200">
+                      <span>{isFollowed ? 'Following camera' : 'Double-click avatar to follow'}</span>
+                      <span className="text-sky-300 tabular-nums">
+                        {Math.round(hoveredCursor.x)}, {Math.round(hoveredCursor.y)}
+                      </span>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        sounds.playClick();
+                        setHoveredPeerId(null);
+                        setProfileModalTarget({
+                          id: hoveredCursor.creatorId,
+                          name: hoveredCursor.name,
+                        });
+                      }}
+                      className="w-full py-1.5 px-3 rounded-xl backdrop-blur-xl bg-white/15 hover:bg-white/25 border border-white/25 text-[11px] font-black text-white flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <User className="w-3.5 h-3.5 text-sky-300" />
+                      <span>Open Profile</span>
+                    </button>
+                  </div>
+                );
+              })()}
+            </div>
+          )}
+
+          {/* Live Collab Badge + Square Locator Icon (when map is shared) */}
+          {isSharedActive && (
+            <div className="pointer-events-auto absolute top-3 left-3 z-20 flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={(e) => {
+                  e.stopPropagation();
+                  jumpToCollaboratorCursor();
+                }}
+                title={
+                  remoteCursors.length > 0
+                    ? `Jump to ${remoteCursors[jumpCycleIdxRef.current % remoteCursors.length]?.name || 'collaborator'} cursor`
+                    : 'Jump to collaborator cursor'
+                }
+                aria-label="Jump to collaborator cursor"
+                className="w-8 h-8 rounded-lg backdrop-blur-xl bg-slate-900/55 hover:bg-slate-900/75 border border-white/25 hover:border-sky-300/70 shadow-lg flex items-center justify-center transition cursor-pointer shrink-0 group"
+              >
+                {remoteCursors.length > 0 ? (
+                  <div className="w-5 h-5 rounded-[4px] overflow-hidden ring-1 ring-white/30 group-hover:scale-105 transition-transform flex items-center justify-center">
+                    <AvatarRenderer
+                      avatar={remoteCursors[jumpCycleIdxRef.current % remoteCursors.length]?.avatar || remoteCursors[0].avatar}
+                      size={20}
+                    />
+                  </div>
+                ) : (
+                  <div className="w-3.5 h-3.5 rounded-[3px] border-2 border-white/80 bg-white/15 group-hover:border-sky-300 transition-colors" />
+                )}
+              </button>
+
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl backdrop-blur-xl bg-slate-900/65 border border-white/20 shadow-lg text-[11px] font-bold text-white">
+                {collabScope === 'online' ? (
+                  <Globe className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                ) : (
+                  <Wifi className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                )}
+                <span>
+                  Live Collab ·{' '}
+                  {collabTransport.mode === 'webrtc-p2p'
+                    ? `Online P2P (${collabTransport.p2pPeers})`
+                    : collabTransport.mode === 'webrtc-serverless'
+                    ? 'P2P Direct'
+                    : collabScope === 'online'
+                    ? 'Online Relay'
+                    : 'Wi-Fi'}
+                  {' · '}
+                  {(() => {
+                    const verifyingCount = remoteCursors.filter((c) => c.mode === 'verifying').length;
+                    const editingCount = remoteCursors.length - verifyingCount;
+                    if (verifyingCount > 0 && editingCount > 0) {
+                      return `${verifyingCount} verifying · ${editingCount} editing`;
+                    }
+                    if (verifyingCount > 0) {
+                      return `${verifyingCount} verifying`;
+                    }
+                    if (editingCount > 0) {
+                      return `${editingCount} editing`;
+                    }
+                    return `${getMapAuthorList(map).length} collaborators`;
+                  })()}
+                </span>
+              </div>
+
+              {followingPeerId && (() => {
+                const followed = remoteCursors.find((c) => getCursorKey(c) === followingPeerId);
+                if (!followed) return null;
+                return (
+                  <button
+                    type="button"
+                    onMouseDown={(e) => e.stopPropagation()}
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      sounds.playClick();
+                      setFollowingPeerId(null);
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl backdrop-blur-xl bg-sky-500/25 hover:bg-sky-500/35 border border-sky-300/60 shadow-lg text-[11px] font-black text-white flex items-center gap-1.5 transition cursor-pointer"
+                  >
+                    <span>Following {followed.name}</span>
+                    <span className="text-sky-200">· Stop</span>
+                  </button>
+                );
+              })()}
+
+              {jumpNotice && (
+                <div className="px-2.5 py-1.5 rounded-xl backdrop-blur-xl bg-slate-900/65 border border-white/20 shadow-lg text-[11px] font-bold text-slate-200">
+                  {jumpNotice}
+                </div>
+              )}
+            </div>
+          )}
+
+          {/* Touchscreen Editor Camera Virtual Joystick (blurred transparent glass matching gameplay joystick) */}
+          {touchEditingEnabled && !consoleMode && (
+            <div className="absolute left-4 bottom-4 sm:left-6 sm:bottom-6 z-20 pointer-events-auto select-none">
+              <div
+                ref={editorJoystickZoneRef}
+                onPointerDown={(e) => {
+                  e.preventDefault();
+                  e.stopPropagation();
+                  e.currentTarget.setPointerCapture(e.pointerId);
+                  editorJoystickPointerIdRef.current = e.pointerId;
+                  updateEditorJoystickFromPoint(e.clientX, e.clientY);
+                }}
+                onPointerMove={(e) => {
+                  if (editorJoystickPointerIdRef.current !== e.pointerId) return;
+                  e.preventDefault();
+                  updateEditorJoystickFromPoint(e.clientX, e.clientY);
+                }}
+                onPointerUp={(e) => {
+                  if (editorJoystickPointerIdRef.current !== e.pointerId) return;
+                  e.preventDefault();
+                  if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                    e.currentTarget.releasePointerCapture(e.pointerId);
+                  }
+                  resetEditorJoystick();
+                }}
+                onPointerCancel={(e) => {
+                  if (editorJoystickPointerIdRef.current !== e.pointerId) return;
+                  resetEditorJoystick();
+                }}
+                style={{ touchAction: 'none' }}
+                className="relative w-32 h-32 sm:w-36 sm:h-36 rounded-full backdrop-blur-2xl bg-black/30 border-2 border-white/25 shadow-2xl flex items-center justify-center opacity-80 cursor-pointer"
+              >
+                {/* Inner Glass Guide Ring */}
+                <div className="absolute inset-3.5 rounded-full border border-white/15 bg-white/[0.03] pointer-events-none" />
+
+                {/* Directional Chevrons */}
+                <ArrowUp
+                  className={`absolute top-2.5 w-4 h-4 pointer-events-none transition-colors ${
+                    editorJoystickKnob.y <= -12 ? 'text-cyan-300' : 'text-white/40'
+                  }`}
+                />
+                <ArrowDown
+                  className={`absolute bottom-2.5 w-4 h-4 pointer-events-none transition-colors ${
+                    editorJoystickKnob.y >= 12 ? 'text-cyan-300' : 'text-white/40'
+                  }`}
+                />
+                <ChevronLeft
+                  className={`absolute left-2.5 w-4 h-4 pointer-events-none transition-colors ${
+                    editorJoystickKnob.x <= -12 ? 'text-cyan-300' : 'text-white/40'
+                  }`}
+                />
+                <ChevronRight
+                  className={`absolute right-2.5 w-4 h-4 pointer-events-none transition-colors ${
+                    editorJoystickKnob.x >= 12 ? 'text-cyan-300' : 'text-white/40'
+                  }`}
+                />
+
+                {/* Translucent Blurred Glass Thumbstick Knob */}
+                <div
+                  style={{
+                    transform: `translate3d(${editorJoystickKnob.x}px, ${editorJoystickKnob.y}px, 0)`,
+                  }}
+                  className={`w-14 h-14 sm:w-16 sm:h-16 rounded-full backdrop-blur-xl bg-white/25 border-2 border-white/50 shadow-2xl pointer-events-none flex items-center justify-center ${
+                    editorJoystickKnob.x === 0 && editorJoystickKnob.y === 0
+                      ? 'transition-transform duration-150 ease-out'
+                      : ''
+                  }`}
+                >
+                  <div className="w-5 h-5 rounded-full bg-white/25 border border-white/40" />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* Controller HUD Helper (only rendered outside Console Mode since ConsoleSidebar shows it in left 1/7th) */}
+          {controllerConnected && !consoleMode && (
+            <div className="pointer-events-none absolute bottom-3 left-3 z-20 hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl backdrop-blur-xl bg-slate-900/75 border border-white/15 shadow-xl text-[11px] text-slate-200 font-medium">
+              <Gamepad2 className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+              {selectedElement ? (
+                <span>
+                  D-Pad: Move | LT/RT: Edge (
+                  {controllerEdge === 'r'
+                    ? 'Right'
+                    : controllerEdge === 'b'
+                    ? 'Bottom'
+                    : controllerEdge === 'l'
+                    ? 'Left'
+                    : controllerEdge === 't'
+                    ? 'Top'
+                    : 'None'}
+                  ) | R-Stick: {controllerEdge ? 'Scale Edge' : 'Pan'} | X: Delete | B: Deselect | Y: UI
+                </span>
+              ) : (
+                <span>
+                  L-Stick: Aim | A: Place / Select | LB/RB:{' '}
+                  {combinedPalette.find((p) => p.type === selectedTool)?.label || selectedTool} | R-Stick: Pan | D-Pad / Y: UI
+                </span>
+              )}
+            </div>
+          )}
+
+          {/* Floating Canvas Controls (Grid Snap, Zoom) */}
+          <div className="absolute bottom-3 right-3 z-20 flex items-center gap-1.5 max-w-[calc(100%-1.5rem)] overflow-x-auto backdrop-blur-xl bg-slate-900/75 px-2.5 py-1.5 rounded-xl border border-white/15 shadow-xl">
+            <button
+              onClick={() => setGridSnap(!gridSnap)}
+              title="Toggle Grid Snapping"
+              className={`shrink-0 p-1.5 rounded-lg text-xs font-semibold flex items-center gap-1 transition ${
+                gridSnap ? 'bg-indigo-600 text-white' : 'text-neutral-400 hover:text-white'
+              }`}
+            >
+              <Grid className="w-4 h-4" />
+              <span>Snap 16px</span>
+            </button>
+
+            <div className="h-4 w-px bg-neutral-700"></div>
+
+            <button
+              onClick={() => setZoom((z) => Math.max(0.4, z - 0.1))}
+              className="px-2 py-1 hover:bg-neutral-800 text-white font-mono text-sm rounded"
+            >
+              -
+            </button>
+            <span className="text-xs font-mono text-neutral-300 w-12 text-center">
+              {Math.round(zoom * 100)}%
+            </span>
+            <button
+              onClick={() => setZoom((z) => Math.min(2.5, z + 0.1))}
+              className="px-2 py-1 hover:bg-neutral-800 text-white font-mono text-sm rounded"
+            >
+              +
+            </button>
+            <button
+              onClick={() => {
+                setZoom(1);
+                setPan({ x: 60, y: 40 });
+              }}
+              className="text-[10px] text-neutral-400 hover:text-white px-2 py-1 bg-neutral-800 rounded"
+            >
+              Reset View
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Full-Screen Published to Cloud Confirmation */}
+      {publishedId && (
+        <FullScreenGlassShell
+          title="Map Published to Cloud"
+          subtitle="Live in Community Explore & Shareable Worldwide"
+          icon={<CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-300" />}
+          onBack={() => setPublishedId(null)}
+          backLabel="Continue Editing"
+          maxWidthClass="max-w-lg"
+        >
+          <div className="backdrop-blur-2xl bg-white/65 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 rounded-3xl p-8 shadow-2xl text-center flex flex-col items-center space-y-5">
+            <div className="w-16 h-16 rounded-3xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-300 flex items-center justify-center border border-emerald-300 dark:border-emerald-400/40">
+              <CheckCircle2 className="w-9 h-9" />
+            </div>
+
+            <div>
+              <h3 className="text-xl font-black text-slate-900 dark:text-white mb-1">Map Published to Cloud</h3>
+              <p className="text-xs font-bold text-indigo-700 dark:text-indigo-300 mb-1.5 inline-flex items-center justify-center gap-1.5 flex-wrap">
+                <span>Made by {formatMapAuthors(map)}</span>
+                {getMapAuthorList(map).some((a) => isOfficialCubioUser(a.name, a.id)) && (
+                  <OfficialTag size="xs" />
+                )}
+              </p>
+              <p className="text-xs text-slate-600 dark:text-slate-300">
+                Your map is live in the community explore list and accessible worldwide via its special ID.
+              </p>
+            </div>
+
+            <div className="bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 rounded-2xl p-4 w-full flex flex-col gap-1.5">
+              <div className="text-[10px] uppercase font-bold text-slate-500 dark:text-slate-400 tracking-wider">
+                Special Map ID
+              </div>
+              <div className="text-2xl font-mono font-extrabold text-indigo-700 dark:text-indigo-300 tracking-widest">
+                {publishedId}
+              </div>
+            </div>
+
+            <div className="w-full flex items-center gap-2">
+              <input
+                type="text"
+                readOnly
+                value={getShareLink()}
+                className="bg-white/85 dark:bg-slate-900/60 border border-slate-200 dark:border-white/20 rounded-xl px-3 py-2 text-xs font-mono text-slate-700 dark:text-slate-200 flex-1 truncate select-all"
+              />
+              <button
+                onClick={copyShareLink}
+                className="flex items-center gap-1.5 px-3.5 py-2 bg-indigo-600 hover:bg-indigo-500 text-white rounded-xl text-xs font-bold shrink-0 transition cursor-pointer"
+              >
+                {copiedLink ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+                <span>{copiedLink ? 'Copied' : 'Copy Link'}</span>
+              </button>
+            </div>
+
+            <button
+              onClick={() => setPublishedId(null)}
+              className="w-full py-3 rounded-2xl bg-white/85 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-slate-200 dark:border-white/20 text-slate-900 dark:text-white font-bold text-sm transition cursor-pointer"
+            >
+              Continue Editing
+            </button>
+          </div>
+        </FullScreenGlassShell>
+      )}
+
+      {/* Full-Screen Delete Map Confirmation */}
+      {showDeleteMapModal && (
+        <FullScreenGlassShell
+          title="Delete Map"
+          subtitle="Permanent removal confirmation"
+          icon={<Trash2 className="w-5 h-5 text-rose-600 dark:text-rose-300" />}
+          onBack={() => setShowDeleteMapModal(false)}
+          backLabel="Cancel"
+          maxWidthClass="max-w-lg"
+        >
+          <div className="backdrop-blur-2xl bg-white/65 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 rounded-3xl p-8 shadow-2xl text-center flex flex-col items-center space-y-4">
+            <div className="w-16 h-16 rounded-3xl bg-rose-500/15 text-rose-600 dark:text-rose-300 flex items-center justify-center border border-rose-300 dark:border-rose-400/40">
+              <Trash2 className="w-8 h-8" />
+            </div>
+            <h3 className="text-xl font-black text-slate-900 dark:text-white">Delete This Map</h3>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+              Are you sure you want to delete <strong className="text-slate-900 dark:text-white">"{map.title || 'this map'}"</strong>? This will permanently erase it from your storage and the cloud.
+            </p>
+            <div className="flex gap-3 w-full pt-2">
+              <button
+                onClick={() => setShowDeleteMapModal(false)}
+                className="flex-1 py-3 rounded-2xl bg-white/85 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-slate-200 dark:border-white/20 text-slate-700 dark:text-slate-200 font-bold text-xs transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={handleConfirmDeleteMap}
+                className="flex-1 py-3 rounded-2xl bg-rose-600 hover:bg-rose-500 text-white font-black text-xs transition shadow-md cursor-pointer"
+              >
+                Delete Map
+              </button>
+            </div>
+          </div>
+        </FullScreenGlassShell>
+      )}
+
+      {/* Full-Screen Package into Add-on */}
+      {showPackageAddonModal && (() => {
+        const extracted = extractPackagableContentFromMap(map);
+        return (
+          <FullScreenGlassShell
+            title="Package into Add-on"
+            subtitle="Bundle custom props and theme from this map into an installable add-on"
+            badge={map.isAiGenerated ? 'AI' : undefined}
+            icon={<Package className="w-5 h-5 text-violet-600 dark:text-violet-300" />}
+            onBack={() => setShowPackageAddonModal(false)}
+            backLabel="Back to Editor"
+            maxWidthClass="max-w-2xl"
+          >
+            <div className="backdrop-blur-2xl bg-white/65 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 rounded-3xl p-6 shadow-2xl text-slate-900 dark:text-white space-y-4">
+              {extracted.themes.length > 0 && (
+                <div className="p-4 rounded-2xl bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 space-y-2">
+                  <div className="flex items-center justify-between text-xs font-bold text-slate-900 dark:text-white">
+                    <span className="flex items-center gap-1.5">
+                      <Palette className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
+                      <span>Theme: {extracted.themes[0].name}</span>
+                    </span>
+                    <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase">
+                      {extracted.themes[0].celestialType} · {extracted.themes[0].particleType}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5">
+                    {[
+                      extracted.themes[0].skyTop,
+                      extracted.themes[0].skyBottom,
+                      extracted.themes[0].grassTopColor,
+                      extracted.themes[0].platformColor,
+                      extracted.themes[0].accentColor,
+                    ].map((hex, i) => (
+                      <span
+                        key={`${hex}_${i}`}
+                        className="w-5 h-5 rounded-md border border-slate-300 dark:border-white/25"
+                        style={{ backgroundColor: hex }}
+                        title={hex}
+                      />
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {extracted.elements.length > 0 && (
+                <div className="space-y-2">
+                  <div className="flex items-center gap-1.5 text-xs font-bold text-slate-800 dark:text-slate-100">
+                    <Wand2 className="w-3.5 h-3.5 text-violet-600 dark:text-violet-300" />
+                    <span>Custom Props & Objects ({extracted.elements.length})</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-48 overflow-y-auto pr-1">
+                    {extracted.elements.map((obj) => (
+                      <div
+                        key={obj.id}
+                        className="p-2.5 rounded-xl bg-white/80 dark:bg-white/10 border border-white dark:border-white/15 flex items-center gap-2.5 min-w-0"
+                      >
+                        <ElementThumbnail type={obj.behavior} customImg={obj.imageDataUrl} size={28} />
+                        <div className="min-w-0">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white truncate">{obj.name}</div>
+                          <div className="text-[10px] text-slate-500 dark:text-slate-400 capitalize">{obj.behavior}</div>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {packagedMapAddonResult ? (
+                <div className="p-4 rounded-2xl bg-emerald-500/15 border border-emerald-400/50 space-y-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 text-xs text-emerald-900 dark:text-emerald-200 font-bold">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0" />
+                      <span>Packaged "{packagedMapAddonResult.title}" and installed it!</span>
+                    </div>
+                    {packagedMapAddonResult.isAiGenerated && (
+                      <span className="px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-400/40 text-violet-700 dark:text-violet-300 text-[10px] font-black uppercase">
+                        AI
+                      </span>
+                    )}
+                  </div>
+                  <button
+                    onClick={() => setShowPackageAddonModal(false)}
+                    className="w-full py-2.5 rounded-xl bg-white/85 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 text-slate-900 dark:text-white text-xs font-bold transition cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-3">
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">Add-on Title</label>
+                    <input
+                      type="text"
+                      maxLength={56}
+                      value={packageAddonTitle}
+                      onChange={(e) => setPackageAddonTitle(e.target.value)}
+                      disabled={isPackagingMapAddon}
+                      placeholder="My Custom Add-on..."
+                      className="w-full rounded-xl bg-white/85 dark:bg-slate-900/60 border border-slate-200 dark:border-white/20 focus:border-violet-500 px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none"
+                    />
+                  </div>
+                  <div>
+                    <label className="text-[11px] font-bold text-slate-700 dark:text-slate-200 block mb-1">Description</label>
+                    <input
+                      type="text"
+                      maxLength={180}
+                      value={packageAddonDesc}
+                      onChange={(e) => setPackageAddonDesc(e.target.value)}
+                      disabled={isPackagingMapAddon}
+                      placeholder="Brief description..."
+                      className="w-full rounded-xl bg-white/85 dark:bg-slate-900/60 border border-slate-200 dark:border-white/20 focus:border-violet-500 px-3 py-2 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none"
+                    />
+                  </div>
+
+                  {packageMapError && (
+                    <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-400/50 text-xs text-rose-800 dark:text-rose-200 flex items-center gap-1.5">
+                      <AlertCircle className="w-3.5 h-3.5 text-rose-600 dark:text-rose-300 shrink-0" />
+                      <span>{packageMapError}</span>
+                    </div>
+                  )}
+
+                  <div className="flex gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setShowPackageAddonModal(false)}
+                      disabled={isPackagingMapAddon}
+                      className="flex-1 py-2.5 rounded-xl bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-slate-200 dark:border-white/20 text-slate-700 dark:text-slate-200 text-xs font-semibold transition cursor-pointer"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isPackagingMapAddon || !extracted.hasContent}
+                      onClick={async () => {
+                        setIsPackagingMapAddon(true);
+                        setPackageMapError(null);
+                        sounds.playClick();
+                        try {
+                          const published = await packageAiPropsIntoAddon({
+                            title: packageAddonTitle.trim() || `${map.title || 'Map'} Add-on`,
+                            description: packageAddonDesc.trim(),
+                            customObjects: extracted.elements,
+                            customTheme: extracted.themes[0],
+                            isAiGenerated: Boolean(map.isAiGenerated),
+                          });
+                          setPackagedMapAddonResult(published);
+                          setAddonElements(getAllActiveAddonElements());
+                          setAddonThemes(getAllActiveAddonThemes());
+                          sounds.playVictory();
+                        } catch (err: any) {
+                          setPackageMapError(err?.message || 'Could not package into add-on.');
+                        } finally {
+                          setIsPackagingMapAddon(false);
+                        }
+                      }}
+                      className="flex-1 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-60 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-md transition cursor-pointer"
+                    >
+                      {isPackagingMapAddon ? (
+                        <>
+                          <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                          <span>Packaging...</span>
+                        </>
+                      ) : (
+                        <>
+                          <Package className="w-3.5 h-3.5" />
+                          <span>Publish & Install Add-on</span>
+                        </>
+                      )}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
+          </FullScreenGlassShell>
+        );
+      })()}
+
+      {/* Add-on Studio Modal */}
+      {showAddonHub && (
+        <AddonHubModal
+          onClose={() => {
+            setShowAddonHub(false);
+            setAddonElements(getAllActiveAddonElements());
+            setAddonThemes(getAllActiveAddonThemes());
+          }}
+          creatorName={avatar.name}
+          onAddonUpdated={() => {
+            setAddonElements(getAllActiveAddonElements());
+            setAddonThemes(getAllActiveAddonThemes());
+          }}
+        />
+      )}
+
+      {/* Share Map Modal (Blurred Transparent Glass) */}
+      {showShareModal && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-slate-950/55 backdrop-blur-xl"
+          onClick={() => setShowShareModal(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl backdrop-blur-3xl bg-white/75 dark:bg-slate-900/75 border border-white/85 dark:border-white/20 shadow-2xl p-6 text-slate-900 dark:text-white space-y-5"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5 min-w-0">
+                <div className="p-2 rounded-2xl backdrop-blur-md bg-sky-500/20 border border-sky-400/40 text-sky-600 dark:text-sky-300 shrink-0">
+                  {shareStep === 'private' ? (
+                    <Lock className="w-4 h-4" />
+                  ) : (
+                    <Users className="w-4 h-4" />
+                  )}
+                </div>
+                <h3 className="text-base font-black truncate">Share Map</h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowShareModal(false)}
+                className="p-1.5 rounded-xl backdrop-blur-md bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/80 dark:border-white/20 text-slate-700 dark:text-white transition cursor-pointer"
+                aria-label="Close share modal"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {shareStep === 'private' ? (
+              <div className="p-5 rounded-2xl backdrop-blur-xl bg-white/60 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 text-center space-y-4">
+                <div className="w-12 h-12 mx-auto rounded-2xl backdrop-blur-md bg-slate-500/15 border border-white/60 dark:border-white/20 flex items-center justify-center text-slate-700 dark:text-slate-200">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="text-sm font-black text-slate-900 dark:text-white">
+                  This is a private map
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setShareStep('lookup');
+                  }}
+                  className="w-full py-2.5 rounded-2xl backdrop-blur-xl bg-sky-600/85 hover:bg-sky-500 border border-sky-300/60 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-md transition cursor-pointer"
+                >
+                  <Share2 className="w-3.5 h-3.5" />
+                  <span>Share</span>
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-4">
+                <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/[0.07] border border-white/80 dark:border-white/20">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setCollabScopeState('wifi');
+                      if (map.id) setCollabScope(map.id, 'wifi');
+                    }}
+                    className={`py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                      collabScope === 'wifi'
+                        ? 'backdrop-blur-md bg-sky-500/30 border border-sky-400/60 text-sky-900 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/40 dark:hover:bg-white/10 border border-transparent'
+                    }`}
+                  >
+                    <Wifi className="w-3.5 h-3.5" />
+                    <span>Wi-Fi</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setCollabScopeState('online');
+                      if (map.id) setCollabScope(map.id, 'online');
+                    }}
+                    className={`py-2 px-3 rounded-xl text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                      collabScope === 'online'
+                        ? 'backdrop-blur-md bg-indigo-500/30 border border-indigo-400/60 text-indigo-950 dark:text-white shadow-sm'
+                        : 'text-slate-600 dark:text-slate-300 hover:bg-white/40 dark:hover:bg-white/10 border border-transparent'
+                    }`}
+                  >
+                    <Globe className="w-3.5 h-3.5" />
+                    <span>Online P2P</span>
+                  </button>
+                </div>
+
+                <form onSubmit={handleLookupShareUsername} className="space-y-2.5">
+                  <div className="flex items-center gap-2">
+                    <div className="relative flex-1">
+                      <Search className="w-4 h-4 text-slate-500 dark:text-slate-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        type="text"
+                        autoFocus
+                        value={shareUsernameInput}
+                        onChange={(e) => {
+                          setShareUsernameInput(e.target.value);
+                          setShareFoundUser(null);
+                          setShareLookupError(null);
+                          setShareSuccessMsg(null);
+                        }}
+                        placeholder="Type any username..."
+                        className="w-full pl-9 pr-3 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-white/10 border border-white/85 dark:border-white/20 text-xs sm:text-sm text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:border-sky-400"
+                      />
+                    </div>
+                    <button
+                      type="submit"
+                      disabled={shareLookupLoading || !shareUsernameInput.trim()}
+                      className="px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-white/85 dark:border-white/25 text-xs font-black text-slate-900 dark:text-white disabled:opacity-50 transition cursor-pointer shrink-0"
+                    >
+                      {shareLookupLoading ? (
+                        <Loader2 className="w-4 h-4 animate-spin" />
+                      ) : (
+                        'Find'
+                      )}
+                    </button>
+                  </div>
+                </form>
+
+                {shareLookupError && (
+                  <div className="p-3 rounded-2xl backdrop-blur-md bg-rose-500/15 border border-rose-400/40 text-xs font-bold text-rose-700 dark:text-rose-200">
+                    {shareLookupError}
+                  </div>
+                )}
+
+                {shareFoundUser && (
+                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-white/10 border border-white/85 dark:border-white/20 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <AvatarRenderer avatar={shareFoundUser.avatar} size={42} />
+                      <span className="text-sm font-black text-slate-900 dark:text-white truncate">
+                        {shareFoundUser.name}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleConfirmShareWithUser}
+                      disabled={isSharingWithUser}
+                      className="px-4 py-2 rounded-xl backdrop-blur-xl bg-sky-600/90 hover:bg-sky-500 border border-sky-300/60 text-white text-xs font-black flex items-center gap-1.5 shadow-md transition cursor-pointer shrink-0 disabled:opacity-60"
+                    >
+                      {isSharingWithUser ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Share2 className="w-3.5 h-3.5" />
+                      )}
+                      <span>Share</span>
+                    </button>
+                  </div>
+                )}
+
+                {shareSuccessMsg && (
+                  <div className="p-3 rounded-2xl backdrop-blur-md bg-emerald-500/15 border border-emerald-400/40 text-xs font-bold text-emerald-800 dark:text-emerald-200 flex items-center justify-between gap-2">
+                    <span className="flex items-center gap-1.5 truncate">
+                      <CheckCircle2 className="w-4 h-4 shrink-0" />
+                      <span className="truncate">{shareSuccessMsg}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(getCollabEditLink());
+                        sounds.playCoin();
+                        setCopiedCollabLink(true);
+                        window.setTimeout(() => setCopiedCollabLink(false), 2000);
+                      }}
+                      className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-white/75 dark:bg-white/15 border border-white/80 dark:border-white/20 text-[11px] font-bold text-slate-900 dark:text-white shrink-0 cursor-pointer"
+                    >
+                      {copiedCollabLink ? 'Copied' : 'Copy Edit Link'}
+                    </button>
+                  </div>
+                )}
+
+                {isSharedActive && (
+                  <div className="pt-2 border-t border-white/50 dark:border-white/15 space-y-2">
+                    <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
+                      Made by {formatMapAuthors(map)}
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        navigator.clipboard.writeText(getCollabEditLink());
+                        sounds.playCoin();
+                        setCopiedCollabLink(true);
+                        window.setTimeout(() => setCopiedCollabLink(false), 2000);
+                      }}
+                      className="w-full py-2 rounded-xl backdrop-blur-md bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/80 dark:border-white/20 text-xs font-bold text-slate-800 dark:text-white flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      {copiedCollabLink ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
+                      <span>{copiedCollabLink ? 'Edit Link Copied' : 'Copy Live Editor Link'}</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            )}
+          </div>
+        </div>
+      )}
+
+      {profileModalTarget && (
+        <ProfileModal
+          targetProfileId={profileModalTarget.id}
+          targetAuthorName={profileModalTarget.name}
+          currentAvatar={avatar}
+          onClose={() => setProfileModalTarget(null)}
+        />
+      )}
+    </div>
+  );
+};

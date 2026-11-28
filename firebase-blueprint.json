@@ -1,0 +1,985 @@
+{
+  "entities": {
+    "GameMap": {
+      "title": "GameMap",
+      "description": "A user-created and verified platformer level",
+      "type": "object",
+      "properties": {
+        "title": {
+          "type": "string",
+          "description": "Name of the map",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "description": "Brief description of the challenge",
+          "maxLength": 240
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Custom nickname of creator",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Anonymous or user ID of creator",
+          "maxLength": 128
+        },
+        "elementsJson": {
+          "type": "string",
+          "description": "JSON serialized platformer map elements data",
+          "maxLength": 200000
+        },
+        "verified": {
+          "type": "boolean",
+          "description": "Whether the creator successfully beat the level"
+        },
+        "verifiedTimeMs": {
+          "type": "number",
+          "description": "Author completion time in milliseconds"
+        },
+        "worldRecordTimeMs": {
+          "type": "number",
+          "description": "Fastest completion time in milliseconds across all players"
+        },
+        "worldRecordHolderId": {
+          "type": "string",
+          "description": "Profile ID of the player holding the current world record",
+          "maxLength": 128
+        },
+        "worldRecordHolderName": {
+          "type": "string",
+          "description": "Display name of the player holding the current world record",
+          "maxLength": 32
+        },
+        "worldRecordSetAt": {
+          "type": "string",
+          "description": "ISO timestamp when the current world record was set"
+        },
+        "petWorldRecordTimeMs": {
+          "type": "number",
+          "description": "Fastest completion time in milliseconds while having pets equipped"
+        },
+        "petWorldRecordHolderId": {
+          "type": "string",
+          "description": "Profile ID of the player holding the current pet world record",
+          "maxLength": 128
+        },
+        "petWorldRecordHolderName": {
+          "type": "string",
+          "description": "Display name of the player holding the current pet world record",
+          "maxLength": 32
+        },
+        "petWorldRecordPetsLabel": {
+          "type": "string",
+          "description": "Names of equipped pets used for the pet world record",
+          "maxLength": 120
+        },
+        "petWorldRecordSetAt": {
+          "type": "string",
+          "description": "ISO timestamp when the current pet world record was set"
+        },
+        "playCount": {
+          "type": "number",
+          "description": "Number of times level was played"
+        },
+        "clearCount": {
+          "type": "number",
+          "description": "Number of successful completions"
+        },
+        "likesCount": {
+          "type": "number",
+          "description": "Number of star ratings or likes"
+        },
+        "difficulty": {
+          "type": "string",
+          "description": "Difficulty tag",
+          "enum": ["Easy", "Normal", "Hard", "Insane"]
+        },
+        "theme": {
+          "type": "string",
+          "description": "Visual theme name (built-in or AI/add-on custom theme)",
+          "maxLength": 60
+        },
+        "gameMode": {
+          "type": "string",
+          "description": "Map gameplay mode: classic, coin_hunt (Coin Vault), speed_trial, hardcore (One Life), or low_gravity",
+          "enum": ["classic", "coin_hunt", "speed_trial", "hardcore", "low_gravity"]
+        },
+        "timeLimitSec": {
+          "type": "number",
+          "description": "Optional countdown time limit in seconds for speed_trial mode"
+        },
+        "customThemeJson": {
+          "type": "string",
+          "description": "Optional JSON serialized CustomTheme palette and sky configuration",
+          "maxLength": 4000
+        },
+        "themeZonesJson": {
+          "type": "string",
+          "description": "Optional JSON serialized multi-theme zone dividers and fade transitions",
+          "maxLength": 12000
+        },
+        "remixedFromJson": {
+          "type": "string",
+          "description": "Optional JSON serialized RemixedFromInfo pointing to the source map",
+          "maxLength": 1000
+        },
+        "remixRootId": {
+          "type": "string",
+          "description": "Optional root ancestor map ID for Remix Tree ancestry tracing",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO timestamp of publication"
+        },
+        "isAiGenerated": {
+          "type": "boolean",
+          "description": "Whether the map project was created by Game.ai"
+        },
+        "aiPrompt": {
+          "type": "string",
+          "description": "Prompt used by Game.ai to generate this map",
+          "maxLength": 500
+        },
+        "collaboratorsJson": {
+          "type": "string",
+          "description": "JSON serialized list of map collaborators (id, name, avatar)",
+          "maxLength": 16000
+        },
+        "collaboratorIds": {
+          "type": "array",
+          "description": "Array of user profile IDs collaborating on this map"
+        },
+        "disableBottomDeathLine": {
+          "type": "boolean",
+          "description": "Whether the bottom fall death boundary is disabled"
+        },
+        "musicJson": {
+          "type": "string",
+          "description": "Optional JSON serialized MapMusicConfig (built-in track, Sound Editor sequence, or uploaded audio)",
+          "maxLength": 650000
+        }
+      },
+      "required": ["title", "authorName", "elementsJson", "verified"]
+    },
+    "Party": {
+      "title": "Party",
+      "description": "A 4-8 player multiplayer room with live position syncing and game modes",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "5-letter party room code",
+          "maxLength": 10
+        },
+        "hostId": {
+          "type": "string",
+          "description": "Unique identifier of the party host manager",
+          "maxLength": 128
+        },
+        "hostName": {
+          "type": "string",
+          "description": "Display name of host",
+          "maxLength": 32
+        },
+        "hostAvatarJson": {
+          "type": "string",
+          "description": "Serialized avatar configuration of host",
+          "maxLength": 2000
+        },
+        "guestId": {
+          "type": "string",
+          "description": "Unique identifier of joined second player",
+          "maxLength": 128
+        },
+        "guestName": {
+          "type": "string",
+          "description": "Display name of guest",
+          "maxLength": 32
+        },
+        "guestAvatarJson": {
+          "type": "string",
+          "description": "Serialized avatar configuration of guest",
+          "maxLength": 2000
+        },
+        "gameMode": {
+          "type": "string",
+          "description": "Multiplayer mode: coop (play together until both finish) or race (race to the finish)",
+          "enum": ["coop", "race"]
+        },
+        "status": {
+          "type": "string",
+          "description": "Lobby and gameplay state",
+          "enum": ["waiting", "starting", "playing", "ended", "closed"]
+        },
+        "mapId": {
+          "type": "string",
+          "description": "Selected map ID",
+          "maxLength": 128
+        },
+        "mapDataJson": {
+          "type": "string",
+          "description": "Serialized GameMap level data played by both users",
+          "maxLength": 200000
+        },
+        "hostPosJson": {
+          "type": "string",
+          "description": "Live position and state of host, updated as player moves and deleted/overwritten",
+          "maxLength": 2000
+        },
+        "guestPosJson": {
+          "type": "string",
+          "description": "Live position and state of guest, updated as player moves and deleted/overwritten",
+          "maxLength": 2000
+        },
+        "resultsJson": {
+          "type": "string",
+          "description": "End-of-round results, completion times, and winner",
+          "maxLength": 2000
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last activity timestamp"
+        }
+      },
+      "required": ["id", "hostId", "hostName", "gameMode", "status"]
+    },
+    "Addon": {
+      "title": "Addon",
+      "description": "Custom user-created add-on pack with blocks, hats, and colors",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique Addon ID",
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "description": "Add-on pack title",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of what is included",
+          "maxLength": 300
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Creator nickname",
+          "maxLength": 32
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Creator user ID",
+          "maxLength": 128
+        },
+        "addonDataJson": {
+          "type": "string",
+          "description": "Serialized blocks, hats, colors, and themes data",
+          "maxLength": 500000
+        },
+        "installCount": {
+          "type": "number",
+          "description": "Number of users who have added this addon"
+        },
+        "likesCount": {
+          "type": "number",
+          "description": "Likes or star rating count"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last updated timestamp"
+        },
+        "isAiGenerated": {
+          "type": "boolean",
+          "description": "Whether the add-on was created/coded by Game.ai"
+        }
+      },
+      "required": ["id", "title", "authorName", "addonDataJson"]
+    },
+    "Profile": {
+      "title": "Profile",
+      "description": "Player public or private profile with avatar and game stats",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique player ID",
+          "maxLength": 128
+        },
+        "name": {
+          "type": "string",
+          "description": "Player username",
+          "minLength": 1,
+          "maxLength": 32
+        },
+        "nameLower": {
+          "type": "string",
+          "description": "Lowercase player username for lookup",
+          "maxLength": 32
+        },
+        "avatarJson": {
+          "type": "string",
+          "description": "Serialized AvatarConfig JSON",
+          "maxLength": 4000
+        },
+        "isPublic": {
+          "type": "boolean",
+          "description": "Whether the profile is publicly viewable"
+        },
+        "mapsCleared": {
+          "type": "number",
+          "description": "Total maps cleared"
+        },
+        "mapsCreated": {
+          "type": "number",
+          "description": "Total maps created"
+        },
+        "partiesPlayed": {
+          "type": "number",
+          "description": "Multiplayer matches played"
+        },
+        "partiesWon": {
+          "type": "number",
+          "description": "Multiplayer races won"
+        },
+        "addonsCreated": {
+          "type": "number",
+          "description": "Total community add-ons published"
+        },
+        "coins": {
+          "type": "number",
+          "description": "Collected coin balance stored in player wallet"
+        },
+        "petsJson": {
+          "type": "string",
+          "description": "JSON serialized list of owned PetInstance items",
+          "maxLength": 64000
+        },
+        "equippedPetIdsJson": {
+          "type": "string",
+          "description": "JSON serialized array of up to 2 equipped pet instance IDs",
+          "maxLength": 512
+        },
+        "lastDailyRewardDay": {
+          "type": "string",
+          "description": "YYYY-MM-DD local date string of last daily reward claim",
+          "maxLength": 20
+        },
+        "lastDailyRewardAt": {
+          "type": "string",
+          "description": "ISO timestamp of last daily reward claim"
+        },
+        "dailyStreak": {
+          "type": "number",
+          "description": "Current daily reward streak count"
+        },
+        "starterClaimedIdsJson": {
+          "type": "string",
+          "description": "JSON serialized list of claimed free starter pet keys",
+          "maxLength": 4000
+        },
+        "starterChoiceCompleted": {
+          "type": "boolean",
+          "description": "Whether custom 3-pet starter pick was completed"
+        },
+        "unlockedCosmeticsJson": {
+          "type": "string",
+          "description": "JSON serialized array of unlocked limited-time Shop hat and trail IDs",
+          "maxLength": 16000
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last profile update timestamp"
+        }
+      },
+      "required": ["id", "name", "avatarJson", "isPublic"]
+    },
+    "Account": {
+      "title": "Account",
+      "description": "User account credentials and password authentication saved to Firebase",
+      "type": "object",
+      "properties": {
+        "username": {
+          "type": "string",
+          "description": "Username or account identifier",
+          "minLength": 1,
+          "maxLength": 64
+        },
+        "passwordHash": {
+          "type": "string",
+          "description": "SHA-256 hash of user password",
+          "maxLength": 128
+        },
+        "profileId": {
+          "type": "string",
+          "description": "Linked profile ID",
+          "maxLength": 128
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "Last updated timestamp"
+        }
+      },
+      "required": ["username", "passwordHash", "profileId"]
+    },
+    "AiTrainingLesson": {
+      "title": "AiTrainingLesson",
+      "description": "Community-contributed Game.ai architect training instructions stored globally",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique training lesson ID",
+          "maxLength": 64
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Creator username",
+          "maxLength": 32
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Creator ID",
+          "maxLength": 128
+        },
+        "instructions": {
+          "type": "string",
+          "description": "Raw user-written level building instructions",
+          "maxLength": 1800
+        },
+        "directivesJson": {
+          "type": "string",
+          "description": "Serialized JSON array of selected style directives",
+          "maxLength": 1500
+        },
+        "compiledPlaybook": {
+          "type": "string",
+          "description": "Compiled Game.ai architect playbook text",
+          "maxLength": 1600
+        },
+        "summary": {
+          "type": "string",
+          "description": "Short summary of learned design rules",
+          "maxLength": 260
+        },
+        "extractedRulesJson": {
+          "type": "string",
+          "description": "Serialized JSON array of extracted rules",
+          "maxLength": 2000
+        },
+        "upvotes": {
+          "type": "number",
+          "description": "Number of community upvotes for this training lesson"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "Creation timestamp"
+        }
+      },
+      "required": ["id", "authorName", "compiledPlaybook", "summary"]
+    },
+    "World": {
+      "title": "World",
+      "description": "A sequential Mario-style campaign world made from ordered player levels",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "description": "Unique World ID (e.g. WLD-XXXXX)",
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "description": "Name of the World",
+          "minLength": 1,
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "description": "Description of the World campaign",
+          "maxLength": 240
+        },
+        "authorName": {
+          "type": "string",
+          "description": "Creator display name",
+          "maxLength": 32
+        },
+        "authorId": {
+          "type": "string",
+          "description": "Creator user ID",
+          "maxLength": 128
+        },
+        "levelsJson": {
+          "type": "string",
+          "description": "Serialized ordered list of world stage entries and level snapshots",
+          "maxLength": 850000
+        },
+        "playCount": {
+          "type": "number",
+          "description": "Total world plays"
+        },
+        "clearCount": {
+          "type": "number",
+          "description": "Total world completions"
+        },
+        "likesCount": {
+          "type": "number",
+          "description": "Total stars/likes"
+        },
+        "published": {
+          "type": "boolean",
+          "description": "Whether the world is published to Explore"
+        },
+        "createdAt": {
+          "type": "string",
+          "description": "ISO creation timestamp"
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO last update timestamp"
+        }
+      },
+      "required": ["id", "title", "authorName", "levelsJson"]
+    },
+    "CubioShowcase": {
+      "title": "CubioShowcase",
+      "description": "Featured maps curated by the official Cubio mascot for the /cubio showcase page",
+      "type": "object",
+      "properties": {
+        "featuredMapIdsJson": {
+          "type": "string",
+          "description": "JSON serialized array of featured GameMap IDs",
+          "maxLength": 20000
+        },
+        "updatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last featured maps update"
+        },
+        "updatedBy": {
+          "type": "string",
+          "description": "Username that updated the showcase",
+          "maxLength": 32
+        }
+      },
+      "required": ["featuredMapIdsJson"]
+    },
+    "MapCollabSession": {
+      "title": "MapCollabSession",
+      "description": "Real-time collaborative editing state and live cursors for shared maps",
+      "type": "object",
+      "properties": {
+        "mapId": {
+          "type": "string",
+          "description": "Associated GameMap ID",
+          "maxLength": 64
+        },
+        "ownerId": {
+          "type": "string",
+          "description": "Original map creator profile ID",
+          "maxLength": 128
+        },
+        "ownerName": {
+          "type": "string",
+          "description": "Original map creator display name",
+          "maxLength": 32
+        },
+        "isShared": {
+          "type": "boolean",
+          "description": "Whether sharing is enabled for this map"
+        },
+        "collaboratorsJson": {
+          "type": "string",
+          "description": "JSON serialized array of MapCollaborator entries",
+          "maxLength": 16000
+        },
+        "collaboratorIds": {
+          "type": "array",
+          "description": "Array of profile IDs allowed to collaborate"
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "description": {
+          "type": "string",
+          "maxLength": 240
+        },
+        "difficulty": {
+          "type": "string"
+        },
+        "theme": {
+          "type": "string"
+        },
+        "gameMode": {
+          "type": "string"
+        },
+        "timeLimitSec": {
+          "type": "number"
+        },
+        "disableBottomDeathLine": {
+          "type": "boolean"
+        },
+        "customThemeJson": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "themeZonesJson": {
+          "type": "string",
+          "maxLength": 12000
+        },
+        "elementsJson": {
+          "type": "string",
+          "maxLength": 200000
+        },
+        "musicJson": {
+          "type": "string",
+          "maxLength": 650000
+        },
+        "verified": {
+          "type": "boolean"
+        },
+        "verifiedTimeMs": {
+          "type": "number"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "cursors": {
+          "type": "object",
+          "description": "Map of collaborator cursors keyed by profileId"
+        },
+        "revision": {
+          "type": "number",
+          "description": "Monotonic revision counter for edit sync"
+        },
+        "updatedById": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "updatedByName": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": ["mapId", "ownerId", "isShared", "elementsJson"]
+    },
+    "Gift": {
+      "title": "Gift",
+      "description": "Coin or pet gift sent by any player or granted by Cubio",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 96
+        },
+        "toUserId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "toUsername": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "toUsernameLower": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "fromUserId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "fromUsername": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "isCubioGrant": {
+          "type": "boolean"
+        },
+        "coins": {
+          "type": "number"
+        },
+        "petIdsJson": {
+          "type": "string",
+          "maxLength": 4000
+        },
+        "message": {
+          "type": "string",
+          "maxLength": 200
+        },
+        "claimed": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "claimedAt": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "toUsername", "fromUsername", "claimed", "createdAt"]
+    },
+    "SurvivalServer": {
+      "title": "SurvivalServer",
+      "description": "Cloud-saved 2D Survival world server with biome seed, block edits, rules, and chat settings",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "name": {
+          "type": "string",
+          "maxLength": 48
+        },
+        "code": {
+          "type": "string",
+          "maxLength": 16
+        },
+        "ownerId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "ownerName": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "seed": {
+          "type": "number"
+        },
+        "isPublic": {
+          "type": "boolean"
+        },
+        "worldTimeSec": {
+          "type": "number"
+        },
+        "rulesJson": {
+          "type": "string",
+          "maxLength": 2000
+        },
+        "editsJson": {
+          "type": "string",
+          "maxLength": 500000
+        },
+        "chestsJson": {
+          "type": "string",
+          "maxLength": 100000
+        },
+        "playerCount": {
+          "type": "number"
+        },
+        "playerStates": {
+          "type": "object",
+          "description": "Saved per-player positions, HP, food, and bed respawn coordinates keyed by player ID"
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "name", "code", "ownerId", "seed"]
+    },
+    "SoundTrack": {
+      "title": "SoundTrack",
+      "description": "Custom multi-track music sequence created in the Sound Editor",
+      "type": "object",
+      "properties": {
+        "id": {
+          "type": "string",
+          "maxLength": 64
+        },
+        "title": {
+          "type": "string",
+          "maxLength": 60
+        },
+        "authorName": {
+          "type": "string",
+          "maxLength": 32
+        },
+        "authorId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "trackJson": {
+          "type": "string",
+          "maxLength": 450000
+        },
+        "createdAt": {
+          "type": "string"
+        },
+        "updatedAt": {
+          "type": "string"
+        }
+      },
+      "required": ["id", "title", "authorId", "trackJson"]
+    },
+    "ChatRoom": {
+      "title": "ChatRoom",
+      "description": "Direct message or group chat room with quick party launching",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 96 },
+        "name": { "type": "string", "maxLength": 64 },
+        "isGroup": { "type": "boolean" },
+        "memberIds": { "type": "array" },
+        "memberNames": { "type": "array" },
+        "createdById": { "type": "string", "maxLength": 128 },
+        "createdByName": { "type": "string", "maxLength": 32 },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" },
+        "lastMessageText": { "type": "string", "maxLength": 200 },
+        "lastMessageAt": { "type": "string" }
+      },
+      "required": ["id", "name", "isGroup", "memberIds", "createdById"]
+    },
+    "ChatMessage": {
+      "title": "ChatMessage",
+      "description": "Message or party invite posted inside a ChatRoom",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 96 },
+        "roomId": { "type": "string", "maxLength": 96 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 32 },
+        "senderAvatarJson": { "type": "string", "maxLength": 4000 },
+        "text": { "type": "string", "maxLength": 600 },
+        "type": { "type": "string", "enum": ["text", "party_invite"] },
+        "partyCode": { "type": "string", "maxLength": 12 },
+        "partyScope": { "type": "string", "enum": ["wifi", "online"] },
+        "partyMapTitle": { "type": "string", "maxLength": 60 },
+        "partyMode": { "type": "string", "enum": ["coop", "race"] },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "roomId", "senderId", "senderName", "text", "type", "createdAt"]
+    },
+    "MarketStand": {
+      "title": "MarketStand",
+      "description": "Player-owned stand in the single shared 2D Pet Market with pet listings and custom coin prices",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 32 },
+        "ownerAvatarJson": { "type": "string", "maxLength": 4000 },
+        "standIndex": { "type": "number" },
+        "listingsJson": { "type": "string", "maxLength": 64000 },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["ownerId", "ownerName", "standIndex", "listingsJson", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/accounts/{accountId}": {
+      "schema": {
+        "$ref": "#/entities/Account"
+      },
+      "description": "Account security and password authentication records"
+    },
+    "/maps/{mapId}": {
+      "schema": {
+        "$ref": "#/entities/GameMap"
+      },
+      "description": "Public published platformer maps created by players"
+    },
+    "/worlds/{worldId}": {
+      "schema": {
+        "$ref": "#/entities/World"
+      },
+      "description": "Published Mario-style sequential level Worlds created by players"
+    },
+    "/parties/{partyId}": {
+      "schema": {
+        "$ref": "#/entities/Party"
+      },
+      "description": "Active 2-player multiplayer parties with real-time sync"
+    },
+    "/addons/{addonId}": {
+      "schema": {
+        "$ref": "#/entities/Addon"
+      },
+      "description": "Community user-created add-ons published for anyone to install"
+    },
+    "/profiles/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/Profile"
+      },
+      "description": "Player profiles with avatar and game stats"
+    },
+    "/ai_training/{lessonId}": {
+      "schema": {
+        "$ref": "#/entities/AiTrainingLesson"
+      },
+      "description": "Community-submitted Game.ai architect training lessons that train Game.ai for all players"
+    },
+    "/cubio/{docId}": {
+      "schema": {
+        "$ref": "#/entities/CubioShowcase"
+      },
+      "description": "Official Cubio mascot showcase configuration and featured maps"
+    },
+    "/map_collab/{mapId}": {
+      "schema": {
+        "$ref": "#/entities/MapCollabSession"
+      },
+      "description": "Real-time map collaboration sessions and live cursors"
+    },
+    "/gifts/{giftId}": {
+      "schema": {
+        "$ref": "#/entities/Gift"
+      },
+      "description": "Player-to-player and official Cubio coin and pet gifts"
+    },
+    "/survival_servers/{serverId}": {
+      "schema": {
+        "$ref": "#/entities/SurvivalServer"
+      },
+      "description": "Cloud-saved 2D Survival chunk worlds and game rules"
+    },
+    "/sound_tracks/{trackId}": {
+      "schema": {
+        "$ref": "#/entities/SoundTrack"
+      },
+      "description": "Custom Sound Editor music tracks created by players"
+    },
+    "/chat_rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/ChatRoom"
+      },
+      "description": "Direct and group chat rooms"
+    },
+    "/chat_rooms/{roomId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ChatMessage"
+      },
+      "description": "Chat messages and quick party invites inside a room"
+    },
+    "/market_stands/{ownerId}": {
+      "schema": {
+        "$ref": "#/entities/MarketStand"
+      },
+      "description": "Assigned player stands and active pet listings in the shared 2D Pet Market"
+    }
+  }
+}

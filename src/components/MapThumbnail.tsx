@@ -1,0 +1,657 @@
+import React, { useEffect, useRef } from 'react';
+import { GameMap, KeyColor, LevelElement } from '../types';
+import {
+  getThemePaletteAtX,
+  PORTAL_CHANNEL_COLORS,
+  resolveSingleThemePalette,
+} from '../services/themeRenderer';
+
+interface MapThumbnailProps {
+  map: GameMap;
+  className?: string;
+  compact?: boolean;
+}
+
+const KEY_COLORS: Record<KeyColor, string> = {
+  gold: '#facc15',
+  red: '#ef4444',
+  blue: '#3b82f6',
+  green: '#22c55e',
+  purple: '#a855f7',
+  treasure: '#f59e0b',
+};
+
+function drawSpikeTriangle(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  dir: 'up' | 'down' | 'left' | 'right' = 'up'
+) {
+  ctx.beginPath();
+  if (dir === 'down') {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x + w, y);
+    ctx.lineTo(x + w * 0.5, y + h);
+  } else if (dir === 'left') {
+    ctx.moveTo(x + w, y);
+    ctx.lineTo(x + w, y + h);
+    ctx.lineTo(x, y + h * 0.5);
+  } else if (dir === 'right') {
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y + h);
+    ctx.lineTo(x + w, y + h * 0.5);
+  } else {
+    ctx.moveTo(x, y + h);
+    ctx.lineTo(x + w * 0.5, y);
+    ctx.lineTo(x + w, y + h);
+  }
+  ctx.closePath();
+  ctx.fill();
+}
+
+export const MapThumbnail: React.FC<MapThumbnailProps> = ({
+  map,
+  className = '',
+  compact = false,
+}) => {
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const width = compact ? 192 : 420;
+    const height = compact ? 112 : 168;
+    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    canvas.width = width * dpr;
+    canvas.height = height * dpr;
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+
+    const elements: LevelElement[] = Array.isArray(map.elements) ? map.elements : [];
+
+    // Compute playable bounds so tiles remain bold and recognizable
+    let minX = Infinity;
+    let minY = Infinity;
+    let maxX = -Infinity;
+    let maxY = -Infinity;
+
+    for (const el of elements) {
+      const ew = Math.max(12, el.width || 32);
+      const eh = Math.max(12, el.height || 32);
+      if (el.x < minX) minX = el.x;
+      if (el.y < minY) minY = el.y;
+      if (el.x + ew > maxX) maxX = el.x + ew;
+      if (el.y + eh > maxY) maxY = el.y + eh;
+    }
+
+    if (!Number.isFinite(minX) || elements.length === 0) {
+      minX = 0;
+      minY = 120;
+      maxX = 1100;
+      maxY = 600;
+    }
+
+    const rawW = Math.max(360, maxX - minX);
+    const rawH = Math.max(240, maxY - minY);
+    const canvasAspect = width / height;
+
+    // For very wide scrolling stages, frame a generous opening-to-mid slice so platforms stay legible
+    const maxSpanW = Math.max(960, rawH * canvasAspect * 1.45);
+    const viewSpanW = rawW > maxSpanW ? maxSpanW : rawW;
+
+    const padX = Math.max(48, viewSpanW * 0.06);
+    const padY = Math.max(40, rawH * 0.14);
+
+    const boxX = minX - padX;
+    const boxY = minY - padY;
+    const boxW = viewSpanW + padX * 2;
+    const boxH = rawH + padY * 2;
+
+    const scale = Math.min(width / boxW, height / boxH);
+    const offsetX = (width - boxW * scale) / 2 - boxX * scale;
+    const offsetY = (height - boxH * scale) / 2 - boxY * scale;
+
+    // 1. Sky Background (supports themeZones blend when present)
+    const startPal = resolveSingleThemePalette(map.theme, map.customTheme);
+    const sortedZones = Array.isArray(map.themeZones)
+      ? [...map.themeZones].sort((a, b) => a.x - b.x)
+      : [];
+
+    if (sortedZones.length > 0) {
+      const stripes = 18;
+      const stripeW = width / stripes;
+      for (let i = 0; i < stripes; i++) {
+        const sx = i * stripeW;
+        const worldSampleX = (sx + stripeW * 0.5 - offsetX) / scale;
+        const pal = getThemePaletteAtX(
+          map.theme,
+          map.customTheme,
+          sortedZones,
+          worldSampleX
+        );
+        const grad = ctx.createLinearGradient(0, 0, 0, height);
+        grad.addColorStop(0, pal.skyTop);
+        grad.addColorStop(0.55, pal.skyMid);
+        grad.addColorStop(1, pal.skyBottom);
+        ctx.fillStyle = grad;
+        ctx.fillRect(sx, 0, stripeW + 1, height);
+      }
+    } else {
+      const skyGrad = ctx.createLinearGradient(0, 0, 0, height);
+      skyGrad.addColorStop(0, startPal.skyTop);
+      skyGrad.addColorStop(0.55, startPal.skyMid);
+      skyGrad.addColorStop(1, startPal.skyBottom);
+      ctx.fillStyle = skyGrad;
+      ctx.fillRect(0, 0, width, height);
+    }
+
+    // 2. Subtle Theme Scenery (celestial + silhouette + clouds)
+    if (startPal.celestialType !== 'none') {
+      ctx.save();
+      ctx.globalAlpha = 0.3;
+      ctx.fillStyle = startPal.celestialColor;
+      ctx.beginPath();
+      ctx.arc(width * 0.82, height * 0.24, compact ? 10 : 16, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.globalAlpha = 0.78;
+      ctx.beginPath();
+      ctx.arc(width * 0.82, height * 0.24, compact ? 6 : 9, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+    }
+
+    if (startPal.hasClouds) {
+      ctx.save();
+      ctx.fillStyle = startPal.cloudColor;
+      const cloudSpots = [
+        [0.16, 0.22, 1],
+        [0.48, 0.16, 0.85],
+        [0.74, 0.28, 0.9],
+      ];
+      for (const [cxr, cyr, cs] of cloudSpots) {
+        const cx = width * cxr;
+        const cy = height * cyr;
+        const r = (compact ? 6 : 10) * cs;
+        ctx.beginPath();
+        ctx.arc(cx, cy, r, 0, Math.PI * 2);
+        ctx.arc(cx + r * 0.9, cy + r * 0.1, r * 0.8, 0, Math.PI * 2);
+        ctx.arc(cx - r * 0.85, cy + r * 0.15, r * 0.72, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      ctx.restore();
+    }
+
+    if (startPal.silhouetteType !== 'none') {
+      ctx.save();
+      ctx.fillStyle = startPal.silhouetteColor;
+      ctx.beginPath();
+      ctx.moveTo(0, height);
+      if (startPal.silhouetteType === 'city') {
+        const bars = 10;
+        const bw = width / bars;
+        for (let i = 0; i < bars; i++) {
+          const bh = height * (0.2 + ((i * 37) % 5) * 0.06);
+          ctx.rect(i * bw, height - bh, bw + 1, bh);
+        }
+      } else {
+        const peaks = 6;
+        const step = width / peaks;
+        for (let i = 0; i <= peaks; i++) {
+          const px = i * step;
+          const py = height - height * (i % 2 === 0 ? 0.16 : 0.34);
+          ctx.lineTo(px, py);
+        }
+        ctx.lineTo(width, height);
+        ctx.closePath();
+      }
+      ctx.fill();
+      ctx.restore();
+    }
+
+    // 3. Render Level Elements in World Coordinates
+    ctx.save();
+    ctx.translate(offsetX, offsetY);
+    ctx.scale(scale, scale);
+
+    // Layer order: water/lava/decor -> blocks/platforms -> hazards -> interactive/actors
+    const layerRank = (t: string): number => {
+      if (t === 'water' || t === 'lava') return 0;
+      if (
+        t === 'tree' ||
+        t === 'pinetree' ||
+        t === 'bush' ||
+        t === 'flower' ||
+        t === 'rock' ||
+        t === 'lantern' ||
+        t === 'fence' ||
+        t === 'signpost' ||
+        t === 'pumpkin' ||
+        t === 'jackolantern' ||
+        t === 'snowman' ||
+        t === 'present' ||
+        t === 'christmastree' ||
+        t === 'candycane' ||
+        t === 'turkey' ||
+        t === 'cornucopia' ||
+        t === 'pumpkinpie' ||
+        t === 'haybale'
+      ) {
+        return 1;
+      }
+      if (
+        t === 'ground' ||
+        t === 'grass' ||
+        t === 'platform' ||
+        t === 'movingplatform' ||
+        t === 'fallingplatform' ||
+        t === 'crumble' ||
+        t === 'ice' ||
+        t === 'slime' ||
+        t === 'beatblock' ||
+        t === 'bridgeblock' ||
+        t === 'switchblock' ||
+        t === 'windfan' ||
+        t === 'bouncewall' ||
+        t === 'boostpad' ||
+        t === 'lockeddoor'
+      ) {
+        return 2;
+      }
+      if (t === 'spike' || t === 'sawblade' || t === 'spikeball' || t === 'boss' || t === 'bumperorb') return 3;
+      return 4;
+    };
+
+    const sortedElements = [...elements].sort(
+      (a, b) => layerRank(a.type) - layerRank(b.type)
+    );
+
+    const minPx = 1.6 / scale;
+
+    for (const el of sortedElements) {
+      const x = el.x;
+      const y = el.y;
+      const w = Math.max(minPx * 2, el.width || 32);
+      const h = Math.max(minPx * 2, el.height || 32);
+      const elPal =
+        sortedZones.length > 0
+          ? getThemePaletteAtX(map.theme, map.customTheme, sortedZones, x)
+          : startPal;
+
+      switch (el.type) {
+        case 'ground':
+        case 'grass': {
+          ctx.fillStyle = elPal.groundColor;
+          ctx.fillRect(x, y, w, h);
+          const capH = Math.min(h * 0.45, Math.max(6, Math.min(14, h * 0.22)));
+          ctx.fillStyle = elPal.grassTopColor;
+          ctx.fillRect(x, y, w, capH);
+          ctx.fillStyle = elPal.grassHighlight;
+          ctx.fillRect(x, y, w, Math.max(minPx, capH * 0.35));
+          break;
+        }
+        case 'platform':
+        case 'movingplatform':
+        case 'fallingplatform':
+        case 'crumble': {
+          ctx.fillStyle =
+            el.type === 'crumble' || el.type === 'fallingplatform'
+              ? '#a16207'
+              : elPal.platformColor;
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle =
+            el.type === 'movingplatform' ? '#38bdf8' : elPal.platformHighlight;
+          ctx.fillRect(x, y, w, Math.max(minPx, Math.min(5, h * 0.35)));
+          break;
+        }
+        case 'ice': {
+          ctx.fillStyle = '#bae6fd';
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(x, y, w, Math.max(minPx, h * 0.25));
+          break;
+        }
+        case 'water': {
+          ctx.fillStyle = el.color || 'rgba(14, 165, 233, 0.58)';
+          ctx.globalAlpha = el.color ? 0.58 : 1;
+          ctx.fillRect(x, y, w, h);
+          ctx.globalAlpha = 1;
+          ctx.fillStyle = 'rgba(224, 242, 254, 0.75)';
+          ctx.fillRect(x, y, w, Math.max(minPx, Math.min(5, h * 0.18)));
+          break;
+        }
+        case 'lava': {
+          ctx.fillStyle = el.color || '#ea580c';
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(x, y, w, Math.max(minPx, Math.min(6, h * 0.2)));
+          break;
+        }
+        case 'scaleblock': {
+          const mode = el.scaleMode || 'grow';
+          ctx.fillStyle =
+            mode === 'grow' ? '#10b981' : mode === 'shrink' ? '#f59e0b' : '#38bdf8';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(minPx, 1.5);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'invisibilitytoken': {
+          const cx = x + w / 2;
+          const cy = y + h / 2;
+          const r = Math.max(minPx, Math.min(w, h) * 0.44);
+          ctx.fillStyle = 'rgba(103, 232, 249, 0.35)';
+          ctx.beginPath();
+          ctx.arc(cx, cy, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#a5f3fc';
+          ctx.lineWidth = Math.max(minPx, 1.4);
+          ctx.stroke();
+          break;
+        }
+        case 'bouncewall': {
+          ctx.fillStyle = '#ec4899';
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = '#fbcfe8';
+          ctx.fillRect(x + w * 0.15, y + h * 0.15, w * 0.7, h * 0.25);
+          break;
+        }
+        case 'boostpad': {
+          ctx.fillStyle = '#06b6d4';
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = '#fde047';
+          ctx.fillRect(x, y, w, Math.max(minPx, h * 0.4));
+          break;
+        }
+        case 'windfan': {
+          ctx.fillStyle = 'rgba(56, 189, 248, 0.16)';
+          const r = el.windRange ?? 180;
+          const dir = el.windDir || 'up';
+          if (dir === 'up') ctx.fillRect(x, y - r, w, r);
+          else if (dir === 'down') ctx.fillRect(x, y + h, w, r);
+          else if (dir === 'left') ctx.fillRect(x - r, y, r, h);
+          else ctx.fillRect(x + w, y, r, h);
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = Math.max(minPx * 1.4, 2);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'bumperorb': {
+          const r = Math.max(minPx * 2, Math.min(w, h) * 0.48);
+          ctx.fillStyle = '#ec4899';
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, r * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+        case 'switchblock':
+        case 'bridgeblock': {
+          const scMap: Record<string, string> = {
+            red: '#ef4444',
+            blue: '#3b82f6',
+            green: '#22c55e',
+            purple: '#a855f7',
+          };
+          const col = scMap[el.switchColor || 'red'] || '#ef4444';
+          if (el.type === 'switchblock') {
+            ctx.fillStyle = '#1e293b';
+            ctx.fillRect(x, y + h * 0.5, w, h * 0.5);
+            ctx.fillStyle = col;
+            ctx.fillRect(x + w * 0.12, y, w * 0.76, h * 0.6);
+          } else {
+            ctx.fillStyle = el.bridgeDefaultOpen ? 'rgba(255,255,255,0.12)' : col;
+            ctx.fillRect(x, y, w, h);
+            ctx.strokeStyle = col;
+            ctx.lineWidth = Math.max(minPx * 1.4, 2);
+            ctx.strokeRect(x, y, w, h);
+          }
+          break;
+        }
+        case 'trigger': {
+          // Triggers are hidden in gameplay
+          break;
+        }
+        case 'spawner': {
+          ctx.fillStyle = '#0f172a';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#ef4444';
+          ctx.lineWidth = Math.max(minPx * 1.4, 2);
+          ctx.strokeRect(x, y, w, h);
+          ctx.fillStyle = '#ef4444';
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, Math.max(minPx * 1.5, Math.min(w, h) * 0.3), 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+        case 'spike': {
+          const dir = el.spikeDir || 'up';
+          const count = Math.max(1, Math.min(18, Math.round((dir === 'left' || dir === 'right' ? h : w) / 22)));
+          ctx.fillStyle = '#f87171';
+          if (dir === 'left' || dir === 'right') {
+            const seg = h / count;
+            for (let i = 0; i < count; i++) {
+              drawSpikeTriangle(ctx, x, y + i * seg, w, seg, dir);
+            }
+          } else {
+            const seg = w / count;
+            for (let i = 0; i < count; i++) {
+              drawSpikeTriangle(ctx, x + i * seg, y, seg, h, dir);
+            }
+          }
+          break;
+        }
+        case 'sawblade':
+        case 'spikeball': {
+          const r = Math.max(minPx * 2, Math.min(w, h) / 2);
+          ctx.fillStyle = el.type === 'sawblade' ? '#e2e8f0' : '#ef4444';
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ef4444';
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, r * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+        case 'spring': {
+          ctx.fillStyle = '#64748b';
+          ctx.fillRect(x, y + h * 0.55, w, h * 0.45);
+          ctx.fillStyle = '#f43f5e';
+          ctx.fillRect(x - w * 0.05, y, w * 1.1, Math.max(minPx * 2, h * 0.4));
+          break;
+        }
+        case 'coin': {
+          const r = Math.max(minPx * 1.8, Math.min(w, h) * 0.45);
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+        case 'key': {
+          const kc = KEY_COLORS[el.keyColor || 'gold'] || '#facc15';
+          ctx.fillStyle = kc;
+          const r = Math.max(minPx * 2, Math.min(w, h) * 0.35);
+          ctx.beginPath();
+          ctx.arc(x + w * 0.35, y + h * 0.5, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillRect(x + w * 0.4, y + h * 0.42, w * 0.5, Math.max(minPx * 1.5, h * 0.18));
+          break;
+        }
+        case 'lockeddoor': {
+          const kc = KEY_COLORS[el.keyColor || 'gold'] || '#facc15';
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = kc;
+          ctx.lineWidth = Math.max(minPx * 1.5, 3);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'portal': {
+          const pCol = PORTAL_CHANNEL_COLORS[el.portalChannel || 'A'];
+          ctx.strokeStyle = pCol.glow;
+          ctx.lineWidth = Math.max(minPx * 2, 4);
+          ctx.beginPath();
+          ctx.ellipse(x + w / 2, y + h / 2, Math.max(minPx * 2, w * 0.4), Math.max(minPx * 2, h * 0.45), 0, 0, Math.PI * 2);
+          ctx.stroke();
+          break;
+        }
+        case 'gravityflip': {
+          ctx.fillStyle = '#a855f7';
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, Math.max(minPx * 2, Math.min(w, h) * 0.42), 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+        case 'checkpoint': {
+          ctx.fillStyle = '#e2e8f0';
+          ctx.fillRect(x + w * 0.4, y, Math.max(minPx * 1.5, w * 0.15), h);
+          ctx.fillStyle = '#38bdf8';
+          ctx.fillRect(x + w * 0.5, y + 2, Math.max(minPx * 3, w * 0.55), Math.max(minPx * 2.5, h * 0.32));
+          break;
+        }
+        case 'flag': {
+          const poleW = Math.max(minPx * 1.6, w * 0.14);
+          ctx.fillStyle = '#f8fafc';
+          ctx.fillRect(x + w * 0.15, y, poleW, h);
+          const fw = Math.max(minPx * 4, w * 0.72);
+          const fh = Math.max(minPx * 3, h * 0.36);
+          ctx.fillStyle = '#10b981';
+          ctx.fillRect(x + w * 0.15 + poleW, y + 2, fw, fh);
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(x + w * 0.15 + poleW, y + 2, fw * 0.5, fh * 0.5);
+          ctx.fillRect(x + w * 0.15 + poleW + fw * 0.5, y + 2 + fh * 0.5, fw * 0.5, fh * 0.5);
+          break;
+        }
+        case 'coinvault': {
+          ctx.fillStyle = '#f59e0b';
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = '#fef08a';
+          ctx.fillRect(x + w * 0.15, y + h * 0.25, w * 0.7, h * 0.5);
+          break;
+        }
+        case 'spawn': {
+          ctx.fillStyle = '#ffffff';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#0f172a';
+          ctx.lineWidth = Math.max(minPx, 2);
+          ctx.strokeRect(x, y, w, h);
+          ctx.fillStyle = '#0f172a';
+          const eyeS = Math.max(minPx * 1.2, w * 0.16);
+          ctx.fillRect(x + w * 0.25, y + h * 0.3, eyeS, eyeS);
+          ctx.fillRect(x + w * 0.6, y + h * 0.3, eyeS, eyeS);
+          break;
+        }
+        case 'slime': {
+          ctx.fillStyle = el.color || '#22c55e';
+          ctx.globalAlpha = 0.8;
+          ctx.fillRect(x, y, w, h);
+          ctx.globalAlpha = 1;
+          ctx.strokeStyle = '#bbf7d0';
+          ctx.lineWidth = Math.max(minPx, 1.5);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'beatblock': {
+          const bc = el.beatColor || 'red';
+          const col =
+            bc === 'blue' ? '#3b82f6' : bc === 'green' ? '#22c55e' : bc === 'purple' ? '#a855f7' : '#ef4444';
+          ctx.fillStyle = col;
+          ctx.fillRect(x, y, w, h);
+          break;
+        }
+        case 'chest': {
+          ctx.fillStyle = '#92400e';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#fbbf24';
+          ctx.lineWidth = Math.max(minPx, 2);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'chaser':
+        case 'hopper':
+        case 'flyer':
+        case 'turret':
+        case 'boss': {
+          ctx.fillStyle =
+            el.type === 'boss'
+              ? '#991b1b'
+              : el.type === 'flyer'
+              ? '#a855f7'
+              : el.type === 'hopper'
+              ? '#f97316'
+              : el.type === 'turret'
+              ? '#64748b'
+              : '#ef4444';
+          ctx.fillRect(x, y, w, h);
+          break;
+        }
+        case 'tree':
+        case 'pinetree':
+        case 'christmastree': {
+          ctx.fillStyle = '#78350f';
+          ctx.fillRect(x + w * 0.38, y + h * 0.55, w * 0.24, h * 0.45);
+          ctx.fillStyle = '#15803d';
+          ctx.beginPath();
+          ctx.moveTo(x + w * 0.5, y);
+          ctx.lineTo(x + w, y + h * 0.68);
+          ctx.lineTo(x, y + h * 0.68);
+          ctx.closePath();
+          ctx.fill();
+          break;
+        }
+        case 'pumpkin':
+        case 'jackolantern': {
+          ctx.fillStyle = '#f97316';
+          ctx.beginPath();
+          ctx.ellipse(x + w / 2, y + h * 0.58, w * 0.45, h * 0.38, 0, 0, Math.PI * 2);
+          ctx.fill();
+          break;
+        }
+        case 'text':
+        case 'arrow':
+          break;
+        default: {
+          if (el.color) {
+            ctx.fillStyle = el.color;
+          } else if (el.behavior === 'hazard') {
+            ctx.fillStyle = '#ef4444';
+          } else if (el.behavior === 'coin') {
+            ctx.fillStyle = '#facc15';
+          } else if (el.behavior === 'spring') {
+            ctx.fillStyle = '#f43f5e';
+          } else {
+            ctx.fillStyle = elPal.accentColor;
+          }
+          ctx.fillRect(x, y, w, h);
+          break;
+        }
+      }
+    }
+
+    ctx.restore();
+  }, [map, compact]);
+
+  return (
+    <div
+      className={`relative overflow-hidden backdrop-blur-xl bg-slate-900/20 border border-white/60 dark:border-white/20 shadow-inner ${className}`}
+    >
+      <canvas
+        ref={canvasRef}
+        aria-label={`${map.title || 'Map'} preview`}
+        className="w-full h-full block"
+      />
+      <div className="pointer-events-none absolute inset-0 ring-1 ring-inset ring-white/25" />
+    </div>
+  );
+};

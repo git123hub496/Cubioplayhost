@@ -1,0 +1,636 @@
+import React, { useState, useEffect, useRef } from 'react';
+import confetti from 'canvas-confetti';
+import { GameMap, WorldRecordClaimResult } from '../types';
+import { likeMap, hasLikedMap, formatRecordTimeMs, formatMapAuthors } from '../services/mapStorage';
+import { sounds } from '../services/sound';
+import {
+  Trophy,
+  RotateCcw,
+  ArrowRight,
+  Heart,
+  Share2,
+  Check,
+  Cloud,
+  Users,
+  Sparkles,
+  Loader2,
+  ChevronLeft,
+  ChevronRight,
+  Layers,
+  Compass,
+} from 'lucide-react';
+import { FullScreenGlassShell } from './FullScreenGlassShell';
+import { PartyData, getPartyPlayerId } from '../services/partyService';
+
+interface VictoryModalProps {
+  map: GameMap;
+  clearTimeMs: number;
+  deaths: number;
+  isVerificationMode?: boolean;
+  checkingWorldRecord?: boolean;
+  worldRecordResult?: WorldRecordClaimResult | null;
+  petsEquippedBlockedWr?: boolean;
+  party?: PartyData | null;
+  onSelectPartyWorldStage?: (stageIndex: number) => void;
+  worldProgress?: {
+    worldTitle: string;
+    currentStageIndex: number;
+    totalStages: number;
+    hasNextStage: boolean;
+  } | null;
+  onNextWorldStage?: () => void;
+  onReturnToWorldTimeline?: () => void;
+  onReplay: () => void;
+  onPlayAnother?: () => void;
+  onSeeCubioMaps?: () => void;
+  onBackToMenu: () => void;
+  onContinueToPublish?: () => void;
+}
+
+export const VictoryModal: React.FC<VictoryModalProps> = ({
+  map,
+  clearTimeMs,
+  deaths,
+  isVerificationMode = false,
+  checkingWorldRecord = false,
+  worldRecordResult = null,
+  petsEquippedBlockedWr = false,
+  party = null,
+  onSelectPartyWorldStage,
+  worldProgress = null,
+  onNextWorldStage,
+  onReturnToWorldTimeline,
+  onReplay,
+  onPlayAnother,
+  onSeeCubioMaps,
+  onBackToMenu,
+  onContinueToPublish,
+}) => {
+  const [liked, setLiked] = useState(() => hasLikedMap(map.id));
+  const [copied, setCopied] = useState(false);
+  const myPartyPlayerId = getPartyPlayerId();
+  const isPartyHost = Boolean(party && party.hostId === myPartyPlayerId);
+  const celebratedWrRef = useRef(false);
+
+  const wonWorldRecord = Boolean(!isVerificationMode && worldRecordResult?.wonWorldRecord);
+  const isPetWrRun = Boolean(worldRecordResult?.isPetWorldRecord || petsEquippedBlockedWr);
+
+  useEffect(() => {
+    if (!wonWorldRecord || celebratedWrRef.current) return;
+    celebratedWrRef.current = true;
+    sounds.playWorldRecord();
+
+    const goldPalette = ['#facc15', '#fbbf24', '#f59e0b', '#fde047', '#38bdf8', '#34d399', '#f472b6'];
+    confetti({
+      particleCount: 110,
+      spread: 90,
+      origin: { x: 0.5, y: 0.52 },
+      colors: goldPalette,
+    });
+
+    const t1 = window.setTimeout(() => {
+      confetti({
+        particleCount: 65,
+        angle: 60,
+        spread: 65,
+        origin: { x: 0.14, y: 0.65 },
+        colors: goldPalette,
+      });
+      confetti({
+        particleCount: 65,
+        angle: 120,
+        spread: 65,
+        origin: { x: 0.86, y: 0.65 },
+        colors: goldPalette,
+      });
+    }, 180);
+
+    const t2 = window.setTimeout(() => {
+      confetti({
+        particleCount: 80,
+        spread: 110,
+        startVelocity: 32,
+        origin: { x: 0.5, y: 0.35 },
+        colors: ['#facc15', '#fde047', '#f59e0b', '#ffffff'],
+      });
+    }, 420);
+
+    return () => {
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
+    };
+  }, [wonWorldRecord]);
+
+  const formattedTime = (ms: number) => formatRecordTimeMs(ms);
+
+  const handleLike = async () => {
+    sounds.playCoin();
+    const success = await likeMap(map.id);
+    if (success) setLiked(true);
+  };
+
+  const handleShare = () => {
+    sounds.playClick();
+    const url = `${window.location.origin}${window.location.pathname}#/play/${map.id}`;
+    navigator.clipboard.writeText(url);
+    setCopied(true);
+    setTimeout(() => setCopied(false), 2000);
+  };
+
+  const titleText = isVerificationMode
+    ? 'Map Verified!'
+    : wonWorldRecord && isPetWrRun
+    ? 'New Pet World Record!'
+    : wonWorldRecord
+    ? 'New World Record!'
+    : worldProgress && !worldProgress.hasNextStage
+    ? 'World Complete!'
+    : worldProgress
+    ? `Stage ${worldProgress.currentStageIndex + 1} Clear!`
+    : 'Course Clear!';
+
+  const activeWrTimeMs = isPetWrRun
+    ? (worldRecordResult && worldRecordResult.newRecordTimeMs > 0
+        ? worldRecordResult.newRecordTimeMs
+        : map.petWorldRecordTimeMs) || 0
+    : (worldRecordResult && worldRecordResult.newRecordTimeMs > 0
+        ? worldRecordResult.newRecordTimeMs
+        : map.worldRecordTimeMs) || 0;
+  const activeWrHolder = isPetWrRun
+    ? (worldRecordResult && worldRecordResult.holderName
+        ? worldRecordResult.holderName
+        : map.petWorldRecordHolderName) || 'Player'
+    : (worldRecordResult && worldRecordResult.holderName
+        ? worldRecordResult.holderName
+        : map.worldRecordHolderName) || 'Player';
+  const activePetWrLabel =
+    worldRecordResult?.petNamesLabel || map.petWorldRecordPetsLabel || '';
+
+  return (
+    <FullScreenGlassShell
+      title={titleText}
+      subtitle={worldProgress ? `${worldProgress.worldTitle} · ${map.title}` : map.title}
+      icon={<Trophy className="w-5 h-5 text-amber-500 dark:text-amber-300" />}
+      onBack={
+        isVerificationMode
+          ? onContinueToPublish
+          : worldProgress && onReturnToWorldTimeline
+          ? onReturnToWorldTimeline
+          : onBackToMenu
+      }
+      backLabel={
+        isVerificationMode
+          ? 'Back to Editor'
+          : party
+          ? 'Party Lobby'
+          : worldProgress
+          ? 'World Timeline'
+          : 'Explore Maps'
+      }
+      maxWidthClass="max-w-xl"
+    >
+      <div className="backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 rounded-3xl p-6 sm:p-8 shadow-xl text-center space-y-5 relative overflow-hidden">
+        {wonWorldRecord && (
+          <div className="absolute -top-20 left-1/2 -translate-x-1/2 w-72 h-44 rounded-full bg-amber-400/25 blur-3xl pointer-events-none" />
+        )}
+
+        {/* Centerpiece Trophy Icon */}
+        <div className="relative w-24 h-24 mx-auto flex items-center justify-center">
+          {wonWorldRecord && (
+            <div className="absolute inset-0 rounded-3xl bg-amber-400/30 blur-xl animate-pulse" />
+          )}
+          <div
+            className={`relative w-20 h-20 rounded-3xl backdrop-blur-xl flex items-center justify-center shadow-lg transition-transform duration-500 ${
+              wonWorldRecord
+                ? 'bg-gradient-to-br from-amber-400/45 via-yellow-300/30 to-orange-400/40 border-2 border-amber-300/90 text-amber-500 dark:text-amber-200 scale-110 ring-4 ring-amber-400/30'
+                : 'bg-amber-400/25 border border-amber-400/50 text-amber-600 dark:text-amber-300'
+            }`}
+          >
+            <Trophy className={wonWorldRecord ? 'w-11 h-11 drop-shadow-md' : 'w-10 h-10'} />
+            {wonWorldRecord && (
+              <span className="absolute -top-2 -right-2 w-7 h-7 rounded-2xl backdrop-blur-xl bg-amber-500 border border-white/80 text-white flex items-center justify-center shadow-md">
+                <Sparkles className="w-3.5 h-3.5" />
+              </span>
+            )}
+          </div>
+        </div>
+
+        <div>
+          <h2 className="text-2xl font-black tracking-tight text-slate-900 dark:text-white mb-1">
+            {titleText}
+          </h2>
+          <p className="text-sm text-slate-600 dark:text-slate-300 font-medium">
+            {isVerificationMode
+              ? 'You cleared your own course from start to finish. It is now officially beatable and ready for publishing!'
+              : worldProgress && !worldProgress.hasNextStage
+              ? `You conquered every stage in "${worldProgress.worldTitle}"!`
+              : worldProgress
+              ? `Cleared Stage ${worldProgress.currentStageIndex + 1} of ${worldProgress.totalStages} in "${worldProgress.worldTitle}".`
+              : `You conquered "${map.title}" made by ${formatMapAuthors(map)}`}
+          </p>
+        </div>
+
+        {/* World Record or Pet World Record Winner Trophy Banner */}
+        {!isVerificationMode && wonWorldRecord && worldRecordResult && (
+          <div
+            className={`p-4 rounded-2xl backdrop-blur-2xl border shadow-lg text-center space-y-1 ${
+              isPetWrRun
+                ? 'bg-gradient-to-r from-pink-500/20 via-rose-400/15 to-amber-500/20 border-pink-400/60'
+                : 'bg-gradient-to-r from-amber-500/20 via-yellow-400/15 to-orange-500/20 border-amber-400/60'
+            }`}
+          >
+            <div
+              className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-xl backdrop-blur-md border text-[11px] font-black uppercase tracking-wider ${
+                isPetWrRun
+                  ? 'bg-pink-500/25 border-pink-300/60 text-pink-900 dark:text-pink-200'
+                  : 'bg-amber-500/25 border-amber-300/60 text-amber-900 dark:text-amber-200'
+              }`}
+            >
+              {isPetWrRun ? <Sparkles className="w-3.5 h-3.5" /> : <Trophy className="w-3.5 h-3.5" />}
+              <span>{isPetWrRun ? 'Pet World Record Claimed' : 'World Record Trophy Claimed'}</span>
+            </div>
+            <div className="text-sm font-black text-slate-900 dark:text-white pt-0.5">
+              {isPetWrRun ? 'Fastest Pet Clear: ' : 'Fastest Clear: '}
+              <span
+                className={`font-mono ${
+                  isPetWrRun ? 'text-pink-700 dark:text-pink-300' : 'text-amber-700 dark:text-amber-300'
+                }`}
+              >
+                {formattedTime(worldRecordResult.newRecordTimeMs)}
+              </span>
+            </div>
+            {isPetWrRun && activePetWrLabel && (
+              <div className="text-xs font-bold text-pink-800 dark:text-pink-200">
+                Pets: {activePetWrLabel}
+              </div>
+            )}
+            <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+              {worldRecordResult.isFirstRecord || !worldRecordResult.previousRecordTimeMs
+                ? isPetWrRun
+                  ? 'You set the first official Pet World Record on this map!'
+                  : 'You set the first official World Record on this map!'
+                : `Beat ${worldRecordResult.previousHolderName || 'previous record'} (${formattedTime(
+                    worldRecordResult.previousRecordTimeMs
+                  )}) by -${formattedTime(
+                    Math.max(10, worldRecordResult.previousRecordTimeMs - worldRecordResult.newRecordTimeMs)
+                  )}`}
+            </div>
+          </div>
+        )}
+
+        <div className="grid grid-cols-2 gap-3">
+          <div className="bg-white/65 dark:bg-white/10 backdrop-blur-xl border border-white/85 dark:border-white/15 rounded-2xl p-4 flex flex-col items-center shadow-sm">
+            <span className="text-[11px] uppercase font-bold text-slate-500 dark:text-slate-400 tracking-wider">
+              Completion Time
+            </span>
+            <span className="text-2xl font-mono font-black text-emerald-600 dark:text-emerald-300 tabular-nums mt-0.5">
+              {formattedTime(clearTimeMs)}
+            </span>
+          </div>
+
+          <div className="bg-white/65 dark:bg-white/10 backdrop-blur-xl border border-white/85 dark:border-white/15 rounded-2xl p-4 flex flex-col items-center shadow-sm">
+            <span className="text-[11px] uppercase font-bold text-slate-500 dark:text-slate-400 tracking-wider">
+              Deaths
+            </span>
+            <span className="text-2xl font-mono font-black text-rose-600 dark:text-rose-300 tabular-nums mt-0.5">
+              {deaths}
+            </span>
+          </div>
+        </div>
+
+        {/* Map World Record / Pet WR Status Bar (when not won or still checking) */}
+        {!isVerificationMode && !wonWorldRecord && (checkingWorldRecord || activeWrTimeMs > 0) && (
+          <div className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/[0.07] border border-white/80 dark:border-white/15 flex items-center justify-between gap-3 text-xs shadow-sm">
+            {checkingWorldRecord ? (
+              <div className="w-full flex items-center justify-center gap-2 text-slate-600 dark:text-slate-300 font-bold">
+                <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
+                <span>{isPetWrRun ? 'Checking Pet World Record...' : 'Checking World Record...'}</span>
+              </div>
+            ) : (
+              <>
+                <div className="flex items-center gap-2 min-w-0">
+                  {isPetWrRun ? (
+                    <Sparkles className="w-4 h-4 text-pink-500 dark:text-pink-300 shrink-0" />
+                  ) : (
+                    <Trophy className="w-4 h-4 text-amber-500 dark:text-amber-300 shrink-0" />
+                  )}
+                  <span className="font-bold text-slate-700 dark:text-slate-200 truncate">
+                    {isPetWrRun ? `Pet WR by ${activeWrHolder}` : `World Record by ${activeWrHolder}`}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <span
+                    className={`font-mono font-black tabular-nums ${
+                      isPetWrRun ? 'text-pink-700 dark:text-pink-300' : 'text-amber-700 dark:text-amber-300'
+                    }`}
+                  >
+                    {formattedTime(activeWrTimeMs)}
+                  </span>
+                  {clearTimeMs > activeWrTimeMs && (
+                    <span className="text-[11px] font-mono font-bold text-slate-500 dark:text-slate-400 tabular-nums">
+                      (+{formattedTime(clearTimeMs - activeWrTimeMs)})
+                    </span>
+                  )}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {party && (party.gameMode === 'race' || party.gameMode === 'coop') && (() => {
+          const finishes = Object.values(party.results?.playerFinishes || {}).sort(
+            (a, b) => a.rank - b.rank || a.finishTime - b.finishTime
+          );
+          const finishedIds = new Set(finishes.map((f) => f.id));
+          const remainingPlayers = Object.values(party.players || {}).filter(
+            (p) => !finishedIds.has(p.id)
+          );
+          if (finishes.length === 0 && remainingPlayers.length === 0) return null;
+          return (
+            <div className="rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/[0.06] border border-white/85 dark:border-white/15 p-4 text-left space-y-2.5 shadow-sm">
+              <div className="flex items-center justify-between text-[11px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                <span className="flex items-center gap-1.5">
+                  <Users className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
+                  <span>
+                    {party.gameMode === 'race' ? 'Race Standings' : 'Co-op Team Results'}
+                  </span>
+                </span>
+                <span>
+                  {Object.keys(party.players || {}).length}/{party.maxPlayers || 8} Players
+                </span>
+              </div>
+              <div className="space-y-1.5 max-h-44 overflow-y-auto pr-1">
+                {finishes.map((f) => {
+                  const isMe = f.id === myPartyPlayerId;
+                  const isFirst = f.rank === 1 && party.gameMode === 'race';
+                  return (
+                    <div
+                      key={f.id}
+                      className={`px-3 py-2 rounded-xl border flex items-center justify-between gap-2 text-xs ${
+                        isFirst
+                          ? 'bg-amber-500/20 border-amber-400/50 text-slate-900 dark:text-white font-black'
+                          : isMe
+                          ? 'bg-sky-500/15 border-sky-400/40 text-slate-900 dark:text-white font-bold'
+                          : 'bg-white/65 dark:bg-white/10 border-white/80 dark:border-white/15 text-slate-800 dark:text-slate-200 font-semibold'
+                      }`}
+                    >
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="font-mono font-black text-[11px] px-1.5 py-0.5 rounded-md bg-black/10 dark:bg-white/10 shrink-0">
+                          #{f.rank}
+                        </span>
+                        <span className="truncate">
+                          {f.name}
+                          {isMe ? ' (You)' : ''}
+                        </span>
+                      </div>
+                      <span className="font-mono font-bold text-emerald-700 dark:text-emerald-300 shrink-0 tabular-nums">
+                        {formattedTime(f.finishTime)}
+                      </span>
+                    </div>
+                  );
+                })}
+                {remainingPlayers.map((p) => {
+                  const isMe = p.id === myPartyPlayerId;
+                  return (
+                    <div
+                      key={p.id}
+                      className="px-3 py-2 rounded-xl border bg-white/45 dark:bg-white/[0.05] border-white/70 dark:border-white/10 text-xs text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2"
+                    >
+                      <span className="truncate font-semibold">
+                        {p.name}
+                        {isMe ? ' (You)' : ''}
+                      </span>
+                      <span className="text-[11px] font-bold uppercase tracking-wide text-slate-500 dark:text-slate-400 shrink-0">
+                        {isMe && clearTimeMs > 0 ? formattedTime(clearTimeMs) : 'In Progress'}
+                      </span>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          );
+        })()}
+
+        {/* Party World Back-and-Forth Stage Selector */}
+        {party && party.worldData && party.worldData.levels.length > 0 && (() => {
+          const currentIdx = party.worldStageIndex || 0;
+          const total = party.worldData.levels.length;
+          return (
+            <div className="rounded-2xl backdrop-blur-2xl bg-indigo-500/15 border border-indigo-400/40 p-4 text-left space-y-2.5 shadow-sm">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <Layers className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                  <span className="text-xs font-black text-slate-900 dark:text-white truncate">
+                    {party.worldData.title} · Stage {currentIdx + 1}/{total}
+                  </span>
+                </div>
+                {!isPartyHost && (
+                  <span className="text-[11px] font-semibold text-indigo-700 dark:text-indigo-300 shrink-0">
+                    Waiting for host
+                  </span>
+                )}
+              </div>
+
+              {isPartyHost && onSelectPartyWorldStage && (
+                <>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={currentIdx <= 0}
+                      onClick={() => {
+                        sounds.playClick();
+                        onSelectPartyWorldStage(currentIdx - 1);
+                      }}
+                      className="flex-1 py-2 px-3 rounded-xl bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 disabled:opacity-35 border border-white dark:border-white/20 text-xs font-black flex items-center justify-center gap-1 transition cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>Prev Stage</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={currentIdx >= total - 1}
+                      onClick={() => {
+                        sounds.playClick();
+                        onSelectPartyWorldStage(currentIdx + 1);
+                      }}
+                      className="flex-1 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 disabled:opacity-35 text-white text-xs font-black flex items-center justify-center gap-1 transition cursor-pointer disabled:cursor-not-allowed"
+                    >
+                      <span>Next Stage</span>
+                      <ChevronRight className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {party.worldData.levels.map((lvl, idx) => (
+                      <button
+                        key={lvl.id || idx}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          onSelectPartyWorldStage(idx);
+                        }}
+                        className={`px-2 py-1 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                          idx === currentIdx
+                            ? 'bg-indigo-600 text-white border-indigo-400'
+                            : 'bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white dark:border-white/15 text-slate-800 dark:text-slate-200'
+                        }`}
+                      >
+                        {idx + 1}. {lvl.title}
+                      </button>
+                    ))}
+                  </div>
+                </>
+              )}
+            </div>
+          );
+        })()}
+
+        {isVerificationMode ? (
+          <div className="flex flex-col gap-3">
+            <button
+              onClick={() => {
+                sounds.playVictory();
+                onContinueToPublish?.();
+              }}
+              className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+            >
+              <Cloud className="w-4 h-4 fill-current" />
+              <span>Back to Editor to Publish to Cloud</span>
+            </button>
+
+            <button
+              onClick={onReplay}
+              className="w-full py-3 rounded-2xl bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-white/90 dark:border-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Practice Again</span>
+            </button>
+          </div>
+        ) : worldProgress ? (
+          <div className="flex flex-col gap-3">
+            {worldProgress.hasNextStage && onNextWorldStage ? (
+              <button
+                onClick={() => {
+                  sounds.playClick();
+                  onNextWorldStage();
+                }}
+                className="w-full py-3.5 rounded-2xl bg-gradient-to-r from-emerald-500 to-teal-500 hover:from-emerald-400 hover:to-teal-400 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span>Next Stage (Stage {worldProgress.currentStageIndex + 2})</span>
+              </button>
+            ) : null}
+
+            <div className="flex items-center gap-2.5">
+              <button
+                onClick={onReplay}
+                className="flex-1 py-2.5 rounded-2xl bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-white/90 dark:border-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Replay Stage</span>
+              </button>
+
+              {onReturnToWorldTimeline && (
+                <button
+                  onClick={() => {
+                    sounds.playClick();
+                    onReturnToWorldTimeline();
+                  }}
+                  className="flex-1 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow cursor-pointer"
+                >
+                  <span>Back to World Timeline</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
+            </div>
+
+            {onSeeCubioMaps && (
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  onSeeCubioMaps();
+                }}
+                className="w-full py-2.5 rounded-2xl backdrop-blur-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-300/60 dark:border-sky-400/40 text-slate-900 dark:text-white font-black text-xs flex items-center justify-center gap-1.5 transition shadow-sm cursor-pointer"
+              >
+                <Compass className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
+                <span>See Cubio Maps</span>
+              </button>
+            )}
+          </div>
+        ) : (
+          <div className="flex flex-col gap-3">
+            <div className="flex items-center gap-2.5">
+              <button
+                onClick={handleLike}
+                disabled={liked}
+                className={`flex-1 py-2.5 rounded-2xl border text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                  liked
+                    ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-400/50'
+                    : 'bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white border-white/90 dark:border-white/20'
+                }`}
+              >
+                <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
+                <span>{liked ? 'Starred!' : 'Star This Map'}</span>
+              </button>
+
+              <button
+                onClick={handleShare}
+                className="px-4 py-2.5 rounded-2xl bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white border border-white/90 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                {copied ? <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-300" /> : <Share2 className="w-4 h-4" />}
+                <span>{copied ? 'Copied' : 'Share'}</span>
+              </button>
+            </div>
+
+            {onPlayAnother && (
+              <button
+                onClick={() => {
+                  sounds.playClick();
+                  onPlayAnother();
+                }}
+                className="w-full py-3.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span>Play Another Random Map</span>
+              </button>
+            )}
+
+            <div className="flex items-center gap-2.5">
+              {(!party || isPartyHost) && (
+                <button
+                  onClick={onReplay}
+                  className="flex-1 py-2.5 rounded-2xl bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-white/90 dark:border-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Play Again</span>
+                </button>
+              )}
+
+              <button
+                onClick={onBackToMenu}
+                className="flex-1 py-2.5 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow cursor-pointer"
+              >
+                <span>{party ? 'Party Lobby' : 'Explore Maps'}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+
+            {onSeeCubioMaps && (
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  onSeeCubioMaps();
+                }}
+                className="w-full py-2.5 rounded-2xl backdrop-blur-xl bg-sky-500/20 hover:bg-sky-500/35 border border-sky-300/60 dark:border-sky-400/40 text-slate-900 dark:text-white font-black text-xs flex items-center justify-center gap-1.5 transition shadow-sm cursor-pointer"
+              >
+                <Compass className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
+                <span>See Cubio Maps</span>
+              </button>
+            )}
+          </div>
+        )}
+      </div>
+    </FullScreenGlassShell>
+  );
+};

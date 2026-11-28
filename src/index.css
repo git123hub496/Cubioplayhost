@@ -1,0 +1,144 @@
+@import "tailwindcss";
+
+:root {
+  color-scheme: light dark;
+  --console-rail-w: clamp(148px, 14.2857vw, 280px);
+}
+
+/* Mobile web zoom-out feel so phone screens fit full UI layouts clearly */
+@media (max-width: 639px) {
+  html:not(.console-mode) {
+    font-size: 13px;
+  }
+}
+
+[data-gamepad-focused="true"] {
+  outline: 3px solid rgba(56, 189, 248, 0.95) !important;
+  outline-offset: 2px;
+  box-shadow: 0 0 0 6px rgba(56, 189, 248, 0.28), 0 10px 25px -5px rgba(14, 165, 233, 0.4) !important;
+  transform: translateY(-1px);
+  transition: box-shadow 140ms ease, transform 140ms ease, outline-color 140ms ease;
+}
+
+/* Console Mode: automatically enabled when a controller is detected */
+html.console-mode {
+  font-size: 16.5px;
+}
+
+@media (min-width: 1280px) {
+  html.console-mode {
+    font-size: 17.5px;
+  }
+}
+
+@media (min-width: 1600px) {
+  html.console-mode {
+    font-size: 19px;
+  }
+}
+
+html.console-mode [data-gamepad-focused="true"] {
+  outline: 4px solid rgba(56, 189, 248, 1) !important;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 8px rgba(56, 189, 248, 0.34), 0 14px 30px -6px rgba(14, 165, 233, 0.5) !important;
+  transform: scale(1.015);
+}
+
+/* Keep full-screen views & modals cleanly inside the right 6/7th area next to the left 1/7th Console rail */
+html.console-mode .w-screen {
+  width: 100%;
+}
+
+html.console-mode .fixed.inset-0:not([data-console-rail="true"]) {
+  left: var(--console-rail-w);
+  width: auto;
+}
+
+@keyframes cagDanceGroove {
+  0%, 100% {
+    transform: translateY(0) rotate(-4deg) scaleX(1.04) scaleY(0.95);
+  }
+  25% {
+    transform: translateY(-9px) rotate(5deg) scaleX(0.95) scaleY(1.06);
+  }
+  50% {
+    transform: translateY(0) rotate(4deg) scaleX(1.06) scaleY(0.93);
+  }
+  75% {
+    transform: translateY(-11px) rotate(-5deg) scaleX(0.94) scaleY(1.07);
+  }
+}
+
+@keyframes cagDanceBounce {
+  0%, 100% {
+    transform: translateY(0) scaleX(1.08) scaleY(0.9);
+  }
+  30% {
+    transform: translateY(-13px) rotate(-6deg) scaleX(0.93) scaleY(1.08);
+  }
+  55% {
+    transform: translateY(0) scaleX(1.07) scaleY(0.92);
+  }
+  80% {
+    transform: translateY(-10px) rotate(6deg) scaleX(0.95) scaleY(1.06);
+  }
+}
+
+@keyframes cagDanceSway {
+  0%, 100% {
+    transform: translateY(-1px) translateX(-3px) rotate(-7deg) scaleX(1.02) scaleY(0.97);
+  }
+  25% {
+    transform: translateY(-10px) translateX(0px) rotate(0deg) scaleX(0.94) scaleY(1.07);
+  }
+  50% {
+    transform: translateY(-1px) translateX(3px) rotate(7deg) scaleX(1.02) scaleY(0.97);
+  }
+  75% {
+    transform: translateY(-8px) translateX(0px) rotate(0deg) scaleX(0.95) scaleY(1.05);
+  }
+}
+
+@keyframes cagMusicFloat {
+  0%, 100% {
+    transform: translateY(2px) rotate(-8deg) scale(0.92);
+    opacity: 0.55;
+  }
+  50% {
+    transform: translateY(-7px) rotate(10deg) scale(1.08);
+    opacity: 1;
+  }
+}
+
+.cag-dance-groove {
+  animation: cagDanceGroove 0.92s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  transform-origin: bottom center;
+  will-change: transform;
+}
+
+.cag-dance-bounce {
+  animation: cagDanceBounce 0.84s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  transform-origin: bottom center;
+  will-change: transform;
+}
+
+.cag-dance-sway {
+  animation: cagDanceSway 1.05s cubic-bezier(0.45, 0.05, 0.55, 0.95) infinite;
+  transform-origin: bottom center;
+  will-change: transform;
+}
+
+.cag-music-float {
+  animation: cagMusicFloat 1.4s ease-in-out infinite;
+  will-change: transform, opacity;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cag-dance-groove,
+  .cag-dance-bounce,
+  .cag-dance-sway,
+  .cag-music-float {
+    animation: none;
+  }
+}
+
