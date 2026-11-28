@@ -1,13 +1,16 @@
 name: Deploy to GitHub Pages
 
+
 on:
   push:
     branches: ["main"]
+
 
 permissions:
   contents: read
   pages: write
   id-token: write
+
 
 jobs:
   build-and-deploy:
@@ -16,11 +19,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
-          node-version: 20
-      - run: npm install
+          node-version: 22
+      - run: npm install --legacy-peer-deps
       - run: npm run build
       - uses: actions/upload-pages-artifact@v3
         with:
           path: ./dist
       - uses: actions/deploy-pages@v4
-      
