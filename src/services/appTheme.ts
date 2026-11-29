@@ -45,19 +45,19 @@ export function useAppTheme(): AppThemeState {
 }
 
 export function getThemeBackgroundClass(_active: ActiveSeasonalTheme): string {
-  return 'bg-orange-200 dark:bg-orange-950';
+  return 'bg-[#ffc285] dark:bg-[#291002]';
 }
 
 export function getThemeHeaderClass(_active: ActiveSeasonalTheme): string {
-  return 'backdrop-blur-2xl bg-orange-100/65 dark:bg-orange-950/65 border-b border-orange-300/60 dark:border-orange-700/40';
+  return 'backdrop-blur-2xl bg-[#ffd9b3]/75 dark:bg-[#3b1803]/75 border-b border-[#ffaa55]/60 dark:border-[#9e4708]/50';
 }
 
 export function getThemeModalSurfaceClass(_active: ActiveSeasonalTheme): string {
-  return 'backdrop-blur-3xl bg-orange-100/90 dark:bg-orange-950/90 border border-orange-300/70 dark:border-orange-700/50 shadow-lg';
+  return 'backdrop-blur-3xl bg-[#ffd9b3]/95 dark:bg-[#291002]/95 border border-[#ffaa55]/70 dark:border-[#9e4708]/60 shadow-xl';
 }
 
 export function getThemeModalOverlayClass(_active: ActiveSeasonalTheme): string {
-  return 'backdrop-blur-xl bg-orange-950/55 dark:bg-orange-950/75';
+  return 'backdrop-blur-xl bg-[#1a0901]/55 dark:bg-[#1a0901]/75';
 }
 
 interface GlobalSeasonalBackdropProps {
@@ -117,7 +117,7 @@ export const GlobalSeasonalBackdrop: React.FC<GlobalSeasonalBackdropProps> = ({
 
         ctx.save();
         ctx.globalAlpha = p.alpha;
-        ctx.fillStyle = p.phase % 2 > 1 ? '#fb923c' : '#f59e0b';
+        ctx.fillStyle = p.phase % 2 > 1 ? '#ff9429' : '#ffaa55';
         ctx.beginPath();
         ctx.arc(p.x, p.y, p.r * 0.85, 0, Math.PI * 2);
         ctx.fill();
