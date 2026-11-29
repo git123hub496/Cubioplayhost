@@ -570,7 +570,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
                 }`}
               >
                 <Heart className={`w-4 h-4 ${liked ? 'fill-current' : ''}`} />
-                <span>{liked ? 'Starred!' : 'Star This Map'}</span>
+                <span>{liked ? 'Starred!' : 'Like This Map'}</span>
               </button>
 
               <button
