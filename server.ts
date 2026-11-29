@@ -4251,6 +4251,15 @@ Return ONLY valid JSON with:
     return rawText.trim().slice(0, 240);
   }
 
+  function escapeHtml(raw: string): string {
+    return String(raw || '')
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;')
+      .replace(/'/g, '&#39;');
+  }
+
   async function dispatchVerificationEmail(
     toEmail: string,
     code: string,
@@ -4262,41 +4271,77 @@ Return ONLY valid JSON with:
     const webhookUrl = (process.env.EMAIL_WEBHOOK_URL || '').trim();
     const fromAddr = (process.env.EMAIL_FROM || 'Cubio <noreply@cubioplay.com>').trim();
 
-    const safeUser = stripEmojis(String(username || '')).slice(0, 32);
+    const safeUser = stripEmojis(String(username || '')).trim().slice(0, 32) || 'Player';
     const subject =
       purpose === 'verify_email'
-        ? 'Cubio Email Verification Code'
+        ? `Verify ${toEmail} for Cubio account ${safeUser}`
         : purpose === 'reset_password'
-        ? 'Cubio Password Recovery Code'
-        : 'Cubio One-Time Sign-In Code';
-    const actionText =
+        ? 'Your Cubio password recovery verification code'
+        : 'Your Cubio sign-in verification code';
+
+    const verifyBannerLine =
       purpose === 'verify_email'
-        ? 'verify your email address'
+        ? `The Account ${safeUser} would like to make ${toEmail} the verification email.`
         : purpose === 'reset_password'
-        ? 'reset your account password'
-        : 'sign in to your account';
+        ? `Account ${safeUser} requested a password reset code.`
+        : `Account ${safeUser} requested a one-time sign-in code.`;
 
     const textBody = [
-      safeUser ? `Hello ${safeUser},` : 'Hello,',
+      verifyBannerLine,
       '',
-      `Your 6-digit Cubio verification code to ${actionText} is: ${code}`,
+      `Your Cubio verification code is ${code}`,
       '',
       'This code expires in 10 minutes. Never share this code with anyone.',
       'https://cubioplay.com',
     ].join('\n');
 
+    const htmlUser = escapeHtml(safeUser);
+    const htmlEmail = escapeHtml(toEmail);
+    const htmlCode = escapeHtml(code);
+    const htmlSubject = escapeHtml(subject);
+    const htmlBanner =
+      purpose === 'verify_email'
+        ? `The Account <strong>${htmlUser}</strong> would like to make <strong>${htmlEmail}</strong> the verification email.`
+        : purpose === 'reset_password'
+        ? `Use this code to reset the password for Cubio account <strong>${htmlUser}</strong>.`
+        : `Use this code to sign in to Cubio account <strong>${htmlUser}</strong>.`;
+
     const htmlBody = `
-      <div style="font-family:sans-serif;max-width:480px;margin:0 auto;padding:24px;border-radius:16px;border:1px solid #e2e8f0;">
-        <h2 style="margin:0 0 8px 0;color:#0f172a;">${subject}</h2>
-        <p style="margin:0 0 16px 0;color:#475569;font-size:14px;">
-          ${safeUser ? `Hello ${safeUser}, use` : 'Use'} this 6-digit code to ${actionText}:
-        </p>
-        <div style="font-size:32px;font-weight:800;letter-spacing:8px;padding:16px;text-align:center;background:#f1f5f9;border-radius:12px;color:#0f172a;font-family:monospace;">
-          ${code}
+      <div style="margin:0;padding:28px 16px;background:linear-gradient(135deg,#fff3e4 0%,#ffd2a6 52%,#ffedd5 100%);font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;color:#291002;">
+        <div style="max-width:500px;margin:0 auto;padding:28px;border-radius:26px;background:rgba(255,255,255,0.78);border:1px solid rgba(255,255,255,0.92);box-shadow:0 20px 45px rgba(154,52,18,0.14);">
+          <table role="presentation" cellpadding="0" cellspacing="0" style="margin:0 0 18px 0;">
+            <tr>
+              <td style="vertical-align:middle;padding-right:12px;">
+                <div style="width:40px;height:40px;border-radius:12px;background:linear-gradient(135deg,#fb923c,#ea580c);border:2px solid rgba(255,255,255,0.9);box-shadow:0 6px 14px rgba(234,88,12,0.28);text-align:center;line-height:40px;">
+                  <span style="display:inline-block;width:5px;height:8px;background:#ffffff;border-radius:3px;margin:0 2px;vertical-align:middle;"></span>
+                  <span style="display:inline-block;width:5px;height:8px;background:#ffffff;border-radius:3px;margin:0 2px;vertical-align:middle;"></span>
+                </div>
+              </td>
+              <td style="vertical-align:middle;">
+                <div style="font-size:20px;font-weight:900;letter-spacing:-0.02em;color:#431407;line-height:1.1;">Cubio</div>
+                <div style="font-size:11px;font-weight:700;letter-spacing:0.06em;text-transform:uppercase;color:#c2410c;">${htmlSubject}</div>
+              </td>
+            </tr>
+          </table>
+
+          <div style="margin:0 0 18px 0;padding:14px 16px;border-radius:16px;background:rgba(255,237,213,0.75);border:1px solid rgba(251,146,60,0.45);font-size:14px;line-height:1.55;color:#431407;">
+            ${htmlBanner}
+          </div>
+
+          <div style="font-size:13px;font-weight:800;color:#7c2d12;margin:0 0 8px 0;text-align:center;">
+            Your Cubio verification code is
+          </div>
+
+          <div style="font-size:34px;font-weight:900;letter-spacing:10px;padding:18px 14px;text-align:center;background:linear-gradient(135deg,rgba(255,255,255,0.92),rgba(255,237,213,0.88));border:1px solid rgba(249,115,22,0.4);border-radius:18px;color:#ea580c;font-family:ui-monospace,SFMono-Regular,Menlo,Monaco,Consolas,monospace;box-shadow:inset 0 1px 0 rgba(255,255,255,0.9);">
+            ${htmlCode}
+          </div>
+
+          <p style="margin:18px 0 0 0;color:#7c2d12;font-size:12px;line-height:1.5;text-align:center;opacity:0.85;">
+            This code expires in 10 minutes. Never share it with anyone.
+            <br />
+            <a href="https://cubioplay.com" style="color:#ea580c;font-weight:800;text-decoration:none;">cubioplay.com</a>
+          </p>
         </div>
-        <p style="margin:16px 0 0 0;color:#64748b;font-size:12px;">
-          This code expires in 10 minutes. Sent for cubioplay.com.
-        </p>
       </div>
     `;
 

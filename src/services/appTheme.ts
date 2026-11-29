@@ -53,7 +53,7 @@ export function getThemeHeaderClass(_active: ActiveSeasonalTheme): string {
 }
 
 export function getThemeModalSurfaceClass(_active: ActiveSeasonalTheme): string {
-  return 'backdrop-blur-3xl bg-[#ffd9b3]/95 dark:bg-[#291002]/95 border border-[#ffaa55]/70 dark:border-[#9e4708]/60 shadow-xl';
+  return 'backdrop-blur-3xl bg-[#ffd9b3]/72 dark:bg-[#291002]/68 border border-[#ffaa55]/70 dark:border-[#9e4708]/60 shadow-xl';
 }
 
 export function getThemeModalOverlayClass(_active: ActiveSeasonalTheme): string {

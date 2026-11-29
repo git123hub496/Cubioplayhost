@@ -5,7 +5,12 @@ import {AuthGate} from './components/AuthGate.tsx';
 import {BackgroundHosts} from './components/BackgroundHosts.tsx';
 import {EmbedView, getEmbedMapCode} from './components/EmbedView.tsx';
 import {TermsView} from './components/TermsView.tsx';
+import {syncLiquidGlassRootClass} from './services/liquidGlassService.ts';
+import {GlobalSeasonalBackdrop, getThemeBackgroundClass} from './services/appTheme.ts';
 import './index.css';
+
+// Initialize Apple-only Real Liquid Glass (Mac / iPad / iPhone) vs clean fallback glass before first paint.
+syncLiquidGlassRootClass();
 
 // public/404.html stores the path it was asked for, so deep links such as
 // /embed/CAG-ABC123 or /terms survive static hosting (GitHub Pages) with no server rewrites.
@@ -17,11 +22,39 @@ try {
   }
 } catch {}
 
-function isFramed(): boolean {
+function isTrustedPreviewHost(originOrUrl: string): boolean {
+  if (!originOrUrl) return false;
   try {
-    return window.self !== window.top;
+    const host = new URL(originOrUrl).hostname.toLowerCase();
+    return (
+      host === window.location.hostname.toLowerCase() ||
+      host === 'aistudio.google.com' ||
+      host === 'makersuite.google.com' ||
+      host === 'ai.dev' ||
+      host.endsWith('.scf.usercontent.goog') ||
+      host.endsWith('.aistudio.usercontent.goog')
+    );
   } catch {
-    return true; // cross-origin parent: we ARE framed
+    return false;
+  }
+}
+
+function isFramedExternally(): boolean {
+  try {
+    if (window.self === window.top) return false;
+    const ancestors = window.location.ancestorOrigins;
+    if (ancestors && ancestors.length > 0) {
+      if (isTrustedPreviewHost(ancestors[0])) return false;
+    }
+    if (document.referrer && isTrustedPreviewHost(document.referrer)) {
+      return false;
+    }
+    return true;
+  } catch {
+    if (document.referrer && isTrustedPreviewHost(document.referrer)) {
+      return false;
+    }
+    return true;
   }
 }
 
@@ -38,32 +71,24 @@ const root = createRoot(document.getElementById('root')!);
 if (embedCode) {
   // /embed/{map code} is the ONLY page allowed inside someone else's site.
   root.render(<EmbedView code={embedCode} />);
-} else if (isFramed()) {
+} else if (isFramedExternally()) {
   root.render(
     <div
-      style={{
-        position: 'fixed',
-        inset: 0,
-        display: 'flex',
-        alignItems: 'center',
-        justifyContent: 'center',
-        background: '#0f172a',
-        color: '#fff',
-        fontFamily: 'system-ui, sans-serif',
-        textAlign: 'center',
-        padding: 24,
-      }}
+      className={`fixed inset-0 flex items-center justify-center p-6 text-center ${getThemeBackgroundClass(
+        'normal'
+      )} text-slate-900 dark:text-white`}
     >
-      <div>
-        <div style={{fontSize: 18, fontWeight: 800, marginBottom: 8}}>Cubio can't be embedded here</div>
-        <div style={{fontSize: 14, opacity: 0.8, marginBottom: 12}}>
-          Only maps can be embedded, using their /embed/ link.
+      <GlobalSeasonalBackdrop withParticles={false} fixed={true} />
+      <div className="relative z-10 w-full max-w-md rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 p-6 sm:p-8 shadow-2xl space-y-3">
+        <div className="text-lg font-black">Cubio can't be embedded here</div>
+        <div className="text-sm font-semibold text-slate-700 dark:text-slate-200">
+          Only individual maps can be embedded, using their /embed/ link.
         </div>
         <a
           href="https://cubioplay.com"
-          target="_blank"
+          target="_top"
           rel="noopener noreferrer"
-          style={{color: '#7dd3fc', fontWeight: 700}}
+          className="inline-flex items-center justify-center px-5 py-2.5 rounded-2xl backdrop-blur-xl bg-sky-500/90 hover:bg-sky-400 text-white text-sm font-black shadow transition"
         >
           Open cubioplay.com
         </a>

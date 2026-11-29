@@ -181,6 +181,8 @@ interface GameCanvasProps {
   splitPeerMeta?: { name: string; avatar: AvatarConfig } | null;
   onSplitLocalPos?: (pos: PlayerPosition) => void;
   compactSplitHud?: boolean;
+  disableEscapeExit?: boolean;
+  disableKShortcut?: boolean;
 }
 
 interface Particle {
@@ -3067,7 +3069,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         if (code === 'Escape') {
-          onExitRef.current();
+          if (!disableEscapeExit) {
+            onExitRef.current();
+          }
           return;
         }
 
@@ -3129,7 +3133,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (code === 'KeyM') {
           handleToggleMute();
         }
-        if ((code === 'KeyK' || e.key === 'k' || e.key === 'K') && !isVerificationMode && onPlayAnotherRef.current) {
+        if (!disableKShortcut && (code === 'KeyK' || e.key === 'k' || e.key === 'K') && !isVerificationMode && onPlayAnotherRef.current) {
           sounds.playClick();
           onPlayAnotherRef.current();
         }

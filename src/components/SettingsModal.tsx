@@ -15,6 +15,7 @@ import {
   useFpsCap,
   useLowRamMode,
 } from '../services/fpsService';
+import { useLiquidGlass } from '../services/liquidGlassService';
 import { sounds } from '../services/sound';
 import {
   SlidersHorizontal,
@@ -32,6 +33,7 @@ import {
   Gauge,
   Cpu,
   Globe,
+  Sparkles,
 } from 'lucide-react';
 
 interface SettingsModalProps {
@@ -62,6 +64,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const fpsCap = useFpsCap();
   const { mode: lowRamMode, active: lowRamActive } = useLowRamMode();
   const detectedLowRamHardware = isDeviceLowRamHardware();
+  const liquidGlass = useLiquidGlass();
 
   if (showMergeAccounts) {
     return (
@@ -256,6 +259,62 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 );
               })}
             </div>
+          </div>
+
+          {/* Real Liquid Glass Toggle (Mac, iPad, iPhone only) */}
+          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="p-3 rounded-2xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shadow-sm text-sky-600 dark:text-sky-300">
+                <Sparkles className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                  <span>Liquid Glass</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                      liquidGlass.active
+                        ? 'bg-sky-500/20 text-sky-800 dark:text-sky-200'
+                        : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {liquidGlass.active
+                      ? `Active (${liquidGlass.platform})`
+                      : liquidGlass.supported
+                        ? 'Disabled'
+                        : 'Fallback Glass'}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  {liquidGlass.supported
+                    ? liquidGlass.enabled
+                      ? `Real Liquid Glass optics enabled for ${liquidGlass.platform}. Disable anytime for standard blurred glass.`
+                      : `Real Liquid Glass is turned off on this ${liquidGlass.platform}; using clean blurred glass fallback.`
+                    : 'Clean blurred glass fallback active. Real Liquid Glass is strictly enabled only on Mac, iPad, and iPhone.'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                liquidGlass.setEnabled(!liquidGlass.enabled);
+              }}
+              className={`px-4 py-2.5 rounded-2xl border text-xs font-bold whitespace-nowrap shrink-0 shadow-sm transition cursor-pointer ${
+                !liquidGlass.supported
+                  ? 'bg-white/55 dark:bg-white/10 border-white/75 dark:border-white/20 text-slate-700 dark:text-slate-200'
+                  : liquidGlass.enabled
+                    ? 'bg-sky-600 hover:bg-sky-500 border-sky-400 text-white'
+                    : 'bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/90 dark:border-white/20 text-slate-800 dark:text-white'
+              }`}
+            >
+              {!liquidGlass.supported
+                ? liquidGlass.enabled
+                  ? 'Apple Only (Auto)'
+                  : 'Apple Only (Off)'
+                : liquidGlass.enabled
+                  ? 'Enabled (Disable)'
+                  : 'Disabled (Enable)'}
+            </button>
           </div>
 
           {/* Advanced Plugins Toggle (Hidden by default) */}

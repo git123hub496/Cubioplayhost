@@ -1,7 +1,8 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import { FileText } from 'lucide-react';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { TOS_VERSION } from '../services/tosService';
+import { syncLiquidGlassDocumentState } from '../services/liquidGlassService';
 
 const SECTIONS: Array<{ title: string; body: string[] }> = [
   {
@@ -93,16 +94,22 @@ interface TermsViewProps {
 }
 
 /** Public page at /terms. */
-export const TermsView: React.FC<TermsViewProps> = ({ onBack }) => (
-  <FullScreenGlassShell
-    title="Terms of Service"
-    subtitle="Please read before using Cubio"
-    icon={<FileText className="w-5 h-5" />}
-    onBack={onBack}
-    maxWidthClass="max-w-3xl"
-  >
-    <div className="rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/15 p-5 sm:p-8 shadow-lg">
-      <TermsText />
-    </div>
-  </FullScreenGlassShell>
-);
+export const TermsView: React.FC<TermsViewProps> = ({ onBack }) => {
+  useEffect(() => {
+    syncLiquidGlassDocumentState();
+  }, []);
+
+  return (
+    <FullScreenGlassShell
+      title="Terms of Service"
+      subtitle="Please read before using Cubio"
+      icon={<FileText className="w-5 h-5" />}
+      onBack={onBack}
+      maxWidthClass="max-w-3xl"
+    >
+      <div className="rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/15 p-5 sm:p-8 shadow-lg">
+        <TermsText />
+      </div>
+    </FullScreenGlassShell>
+  );
+};

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MessageSquare, Send, Users } from 'lucide-react';
+import { MapPin, MessageSquare, Send, Users } from 'lucide-react';
 import { AvatarConfig, ChatMessage, ChatRoom } from '../types';
 import {
   fetchDiscoverablePlayers,
@@ -15,6 +15,7 @@ import {
 } from '../services/chatNotificationService';
 import { getMyCreatorId } from '../services/mapStorage';
 import { AvatarRenderer } from './AvatarRenderer';
+import { MapPreviewCard, ReactionBar, ShareMapModal, extractMapIds } from './ChatExtras';
 import { sounds } from '../services/sound';
 
 interface PauseMenuChatPanelProps {
@@ -35,6 +36,8 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
   const [unreadByRoom, setUnreadByRoom] = useState<Record<string, number>>({});
   const [draftReply, setDraftReply] = useState('');
   const [sending, setSending] = useState(false);
+  const [sendError, setSendError] = useState<string | null>(null);
+  const [showShareMap, setShowShareMap] = useState(false);
   const [discoverableUsers, setDiscoverableUsers] = useState<
     Array<{ id: string; name: string; avatar?: AvatarConfig | null }>
   >([]);
@@ -146,9 +149,10 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
     e.preventDefault();
     if (!selectedRoom || !draftReply.trim() || sending) return;
     setSending(true);
+    setSendError(null);
     sounds.playClick();
+    const text = draftReply.trim();
     try {
-      const text = draftReply.trim();
       setDraftReply('');
       await sendChatMessage(selectedRoom.id, {
         senderId: myId,
@@ -157,6 +161,9 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
         text,
         type: 'text',
       });
+    } catch (err) {
+      setDraftReply(text);
+      setSendError(err instanceof Error ? err.message : 'Message failed to send.');
     } finally {
       setSending(false);
     }
@@ -278,10 +285,24 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
                       Quick Party Invite ({msg.partyCode}): {msg.partyMapTitle || msg.text}
                     </div>
                   ) : (
-                    <div className="text-xs font-medium break-words whitespace-pre-wrap">
-                      {msg.text}
-                    </div>
+                    <>
+                      {msg.text && (
+                        <div className="text-xs font-medium break-words whitespace-pre-wrap">
+                          {msg.text}
+                        </div>
+                      )}
+                      {msg.type === 'map_share' && msg.mapId ? (
+                        <MapPreviewCard
+                          mapId={msg.mapId}
+                          fallbackTitle={msg.mapTitle}
+                          fallbackAuthor={msg.mapAuthor}
+                        />
+                      ) : (
+                        extractMapIds(msg.text).map((id) => <MapPreviewCard key={id} mapId={id} />)
+                      )}
+                    </>
                   )}
+                  <ReactionBar roomId={selectedRoom!.id} message={msg} myName={myName} />
                 </div>
                 {isMine && (
                   <div className="shrink-0 mb-0.5">
@@ -295,11 +316,29 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
         <div ref={messagesEndRef} />
       </div>
 
+      {sendError && (
+        <div className="px-3 py-1.5 text-[11px] font-bold text-rose-200 bg-rose-500/20 border-t border-rose-400/40">
+          {sendError}
+        </div>
+      )}
+
       {/* Reply Box */}
       <form
         onSubmit={handleSendReply}
         className="p-3 border-t border-white/15 backdrop-blur-xl bg-white/[0.06] flex items-center gap-2"
       >
+        <button
+          type="button"
+          disabled={!selectedRoom}
+          onClick={() => {
+            sounds.playClick();
+            setShowShareMap(true);
+          }}
+          className="p-2 rounded-2xl backdrop-blur-md bg-emerald-500/80 hover:bg-emerald-400 border border-emerald-300/50 text-white cursor-pointer disabled:opacity-45 shrink-0"
+          title="Share a map"
+        >
+          <MapPin className="w-3.5 h-3.5" />
+        </button>
         <input
           type="text"
           value={draftReply}
@@ -317,6 +356,23 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
           <span>Send</span>
         </button>
       </form>
+      {showShareMap && selectedRoom && (
+        <ShareMapModal
+          onClose={() => setShowShareMap(false)}
+          onSend={async (map, caption) => {
+            await sendChatMessage(selectedRoom.id, {
+              senderId: myId,
+              senderName: myName,
+              senderAvatarJson: JSON.stringify(avatar),
+              text: caption,
+              type: 'map_share',
+              mapId: map.id,
+              mapTitle: map.title,
+              mapAuthor: map.authorName,
+            });
+          }}
+        />
+      )}
     </aside>
   );
 };

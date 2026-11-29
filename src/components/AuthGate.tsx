@@ -69,8 +69,8 @@ const LanderView: React.FC<{ onOpenAuth: (mode: 'login' | 'register') => void }>
             onExit={() => setRound((r) => r + 1)}
           />
           {won && (
-            <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/70 backdrop-blur-md p-4">
-              <div className="max-w-sm text-center space-y-3 text-white">
+            <div className="absolute inset-0 z-50 flex items-center justify-center bg-slate-950/45 backdrop-blur-xl p-4">
+              <div className="max-w-sm rounded-3xl backdrop-blur-2xl bg-white/15 border border-white/30 p-6 text-center space-y-3 text-white shadow-2xl">
                 <div className="text-2xl font-black">You cleared it!</div>
                 <p className="text-sm font-semibold opacity-90">
                   Make an account to save your progress, build your own maps, and play with friends.
@@ -79,7 +79,7 @@ const LanderView: React.FC<{ onOpenAuth: (mode: 'login' | 'register') => void }>
                   <button
                     type="button"
                     onClick={() => onOpenAuth('register')}
-                    className="px-4 py-2 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-white text-sm font-black cursor-pointer"
+                    className="px-4 py-2 rounded-2xl backdrop-blur-xl bg-emerald-500/90 hover:bg-emerald-400 border border-emerald-300/60 text-white text-sm font-black cursor-pointer"
                   >
                     Create account
                   </button>
@@ -89,7 +89,7 @@ const LanderView: React.FC<{ onOpenAuth: (mode: 'login' | 'register') => void }>
                       setWon(false);
                       setRound((r) => r + 1);
                     }}
-                    className="px-4 py-2 rounded-2xl bg-white/15 hover:bg-white/25 border border-white/30 text-sm font-black cursor-pointer"
+                    className="px-4 py-2 rounded-2xl backdrop-blur-xl bg-white/15 hover:bg-white/25 border border-white/30 text-sm font-black cursor-pointer"
                   >
                     Play again
                   </button>

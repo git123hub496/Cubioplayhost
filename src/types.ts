@@ -426,6 +426,7 @@ export type AppView =
   | 'chat'
   | 'fetcher'
   | 'monitor'
+  | 'embed'
   | 'market';
 
 export type LeaderboardCategory =

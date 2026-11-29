@@ -27,6 +27,7 @@ import { SoundEditorView } from './components/SoundEditorView';
 import { ChatView } from './components/ChatView';
 import { FetcherView } from './components/FetcherView';
 import { MonitorView } from './components/MonitorView';
+import { EmbedPortalView } from './components/EmbedView';
 import { PetMarketView } from './components/PetMarketView';
 import {
   PartyData,
@@ -553,6 +554,15 @@ export default function App() {
     ) {
       // MonitorView itself refuses anyone who is not signed in as Cubio.
       setCurrentView('monitor');
+      return;
+    }
+
+    if (
+      cleanLowerPath === '/embed' ||
+      cleanLowerHash === '#embed' ||
+      cleanLowerHash === '#/embed'
+    ) {
+      setCurrentView('embed');
       return;
     }
 
@@ -1107,7 +1117,8 @@ export default function App() {
     currentView === 'sound-editor' ||
     currentView === 'chat' ||
     currentView === 'fetcher' ||
-    currentView === 'monitor';
+    currentView === 'monitor' ||
+    currentView === 'embed';
 
   return (
     <div className="w-screen h-screen flex overflow-hidden bg-gradient-to-br from-sky-200 via-indigo-100 to-rose-100 dark:from-slate-900 dark:via-indigo-950 dark:to-purple-950 font-sans">
@@ -1336,8 +1347,10 @@ export default function App() {
         />
       )}
 
-      {/* 2D. Data Fetcher (/fetcher) */}
+      {/* 2D. Data Fetcher (/fetcher), Monitor (/monitor), Embed Portal (/embed) */}
       {currentView === 'monitor' && <MonitorView onBack={goHomeScreen} />}
+
+      {currentView === 'embed' && <EmbedPortalView onBack={goHomeScreen} />}
 
       {currentView === 'fetcher' && (
         <FetcherView onBack={goHomeScreen} />

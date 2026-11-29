@@ -45,14 +45,29 @@ export const BackgroundHosts: React.FC = () => {
 
   const tone =
     current.severity === 'final'
-      ? { box: 'border-rose-400/70 bg-rose-950/90', btn: 'bg-rose-500 hover:bg-rose-400', Icon: ShieldAlert, label: 'Final warning' }
+      ? {
+          box: 'border-rose-300/60 bg-rose-950/55',
+          btn: 'bg-rose-500/90 hover:bg-rose-400 border border-rose-300/60',
+          Icon: ShieldAlert,
+          label: 'Final warning',
+        }
       : current.severity === 'warning'
-        ? { box: 'border-amber-400/70 bg-amber-950/90', btn: 'bg-amber-500 hover:bg-amber-400', Icon: AlertTriangle, label: 'Warning' }
-        : { box: 'border-sky-400/70 bg-sky-950/90', btn: 'bg-sky-500 hover:bg-sky-400', Icon: Bell, label: 'Notice' };
+        ? {
+            box: 'border-amber-300/60 bg-amber-950/55',
+            btn: 'bg-amber-500/90 hover:bg-amber-400 border border-amber-300/60',
+            Icon: AlertTriangle,
+            label: 'Warning',
+          }
+        : {
+            box: 'border-sky-300/60 bg-sky-950/55',
+            btn: 'bg-sky-500/90 hover:bg-sky-400 border border-sky-300/60',
+            Icon: Bell,
+            label: 'Notice',
+          };
 
   return (
-    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-black/70 backdrop-blur-sm p-4">
-      <div className={`w-full max-w-md rounded-3xl border ${tone.box} text-white p-6 shadow-2xl space-y-4`}>
+    <div className="fixed inset-0 z-[300] flex items-center justify-center bg-slate-950/45 backdrop-blur-xl p-4">
+      <div className={`w-full max-w-md rounded-3xl backdrop-blur-2xl border ${tone.box} text-white p-6 shadow-2xl space-y-4`}>
         <div className="flex items-center gap-2 text-sm font-black uppercase tracking-wider">
           <tone.Icon className="w-5 h-5" />
           <span>{tone.label} from Cubio</span>
@@ -64,7 +79,7 @@ export const BackgroundHosts: React.FC = () => {
             acknowledgeWarning(current.id);
             setWarnings((w) => w.filter((x) => x.id !== current.id));
           }}
-          className={`w-full px-4 py-3 rounded-2xl ${tone.btn} text-white text-sm font-black cursor-pointer`}
+          className={`w-full px-4 py-3 rounded-2xl backdrop-blur-xl ${tone.btn} text-white text-sm font-black cursor-pointer transition shadow-lg`}
         >
           I understand
         </button>

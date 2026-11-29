@@ -322,3 +322,20 @@ export async function adminTransferMap(mapId: string, newOwnerName: string): Pro
   return newName;
 }
 
+/** Move a world to another player without ownership/password checks. */
+export async function adminTransferWorld(worldId: string, newOwnerName: string): Promise<string> {
+  if (!isCubioAdmin()) throw new Error('Only Cubio can do this.');
+  const target = await resolveAccountRecord(newOwnerName);
+  if (!target) throw new Error(`No account named "${newOwnerName}".`);
+  const newId = String(target.data.profileId || target.id);
+  const newName = String(target.data.username || newOwnerName);
+
+  const worldRef = doc(db, 'worlds', worldId);
+  const worldSnap = await getDoc(worldRef);
+  if (!worldSnap.exists()) throw new Error(`No world with id "${worldId}".`);
+
+  await updateDoc(worldRef, { authorId: newId, authorName: newName, updatedAt: new Date().toISOString() });
+  window.dispatchEvent(new CustomEvent('cag_worlds_updated'));
+  return newName;
+}
+

@@ -866,14 +866,54 @@
         "senderName": { "type": "string", "maxLength": 32 },
         "senderAvatarJson": { "type": "string", "maxLength": 4000 },
         "text": { "type": "string", "maxLength": 600 },
-        "type": { "type": "string", "enum": ["text", "party_invite"] },
+        "type": { "type": "string", "enum": ["text", "party_invite", "map_share"] },
         "partyCode": { "type": "string", "maxLength": 12 },
         "partyScope": { "type": "string", "enum": ["wifi", "online"] },
         "partyMapTitle": { "type": "string", "maxLength": 60 },
         "partyMode": { "type": "string", "enum": ["coop", "race"] },
+        "mapId": { "type": "string", "maxLength": 64 },
+        "mapTitle": { "type": "string", "maxLength": 80 },
+        "mapAuthor": { "type": "string", "maxLength": 40 },
+        "reactions": { "type": "object", "description": "Map of reaction keys to arrays of reacting player usernames" },
         "createdAt": { "type": "string" }
       },
       "required": ["id", "roomId", "senderId", "senderName", "text", "type", "createdAt"]
+    },
+    "DeviceRecord": {
+      "title": "DeviceRecord",
+      "description": "Registered client device heartbeat for Cubio /monitor targeting",
+      "type": "object",
+      "properties": {
+        "username": { "type": "string", "maxLength": 32 },
+        "usernameLower": { "type": "string", "maxLength": 32 },
+        "platform": { "type": "string", "maxLength": 120 },
+        "lastSeen": { "type": "string" }
+      },
+      "required": ["username", "lastSeen"]
+    },
+    "DeviceWarning": {
+      "title": "DeviceWarning",
+      "description": "Notice or warning dispatched from Cubio /monitor to a user, device, or all players",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "target": { "type": "string", "maxLength": 128 },
+        "targetLabel": { "type": "string", "maxLength": 60 },
+        "message": { "type": "string", "maxLength": 500 },
+        "severity": { "type": "string", "enum": ["notice", "warning", "final"] },
+        "createdAt": { "type": "string" },
+        "from": { "type": "string", "maxLength": 32 }
+      },
+      "required": ["id", "target", "message", "severity", "createdAt"]
+    },
+    "ChatSweepMeta": {
+      "title": "ChatSweepMeta",
+      "description": "Tracks the latest completed midnight chat purge marker",
+      "type": "object",
+      "properties": {
+        "lastCompletedDayStart": { "type": "string" },
+        "completedAt": { "type": "string" }
+      }
     },
     "MarketStand": {
       "title": "MarketStand",
@@ -980,6 +1020,24 @@
         "$ref": "#/entities/MarketStand"
       },
       "description": "Assigned player stands and active pet listings in the shared 2D Pet Market"
+    },
+    "/devices/{deviceId}": {
+      "schema": {
+        "$ref": "#/entities/DeviceRecord"
+      },
+      "description": "Registered client device heartbeats visible in Cubio /monitor"
+    },
+    "/device_warnings/{warningId}": {
+      "schema": {
+        "$ref": "#/entities/DeviceWarning"
+      },
+      "description": "Warnings sent from Cubio /monitor to devices or accounts"
+    },
+    "/chat_meta/{metaId}": {
+      "schema": {
+        "$ref": "#/entities/ChatSweepMeta"
+      },
+      "description": "Midnight chat reset sweep state markers"
     }
   }
 }

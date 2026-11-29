@@ -481,43 +481,58 @@ export function subscribeChatMessages(
   onChange: (messages: ChatMessage[]) => void
 ): () => void {
   const notExpired = (list: ChatMessage[]) => list.filter((m) => !isChatTimestampExpired(m.createdAt));
-  onChange(notExpired(readLocalMessages(roomId)));
+  const initialFiltered = notExpired(readLocalMessages(roomId));
+  writeLocalMessages(roomId, initialFiltered);
+  onChange(initialFiltered);
   if (!roomId) return () => {};
 
-  // BUG FIX: this used orderBy('createdAt','asc') + limit(150), which returns the OLDEST 150
-  // messages. Once a room passed 150 messages, new ones never appeared. Fetch newest-first,
-  // then reverse. Only messages from today are requested (the chat resets at midnight).
-  let lastList: ChatMessage[] = [];
-  const unsubscribe = resilientSnapshot(
-    () =>
-      query(
-        collection(db, 'chat_rooms', roomId, 'messages'),
-        where('createdAt', '>=', getChatDayStartIso()),
-        orderBy('createdAt', 'desc'),
-        limit(150)
-      ),
-    (snap) => {
-      const list: ChatMessage[] = [];
-      snap.forEach((d) => {
-        list.push(hydrateMessage(d.id, roomId, d.data()));
-      });
-      list.reverse();
-      lastList = list;
-      writeLocalMessages(roomId, list);
-      onChange(list);
-    },
-    () => onChange(notExpired(lastList.length ? lastList : readLocalMessages(roomId))),
-    `chat_rooms/${roomId}/messages`
-  );
+  let lastList: ChatMessage[] = initialFiltered;
+  let activeDayStart = getChatDayStartIso();
+  let unsubscribe = () => {};
 
-  // Midnight watchdog: drop yesterday's messages from the screen the moment the day changes,
-  // even if the cloud cleanup has not run yet.
+  const attachListener = () => {
+    unsubscribe();
+    activeDayStart = getChatDayStartIso();
+    unsubscribe = resilientSnapshot(
+      () =>
+        query(
+          collection(db, 'chat_rooms', roomId, 'messages'),
+          where('createdAt', '>=', getChatDayStartIso()),
+          orderBy('createdAt', 'desc'),
+          limit(150)
+        ),
+      (snap) => {
+        const list: ChatMessage[] = [];
+        snap.forEach((d) => {
+          list.push(hydrateMessage(d.id, roomId, d.data()));
+        });
+        list.reverse();
+        const fresh = notExpired(list);
+        lastList = fresh;
+        writeLocalMessages(roomId, fresh);
+        onChange(fresh);
+      },
+      () => onChange(notExpired(lastList.length ? lastList : readLocalMessages(roomId))),
+      `chat_rooms/${roomId}/messages`
+    );
+  };
+
+  attachListener();
+
+  // Midnight watchdog: drop yesterday's messages from screen and re-subscribe for the new day.
   const dayTimer = window.setInterval(() => {
+    const currentDayStart = getChatDayStartIso();
     const kept = notExpired(lastList);
     if (kept.length !== lastList.length) {
       lastList = kept;
       writeLocalMessages(roomId, kept);
       onChange(kept);
+    }
+    if (currentDayStart !== activeDayStart) {
+      lastList = [];
+      writeLocalMessages(roomId, []);
+      onChange([]);
+      attachListener();
     }
   }, 15_000);
 
@@ -604,52 +619,56 @@ export async function sendChatMessage(
 
   try {
     await setDoc(doc(db, 'chat_rooms', roomId, 'messages', msgId), msg);
-    await updateDoc(doc(db, 'chat_rooms', roomId), {
-      lastMessageText: previewText,
-      lastMessageAt: nowIso,
-      lastMessageSenderId: senderId,
-      lastMessageSenderName: senderName,
-      updatedAt: nowIso,
-    });
+    await setDoc(
+      doc(db, 'chat_rooms', roomId),
+      {
+        lastMessageText: previewText,
+        lastMessageAt: nowIso,
+        lastMessageSenderId: senderId,
+        lastMessageSenderName: senderName,
+        updatedAt: nowIso,
+      },
+      { merge: true }
+    );
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, `chat_rooms/${roomId}/messages/${msgId}`);
-    // Surface the failure so the UI can tell the player instead of silently "not working".
     throw new Error('Message could not be delivered. Check your connection and try again.');
   }
 
   return msg;
 }
 
-/** Add or remove my reaction emoji on a message. Returns the new reaction map. */
+/** Add or remove my reaction on a message. Returns the new reaction map. */
 export async function toggleMessageReaction(
   roomId: string,
   message: ChatMessage,
-  emoji: string,
+  reactionKey: string,
   myName?: string
 ): Promise<Record<string, string[]>> {
+  const cleanKey = String(reactionKey || 'like').trim().slice(0, 24) || 'like';
   const who = (myName || getCurrentUsername() || 'Player').trim().slice(0, 32);
   const current = { ...(message.reactions || {}) };
-  const already = (current[emoji] || []).some((n) => n.toLowerCase() === who.toLowerCase());
+  const already = (current[cleanKey] || []).some((n) => n.toLowerCase() === who.toLowerCase());
   const next = already
-    ? (current[emoji] || []).filter((n) => n.toLowerCase() !== who.toLowerCase())
-    : [...(current[emoji] || []), who];
-  if (next.length) current[emoji] = next;
-  else delete current[emoji];
+    ? (current[cleanKey] || []).filter((n) => n.toLowerCase() !== who.toLowerCase())
+    : [...(current[cleanKey] || []), who];
+  if (next.length) current[cleanKey] = next;
+  else delete current[cleanKey];
 
-  // Keep the local cache in step so it feels instant (and works offline).
   writeLocalMessages(
     roomId,
     readLocalMessages(roomId).map((m) => (m.id === message.id ? { ...m, reactions: current } : m))
   );
 
+  const msgRef = doc(db, 'chat_rooms', roomId, 'messages', message.id);
   try {
-    await updateDoc(
-      doc(db, 'chat_rooms', roomId, 'messages', message.id),
-      new FieldPath('reactions', emoji),
-      already ? arrayRemove(who) : arrayUnion(who)
-    );
-  } catch (err) {
-    handleFirestoreError(err, OperationType.UPDATE, `chat_rooms/${roomId}/messages/${message.id}`);
+    await updateDoc(msgRef, new FieldPath('reactions', cleanKey), already ? arrayRemove(who) : arrayUnion(who));
+  } catch {
+    try {
+      await setDoc(msgRef, { reactions: current }, { merge: true });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `chat_rooms/${roomId}/messages/${message.id}`);
+    }
   }
   return current;
 }

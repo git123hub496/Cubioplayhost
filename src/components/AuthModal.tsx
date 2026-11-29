@@ -774,9 +774,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 )}
               </div>
 
-              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
-                Add and verify an email on your account ({currentEmailStatus?.username || 'Player'}) to enable password recovery and one-time verification code sign-in.
-              </p>
+              <div className="p-3 rounded-2xl backdrop-blur-xl bg-sky-500/10 dark:bg-sky-500/15 border border-sky-400/35 text-xs font-semibold text-slate-800 dark:text-slate-100 leading-relaxed">
+                The Account{' '}
+                <span className="font-black text-sky-700 dark:text-sky-200">
+                  {currentEmailStatus?.username || 'Player'}
+                </span>{' '}
+                would like to make{' '}
+                <span className="font-black text-sky-700 dark:text-sky-200 break-all">
+                  {linkEmailInput.trim() || currentEmailStatus?.email || 'your email'}
+                </span>{' '}
+                the verification email.
+              </div>
 
               <div className="flex gap-2">
                 <input
