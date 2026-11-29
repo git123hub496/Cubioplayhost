@@ -190,63 +190,87 @@ export const GlobalSeasonalBackdrop: React.FC<GlobalSeasonalBackdropProps> = ({
       ? [
           React.createElement('div', {
             key: 'c1',
-            className:
-              'absolute top-1/6 right-1/4 w-96 h-96 rounded-full bg-amber-200/35 dark:bg-amber-400/[0.11] blur-3xl',
+            className: 'absolute top-1/6 right-1/4 w-96 h-96 rounded-full bg-amber-200/35 dark:bg-amber-400/[0.11] blur-3xl',
           }),
           React.createElement('div', {
             key: 'c2',
-            className:
-              'absolute bottom-1/6 left-1/4 w-96 h-96 rounded-full bg-orange-200/30 dark:bg-orange-400/[0.11] blur-3xl',
+            className: 'absolute bottom-1/6 left-1/4 w-96 h-96 rounded-full bg-orange-200/30 dark:bg-orange-400/[0.11] blur-3xl',
           }),
           React.createElement('div', {
             key: 'c3',
-            className:
-              'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-80 h-80 rounded-full bg-yellow-100/35 dark:bg-yellow-300/[0.09] blur-3xl',
+            className: 'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-80 h-80 rounded-full bg-yellow-100/35 dark:bg-yellow-300/[0.09] blur-3xl',
           }),
         ]
       : theme.active === 'halloween'
       ? [
           React.createElement('div', {
             key: 'h1',
-            className:
-              'absolute top-1/6 left-1/5 w-96 h-96 rounded-full bg-yellow-200/35 dark:bg-yellow-300/[0.12] blur-3xl',
+            className: 'absolute top-1/6 left-1/5 w-96 h-96 rounded-full bg-yellow-200/35 dark:bg-yellow-300/[0.12] blur-3xl',
           }),
           React.createElement('div', {
             key: 'h2',
-            className:
-              'absolute bottom-1/6 right-1/5 w-96 h-96 rounded-full bg-orange-200/35 dark:bg-orange-400/[0.12] blur-3xl',
+            className: 'absolute bottom-1/6 right-1/5 w-96 h-96 rounded-full bg-orange-200/35 dark:bg-orange-400/[0.12] blur-3xl',
           }),
         ]
       : theme.active === 'thanksgiving'
       ? [
           React.createElement('div', {
             key: 't1',
-            className:
-              'absolute -top-24 -left-24 w-96 h-96 rounded-full bg-amber-200/35 dark:bg-amber-400/[0.11] blur-3xl',
+            className: 'absolute -top-24 -left-24 w-96 h-96 rounded-full bg-amber-200/35 dark:bg-amber-400/[0.11] blur-3xl',
           }),
           React.createElement('div', {
             key: 't2',
-            className:
-              'absolute top-1/3 -right-24 w-[28rem] h-[28rem] rounded-full bg-orange-200/30 dark:bg-orange-400/[0.11] blur-3xl',
+            className: 'absolute top-1/3 -right-24 w-[28rem] h-[28rem] rounded-full bg-orange-200/30 dark:bg-orange-400/[0.11] blur-3xl',
           }),
           React.createElement('div', {
             key: 't3',
-            className:
-              'absolute -bottom-24 left-1/3 w-96 h-96 rounded-full bg-yellow-100/40 dark:bg-yellow-300/[0.09] blur-3xl',
+            className: 'absolute -bottom-24 left-1/3 w-96 h-96 rounded-full bg-yellow-100/40 dark:bg-yellow-300/[0.09] blur-3xl',
           }),
         ]
       : [
           React.createElement('div', {
             key: 'n1',
-            className:
-              'absolute -top-24 -left-24 w-96 h-96 rounded-full bg-orange-200/35 dark:bg-orange-400/[0.11] blur-3xl',
+            className: 'absolute -top-24 -left-24 w-96 h-96 rounded-full bg-orange-200/35 dark:bg-orange-400/[0.11] blur-3xl',
           }),
           React.createElement('div', {
             key: 'n2',
-            className:
-              'absolute top-1/3 -right-24 w-[28rem] h-[28rem] rounded-full bg-yellow-200/35 dark:bg-yellow-300/[0.11] blur-3xl',
+            className: 'absolute top-1/3 -right-24 w-[28rem] h-[28rem] rounded-full bg-yellow-200/35 dark:bg-yellow-300/[0.11] blur-3xl',
           }),
           React.createElement('div', {
             key: 'n3',
-            className:
-              'absolute -
+            className: 'absolute -bottom-24 left-1/3 w-96 h-96 rounded-full bg-amber-100/40 dark:bg-amber-300/[0.09] blur-3xl',
+          }),
+        ];
+
+  const dotGrid = React.createElement('div', {
+    key: 'dots',
+    className: 'absolute inset-0 opacity-25 dark:opacity-20',
+    style: {
+      backgroundImage:
+        'radial-gradient(rgba(245,158,11,0.22) 1px, transparent 1px), radial-gradient(rgba(251,146,60,0.2) 1px, transparent 1px)',
+      backgroundSize: '32px 32px',
+      backgroundPosition: '0 0, 16px 16px',
+    },
+  });
+
+  const particleCanvas =
+    withParticles && (theme.christmas || theme.halloween || theme.thanksgiving)
+      ? React.createElement('canvas', {
+          key: 'particles',
+          ref: canvasRef,
+          className: 'absolute inset-0 w-full h-full',
+        })
+      : null;
+
+  return React.createElement(
+    'div',
+    {
+      className: `pointer-events-none ${
+        fixed ? 'fixed' : 'absolute'
+      } inset-0 z-0 overflow-hidden select-none`,
+    },
+    ...orbs,
+    dotGrid,
+    particleCanvas
+  );
+};
