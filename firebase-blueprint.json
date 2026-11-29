@@ -402,6 +402,15 @@
           "description": "JSON serialized array of unlocked limited-time Shop hat and trail IDs",
           "maxLength": 16000
         },
+        "seenUpdateIdsJson": {
+          "type": "string",
+          "description": "JSON serialized array of update feature and block IDs acknowledged by this player",
+          "maxLength": 32000
+        },
+        "lastSeenUpdateAt": {
+          "type": "string",
+          "description": "ISO timestamp of last acknowledged What's New update"
+        },
         "updatedAt": {
           "type": "string",
           "description": "Last profile update timestamp"

@@ -32,68 +32,7 @@ interface FetcherViewProps {
   onBack: () => void;
 }
 
-interface CatalogBlockEntry {
-  type: string;
-  label: string;
-  category: string;
-  description: string;
-}
-
-const BUILTIN_BLOCKS_CATALOG: CatalogBlockEntry[] = [
-  { type: 'grass', label: 'Grass Block', category: 'Terrain', description: 'Solid terrain with grassy top' },
-  { type: 'ground', label: 'Ground Block', category: 'Terrain', description: 'Solid dirt/stone block' },
-  { type: 'ice', label: 'Ice Block', category: 'Terrain', description: 'Slippery translucent ice terrain with low friction' },
-  { type: 'slime', label: 'Slime Block', category: 'Terrain', description: 'Custom-colored sticky jiggling block' },
-  { type: 'beatblock', label: 'Beat Block', category: 'Terrain', description: 'Alternates between solid and hollow' },
-  { type: 'water', label: 'Water / Swim Zone', category: 'Terrain', description: 'Buoyant customizable color swim zone' },
-  { type: 'platform', label: 'Floating Platform', category: 'Terrain', description: 'Pass-through from below' },
-  { type: 'movingplatform', label: 'Moving Platform', category: 'Terrain', description: 'Glides horizontally or vertically' },
-  { type: 'fallingplatform', label: 'Falling Platform', category: 'Terrain', description: 'Drops after stepped on, then respawns' },
-  { type: 'crumble', label: 'Crumble Tile', category: 'Terrain', description: 'Shatters after standing on it' },
-  { type: 'spike', label: 'Spikes', category: 'Hazards', description: 'Rotatable sharp spikes' },
-  { type: 'lava', label: 'Lava Pool', category: 'Hazards', description: 'Custom-colored boiling magma hazard' },
-  { type: 'sawblade', label: 'Moving Sawblade', category: 'Hazards', description: 'Spinning circular sawblade on a track' },
-  { type: 'spikeball', label: 'Saw Spikeball', category: 'Hazards', description: 'Rolling saw hazard' },
-  { type: 'chaser', label: 'Chaser Enemy', category: 'Enemies', description: 'Patrols and chases on sight' },
-  { type: 'hopper', label: 'Hopper Enemy', category: 'Enemies', description: 'Leaps toward the player' },
-  { type: 'flyer', label: 'Flyer Drone', category: 'Enemies', description: 'Airborne swooping drone' },
-  { type: 'turret', label: 'Plasma Turret', category: 'Enemies', description: 'Aims and fires plasma bolts' },
-  { type: 'boss', label: 'Boss Enemy', category: 'Enemies', description: 'Multi-HP armored boss' },
-  { type: 'spawn', label: 'Spawn Point', category: 'Interactive', description: 'Player starting location' },
-  { type: 'spring', label: 'Spring Pad', category: 'Interactive', description: 'High-bounce pad' },
-  { type: 'bouncewall', label: 'Bounce Wall', category: 'Interactive', description: 'Elastic wall-jump launcher' },
-  { type: 'boostpad', label: 'Boost Pad', category: 'Interactive', description: 'High-speed directional launcher' },
-  { type: 'windfan', label: 'Wind Fan', category: 'Interactive', description: 'Directional air stream' },
-  { type: 'bumperorb', label: 'Bumper Orb', category: 'Interactive', description: 'Pinball knockback bumper' },
-  { type: 'switchblock', label: 'Floor Switch', category: 'Interactive', description: 'Toggles matching Bridge Blocks' },
-  { type: 'bridgeblock', label: 'Bridge Block', category: 'Interactive', description: 'Retractable bridge controlled by switches' },
-  { type: 'trigger', label: 'Trigger', category: 'Interactive', description: 'Hidden logic trigger block' },
-  { type: 'spawner', label: 'Enemy Spawner', category: 'Interactive', description: 'Spawns enemies on interval' },
-  { type: 'portal', label: 'Portal', category: 'Interactive', description: 'Channel-paired teleporter' },
-  { type: 'gravityflip', label: 'Gravity Flip', category: 'Interactive', description: 'Reverses gravity' },
-  { type: 'scaleblock', label: 'Scale Block', category: 'Interactive', description: 'Resizes players and enemies 2x bigger, 2x smaller, or 1x normal' },
-  { type: 'invisibilitytoken', label: 'Invisibility Token', category: 'Interactive', description: 'Grants timed invisibility for a map-maker chosen duration' },
-  { type: 'key', label: 'Key', category: 'Interactive', description: 'Unlocks matching Doors & Chests' },
-  { type: 'lockeddoor', label: 'Locked Door', category: 'Interactive', description: 'Solid barrier requiring a key' },
-  { type: 'chest', label: 'Treasure Chest', category: 'Interactive', description: 'Bursts coins when unlocked' },
-  { type: 'coin', label: 'Coin', category: 'Interactive', description: 'Collectible currency coin' },
-  { type: 'starcoin', label: 'Star Coin', category: 'Interactive', description: 'Large secret Star Coin (maps using Star Coins require 3)' },
-  { type: 'crate', label: 'Pushable Crate', category: 'Interactive', description: 'Physics box you can push, stack, hold switches with, or block bolts' },
-  { type: 'fogzone', label: 'Fog Zone', category: 'Props', description: 'Dark mist zone lit by players, lanterns, jack-o-lanterns, and lava' },
-  { type: 'checkpoint', label: 'Checkpoint', category: 'Interactive', description: 'Mid-level respawn point' },
-  { type: 'flag', label: 'Checkered Flag', category: 'Interactive', description: 'Goal finish line' },
-  { type: 'coinvault', label: 'Coin Vault', category: 'Interactive', description: 'Unlocks after all coins collected' },
-  { type: 'tree', label: 'Adaptive Tree', category: 'Props', description: 'Theme-adaptive tree' },
-  { type: 'pinetree', label: 'Pine Tree', category: 'Props', description: 'Theme-adaptive pine tree' },
-  { type: 'bush', label: 'Foliage Bush', category: 'Props', description: 'Decorative bush' },
-  { type: 'flower', label: 'Wildflowers', category: 'Props', description: 'Theme-matched blossoms' },
-  { type: 'rock', label: 'Mossy Rock', category: 'Props', description: 'Rock boulder prop' },
-  { type: 'lantern', label: 'Street Lantern', category: 'Props', description: 'Glowing lamp post' },
-  { type: 'fence', label: 'Wooden Fence', category: 'Props', description: 'Pass-through wooden fence' },
-  { type: 'signpost', label: 'Signpost', category: 'Props', description: 'Trail sign prop' },
-  { type: 'text', label: 'Floating Text', category: 'Props', description: 'Rotatable text prop' },
-  { type: 'arrow', label: 'Arrow', category: 'Props', description: 'Rotatable directional arrow' },
-];
+import { BUILTIN_BLOCKS_CATALOG, CatalogBlockEntry } from '../services/whatsNewService';
 
 interface AccountOwnershipSummary {
   key: string;

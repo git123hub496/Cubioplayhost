@@ -29,6 +29,12 @@ import { FetcherView } from './components/FetcherView';
 import { MonitorView } from './components/MonitorView';
 import { EmbedPortalView } from './components/EmbedView';
 import { PetMarketView } from './components/PetMarketView';
+import { WhatsNewModal } from './components/WhatsNewModal';
+import {
+  UpdateCatalogItem,
+  acknowledgeCubioUpdates,
+  checkPendingCubioUpdates,
+} from './services/whatsNewService';
 import {
   PartyData,
   subscribeActiveParty,
@@ -73,7 +79,7 @@ import {
   checkCurrentAccountHasPassword,
   completePendingFirebaseEmailLink,
 } from './services/authService';
-import { incrementProfileStat, saveMyProfile } from './services/profileService';
+import { getMyProfile, incrementProfileStat, saveMyProfile } from './services/profileService';
 import {
   getEquippedPetInstances,
   isShacksAuthorized,
@@ -181,6 +187,42 @@ export default function App() {
       return false;
     }
   });
+
+  // Adaptable "Since you were gone, the Cubio Team added" update popup
+  const [pendingUpdates, setPendingUpdates] = useState<UpdateCatalogItem[]>([]);
+  const checkedUpdatesProfileRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    let cancelled = false;
+    const runCheck = async () => {
+      const profileId = getMyProfile().id;
+      if (!profileId || checkedUpdatesProfileRef.current === profileId) return;
+      checkedUpdatesProfileRef.current = profileId;
+      try {
+        const items = await checkPendingCubioUpdates(profileId);
+        if (!cancelled && items.length > 0) {
+          setPendingUpdates(items);
+        }
+      } catch {}
+    };
+
+    void runCheck();
+    const onAuthChanged = () => {
+      checkedUpdatesProfileRef.current = null;
+      void runCheck();
+    };
+    window.addEventListener('cag_auth_changed', onAuthChanged);
+    return () => {
+      cancelled = true;
+      window.removeEventListener('cag_auth_changed', onAuthChanged);
+    };
+  }, [avatar.name]);
+
+  const handleDismissWhatsNew = useCallback(() => {
+    const profileId = getMyProfile().id;
+    setPendingUpdates([]);
+    void acknowledgeCubioUpdates(profileId);
+  }, []);
 
   // Sync dynamic profile favicon whenever avatar loads or changes
   useEffect(() => {
@@ -1908,6 +1950,19 @@ export default function App() {
           </div>
         </div>
       )}
+
+      {/* Adaptable Update Notice Modal */}
+      {pendingUpdates.length > 0 &&
+        !showInitialTutorial &&
+        !showFirstTimeLoginModal &&
+        !showForcedPasswordModal &&
+        !editAccessDenied &&
+        !victoryData?.show &&
+        currentView !== 'play' &&
+        currentView !== 'embed' &&
+        currentView !== 'split-screen' && (
+          <WhatsNewModal items={pendingUpdates} onClose={handleDismissWhatsNew} />
+        )}
       </div>
     </div>
   );
