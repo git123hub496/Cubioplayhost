@@ -289,3 +289,4 @@ export const GlobalSeasonalBackdrop: React.FC<GlobalSeasonalBackdropProps> = ({
     particleCanvas
   );
 };
+
