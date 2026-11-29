@@ -111,7 +111,9 @@ import {
   Globe,
   Music,
   Square,
+  Smartphone,
 } from 'lucide-react';
+import { useFoldableState } from '../services/foldableService';
 import { drawPumpkin, drawJackOLantern, getGrassHalloweenDecorations } from '../services/halloweenDecorations';
 import { drawSnowman, drawChristmasPresent, drawChristmasTree, drawCandyCane } from '../services/christmasDecorations';
 import { drawTurkey, drawCornucopia, drawPumpkinPie, drawHayBale } from '../services/thanksgivingDecorations';
@@ -827,7 +829,10 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
   // Condensed Theme & Mode glass dropdown popovers
   const [openMenu, setOpenMenu] = useState<'theme' | 'mode' | null>(null);
-  const [menuPos, setMenuPos] = useState<{ left: number; top: number }>({ left: 12, top: 56 });
+  const [menuPos, setMenuPos] = useState<{ left: number; top?: number; bottom?: number }>({
+    left: 12,
+    top: 56,
+  });
   const themeBtnRef = useRef<HTMLButtonElement | null>(null);
   const modeBtnRef = useRef<HTMLButtonElement | null>(null);
   const toolbarScrollRef = useRef<HTMLDivElement | null>(null);
@@ -868,6 +873,10 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   type ControllerEdgeKey = 'r' | 'b' | 'l' | 't';
   const [controllerConnected, setControllerConnected] = useState(false);
   const consoleMode = useConsoleMode();
+  const foldable = useFoldableState();
+  const isFoldedLayout = foldable.isFolded && !consoleMode;
+  const [foldedRightTab, setFoldedRightTab] = useState<'inspector' | 'settings'>('inspector');
+  const [canvasViewportVersion, setCanvasViewportVersion] = useState(0);
   const [controllerEdge, setControllerEdge] = useState<ControllerEdgeKey | null>(null);
   const controllerEdgeRef = useRef<ControllerEdgeKey | null>(null);
   controllerEdgeRef.current = controllerEdge;
@@ -2957,6 +2966,33 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     };
   }, []);
 
+  // Keep canvas crisp whenever parent dimensions change (including Foldable L-Shape transitions)
+  useEffect(() => {
+    const parentEl = canvasRef.current?.parentElement;
+    if (!parentEl) return;
+    let rafId = 0;
+    const notifyResize = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(() => {
+        setCanvasViewportVersion((v) => v + 1);
+      });
+    };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(notifyResize) : null;
+    ro?.observe(parentEl);
+    window.addEventListener('resize', notifyResize);
+    return () => {
+      cancelAnimationFrame(rafId);
+      ro?.disconnect();
+      window.removeEventListener('resize', notifyResize);
+    };
+  }, [isFoldedLayout, foldable.topHeightPx]);
+
+  useEffect(() => {
+    if (isFoldedLayout && selectedElemId) {
+      setFoldedRightTab('inspector');
+    }
+  }, [isFoldedLayout, selectedElemId]);
+
   // Render Editor Canvas
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -3926,7 +3962,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     }
 
     ctx.restore();
-  }, [map, selectedElemId, selectedTool, pan, zoom, gridSnap, activeHandle, hoveredHandle, draggingZoneId, hoveredZoneId, addonThemes, controllerConnected, controllerEdge, cursorWorld, consoleMode]);
+  }, [map, selectedElemId, selectedTool, pan, zoom, gridSnap, activeHandle, hoveredHandle, draggingZoneId, hoveredZoneId, addonThemes, controllerConnected, controllerEdge, cursorWorld, consoleMode, isFoldedLayout, foldable.topHeightPx, canvasViewportVersion]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -3963,7 +3999,18 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       const rect = btn.getBoundingClientRect();
       const menuWidth = Math.min(288, window.innerWidth - 16);
       const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
-      setMenuPos({ left: clampedLeft, top: rect.bottom + 8 });
+      const openUpward = rect.top > window.innerHeight * 0.42;
+      if (openUpward) {
+        setMenuPos({
+          left: clampedLeft,
+          bottom: Math.max(8, window.innerHeight - rect.top + 8),
+        });
+      } else {
+        setMenuPos({
+          left: clampedLeft,
+          top: rect.bottom + 8,
+        });
+      }
     }
     setOpenMenu(kind);
   };
@@ -4415,8 +4462,24 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
   return (
     <div className="flex flex-col h-full w-full overflow-hidden bg-neutral-950 text-white select-none">
-      {/* Condensed Adaptive Horizontally-Scrollable Top Bar */}
-      <header className="w-full border-b border-white/15 backdrop-blur-2xl bg-slate-950/75 z-30 shrink-0">
+      {/* Hardware Hinge Crease Spacer / Divider (Foldable L-Shape Mode only) */}
+      {isFoldedLayout && (
+        <div
+          style={foldable.hingeHeightPx > 0 ? { height: `${foldable.hingeHeightPx}px` } : undefined}
+          className={`order-2 shrink-0 w-full ${
+            foldable.hingeHeightPx > 0
+              ? 'backdrop-blur-2xl bg-slate-950/90 border-y border-white/15'
+              : 'h-px bg-white/25'
+          }`}
+        />
+      )}
+
+      {/* Condensed Adaptive Horizontally-Scrollable Top Bar (moves above lower deck in Foldable L-Shape Mode) */}
+      <header
+        className={`w-full backdrop-blur-2xl bg-slate-950/75 z-30 shrink-0 ${
+          isFoldedLayout ? 'order-3 border-b border-white/15' : 'border-b border-white/15'
+        }`}
+      >
         <div
           ref={toolbarScrollRef}
           onWheel={(e) => {
@@ -4691,6 +4754,30 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             </button>
           )}
 
+          {/* Toggle Foldable L-Shape Mode */}
+          {!consoleMode && (
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                foldable.toggleQuick();
+              }}
+              title={
+                isFoldedLayout
+                  ? 'Exit Foldable L-Shape Mode'
+                  : 'Switch to Foldable L-Shape Mode'
+              }
+              className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl backdrop-blur-md border text-xs font-bold transition cursor-pointer ${
+                isFoldedLayout
+                  ? 'bg-indigo-500/35 border-indigo-400/70 text-white shadow'
+                  : 'bg-white/10 hover:bg-white/20 border-white/15 text-neutral-200'
+              }`}
+            >
+              <Smartphone className="w-3.5 h-3.5 text-indigo-300" />
+              <span>{isFoldedLayout ? 'Unfold' : 'Fold View'}</span>
+            </button>
+          )}
+
           {/* Delete Map */}
           <button
             onClick={() => setShowDeleteMapModal(true)}
@@ -4707,8 +4794,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         <div
           ref={popoverRef}
           data-gamepad-scope="true"
-          style={{ left: menuPos.left, top: menuPos.top }}
-          className="fixed z-50 w-72 max-w-[calc(100vw-16px)] rounded-2xl backdrop-blur-2xl bg-slate-900/80 border border-white/20 shadow-2xl p-2.5 text-white"
+          style={{
+            left: menuPos.left,
+            ...(menuPos.bottom !== undefined ? { bottom: menuPos.bottom } : { top: menuPos.top }),
+          }}
+          className="fixed z-50 w-72 max-w-[calc(100vw-16px)] max-h-[calc(100dvh-20px)] overflow-y-auto rounded-2xl backdrop-blur-2xl bg-slate-900/80 border border-white/20 shadow-2xl p-2.5 text-white"
         >
           <div className="px-2 py-1.5 mb-1.5 rounded-xl bg-white/10 border border-white/10 flex items-center justify-between text-xs">
             <span className="text-neutral-300 font-semibold">Active Theme</span>
@@ -4875,8 +4965,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         <div
           ref={popoverRef}
           data-gamepad-scope="true"
-          style={{ left: menuPos.left, top: menuPos.top }}
-          className="fixed z-50 w-72 max-w-[calc(100vw-16px)] rounded-2xl backdrop-blur-2xl bg-slate-900/80 border border-white/20 shadow-2xl p-2.5 text-white"
+          style={{
+            left: menuPos.left,
+            ...(menuPos.bottom !== undefined ? { bottom: menuPos.bottom } : { top: menuPos.top }),
+          }}
+          className="fixed z-50 w-72 max-w-[calc(100vw-16px)] max-h-[calc(100dvh-20px)] overflow-y-auto rounded-2xl backdrop-blur-2xl bg-slate-900/80 border border-white/20 shadow-2xl p-2.5 text-white"
         >
           <div className="px-2 py-1.5 mb-1.5 rounded-xl bg-white/10 border border-white/10 flex items-center justify-between text-xs">
             <span className="text-neutral-300 font-semibold">Active Mode</span>
@@ -4954,7 +5047,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
       {/* Live Censor Warning banner if map title contains disallowed words */}
       {isCensoredMapTitle(map.title) && (
-        <div className="backdrop-blur-2xl bg-rose-950/55 border-b border-rose-400/50 px-4 py-2 flex items-center justify-between text-xs text-rose-100">
+        <div
+          className={`backdrop-blur-2xl bg-rose-950/55 border-b border-rose-400/50 px-4 py-2 flex items-center justify-between text-xs text-rose-100 shrink-0 ${
+            isFoldedLayout ? 'order-3' : ''
+          }`}
+        >
           <div className="flex items-center gap-2 font-bold">
             <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
             <span>Map name contains inappropriate language. Choose a different name before saving, verifying, or publishing.</span>
@@ -4964,7 +5061,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
       {/* Verification Notice banner if triggered */}
       {publishNotice && (
-        <div className="backdrop-blur-2xl bg-amber-950/60 border-b border-amber-400/40 px-4 py-2 flex items-center justify-between text-xs text-amber-100">
+        <div
+          className={`backdrop-blur-2xl bg-amber-950/60 border-b border-amber-400/40 px-4 py-2 flex items-center justify-between text-xs text-amber-100 shrink-0 ${
+            isFoldedLayout ? 'order-3' : ''
+          }`}
+        >
           <div className="flex items-center gap-2">
             <AlertCircle className="w-4 h-4 text-amber-300 shrink-0" />
             <span>{publishNotice}</span>
@@ -4978,47 +5079,61 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         </div>
       )}
 
-      {/* Main Workspace */}
-      <div className="flex flex-1 overflow-hidden relative">
-        {/* Left Side: Responsive Condensed Element Palette & Tools */}
-        <div className="w-44 sm:w-56 md:w-64 border-r border-white/15 backdrop-blur-xl bg-black/60 flex flex-col shrink-0">
-          {/* Tab buttons */}
-          <div className="flex border-b border-white/10 backdrop-blur-md bg-white/5">
-            <button
-              onClick={() => setActiveTab('palette')}
-              className={`flex-1 py-2 text-xs font-bold transition border-b-2 ${
-                activeTab === 'palette'
-                  ? 'border-indigo-500 text-white bg-white/10'
-                  : 'border-transparent text-neutral-400 hover:text-white'
-              }`}
-            >
-              Palette
-            </button>
-            <button
-              onClick={() => setActiveTab('properties')}
-              className={`flex-1 py-2 text-xs font-bold transition border-b-2 ${
-                activeTab === 'properties'
-                  ? 'border-indigo-500 text-white bg-neutral-800/50'
-                  : 'border-transparent text-neutral-400 hover:text-white'
-              }`}
-            >
-              Inspector
-            </button>
-            <button
-              onClick={() => setActiveTab('settings')}
-              className={`flex-1 py-2 text-xs font-bold transition border-b-2 ${
-                activeTab === 'settings'
-                  ? 'border-indigo-500 text-white bg-neutral-800/50'
-                  : 'border-transparent text-neutral-400 hover:text-white'
-              }`}
-            >
-              Settings
-            </button>
-          </div>
+      {/* Main Workspace (uses contents in Foldable L-Shape Mode so top half canvas sits cleanly above hinge/header/deck) */}
+      <div className={isFoldedLayout ? 'contents' : 'flex flex-1 overflow-hidden relative'}>
+        {/* Standard Left Sidebar OR Foldable Bottom Split Deck */}
+        <div
+          className={
+            isFoldedLayout
+              ? 'order-4 flex-1 min-h-0 w-full flex gap-2 p-2 overflow-hidden backdrop-blur-2xl bg-slate-950/75'
+              : 'w-44 sm:w-56 md:w-64 border-r border-white/15 backdrop-blur-xl bg-black/60 flex flex-col shrink-0'
+          }
+        >
+          {/* Standard Mode Tab buttons */}
+          {!isFoldedLayout && (
+            <div className="flex border-b border-white/10 backdrop-blur-md bg-white/5">
+              <button
+                onClick={() => setActiveTab('palette')}
+                className={`flex-1 py-2 text-xs font-bold transition border-b-2 ${
+                  activeTab === 'palette'
+                    ? 'border-indigo-500 text-white bg-white/10'
+                    : 'border-transparent text-neutral-400 hover:text-white'
+                }`}
+              >
+                Palette
+              </button>
+              <button
+                onClick={() => setActiveTab('properties')}
+                className={`flex-1 py-2 text-xs font-bold transition border-b-2 ${
+                  activeTab === 'properties'
+                    ? 'border-indigo-500 text-white bg-neutral-800/50'
+                    : 'border-transparent text-neutral-400 hover:text-white'
+                }`}
+              >
+                Inspector
+              </button>
+              <button
+                onClick={() => setActiveTab('settings')}
+                className={`flex-1 py-2 text-xs font-bold transition border-b-2 ${
+                  activeTab === 'settings'
+                    ? 'border-indigo-500 text-white bg-neutral-800/50'
+                    : 'border-transparent text-neutral-400 hover:text-white'
+                }`}
+              >
+                Settings
+              </button>
+            </div>
+          )}
 
-          {/* Tab 1: Condensed Palette */}
-          {activeTab === 'palette' && (
-            <div className="p-2 flex-1 overflow-y-auto flex flex-col gap-1.5">
+          {/* Tab 1: Condensed Palette (Always visible on Left side in Foldable L-Shape Mode) */}
+          {(isFoldedLayout || activeTab === 'palette') && (
+            <div
+              className={
+                isFoldedLayout
+                  ? 'w-[44%] sm:w-[34%] h-full min-h-0 rounded-2xl backdrop-blur-2xl bg-white/[0.06] border border-white/15 shadow-2xl p-2 flex-col gap-1.5 flex overflow-y-auto overscroll-contain shrink-0'
+                  : 'p-2 flex-1 overflow-y-auto flex flex-col gap-1.5'
+              }
+            >
               <div className="flex items-center justify-between px-1 mb-0.5">
                 <span className="text-[10px] font-bold text-neutral-400 uppercase tracking-wider">
                   Blocks &amp; Items
@@ -5396,9 +5511,58 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             </div>
           )}
 
-          {/* Tab 2: Properties Inspector */}
-          {activeTab === 'properties' && (
-            <div className="p-3 flex-1 overflow-y-auto flex flex-col gap-4">
+          {/* Foldable Right Deck (Inspector + Map Settings side-by-side on sm+, or clean switcher below sm) */}
+          <div
+            className={
+              isFoldedLayout
+                ? 'flex-1 min-w-0 h-full min-h-0 flex flex-col sm:flex-row gap-2'
+                : 'contents'
+            }
+          >
+            {isFoldedLayout && (
+              <div className="flex sm:hidden shrink-0 items-center gap-1 p-1 rounded-2xl backdrop-blur-2xl bg-white/[0.06] border border-white/15">
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setFoldedRightTab('inspector');
+                  }}
+                  className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                    foldedRightTab === 'inspector'
+                      ? 'bg-indigo-500/35 text-white border border-indigo-400/50'
+                      : 'text-neutral-300 hover:text-white border border-transparent'
+                  }`}
+                >
+                  Selected Block
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setFoldedRightTab('settings');
+                  }}
+                  className={`flex-1 py-1.5 px-2 rounded-xl text-[11px] font-bold transition cursor-pointer ${
+                    foldedRightTab === 'settings'
+                      ? 'bg-indigo-500/35 text-white border border-indigo-400/50'
+                      : 'text-neutral-300 hover:text-white border border-transparent'
+                  }`}
+                >
+                  Map Settings
+                </button>
+              </div>
+            )}
+
+            {/* Tab 2: Properties Inspector */}
+            {(isFoldedLayout || activeTab === 'properties') && (
+              <div
+                className={
+                  isFoldedLayout
+                    ? `${
+                        foldedRightTab === 'inspector' ? 'flex' : 'hidden sm:flex'
+                      } flex-1 min-w-0 min-h-0 h-full rounded-2xl backdrop-blur-2xl bg-white/[0.06] border border-white/15 shadow-2xl p-3 overflow-y-auto overscroll-contain flex-col gap-3`
+                    : 'p-3 flex-1 overflow-y-auto flex flex-col gap-4'
+                }
+              >
               {selectedElement ? (
                 <>
                   <div className="flex items-center justify-between pb-2 border-b border-neutral-800">
@@ -7647,7 +7811,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   </div>
                 </>
               ) : (
-                <div className="text-center py-12 text-neutral-500 text-xs">
+                <div className="text-center py-8 sm:py-12 px-2 text-neutral-400 text-xs rounded-2xl backdrop-blur-md bg-white/[0.03] border border-white/10">
                   Click an element on the canvas to inspect and scale it.
                 </div>
               )}
@@ -7655,8 +7819,16 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           )}
 
           {/* Tab 3: Level Settings */}
-          {activeTab === 'settings' && (
-            <div className="p-3 flex-1 overflow-y-auto flex flex-col gap-4 text-xs">
+          {(isFoldedLayout || activeTab === 'settings') && (
+            <div
+              className={
+                isFoldedLayout
+                  ? `${
+                      foldedRightTab === 'settings' ? 'flex' : 'hidden sm:flex'
+                    } flex-1 min-w-0 min-h-0 h-full rounded-2xl backdrop-blur-2xl bg-white/[0.06] border border-white/15 shadow-2xl p-3 overflow-y-auto overscroll-contain flex-col gap-3 text-xs`
+                  : 'p-3 flex-1 overflow-y-auto flex flex-col gap-4 text-xs'
+              }
+            >
               <div>
                 <label className="font-semibold text-neutral-300 block mb-1 flex items-center justify-between">
                   <span>Map Title <strong className="text-amber-400">*</strong></span>
@@ -8503,10 +8675,22 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
               </div>
             </div>
           )}
+          </div>
         </div>
 
-        {/* Center: Canvas Area */}
-        <div className="flex-1 relative overflow-hidden bg-neutral-950">
+        {/* Center / Top-Half in Foldable Mode: Canvas Area */}
+        <div
+          style={
+            isFoldedLayout
+              ? { height: foldable.topHeightPx ? `${foldable.topHeightPx}px` : '50dvh' }
+              : undefined
+          }
+          className={
+            isFoldedLayout
+              ? 'order-1 w-full shrink-0 relative overflow-hidden bg-neutral-950'
+              : 'flex-1 relative overflow-hidden bg-neutral-950'
+          }
+        >
           <canvas
             ref={canvasRef}
             data-editor-canvas="true"
@@ -8888,8 +9072,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             </div>
           )}
 
-          {/* Touchscreen Editor Camera Virtual Joystick (blurred transparent glass matching gameplay joystick) */}
-          {touchEditingEnabled && !consoleMode && (
+          {/* Touchscreen / Foldable Editor Camera Virtual Joystick (blurred transparent glass matching gameplay joystick) */}
+          {(touchEditingEnabled || isFoldedLayout) && !consoleMode && (
             <div className="absolute left-4 bottom-4 sm:left-6 sm:bottom-6 z-20 pointer-events-auto select-none">
               <div
                 ref={editorJoystickZoneRef}

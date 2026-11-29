@@ -16,6 +16,10 @@ import {
   useLowRamMode,
 } from '../services/fpsService';
 import { useLiquidGlass } from '../services/liquidGlassService';
+import {
+  FoldableModeOption,
+  useFoldableState,
+} from '../services/foldableService';
 import { sounds } from '../services/sound';
 import {
   SlidersHorizontal,
@@ -34,6 +38,7 @@ import {
   Cpu,
   Globe,
   Sparkles,
+  Smartphone,
 } from 'lucide-react';
 
 interface SettingsModalProps {
@@ -65,6 +70,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const { mode: lowRamMode, active: lowRamActive } = useLowRamMode();
   const detectedLowRamHardware = isDeviceLowRamHardware();
   const liquidGlass = useLiquidGlass();
+  const foldable = useFoldableState();
 
   if (showMergeAccounts) {
     return (
@@ -315,6 +321,60 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   ? 'Enabled (Disable)'
                   : 'Disabled (Enable)'}
             </button>
+          </div>
+
+          {/* Foldable L-Shape Editor Mode */}
+          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="p-3 rounded-2xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shadow-sm text-indigo-600 dark:text-indigo-300">
+                <Smartphone className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                  <span>Foldable L-Shape Editor</span>
+                  <span
+                    className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                      foldable.isFolded
+                        ? 'bg-indigo-500/20 text-indigo-800 dark:text-indigo-200'
+                        : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                    }`}
+                  >
+                    {foldable.isFolded ? 'L-Shape Active' : 'Standard'}
+                  </span>
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  {foldable.mode === 'auto'
+                    ? foldable.hardwareFolded
+                      ? 'Folded posture detected: top half shows map + joystick; bottom half holds toolbar, palette, and settings.'
+                      : 'Auto: switches Level Editor to L-shape split when your phone is folded, or choose Always On to use anytime.'
+                    : foldable.mode === 'on'
+                    ? 'Always On: Level Editor displays map + joystick on top half and top bar, palette, and settings below.'
+                    : 'Off: keeps standard side-by-side editor layout even when device posture is folded.'}
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5 p-1 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
+              {(['auto', 'on', 'off'] as FoldableModeOption[]).map((opt) => {
+                const selected = foldable.mode === opt;
+                return (
+                  <button
+                    key={opt}
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      foldable.setMode(opt);
+                    }}
+                    className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize whitespace-nowrap transition cursor-pointer ${
+                      selected
+                        ? 'bg-indigo-600 text-white shadow-sm'
+                        : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
+                    }`}
+                  >
+                    {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
           {/* Advanced Plugins Toggle (Hidden by default) */}
