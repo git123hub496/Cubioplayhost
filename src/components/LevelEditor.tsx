@@ -111,7 +111,6 @@ import {
   Globe,
   Music,
   Square,
-  Smartphone,
 } from 'lucide-react';
 import { useFoldableState } from '../services/foldableService';
 import { drawPumpkin, drawJackOLantern, getGrassHalloweenDecorations } from '../services/halloweenDecorations';
@@ -4751,30 +4750,6 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             >
               <Package className="w-3.5 h-3.5" />
               <span>Add-on</span>
-            </button>
-          )}
-
-          {/* Toggle Foldable L-Shape Mode */}
-          {!consoleMode && (
-            <button
-              type="button"
-              onClick={() => {
-                sounds.playClick();
-                foldable.toggleQuick();
-              }}
-              title={
-                isFoldedLayout
-                  ? 'Exit Foldable L-Shape Mode'
-                  : 'Switch to Foldable L-Shape Mode'
-              }
-              className={`shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl backdrop-blur-md border text-xs font-bold transition cursor-pointer ${
-                isFoldedLayout
-                  ? 'bg-indigo-500/35 border-indigo-400/70 text-white shadow'
-                  : 'bg-white/10 hover:bg-white/20 border-white/15 text-neutral-200'
-              }`}
-            >
-              <Smartphone className="w-3.5 h-3.5 text-indigo-300" />
-              <span>{isFoldedLayout ? 'Unfold' : 'Fold View'}</span>
             </button>
           )}
 
