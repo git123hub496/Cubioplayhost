@@ -3213,6 +3213,7 @@ Return ONLY valid JSON with:
     vy: number;
     faceRight: boolean;
     isDead: boolean;
+    scale?: number;
     finished: boolean;
     finishTime?: number;
     updatedAt: number;
@@ -5296,6 +5297,9 @@ Return ONLY valid JSON with:
           faceRight: Boolean(msg.pos.faceRight),
           isDead: Boolean(msg.pos.isDead),
           ...(msg.pos.isInvisible ? { isInvisible: true } : {}),
+          ...(typeof msg.pos.scale === 'number' && Number.isFinite(msg.pos.scale)
+            ? { scale: Math.max(0.25, Math.min(4, msg.pos.scale)) }
+            : {}),
           finished: Boolean(msg.pos.finished),
           ...(typeof msg.pos.finishTime === 'number' ? { finishTime: msg.pos.finishTime } : {}),
           updatedAt: Date.now(),
@@ -5305,6 +5309,28 @@ Return ONLY valid JSON with:
         broadcastToRoom(
           code,
           { type: 'peer_pos', code, playerId: effectivePlayerId, pos: cleanPos },
+          senderId
+        );
+        return;
+      }
+
+      // Shared-world events for Room local multiplayer: relayed as-is to everyone else in the room.
+      if (msg.type === 'world_event') {
+        const code = normalizeRoomCode(msg.code);
+        const senderId = String(msg.playerId || '').trim();
+        const room = wifiRooms.get(code);
+        if (!room || !senderId || !room.players.has(senderId) || !msg.ev || typeof msg.ev.k !== 'string') return;
+        const rawSize = JSON.stringify(msg.ev).length;
+        if (rawSize > 16_000) return; // enemy snapshots are the largest legitimate event
+        broadcastToRoom(
+          code,
+          {
+            type: 'peer_world_event',
+            code,
+            playerId: senderId,
+            eventId: msg.eventId ? String(msg.eventId).slice(0, 64) : undefined,
+            ev: msg.ev,
+          },
           senderId
         );
         return;

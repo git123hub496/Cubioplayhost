@@ -43,6 +43,8 @@ export interface PlayerPosition {
   faceRight: boolean;
   isDead: boolean;
   isInvisible?: boolean;
+  /** body size multiplier (1 = normal, 2 = big, 0.5 = small) */
+  scale?: number;
   finished: boolean;
   finishTime?: number;
   updatedAt: number;
@@ -514,6 +516,8 @@ function bindDataChannels(peerId: string, entry: RtcPeerEntry, channel: RTCDataC
           try {
             channel.send(JSON.stringify({ type: 'host_party_sync', party: updated }));
           } catch {}
+        } else if (msg?.type === 'world' && msg.ev) {
+          dispatchWorldEvent(String(msg.playerId || peerId), msg.ev as WorldEvent, msg.eventId ? String(msg.eventId) : undefined);
         } else if (msg?.type === 'controller_input' && msg.input) {
           const senderId = String(msg.playerId || peerId);
           liveControllerInputs.set(senderId, msg.input as ControllerInputState);
@@ -1122,6 +1126,11 @@ function ensureSocket(): Promise<WebSocket> {
         return;
       }
 
+      if (msg.type === 'peer_world_event' && msg.playerId && msg.ev) {
+        dispatchWorldEvent(String(msg.playerId), msg.ev as WorldEvent, msg.eventId ? String(msg.eventId) : undefined);
+        return;
+      }
+
       if (msg.type === 'peer_pos' && msg.playerId && msg.pos) {
         const pos = msg.pos as PlayerPosition;
         livePeerPositions[String(msg.playerId)] = pos;
@@ -1323,6 +1332,65 @@ async function persistCloudRoomState(party: PartyData) {
 
 export function getActiveParty(): PartyData | null {
   return activeParty;
+}
+
+// ---------------------------------------------------------------------------
+// Shared-world events (Room local multiplayer): keys, doors, switches, enemies, size blocks, crushes.
+// Sent on the reliable/ordered channels (WebRTC "ctrl" channel and the room WebSocket relay),
+// never on the lossy position channel, because losing one would desync the world.
+// ---------------------------------------------------------------------------
+export interface WorldEvent {
+  k: string;
+  [key: string]: unknown;
+}
+type WorldEventListener = (fromPlayerId: string, ev: WorldEvent) => void;
+const worldEventListeners = new Set<WorldEventListener>();
+const seenWorldEventIds = new Set<string>();
+
+export function subscribeWorldEvents(callback: WorldEventListener): () => void {
+  worldEventListeners.add(callback);
+  return () => {
+    worldEventListeners.delete(callback);
+  };
+}
+
+function dispatchWorldEvent(fromId: string, ev: WorldEvent, eventId?: string) {
+  if (!ev || typeof ev.k !== 'string') return;
+  if (eventId) {
+    if (seenWorldEventIds.has(eventId)) return; // same event arrived on both RTC and WS
+    seenWorldEventIds.add(eventId);
+    if (seenWorldEventIds.size > 400) {
+      const first = seenWorldEventIds.values().next().value;
+      if (first) seenWorldEventIds.delete(first);
+    }
+  }
+  for (const cb of worldEventListeners) cb(fromId, ev);
+}
+
+let worldEventSeq = 0;
+
+export function sendWorldEvent(partyCode: string, ev: WorldEvent): void {
+  if (!partyCode) return;
+  const cleanCode = normalizeRoomCode(partyCode);
+  const me = getPartyPlayerId();
+  const eventId = `${me}_${Date.now().toString(36)}_${worldEventSeq++}`;
+  const raw = JSON.stringify({ type: 'world', playerId: me, eventId, ev });
+
+  const peerIds = Object.keys(activeParty?.players || {}).filter((id) => id !== me);
+  let reached = 0;
+  for (const pid of peerIds) {
+    const ch = rtcPeers.get(pid)?.ctrlChannel;
+    if (ch && ch.readyState === 'open') {
+      try {
+        ch.send(raw);
+        reached += 1;
+      } catch {}
+    }
+  }
+  // Anyone we could not reach directly gets it through the room server (when there is one).
+  if ((peerIds.length === 0 || reached < peerIds.length) && ws && ws.readyState === WebSocket.OPEN) {
+    ws.send(JSON.stringify({ type: 'world_event', code: cleanCode, playerId: me, eventId, ev }));
+  }
 }
 
 export function getLivePeerPositions(): Record<string, PlayerPosition> {

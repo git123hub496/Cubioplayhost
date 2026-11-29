@@ -78,12 +78,16 @@ import {
   selectPartyWorldStage,
   getPartyPlayerId,
   subscribePeerPositions,
+  subscribeWorldEvents,
+  sendWorldEvent,
+  WorldEvent,
   getLivePeerPositions,
   subscribeControllerInputs,
   subscribeRoomVoice,
   toggleRoomVoice,
   formatRoomCode,
 } from '../services/partyService';
+import { resolvePeerContact } from '../services/playerContact';
 import { resolveWorldStageMap } from '../services/worldStorage';
 import { getCachedImage } from '../services/imageCache';
 import { getAvatarBodyPalette } from '../services/avatarStyle';
@@ -150,6 +154,13 @@ import {
   subscribeIncomingChatAlerts,
 } from '../services/chatNotificationService';
 import { PauseMenuChatPanel } from './PauseMenuChatPanel';
+
+/**
+ * Room local multiplayer: when true, touching a Size Block resizes EVERY player in the room.
+ * When false (default) it resizes only the player who touched it, and everyone sees the new size,
+ * which is what makes "big stomps small" crushing possible.
+ */
+const SCALE_BLOCKS_AFFECT_EVERYONE = false;
 
 interface GameCanvasProps {
   map: GameMap;
@@ -1577,6 +1588,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   controlSchemeRef.current = controlScheme;
   const partyRef = useRef(party);
   partyRef.current = party;
+  // Room (Wi-Fi/local) multiplayer: players are solid and share the world.
+  const localMpRef = useRef(false);
+  localMpRef.current = Boolean(party && party.scope === 'wifi' && party.status === 'playing');
+  const peerScaleRef = useRef<Record<string, number>>({});
+  const mpInboxRef = useRef<Array<{ from: string; ev: WorldEvent }>>([]);
   const isHostRef = useRef(isHost);
   isHostRef.current = isHost;
   const avatarRef = useRef(avatar);
@@ -1679,6 +1695,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const p of Object.values(party.players)) {
         if (p.id !== myId && p.pos) {
           seeded[p.id] = p.pos;
+          if (typeof p.pos.scale === 'number') peerScaleRef.current[p.id] = p.pos.scale;
         }
       }
     }
@@ -1694,10 +1711,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const unsubscribe = subscribePeerPositions(party.id, (pid, pos) => {
       if (pid !== myId) {
         peerPositionsRef.current[pid] = pos;
+        // Some position packets (death/finish) carry no size; keep the last known one.
+        if (typeof pos.scale === 'number') peerScaleRef.current[pid] = pos.scale;
       }
     });
     return unsubscribe;
   }, [party, myId]);
+
+  // Shared-world events from other players are queued here and applied inside the game loop,
+  // where all the world state lives.
+  useEffect(() => {
+    const unsub = subscribeWorldEvents((from, ev) => {
+      if (from === myId) return;
+      const q = mpInboxRef.current;
+      q.push({ from, ev });
+      if (q.length > 400) q.splice(0, q.length - 400);
+    });
+    return unsub;
+  }, [myId]);
 
   const controllerInputsRef = useRef<Map<string, ControllerInputState>>(new Map());
   useEffect(() => {
@@ -2653,6 +2684,29 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let gravityFlipCooldown = 0;
     let playerScale = 1;
     let scaleCooldown = 0;
+    const mpSend = (ev: WorldEvent) => {
+      const pty = partyRef.current;
+      if (localMpRef.current && pty) sendWorldEvent(pty.id, ev);
+    };
+    const mpEnemySig = new Map<string, string>();
+    let lastEnemySnapMs = 0;
+    let lastEnemyDiffMs = 0;
+    let lastCrushAt = 0;
+    let lastBumpAt = 0;
+    const applyPlayerScaleTo = (targetScale: number) => {
+      if (targetScale === playerScale) return;
+      const newW = Math.round(30 * targetScale);
+      const newH = Math.round(30 * targetScale);
+      if (gravityDir === 1) player.y -= newH - player.height;
+      player.x -= (newW - player.width) / 2;
+      player.width = newW;
+      player.height = newH;
+      playerScale = targetScale;
+      scaleCooldown = 0.45;
+      player.squashX = targetScale > 1 ? 1.25 : 0.78;
+      player.squashY = targetScale > 1 ? 1.25 : 0.78;
+      sounds.playGravityFlip();
+    };
     let invisTimer = 0;
     let invisTotalSec = 0;
     let lastInvisHudTenth = -1;
@@ -4251,6 +4305,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (now - lastPositionSyncTime > 45) {
           lastPositionSyncTime = now;
           updatePlayerPosition(currentParty.id, currentIsHost, {
+            scale: playerScale,
             x: Math.round(player.x),
             y: Math.round(player.y),
             vx: Math.round(player.vx * 10) / 10,
@@ -4881,6 +4936,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + player.height > elem.y
           ) {
             collectedKeyIds.add(elem.id);
+            mpSend({ k: 'key', id: elem.id });
             const kColor = resolveKeyColor(elem.keyColor);
             heldKeysByColor[kColor] = (heldKeysByColor[kColor] || 0) + 1;
             syncKeyHud();
@@ -4918,6 +4974,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             if ((heldKeysByColor[dColor] || 0) > 0) {
               heldKeysByColor[dColor] -= 1;
               unlockedDoorIds.add(elem.id);
+              mpSend({ k: 'door', id: elem.id });
               doorUnlockAnim.set(elem.id, 0.01);
               syncKeyHud();
               setDoorLockedNotice(null);
@@ -4960,6 +5017,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             if ((heldKeysByColor.treasure || 0) > 0) {
               heldKeysByColor.treasure -= 1;
               openedChestIds.add(elem.id);
+              mpSend({ k: 'chest', id: elem.id });
               syncKeyHud();
               setDoorLockedNotice(null);
               sounds.playDoorUnlock();
@@ -5028,6 +5086,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               } else {
                 toggledSwitchColors.add(sCol);
               }
+              mpSend({ k: 'switch', c: String(sCol), on: toggledSwitchColors.has(sCol) ? 1 : 0 });
               sounds.playCheckpoint();
             }
           }
@@ -5171,6 +5230,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       // Vertical Collision Resolution
       const wasGrounded = player.isGrounded;
+      const wasGroundedMp = wasGrounded;
       const wasInWater = inWater;
       let touchingWaterNow = false;
       player.isGrounded = false;
@@ -5518,6 +5578,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               scaleCooldown = 0.45;
               player.squashX = targetScale > 1 ? 1.25 : 0.78;
               player.squashY = targetScale > 1 ? 1.25 : 0.78;
+              if (SCALE_BLOCKS_AFFECT_EVERYONE) mpSend({ k: 'scale', to: targetScale });
               sounds.playGravityFlip();
               const sparkColor =
                 sMode === 'shrink' ? '#38bdf8' : sMode === 'reset' ? '#f59e0b' : '#10b981';
@@ -6441,11 +6502,225 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       };
 
+      // ================= Room local multiplayer =================
+      if (localMpRef.current) {
+        const nowMp = performance.now();
+        const roomPlayers = partyRef.current?.players || {};
+
+        // 1) Apply what other players did.
+        const inbox = mpInboxRef.current;
+        if (inbox.length > 0) {
+          mpInboxRef.current = [];
+          for (const { from, ev } of inbox) {
+            switch (ev.k) {
+              case 'key': {
+                const id = String(ev.id);
+                if (collectedKeyIds.has(id)) break;
+                collectedKeyIds.add(id);
+                const el = elements.find((e) => e.id === id);
+                if (el) {
+                  sounds.playKey();
+                  const kPal = KEY_COLOR_PALETTE[resolveKeyColor(el.keyColor)];
+                  for (let i = 0; i < 10; i++) {
+                    const ang = Math.random() * Math.PI * 2;
+                    const spd = 1.4 + Math.random() * 3;
+                    particles.push({
+                      x: el.x + el.width / 2,
+                      y: el.y + el.height / 2,
+                      vx: Math.cos(ang) * spd,
+                      vy: Math.sin(ang) * spd,
+                      color: i % 2 === 0 ? kPal.primary : kPal.light,
+                      size: 3 + Math.random() * 2,
+                      alpha: 1,
+                      life: 0,
+                      maxLife: 20,
+                      shape: 'spark',
+                    });
+                  }
+                }
+                break;
+              }
+              case 'door': {
+                const id = String(ev.id);
+                if (!unlockedDoorIds.has(id)) {
+                  unlockedDoorIds.add(id);
+                  doorUnlockAnim.set(id, 0.01);
+                  sounds.playDoorUnlock();
+                }
+                break;
+              }
+              case 'chest': {
+                const id = String(ev.id);
+                if (!openedChestIds.has(id)) {
+                  openedChestIds.add(id);
+                  sounds.playDoorUnlock();
+                }
+                break;
+              }
+              case 'switch': {
+                const c = String(ev.c);
+                if (ev.on) toggledSwitchColors.add(c);
+                else toggledSwitchColors.delete(c);
+                break;
+              }
+              case 'scale': {
+                if (SCALE_BLOCKS_AFFECT_EVERYONE && !player.dead) {
+                  const to = Number(ev.to);
+                  if (to === 0.5 || to === 1 || to === 2) applyPlayerScaleTo(to);
+                }
+                break;
+              }
+              case 'crush': {
+                if (ev.to === myId && !player.dead) {
+                  showPluginToast('You got squashed!');
+                  triggerDeath('spike');
+                }
+                break;
+              }
+              case 'enemy': {
+                const en = runtimeEnemies.find((e) => e.id === String(ev.id));
+                if (!en) break;
+                const hp = Number(ev.hp);
+                if (Number.isFinite(hp) && hp < en.hp) {
+                  en.hp = hp;
+                  en.hitFlashTimer = 10;
+                }
+                if (ev.sq && !en.isSquished) {
+                  en.isSquished = true;
+                  en.squishTimer = 45;
+                  en.vx = 0;
+                  spawnDeathParticles(en.x + en.width / 2, en.y + en.height / 2, '#dc2626');
+                }
+                mpEnemySig.set(en.id, `${en.hp}|${en.isSquished ? 1 : 0}`);
+                break;
+              }
+              case 'enemies': {
+                // Positions come from the host so every screen shows the same enemies in the same place.
+                if (from !== partyRef.current?.hostId || !Array.isArray(ev.l)) break;
+                for (const row of ev.l as Array<[string, number, number, number, number, number]>) {
+                  const en = runtimeEnemies.find((e) => e.id === String(row[0]));
+                  if (!en || en.isSquished) continue;
+                  const far = Math.abs(en.x - row[1]) > 240 || Math.abs(en.y - row[2]) > 240;
+                  en.x = far ? row[1] : en.x + (row[1] - en.x) * 0.5;
+                  en.y = far ? row[2] : en.y + (row[2] - en.y) * 0.5;
+                  en.vx = row[3];
+                  en.vy = row[4];
+                  en.facing = row[5] ? 'right' : 'left';
+                }
+                break;
+              }
+              default:
+                break;
+            }
+          }
+        }
+
+        // 2) Tell others about enemies I hurt or defeated.
+        if (nowMp - lastEnemyDiffMs > 90) {
+          lastEnemyDiffMs = nowMp;
+          for (const en of runtimeEnemies) {
+            const sig = `${en.hp}|${en.isSquished ? 1 : 0}`;
+            const prev = mpEnemySig.get(en.id);
+            if (prev === undefined) {
+              mpEnemySig.set(en.id, sig);
+            } else if (prev !== sig) {
+              mpEnemySig.set(en.id, sig);
+              mpSend({ k: 'enemy', id: en.id, hp: en.hp, sq: en.isSquished ? 1 : 0 });
+            }
+          }
+        }
+
+        // 3) The host owns enemy movement; everyone else follows its snapshots.
+        if (isHostRef.current && nowMp - lastEnemySnapMs > 100) {
+          lastEnemySnapMs = nowMp;
+          const rows: Array<[string, number, number, number, number, number]> = [];
+          for (const en of runtimeEnemies) {
+            if (en.isSquished || en.kind === 'turret') continue;
+            rows.push([
+              en.id,
+              Math.round(en.x),
+              Math.round(en.y),
+              Math.round(en.vx * 10) / 10,
+              Math.round(en.vy * 10) / 10,
+              en.facing === 'right' ? 1 : 0,
+            ]);
+            if (rows.length >= 70) break;
+          }
+          if (rows.length > 0) mpSend({ k: 'enemies', l: rows });
+        }
+
+        // 4) Players are solid: stand on heads, bump apart, and big players can crush small ones.
+        //    (The rules live in services/playerContact.ts so they can be tested on their own.)
+        if (!player.dead && !hasArrivedAtFlag) {
+          for (const pid of Object.keys(roomPlayers)) {
+            if (pid === myId) continue;
+            const rp = peerRenderMapRef.current[pid];
+            if (!rp || rp.isDead || rp.finished || rp.isInvisible) continue;
+            const contact = resolvePeerContact(
+              player,
+              playerScale,
+              { x: rp.x, y: rp.y, scale: peerScaleRef.current[pid] ?? 1 },
+              gravityDir,
+              pid < myId ? 1 : -1
+            );
+            if (contact.kind === 'stand') {
+              player.y = contact.y;
+              if (player.vy * gravityDir > 0) {
+                if (contact.crush && nowMp - lastCrushAt > 900) {
+                  lastCrushAt = nowMp;
+                  mpSend({ k: 'crush', to: pid });
+                  showPluginToast(`You squashed ${roomPlayers[pid]?.name || 'a player'}!`);
+                  player.vy = -7 * gravityDir;
+                  player.isGrounded = false;
+                } else {
+                  player.vy = 0;
+                  player.isGrounded = true;
+                }
+                if (!wasGroundedMp) {
+                  player.squashX = 1.2;
+                  player.squashY = 0.85;
+                }
+              }
+            } else if (contact.kind === 'bonk') {
+              player.vy = contact.vy;
+            } else if (contact.kind === 'side') {
+              player.x += contact.dx;
+              if (nowMp - lastBumpAt > 120) {
+                lastBumpAt = nowMp;
+                player.vx += contact.knock;
+              }
+            }
+          }
+        }
+      }
+
       const dtMs = dt * 1000;
       const playerCenterX = player.x + player.width / 2;
       const playerCenterY = player.y + player.height / 2;
 
+      // In a room, enemies go after whichever live player is closest, not only the local one.
+      const getEnemyTarget = (ecx: number, ecy: number): { x: number; y: number; visible: boolean } => {
+        let best = { x: playerCenterX, y: playerCenterY, visible: !player.dead && invisTimer <= 0 };
+        if (!localMpRef.current) return best;
+        let bestD = best.visible ? Math.hypot(playerCenterX - ecx, playerCenterY - ecy) : Infinity;
+        for (const pid of Object.keys(partyRef.current?.players || {})) {
+          if (pid === myId) continue;
+          const rp = peerRenderMapRef.current[pid];
+          if (!rp || rp.isDead || rp.finished || rp.isInvisible) continue;
+          const sc = peerScaleRef.current[pid] ?? 1;
+          const tx = rp.x + (30 * sc) / 2;
+          const ty = rp.y + (30 * sc) / 2;
+          const d = Math.hypot(tx - ecx, ty - ecy);
+          if (d < bestD) {
+            bestD = d;
+            best = { x: tx, y: ty, visible: true };
+          }
+        }
+        return best;
+      };
+
       for (const enemy of runtimeEnemies) {
+        const enemyTarget = getEnemyTarget(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2);
         if (enemy.hitFlashTimer > 0) enemy.hitFlashTimer -= 1;
         if (enemy.scaleCooldownMs > 0) enemy.scaleCooldownMs = Math.max(0, enemy.scaleCooldownMs - dtMs);
         if (enemy.isSquished) {
@@ -6481,13 +6756,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         const enemyCenterX = enemy.x + enemy.width / 2;
         const enemyCenterY = enemy.y + enemy.height / 2;
-        const dx = playerCenterX - enemyCenterX;
-        const dy = playerCenterY - enemyCenterY;
+        const dx = enemyTarget.x - enemyCenterX;
+        const dy = enemyTarget.y - enemyCenterY;
         const dist = Math.hypot(dx, dy);
 
         if (enemy.kind === 'chaser') {
           enemy.vy = Math.min(enemy.vy + 0.5, 9.8);
-          const seesPlayer = !player.dead && invisTimer <= 0 && dist <= enemy.detectionRange && Math.abs(dy) <= 220;
+          const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 220;
 
           if (seesPlayer) {
             enemy.isAlert = true;
@@ -6516,7 +6791,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ) {
               if (enemy.vx > 0) {
                 enemy.x = block.x - enemy.width;
-                if (enemy.isAlert && enemy.isGrounded && playerCenterY < enemy.y) {
+                if (enemy.isAlert && enemy.isGrounded && enemyTarget.y < enemy.y) {
                   enemy.vy = -7.5;
                   enemy.isGrounded = false;
                 } else {
@@ -6524,7 +6799,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 }
               } else if (enemy.vx < 0) {
                 enemy.x = block.x + block.width;
-                if (enemy.isAlert && enemy.isGrounded && playerCenterY < enemy.y) {
+                if (enemy.isAlert && enemy.isGrounded && enemyTarget.y < enemy.y) {
                   enemy.vy = -7.5;
                   enemy.isGrounded = false;
                 } else {
@@ -6557,7 +6832,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else if (enemy.kind === 'hopper') {
           enemy.vy = Math.min(enemy.vy + 0.48, 10.5);
           enemy.walkTimer += dt * 4;
-          const seesPlayer = !player.dead && invisTimer <= 0 && dist <= enemy.detectionRange && Math.abs(dy) <= 260;
+          const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 260;
           enemy.isAlert = seesPlayer;
 
           if (enemy.isGrounded) {
@@ -6619,7 +6894,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         } else if (enemy.kind === 'flyer') {
           enemy.walkTimer += dt;
-          const seesPlayer = !player.dead && invisTimer <= 0 && dist <= enemy.detectionRange;
+          const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange;
           enemy.isAlert = seesPlayer;
           if (seesPlayer && dist > 1) {
             enemy.facing = dx >= 0 ? 'right' : 'left';
@@ -6642,10 +6917,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           enemy.y += enemy.vy;
         } else if (enemy.kind === 'turret') {
           const turretMuzzleOriginY = enemy.y + enemy.height * 0.44;
-          const seesPlayer = !player.dead && invisTimer <= 0 && dist <= enemy.detectionRange;
+          const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange;
           enemy.isAlert = seesPlayer;
           if (seesPlayer) {
-            enemy.aimAngle = Math.atan2(playerCenterY - turretMuzzleOriginY, playerCenterX - enemyCenterX);
+            enemy.aimAngle = Math.atan2(enemyTarget.y - turretMuzzleOriginY, enemyTarget.x - enemyCenterX);
             enemy.fireCooldownMs -= dtMs;
             if (enemy.fireCooldownMs <= 0) {
               enemy.fireCooldownMs = enemy.fireIntervalMs;
@@ -6711,7 +6986,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else if (enemy.kind === 'boss') {
           enemy.vy = Math.min(enemy.vy + 0.48, 10.5);
           enemy.walkTimer += dt * 3;
-          const seesPlayer = !player.dead && invisTimer <= 0 && dist <= enemy.detectionRange && Math.abs(dy) <= 320;
+          const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 320;
           enemy.isAlert = seesPlayer;
           if (seesPlayer) {
             enemy.facing = dx >= 0 ? 'right' : 'left';
@@ -6726,7 +7001,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             enemy.fireCooldownMs -= dtMs;
             if (enemy.fireCooldownMs <= 0) {
               enemy.fireCooldownMs = enemy.fireIntervalMs || 2200;
-              const aim = Math.atan2(playerCenterY - enemyCenterY, playerCenterX - enemyCenterX);
+              const aim = Math.atan2(enemyTarget.y - enemyCenterY, enemyTarget.x - enemyCenterX);
               const boltSpeed = 4.8;
               enemyProjectiles.push({
                 x: enemyCenterX + Math.cos(aim) * (enemy.width * 0.55),
@@ -8600,13 +8875,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             trail: 'none',
           };
 
+          const peerSize = 30 * (peerScaleRef.current[p.id] ?? 1);
           if (!peerDead && !peerInvisible) {
             drawCharacterAvatar(
               ctx,
               peerX,
               peerY,
-              30,
-              30,
+              peerSize,
+              peerSize,
               peerFacing,
               1,
               1,
