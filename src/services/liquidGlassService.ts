@@ -69,6 +69,8 @@ export function syncLiquidGlassRootClass(): boolean {
   return active;
 }
 
+export const syncLiquidGlassDocumentState = syncLiquidGlassRootClass;
+
 export function setLiquidGlassPreference(enabled: boolean): void {
   try {
     localStorage.setItem(LIQUID_GLASS_STORAGE_KEY, enabled ? 'true' : 'false');

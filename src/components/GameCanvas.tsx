@@ -1561,6 +1561,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   splitPeerMeta,
   onSplitLocalPos,
   compactSplitHud = false,
+  disableEscapeExit = false,
+  disableKShortcut = false,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const timerDisplayRef = useRef<HTMLSpanElement | null>(null);
