@@ -31,7 +31,12 @@ import {
   Cloud,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
-import { GlobalSeasonalBackdrop, getThemeHeaderClass, useAppTheme } from '../services/appTheme';
+import {
+  GlobalSeasonalBackdrop,
+  getThemeBackgroundClass,
+  getThemeHeaderClass,
+  useAppTheme,
+} from '../services/appTheme';
 import { DancingAvatar } from './DancingAvatar';
 import { AvatarRenderer } from './AvatarRenderer';
 import { OfficialTag } from './OfficialTag';
@@ -331,8 +336,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Create',
       subtitle: 'Build maps, worlds & add-ons',
       icon: Plus,
-      tint: 'from-indigo-400/45 to-sky-500/45 border-indigo-300/75',
-      iconColor: 'text-indigo-700 dark:text-indigo-200',
+      tint: 'from-orange-500/35 to-amber-500/30 border-orange-400/50 dark:border-orange-400/30',
+      iconColor: 'text-orange-700 dark:text-orange-300',
       onClick: () => {
         sounds.playClick();
         setShowCreatePicker(true);
@@ -343,8 +348,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'My Maps',
       subtitle: `${userMaps.length} saved level${userMaps.length === 1 ? '' : 's'}`,
       icon: Layers,
-      tint: 'from-sky-400/40 to-cyan-500/40 border-sky-300/70',
-      iconColor: 'text-sky-700 dark:text-sky-200',
+      tint: 'from-amber-500/35 to-yellow-400/30 border-amber-400/50 dark:border-amber-400/30',
+      iconColor: 'text-amber-700 dark:text-amber-300',
       onClick: () => {
         sounds.playClick();
         setEditorInitialView('open');
@@ -356,8 +361,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Play',
       subtitle: 'Pick a Cubio level',
       icon: Play,
-      tint: 'from-emerald-400/40 to-sky-500/40 border-emerald-300/70',
-      iconColor: 'text-emerald-700 dark:text-emerald-200',
+      tint: 'from-yellow-400/35 to-orange-500/30 border-yellow-400/50 dark:border-yellow-400/30',
+      iconColor: 'text-amber-700 dark:text-yellow-300',
       onClick: () => {
         sounds.playClick();
         setShowLevelPicker(true);
@@ -368,8 +373,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Community Maps',
       subtitle: 'Play & remix levels',
       icon: Compass,
-      tint: 'from-teal-400/40 to-emerald-500/40 border-teal-300/70',
-      iconColor: 'text-teal-700 dark:text-teal-200',
+      tint: 'from-orange-500/30 to-yellow-400/25 border-orange-400/45 dark:border-orange-400/25',
+      iconColor: 'text-orange-700 dark:text-orange-300',
       onClick: () => {
         sounds.playClick();
         onOpenExplore();
@@ -380,8 +385,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Workshop',
       subtitle: 'Classic builder hub',
       icon: Hammer,
-      tint: 'from-violet-400/40 to-indigo-500/40 border-violet-300/70',
-      iconColor: 'text-violet-700 dark:text-violet-200',
+      tint: 'from-amber-500/30 to-orange-600/30 border-amber-400/45 dark:border-amber-400/25',
+      iconColor: 'text-amber-700 dark:text-amber-300',
       onClick: () => {
         sounds.playClick();
         onOpenWorkshop();
@@ -396,8 +401,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           : '0 messages · Groups',
       badgeCount: chatUnreadCount,
       icon: MessageSquare,
-      tint: 'from-cyan-400/40 to-indigo-500/40 border-cyan-300/70',
-      iconColor: 'text-cyan-700 dark:text-cyan-200',
+      tint: 'from-yellow-400/30 to-amber-500/30 border-yellow-400/45 dark:border-yellow-400/25',
+      iconColor: 'text-amber-700 dark:text-yellow-300',
       onClick: () => {
         sounds.playClick();
         onOpenChat?.();
@@ -408,8 +413,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Survive',
       subtitle: '2D cloud biomes',
       icon: Pickaxe,
-      tint: 'from-emerald-400/40 to-lime-500/35 border-emerald-300/70',
-      iconColor: 'text-emerald-700 dark:text-emerald-200',
+      tint: 'from-orange-500/30 to-amber-400/25 border-orange-400/45 dark:border-orange-400/25',
+      iconColor: 'text-orange-700 dark:text-orange-300',
       onClick: () => {
         sounds.playClick();
         onOpenSurvive();
@@ -420,8 +425,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Pets',
       subtitle: 'Eggs, shop & bag',
       icon: PawPrint,
-      tint: 'from-amber-400/40 to-orange-500/40 border-amber-300/70',
-      iconColor: 'text-amber-700 dark:text-amber-200',
+      tint: 'from-amber-400/35 to-orange-500/35 border-amber-400/50 dark:border-amber-400/30',
+      iconColor: 'text-amber-700 dark:text-amber-300',
       onClick: () => {
         sounds.playClick();
         onOpenPets('storage');
@@ -432,8 +437,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Pet Market',
       subtitle: '2D stands & 75% sell',
       icon: Store,
-      tint: 'from-amber-400/40 to-emerald-500/40 border-amber-300/70',
-      iconColor: 'text-amber-800 dark:text-amber-200',
+      tint: 'from-yellow-400/35 to-orange-500/30 border-yellow-400/50 dark:border-yellow-400/30',
+      iconColor: 'text-amber-800 dark:text-yellow-300',
       onClick: () => {
         sounds.playClick();
         onOpenMarket?.();
@@ -444,8 +449,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Sound Editor',
       subtitle: 'Compose music & voices',
       icon: Music,
-      tint: 'from-fuchsia-400/40 to-violet-500/40 border-fuchsia-300/70',
-      iconColor: 'text-fuchsia-700 dark:text-fuchsia-200',
+      tint: 'from-orange-500/30 to-yellow-400/30 border-orange-400/45 dark:border-orange-400/25',
+      iconColor: 'text-orange-700 dark:text-orange-300',
       onClick: () => {
         sounds.playClick();
         onOpenSoundEditor?.();
@@ -456,8 +461,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Friends & Rooms',
       subtitle: activePartyCode ? `Room ${activePartyCode}` : 'Wi-Fi TV rooms & co-op',
       icon: Users,
-      tint: 'from-blue-400/40 to-cyan-500/40 border-blue-300/70',
-      iconColor: 'text-blue-700 dark:text-blue-200',
+      tint: 'from-amber-500/30 to-yellow-400/25 border-amber-400/45 dark:border-amber-400/25',
+      iconColor: 'text-amber-700 dark:text-yellow-300',
       onClick: () => {
         sounds.playClick();
         if (activePartyCode) onOpenWifiParty?.();
@@ -469,8 +474,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Gifts',
       subtitle: 'Send coins & pets',
       icon: Gift,
-      tint: 'from-rose-400/40 to-pink-500/40 border-rose-300/70',
-      iconColor: 'text-rose-700 dark:text-rose-200',
+      tint: 'from-orange-500/35 to-yellow-400/30 border-orange-400/50 dark:border-orange-400/30',
+      iconColor: 'text-orange-700 dark:text-orange-300',
       onClick: () => {
         sounds.playClick();
         onOpenPets('gifts');
@@ -481,8 +486,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Leaderboards',
       subtitle: 'Standard & Pet WRs',
       icon: Trophy,
-      tint: 'from-amber-400/40 to-yellow-500/35 border-amber-300/70',
-      iconColor: 'text-amber-700 dark:text-amber-200',
+      tint: 'from-yellow-400/35 to-amber-500/30 border-yellow-400/50 dark:border-yellow-400/30',
+      iconColor: 'text-amber-700 dark:text-yellow-300',
       onClick: () => {
         sounds.playClick();
         onOpenLeaderboards?.();
@@ -493,8 +498,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Account',
       subtitle: avatar.name || 'Profile & sign in',
       icon: User,
-      tint: 'from-purple-400/40 to-fuchsia-500/40 border-purple-300/70',
-      iconColor: 'text-purple-700 dark:text-purple-200',
+      tint: 'from-orange-500/30 to-amber-500/30 border-orange-400/45 dark:border-orange-400/25',
+      iconColor: 'text-orange-700 dark:text-orange-300',
       onClick: () => {
         sounds.playClick();
         setShowProfileModal(true);
@@ -505,8 +510,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: 'Settings',
       subtitle: 'Audio & platform',
       icon: Settings,
-      tint: 'from-slate-300/45 to-slate-500/35 border-white/70',
-      iconColor: 'text-slate-800 dark:text-slate-100',
+      tint: 'from-amber-400/25 to-orange-500/25 border-amber-300/50 dark:border-orange-400/25',
+      iconColor: 'text-amber-800 dark:text-amber-200',
       onClick: () => {
         sounds.playClick();
         setShowSettingsModal(true);
@@ -515,7 +520,11 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   ];
 
   return (
-    <div className="relative min-h-screen w-full overflow-y-auto text-slate-900 dark:text-white">
+    <div
+      className={`relative min-h-screen w-full overflow-y-auto text-amber-950 dark:text-amber-50 ${getThemeBackgroundClass(
+        theme.active
+      )}`}
+    >
       <GlobalSeasonalBackdrop />
 
       {/* Top Blurred Glass Navigation Header */}
@@ -528,7 +537,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           <button
             type="button"
             onClick={onOpenCubioProfile}
-            className="flex items-center gap-2.5 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 px-3 py-1.5 shadow-md transition cursor-pointer"
+            className="flex items-center gap-2.5 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-black/40 dark:hover:bg-black/60 border border-white/60 dark:border-orange-400/25 px-3 py-1.5 shadow-md transition cursor-pointer"
           >
             <DancingAvatar avatar={cubioAvatar} size={34} />
             <div className="text-left">
@@ -543,7 +552,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           </button>
 
           {theme.christmas && (
-            <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-2xl backdrop-blur-xl bg-rose-500/20 border border-rose-300/50 text-xs font-black text-rose-900 dark:text-rose-100">
+            <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-2xl backdrop-blur-xl bg-amber-500/20 border border-yellow-300/50 text-xs font-black text-amber-950 dark:text-yellow-200">
               <Snowflake className="w-3.5 h-3.5" />
               <span>Holiday Season</span>
             </span>
@@ -568,12 +577,12 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             }}
             className={`px-3 py-1.5 rounded-2xl backdrop-blur-xl border text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer ${
               chatUnreadCount > 0
-                ? 'bg-sky-500/30 hover:bg-sky-500/45 border-sky-300/75 text-sky-950 dark:text-white'
-                : 'bg-white/35 hover:bg-white/50 dark:bg-white/10 dark:hover:bg-white/20 border-white/60 dark:border-white/20'
+                ? 'bg-orange-500/30 hover:bg-orange-500/45 border-orange-300/75 text-amber-950 dark:text-yellow-100'
+                : 'bg-white/35 hover:bg-white/50 dark:bg-black/40 dark:hover:bg-black/60 border-white/60 dark:border-orange-400/25'
             }`}
             title="Open Chat"
           >
-            <MessageSquare className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
+            <MessageSquare className="w-3.5 h-3.5 text-orange-600 dark:text-orange-300" />
             <span className="tabular-nums">
               {chatUnreadCount} {chatUnreadCount === 1 ? 'message' : 'messages'}
             </span>
@@ -585,10 +594,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               sounds.playClick();
               setShowPinPicker(true);
             }}
-            className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-300/60 text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+            className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/50 dark:border-yellow-400/30 text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer"
             title="Choose which screen opens as your Homescreen"
           >
-            <Pin className="w-3.5 h-3.5 text-indigo-700 dark:text-indigo-300" />
+            <Pin className="w-3.5 h-3.5 text-amber-700 dark:text-yellow-300" />
             <span className="hidden sm:inline">Pinned: {currentPinLabel}</span>
             <span className="sm:hidden">Pin</span>
           </button>
@@ -598,14 +607,14 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             onClick={() => onOpenPets('storage')}
             className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-amber-400/25 hover:bg-amber-400/40 border border-amber-300/60 text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer"
           >
-            <Coins className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300" />
+            <Coins className="w-3.5 h-3.5 text-amber-600 dark:text-yellow-300" />
             <span>{wallet.coins}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setShowProfileModal(true)}
-            className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/50 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 text-xs font-black flex items-center gap-2 shadow-sm transition cursor-pointer"
+            className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/50 dark:bg-black/40 dark:hover:bg-black/60 border border-white/60 dark:border-orange-400/25 text-xs font-black flex items-center gap-2 shadow-sm transition cursor-pointer"
           >
             <AvatarRenderer avatar={avatar} size={22} />
             <span className="max-w-[96px] truncate">{avatar.name || 'Account'}</span>
@@ -615,7 +624,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             type="button"
             onClick={() => setShowSettingsModal(true)}
             title="Settings"
-            className="p-2 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/50 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 shadow-sm transition cursor-pointer"
+            className="p-2 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/50 dark:bg-black/40 dark:hover:bg-black/60 border border-white/60 dark:border-orange-400/25 shadow-sm transition cursor-pointer"
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -624,10 +633,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
       <main className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-16">
         {/* Hero Card: Focused on Playing Cubio's Maps + Create + Explore + Workshop */}
-        <section className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-slate-900/45 border border-white/60 dark:border-white/15 p-5 sm:p-7 shadow-2xl">
+        <section className="rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-black/65 border border-white/60 dark:border-orange-400/25 p-5 sm:p-7 shadow-2xl">
           <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
             <div className="flex items-start sm:items-center gap-4">
-              <div className="p-3 rounded-3xl backdrop-blur-xl bg-white/45 dark:bg-white/10 border border-white/75 dark:border-white/20 shadow-xl shrink-0">
+              <div className="p-3 rounded-3xl backdrop-blur-xl bg-white/45 dark:bg-orange-500/15 border border-white/75 dark:border-orange-400/30 shadow-xl shrink-0">
                 <DancingAvatar avatar={cubioAvatar} size={64} showMusicNotes />
               </div>
               <div className="space-y-1.5">
@@ -650,9 +659,9 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   sounds.playClick();
                   setShowLevelPicker(true);
                 }}
-                className="px-5 py-3 rounded-2xl backdrop-blur-xl bg-sky-500/85 hover:bg-sky-500 text-white text-sm font-black flex items-center gap-2 shadow-lg transition cursor-pointer"
+                className="px-5 py-3 rounded-2xl bg-gradient-to-r from-orange-500 to-yellow-400 hover:brightness-110 text-black text-sm font-black flex items-center gap-2 shadow-lg transition cursor-pointer"
               >
-                <Play className="w-4 h-4 fill-white" />
+                <Play className="w-4 h-4 fill-black" />
                 <span>Play Cubio Level</span>
               </button>
 
@@ -662,7 +671,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   sounds.playClick();
                   setShowCreatePicker(true);
                 }}
-                className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-indigo-600/85 hover:bg-indigo-500 text-white text-sm font-black flex items-center gap-2 shadow-md transition cursor-pointer"
+                className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-orange-500/25 hover:bg-orange-500/35 border border-orange-400/50 text-amber-950 dark:text-amber-100 text-sm font-black flex items-center gap-2 shadow-md transition cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>Create</span>
@@ -674,9 +683,9 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   sounds.playClick();
                   onOpenExplore();
                 }}
-                className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-sm font-black flex items-center gap-2 shadow-md transition cursor-pointer"
+                className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/65 dark:bg-black/50 dark:hover:bg-black/70 border border-white/75 dark:border-yellow-400/25 text-sm font-black flex items-center gap-2 shadow-md transition cursor-pointer"
               >
-                <Compass className="w-4 h-4 text-sky-600 dark:text-sky-300" />
+                <Compass className="w-4 h-4 text-orange-600 dark:text-yellow-300" />
                 <span>Community Maps</span>
               </button>
             </div>
@@ -710,17 +719,17 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   key={item.id}
                   type="button"
                   onClick={item.onClick}
-                  className={`group rounded-3xl backdrop-blur-2xl bg-gradient-to-br ${item.tint} bg-white/30 dark:bg-slate-900/40 border p-4 text-left shadow-lg hover:shadow-xl hover:-translate-y-0.5 transition-all cursor-pointer flex flex-col justify-between gap-3.5`}
+                  className={`group rounded-3xl backdrop-blur-2xl bg-gradient-to-br ${item.tint} bg-white/35 dark:bg-black/65 border p-4 text-left shadow-lg hover:shadow-xl hover:-translate-y-0.5 transition-all cursor-pointer flex flex-col justify-between gap-3.5`}
                 >
                   <div className="flex items-center justify-between">
                     <div
-                      className={`w-10 h-10 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-slate-950/45 border border-white/70 dark:border-white/20 flex items-center justify-center shadow-sm ${item.iconColor}`}
+                      className={`w-10 h-10 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-black/70 border border-white/70 dark:border-orange-400/25 flex items-center justify-center shadow-sm ${item.iconColor}`}
                     >
                       <IconComp className="w-5 h-5" />
                     </div>
                     <div className="flex items-center gap-1.5">
                       {badgeCount > 0 && (
-                        <span className="px-2 py-0.5 rounded-xl backdrop-blur-xl bg-sky-500 text-white text-[10px] font-black shadow tabular-nums">
+                        <span className="px-2 py-0.5 rounded-xl bg-orange-500 text-black text-[10px] font-black shadow tabular-nums">
                           {badgeCount}
                         </span>
                       )}
@@ -745,10 +754,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-stretch"
         >
           {/* Left Column: Random 5 Maps */}
-          <div className="lg:col-span-5 flex flex-col max-h-[460px] rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-slate-900/45 border border-white/65 dark:border-white/15 shadow-xl overflow-hidden">
-            <div className="p-4 border-b border-white/60 dark:border-white/15 flex items-center justify-between gap-3 shrink-0">
+          <div className="lg:col-span-5 flex flex-col max-h-[460px] rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-black/65 border border-white/65 dark:border-orange-400/25 shadow-xl overflow-hidden">
+            <div className="p-4 border-b border-white/60 dark:border-orange-400/20 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="p-2 rounded-xl bg-emerald-500/15 border border-emerald-400/35 text-emerald-600 dark:text-emerald-300 shrink-0">
+                <div className="p-2 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-700 dark:text-yellow-300 shrink-0">
                   <Compass className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
@@ -765,7 +774,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                 type="button"
                 onClick={handleShuffleFive}
                 disabled={loadingRandomMaps}
-                className="px-3 py-2 rounded-xl backdrop-blur-xl bg-white/60 hover:bg-white/85 dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0 shadow-sm"
+                className="px-3 py-2 rounded-xl backdrop-blur-xl bg-white/60 hover:bg-white/85 dark:bg-black/50 dark:hover:bg-black/75 border border-white/75 dark:border-orange-400/25 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0 shadow-sm"
                 title="Pick 5 new random maps"
               >
                 <Shuffle className={`w-3.5 h-3.5 ${loadingRandomMaps ? 'animate-spin' : ''}`} />
@@ -781,10 +790,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     sounds.playClick();
                     onPlayMap(m);
                   }}
-                  className="p-3 rounded-2xl backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/75 dark:border-white/15 flex items-center justify-between gap-3 transition cursor-pointer group shadow-sm"
+                  className="p-3 rounded-2xl backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-black/45 dark:hover:bg-black/70 border border-white/75 dark:border-orange-400/20 flex items-center justify-between gap-3 transition cursor-pointer group shadow-sm"
                 >
                   <div className="min-w-0 flex-1">
-                    <div className="text-sm font-bold group-hover:text-emerald-700 dark:group-hover:text-emerald-300 transition truncate">
+                    <div className="text-sm font-bold group-hover:text-orange-700 dark:group-hover:text-yellow-300 transition truncate">
                       {m.title || 'Untitled Map'}
                     </div>
                     <div className="text-[11px] opacity-75 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -810,7 +819,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                       sounds.playClick();
                       onPlayMap(m);
                     }}
-                    className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-black flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                    className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-yellow-400 hover:brightness-110 text-black text-xs font-black flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
                   >
                     <Play className="w-3 h-3 fill-current" />
                     <span>Play</span>
@@ -821,16 +830,16 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           </div>
 
           {/* Right Column: Your Maps (All Maps You Made) */}
-          <div className="lg:col-span-7 flex flex-col max-h-[460px] rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-slate-900/45 border border-white/65 dark:border-white/15 shadow-xl overflow-hidden">
-            <div className="p-4 border-b border-white/60 dark:border-white/15 flex flex-wrap items-center justify-between gap-3 shrink-0">
+          <div className="lg:col-span-7 flex flex-col max-h-[460px] rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-black/65 border border-white/65 dark:border-orange-400/25 shadow-xl overflow-hidden">
+            <div className="p-4 border-b border-white/60 dark:border-orange-400/20 flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-sky-500/15 border border-sky-300/60 text-sky-600 dark:text-sky-300">
+                <div className="p-2 rounded-xl bg-orange-500/15 border border-orange-400/45 text-orange-700 dark:text-orange-300">
                   <Layers className="w-4 h-4" />
                 </div>
                 <div>
                   <div className="flex items-center gap-2">
                     <h2 className="text-base font-black tracking-tight">Your Maps</h2>
-                    <span className="text-xs font-black text-sky-700 dark:text-sky-300 tabular-nums">
+                    <span className="text-xs font-black text-orange-700 dark:text-yellow-300 tabular-nums">
                       ({userMaps.length})
                     </span>
                   </div>
@@ -848,7 +857,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     loadUserMaps();
                   }}
                   disabled={loadingUserMaps}
-                  className="p-2 rounded-xl backdrop-blur-xl bg-white/60 hover:bg-white/85 dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 transition cursor-pointer shrink-0 shadow-sm"
+                  className="p-2 rounded-xl backdrop-blur-xl bg-white/60 hover:bg-white/85 dark:bg-black/50 dark:hover:bg-black/75 border border-white/75 dark:border-orange-400/25 transition cursor-pointer shrink-0 shadow-sm"
                   title="Refresh maps"
                 >
                   <RefreshCw className={`w-4 h-4 ${loadingUserMaps ? 'animate-spin' : ''}`} />
@@ -859,7 +868,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     sounds.playClick();
                     setShowCreatePicker(true);
                   }}
-                  className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                  className="px-3 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-amber-400 hover:brightness-110 text-black text-xs font-black flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
                 >
                   <Plus className="w-4 h-4" />
                   <span>Create</span>
@@ -867,7 +876,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               </div>
             </div>
 
-            <div className="px-4 py-2.5 border-b border-white/50 dark:border-white/10 bg-white/25 dark:bg-white/[0.03] shrink-0">
+            <div className="px-4 py-2.5 border-b border-white/50 dark:border-orange-400/15 bg-white/25 dark:bg-black/35 shrink-0">
               <div className="relative flex items-center">
                 <Search className="w-4 h-4 opacity-60 absolute left-3 pointer-events-none" />
                 <input
@@ -875,7 +884,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   value={mapQuery}
                   onChange={(e) => setMapQuery(e.target.value)}
                   placeholder="Search your maps by title, theme, or difficulty..."
-                  className="w-full pl-9 pr-3 py-2 rounded-xl backdrop-blur-xl bg-white/65 dark:bg-slate-900/50 border border-white/75 dark:border-white/15 focus:border-indigo-400 text-xs placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none transition"
+                  className="w-full pl-9 pr-3 py-2 rounded-xl backdrop-blur-xl bg-white/65 dark:bg-black/60 border border-white/75 dark:border-orange-400/20 focus:border-orange-400 text-xs placeholder-amber-900/50 dark:placeholder-amber-100/40 focus:outline-none transition"
                 />
               </div>
             </div>
@@ -883,7 +892,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             <div className="flex-1 overflow-y-auto p-3 space-y-2">
               {loadingUserMaps && userMaps.length === 0 ? (
                 <div className="py-10 text-center text-xs opacity-75 flex flex-col items-center gap-2">
-                  <RefreshCw className="w-5 h-5 text-sky-600 dark:text-sky-300 animate-spin" />
+                  <RefreshCw className="w-5 h-5 text-orange-600 dark:text-yellow-300 animate-spin" />
                   <span>Loading your maps...</span>
                 </div>
               ) : filteredUserMaps.length === 0 ? (
@@ -905,7 +914,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                         sounds.playClick();
                         setShowCreatePicker(true);
                       }}
-                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold transition cursor-pointer shadow-sm"
+                      className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-gradient-to-r from-orange-500 to-yellow-400 hover:brightness-110 text-black text-xs font-black transition cursor-pointer shadow-sm"
                     >
                       <Plus className="w-3.5 h-3.5" />
                       <span>Create Map</span>
@@ -921,10 +930,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                       if (onStartEditor) onStartEditor(m);
                       else onOpenWorkshop();
                     }}
-                    className="p-3 rounded-2xl backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/75 dark:border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition cursor-pointer group shadow-sm"
+                    className="p-3 rounded-2xl backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-black/45 dark:hover:bg-black/70 border border-white/75 dark:border-orange-400/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition cursor-pointer group shadow-sm"
                   >
                     <div className="min-w-0 flex-1">
-                      <div className="text-sm font-bold group-hover:text-indigo-700 dark:group-hover:text-sky-300 transition truncate">
+                      <div className="text-sm font-bold group-hover:text-orange-700 dark:group-hover:text-yellow-300 transition truncate">
                         {m.title || 'Untitled Map'}
                       </div>
                       <div className="text-[11px] opacity-75 mt-0.5 flex flex-wrap items-center gap-x-1.5 gap-y-0.5">
@@ -937,8 +946,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                         <span
                           className={
                             m.verified
-                              ? 'text-emerald-700 dark:text-emerald-300 font-semibold'
-                              : 'text-amber-700 dark:text-amber-300 font-semibold'
+                              ? 'text-amber-700 dark:text-yellow-300 font-semibold'
+                              : 'text-orange-700 dark:text-orange-300 font-semibold'
                           }
                         >
                           {m.verified ? 'Verified' : 'Draft'}
@@ -955,7 +964,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                         {m.worldRecordTimeMs && m.worldRecordTimeMs > 0 && (
                           <>
                             <span>·</span>
-                            <span className="text-amber-700 dark:text-amber-300 font-mono font-bold">
+                            <span className="text-amber-700 dark:text-yellow-300 font-mono font-bold">
                               WR {formatRecordTimeMs(m.worldRecordTimeMs)}
                             </span>
                           </>
@@ -971,7 +980,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                           sounds.playClick();
                           onPlayMap(m);
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white text-xs font-black flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                        className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-orange-500 to-yellow-400 hover:brightness-110 text-black text-xs font-black flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
                       >
                         <Play className="w-3 h-3 fill-current" />
                         <span>Play</span>
@@ -984,7 +993,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                           if (onStartEditor) onStartEditor(m);
                           else onOpenWorkshop();
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
+                        className="px-3 py-1.5 rounded-xl bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/50 text-amber-950 dark:text-amber-100 text-xs font-bold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0 shadow-sm"
                       >
                         <Pencil className="w-3 h-3" />
                         <span>Edit</span>
@@ -992,7 +1001,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                       <button
                         type="button"
                         onClick={(e) => handleDeleteMap(e, m.id)}
-                        className="p-1.5 rounded-xl backdrop-blur-xl bg-white/70 hover:bg-rose-500/20 dark:bg-white/10 dark:hover:bg-rose-500/25 opacity-80 hover:opacity-100 hover:text-rose-600 dark:hover:text-rose-300 border border-white/75 dark:border-white/15 transition cursor-pointer shrink-0"
+                        className="p-1.5 rounded-xl backdrop-blur-xl bg-white/70 hover:bg-orange-500/20 dark:bg-black/50 dark:hover:bg-orange-500/25 opacity-80 hover:opacity-100 hover:text-orange-700 dark:hover:text-orange-300 border border-white/75 dark:border-orange-400/20 transition cursor-pointer shrink-0"
                         title="Delete map"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
@@ -1006,10 +1015,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         </section>
 
         {/* Play Cubio's Maps Directly on Home Screen */}
-        <section className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-slate-900/40 border border-white/55 dark:border-white/15 p-5 sm:p-6 shadow-xl space-y-4">
+        <section className="rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-black/65 border border-white/60 dark:border-orange-400/25 p-5 sm:p-6 shadow-xl space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5">
-              <Sparkles className="w-5 h-5 text-sky-600 dark:text-sky-300" />
+              <Sparkles className="w-5 h-5 text-orange-600 dark:text-yellow-300" />
               <h2 className="text-lg font-black tracking-tight">
                 Play Cubio&apos;s Maps
               </h2>
@@ -1019,7 +1028,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               <button
                 type="button"
                 onClick={onOpenCubioProfile}
-                className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/40 hover:bg-white/60 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 text-xs font-bold cursor-pointer"
+                className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/40 hover:bg-white/60 dark:bg-black/50 dark:hover:bg-black/75 border border-white/60 dark:border-orange-400/25 text-xs font-bold cursor-pointer"
               >
                 Cubio Hub
               </button>
@@ -1035,7 +1044,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               <button
                 type="button"
                 onClick={onOpenExplore}
-                className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-sky-500/25 hover:bg-sky-500/40 border border-sky-300/60 text-xs font-black cursor-pointer"
+                className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-orange-500/25 hover:bg-orange-500/40 border border-orange-400/60 text-xs font-black cursor-pointer"
               >
                 All Community Maps
               </button>
@@ -1051,14 +1060,14 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               {featuredShowcaseMaps.map((m) => (
                 <div
                   key={m.id}
-                  className="rounded-2xl backdrop-blur-xl bg-white/45 dark:bg-slate-950/45 border border-white/70 dark:border-white/15 overflow-hidden shadow-lg flex flex-col justify-between group"
+                  className="rounded-2xl backdrop-blur-xl bg-white/45 dark:bg-black/70 border border-white/70 dark:border-orange-400/20 overflow-hidden shadow-lg flex flex-col justify-between group"
                 >
                   <div className="relative h-36 w-full overflow-hidden">
                     <MapThumbnail map={m} className="w-full h-full object-cover" />
-                    <div className="absolute top-2 left-2 px-2.5 py-0.5 rounded-xl backdrop-blur-xl bg-slate-950/55 border border-white/30 text-[10px] font-black text-white">
+                    <div className="absolute top-2 left-2 px-2.5 py-0.5 rounded-xl backdrop-blur-xl bg-black/65 border border-orange-300/30 text-[10px] font-black text-amber-100">
                       {m.theme || 'Grassland'}
                     </div>
-                    <div className="absolute top-2 right-2 px-2.5 py-0.5 rounded-xl backdrop-blur-xl bg-slate-950/55 border border-white/30 text-[10px] font-black text-white">
+                    <div className="absolute top-2 right-2 px-2.5 py-0.5 rounded-xl backdrop-blur-xl bg-black/65 border border-yellow-300/30 text-[10px] font-black text-yellow-200">
                       {m.difficulty || 'Normal'}
                     </div>
                   </div>
@@ -1069,7 +1078,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                       <div className="flex items-center justify-between text-[11px] opacity-75 mt-0.5">
                         <span className="truncate">By {m.authorName || 'Cubio'}</span>
                         {m.worldRecordTimeMs ? (
-                          <span className="flex items-center gap-1 font-bold text-amber-600 dark:text-amber-300">
+                          <span className="flex items-center gap-1 font-bold text-amber-700 dark:text-yellow-300">
                             <Trophy className="w-3 h-3" />
                             {formatRecordTimeMs(m.worldRecordTimeMs)}
                           </span>
@@ -1088,9 +1097,9 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                         sounds.playClick();
                         onPlayMap(m);
                       }}
-                      className="w-full py-2 rounded-xl backdrop-blur-xl bg-sky-500/85 hover:bg-sky-500 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow transition cursor-pointer"
+                      className="w-full py-2 rounded-xl bg-gradient-to-r from-orange-500 to-yellow-400 hover:brightness-110 text-black text-xs font-black flex items-center justify-center gap-1.5 shadow transition cursor-pointer"
                     >
-                      <Play className="w-3.5 h-3.5 fill-white" />
+                      <Play className="w-3.5 h-3.5 fill-black" />
                       <span>Play Map</span>
                     </button>
                   </div>
@@ -1104,16 +1113,16 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       {/* Pin Homescreen Picker Modal */}
       {showPinPicker && (
         <div
-          className="fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-xl bg-slate-950/40"
+          className="fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-xl bg-black/75"
           onClick={() => setShowPinPicker(false)}
         >
           <div
-            className="w-full max-w-xl rounded-3xl backdrop-blur-3xl bg-white/75 dark:bg-slate-900/85 border border-white/80 dark:border-white/20 p-6 shadow-2xl space-y-4"
+            className="w-full max-w-xl rounded-3xl backdrop-blur-3xl bg-white/80 dark:bg-black/90 border border-white/80 dark:border-orange-400/30 p-6 shadow-2xl space-y-4"
             onClick={(e) => e.stopPropagation()}
           >
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
-                <div className="p-2 rounded-xl bg-indigo-500/20 border border-indigo-400/40 text-indigo-700 dark:text-indigo-300">
+                <div className="p-2 rounded-xl bg-amber-500/20 border border-amber-400/40 text-amber-700 dark:text-yellow-300">
                   <Pin className="w-4 h-4" />
                 </div>
                 <div>
@@ -1145,13 +1154,13 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     }}
                     className={`p-3.5 rounded-2xl backdrop-blur-xl border text-left transition cursor-pointer flex items-center justify-between gap-2 ${
                       isActive
-                        ? 'bg-indigo-600/85 border-indigo-300 text-white shadow-md'
-                        : 'bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border-white/70 dark:border-white/15'
+                        ? 'bg-gradient-to-r from-orange-500 to-yellow-400 border-yellow-300 text-black shadow-md'
+                        : 'bg-white/55 hover:bg-white/80 dark:bg-black/50 dark:hover:bg-black/75 border-white/70 dark:border-orange-400/20'
                     }`}
                   >
                     <div className="min-w-0">
                       <div className="text-sm font-black truncate">{option.label}</div>
-                      <div className={`text-[11px] truncate ${isActive ? 'text-white/85' : 'opacity-75'}`}>
+                      <div className={`text-[11px] truncate ${isActive ? 'text-black/80' : 'opacity-75'}`}>
                         {option.description}
                       </div>
                     </div>
@@ -1166,8 +1175,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
       {/* Play -> Choose a Cubio Level Modal */}
       {showLevelPicker && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-xl bg-slate-950/40">
-          <div className="w-full max-w-3xl max-h-[84vh] overflow-y-auto rounded-3xl backdrop-blur-3xl bg-white/75 dark:bg-slate-900/80 border border-white/80 dark:border-white/20 p-6 shadow-2xl space-y-4">
+        <div className="fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-xl bg-black/75">
+          <div className="w-full max-w-3xl max-h-[84vh] overflow-y-auto rounded-3xl backdrop-blur-3xl bg-white/80 dark:bg-black/90 border border-white/80 dark:border-orange-400/30 p-6 shadow-2xl space-y-4">
             <div className="flex items-center justify-between">
               <div className="flex items-center gap-2.5">
                 <DancingAvatar avatar={cubioAvatar} size={36} />
@@ -1194,7 +1203,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     setShowLevelPicker(false);
                     onPlayMap(m);
                   }}
-                  className="rounded-2xl backdrop-blur-xl bg-white/50 hover:bg-white/70 dark:bg-slate-950/45 dark:hover:bg-slate-950/70 border border-white/75 dark:border-white/15 p-3 flex items-center gap-3 text-left transition cursor-pointer shadow"
+                  className="rounded-2xl backdrop-blur-xl bg-white/50 hover:bg-white/70 dark:bg-black/55 dark:hover:bg-black/80 border border-white/75 dark:border-orange-400/20 p-3 flex items-center gap-3 text-left transition cursor-pointer shadow"
                 >
                   <div className="w-24 h-16 rounded-xl overflow-hidden shrink-0 border border-white/50">
                     <MapThumbnail map={m} compact className="w-full h-full object-cover" />
@@ -1205,8 +1214,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                       {m.theme || 'Grassland'} · {m.difficulty || 'Normal'}
                     </p>
                   </div>
-                  <span className="p-2 rounded-xl bg-sky-500 text-white shrink-0">
-                    <Play className="w-3.5 h-3.5 fill-white" />
+                  <span className="p-2 rounded-xl bg-gradient-to-r from-orange-500 to-yellow-400 text-black shrink-0">
+                    <Play className="w-3.5 h-3.5 fill-black" />
                   </span>
                 </button>
               ))}
