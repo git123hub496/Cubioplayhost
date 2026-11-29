@@ -1372,9 +1372,3 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     </div>
   );
 };
-```[cite: 3]
-
-### What feels softer here
-* **Unified warm glass tiles:** All 15 app cards share one calm warm amber/apricot glass tint instead of mixing bright rainbow/neon colors.
-* **Gentler borders & shadows:** Switched heavy `border-orange-400/30` and `shadow-2xl` on panels to softer `border-amber-200/15` and lighter `shadow-sm`/`shadow-lg`.
-* **Muted buttons:** Replaced punchy bright gradients with soft warm amber (`bg-amber-400/85`) and lighter font weights (`font-semibold`/`font-bold` instead of heavy `font-black`).
