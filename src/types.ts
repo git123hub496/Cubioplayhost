@@ -51,6 +51,9 @@ export type ElementType =
   | 'invisibilitytoken'
   | 'boss'
   | 'chest'
+  | 'starcoin'
+  | 'fogzone'
+  | 'crate'
   | string;
 
 export type TriggerEventType =
@@ -148,6 +151,12 @@ export interface LevelElement {
   hasKey?: boolean;
   chestCoins?: number;
   bossHp?: number;
+  starIndex?: number;
+  fogIntensity?: number;
+  fogLightRadius?: number;
+  fogColor?: string;
+  crateRespawn?: boolean;
+  crateColor?: string;
 }
 
 export type BuiltinThemeType =

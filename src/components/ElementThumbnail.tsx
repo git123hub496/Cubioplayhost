@@ -704,6 +704,42 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
           <line x1="16" y1="4" x2="16" y2="20" stroke="#cbd5e1" strokeOpacity="0.45" strokeWidth="1.2" />
         </svg>
       )}
+
+      {type === 'starcoin' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <circle cx="12" cy="12" r="10.2" fill="#f59e0b" stroke="#fef08a" strokeWidth="1.5" />
+          <circle cx="12" cy="12" r="7.8" fill="#facc15" />
+          <polygon
+            points="12,5 13.9,9.2 18.5,9.5 14.9,12.5 16,17 12,14.5 8,17 9.1,12.5 5.5,9.5 10.1,9.2"
+            fill="#fefce8"
+            stroke="#92400e"
+            strokeWidth="1.1"
+          />
+        </svg>
+      )}
+
+      {type === 'crate' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2.5" y="2.5" width="19" height="19" rx="2.5" fill="#b45309" stroke="#fde68a" strokeOpacity="0.65" strokeWidth="1.2" />
+          <rect x="5" y="5" width="14" height="14" rx="1" fill="#78350f" />
+          <line x1="6" y1="6" x2="18" y2="18" stroke="#d97706" strokeWidth="2.4" strokeLinecap="round" />
+          <line x1="5" y1="10" x2="19" y2="10" stroke="#451a03" strokeWidth="1" />
+          <line x1="5" y1="14" x2="19" y2="14" stroke="#451a03" strokeWidth="1" />
+          <circle cx="4" cy="4" r="0.9" fill="#e2e8f0" />
+          <circle cx="20" cy="4" r="0.9" fill="#e2e8f0" />
+          <circle cx="4" cy="20" r="0.9" fill="#e2e8f0" />
+          <circle cx="20" cy="20" r="0.9" fill="#e2e8f0" />
+        </svg>
+      )}
+
+      {type === 'fogzone' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2.5" y="2.5" width="19" height="19" rx="3" fill="#0f172a" stroke="#94a3b8" strokeWidth="1.3" strokeDasharray="3 2" />
+          <circle cx="12" cy="12" r="6" fill="#fef08a" fillOpacity="0.22" />
+          <circle cx="12" cy="12" r="2.6" fill="#fef08a" />
+          <path d="M4,17 Q8,15 12,17 T20,17" fill="none" stroke="#cbd5e1" strokeOpacity="0.6" strokeWidth="1.3" strokeLinecap="round" />
+        </svg>
+      )}
     </div>
   );
 };

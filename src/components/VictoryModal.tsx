@@ -18,6 +18,7 @@ import {
   ChevronRight,
   Layers,
   Compass,
+  Star,
 } from 'lucide-react';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { PartyData, getPartyPlayerId } from '../services/partyService';
@@ -26,6 +27,8 @@ interface VictoryModalProps {
   map: GameMap;
   clearTimeMs: number;
   deaths: number;
+  starCoinsCollected?: number;
+  starCoinsTotal?: number;
   isVerificationMode?: boolean;
   checkingWorldRecord?: boolean;
   worldRecordResult?: WorldRecordClaimResult | null;
@@ -51,6 +54,8 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   map,
   clearTimeMs,
   deaths,
+  starCoinsCollected = 0,
+  starCoinsTotal,
   isVerificationMode = false,
   checkingWorldRecord = false,
   worldRecordResult = null,
@@ -74,6 +79,11 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
 
   const wonWorldRecord = Boolean(!isVerificationMode && worldRecordResult?.wonWorldRecord);
   const isPetWrRun = Boolean(worldRecordResult?.isPetWorldRecord || petsEquippedBlockedWr);
+  const resolvedStarTotal =
+    typeof starCoinsTotal === 'number' && starCoinsTotal > 0
+      ? starCoinsTotal
+      : map.elements.filter((el) => el.type === 'starcoin').length;
+  const resolvedStarCollected = Math.min(resolvedStarTotal, Math.max(0, starCoinsCollected));
 
   useEffect(() => {
     if (!wonWorldRecord || celebratedWrRef.current) return;
@@ -297,6 +307,36 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
             </span>
           </div>
         </div>
+
+        {resolvedStarTotal > 0 && (
+          <div className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-amber-500/10 dark:bg-amber-400/10 border border-amber-300/60 dark:border-amber-300/25 flex items-center justify-between gap-3 shadow-sm">
+            <span className="text-[11px] uppercase font-bold text-amber-800 dark:text-amber-200 tracking-wider">
+              Star Coins
+            </span>
+            <div className="flex items-center gap-2">
+              <div className="flex items-center gap-1.5">
+                {Array.from({ length: resolvedStarTotal }).map((_, idx) => {
+                  const filled = idx < resolvedStarCollected;
+                  return (
+                    <span
+                      key={idx}
+                      className={`w-7 h-7 rounded-xl backdrop-blur-md border flex items-center justify-center transition ${
+                        filled
+                          ? 'bg-amber-400/35 border-amber-300/80 text-amber-500 dark:text-amber-300 shadow-sm'
+                          : 'bg-white/40 dark:bg-white/5 border-white/60 dark:border-white/15 text-slate-400 dark:text-slate-500'
+                      }`}
+                    >
+                      <Star className={`w-4 h-4 ${filled ? 'fill-current' : ''}`} />
+                    </span>
+                  );
+                })}
+              </div>
+              <span className="text-sm font-mono font-black text-amber-700 dark:text-amber-200 tabular-nums ml-1">
+                {resolvedStarCollected}/{resolvedStarTotal}
+              </span>
+            </div>
+          </div>
+        )}
 
         {/* Map World Record / Pet WR Status Bar (when not won or still checking) */}
         {!isVerificationMode && !wonWorldRecord && (checkingWorldRecord || activeWrTimeMs > 0) && (

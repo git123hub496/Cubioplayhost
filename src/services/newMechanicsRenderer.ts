@@ -995,4 +995,258 @@ export function drawSpawnerBlock(
   ctx.restore();
 }
 
+export function drawStarCoin(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  animSec = 0,
+  starNumber?: number
+) {
+  const cx = x + width / 2;
+  const cy = y + height / 2 + Math.sin(animSec * 3.4 + x * 0.02) * 3.5;
+  const r = Math.max(12, Math.min(width, height) * 0.48);
+  const spinX = 0.72 + Math.abs(Math.cos(animSec * 2.2)) * 0.28;
+
+  ctx.save();
+  ctx.translate(cx, cy);
+
+  // Soft outer golden halo
+  const halo = ctx.createRadialGradient(0, 0, r * 0.35, 0, 0, r * 1.45);
+  halo.addColorStop(0, 'rgba(253, 224, 71, 0.42)');
+  halo.addColorStop(0.6, 'rgba(245, 158, 11, 0.14)');
+  halo.addColorStop(1, 'rgba(245, 158, 11, 0)');
+  ctx.fillStyle = halo;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 1.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.save();
+  ctx.scale(spinX, 1);
+
+  ctx.shadowColor = 'rgba(250, 204, 21, 0.78)';
+  ctx.shadowBlur = 12;
+
+  // Outer coin rim
+  const rimGrad = ctx.createLinearGradient(-r, -r, r, r);
+  rimGrad.addColorStop(0, '#fef08a');
+  rimGrad.addColorStop(0.5, '#f59e0b');
+  rimGrad.addColorStop(1, '#b45309');
+  ctx.fillStyle = rimGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, r, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+
+  // Inner polished face
+  const faceGrad = ctx.createRadialGradient(-r * 0.28, -r * 0.28, r * 0.1, 0, 0, r * 0.84);
+  faceGrad.addColorStop(0, '#fef9c3');
+  faceGrad.addColorStop(0.55, '#facc15');
+  faceGrad.addColorStop(1, '#d97706');
+  ctx.fillStyle = faceGrad;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.82, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.arc(0, 0, r * 0.78, -Math.PI * 0.85, -Math.PI * 0.15);
+  ctx.stroke();
+
+  // Raised golden 5-point star emblem
+  const starOuter = r * 0.54;
+  const starInner = r * 0.24;
+  ctx.fillStyle = '#fefce8';
+  ctx.strokeStyle = '#92400e';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  for (let i = 0; i < 10; i++) {
+    const ang = -Math.PI / 2 + (i * Math.PI) / 5;
+    const rad = i % 2 === 0 ? starOuter : starInner;
+    const px = Math.cos(ang) * rad;
+    const py = Math.sin(ang) * rad;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.restore();
+
+  // Orbiting glint sparks
+  for (let i = 0; i < 2; i++) {
+    const ang = animSec * 2.4 + i * Math.PI;
+    const sx = Math.cos(ang) * (r * 1.08);
+    const sy = Math.sin(ang) * (r * 0.85);
+    ctx.fillStyle = 'rgba(254, 249, 195, 0.9)';
+    ctx.beginPath();
+    ctx.arc(sx, sy, 2, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Optional numeric badge in editor or HUD clarity
+  if (typeof starNumber === 'number' && starNumber >= 1 && starNumber <= 3) {
+    ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+    ctx.beginPath();
+    ctx.roundRect(r * 0.35, -r * 1.02, 14, 14, 5);
+    ctx.fill();
+    ctx.strokeStyle = '#fde047';
+    ctx.lineWidth = 1.1;
+    ctx.stroke();
+    ctx.fillStyle = '#fef08a';
+    ctx.font = 'bold 9px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(starNumber), r * 0.35 + 7, -r * 1.02 + 7.2);
+  }
+
+  ctx.restore();
+}
+
+export function drawPushableCrate(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  color?: string,
+  respawningRatio = 0
+) {
+  const baseHex = color && /^#[0-9a-f]{3,6}$/i.test(color.trim()) ? color.trim() : '#b45309';
+  const { r, g, b } = hexToRgb(baseHex);
+
+  ctx.save();
+  if (respawningRatio > 0) {
+    ctx.globalAlpha = Math.max(0.25, Math.min(1, respawningRatio));
+  }
+
+  const rad = Math.min(6, Math.min(width, height) * 0.14);
+
+  // Outer wood frame
+  const frameGrad = ctx.createLinearGradient(x, y, x, y + height);
+  frameGrad.addColorStop(0, `rgb(${Math.min(255, r + 42)}, ${Math.min(255, g + 34)}, ${Math.min(255, b + 24)})`);
+  frameGrad.addColorStop(1, `rgb(${Math.max(0, r - 34)}, ${Math.max(0, g - 28)}, ${Math.max(0, b - 20)})`);
+  ctx.fillStyle = frameGrad;
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, rad);
+  ctx.fill();
+
+  // Recessed plank interior
+  const pad = Math.max(4, Math.min(width, height) * 0.15);
+  const innerW = Math.max(4, width - pad * 2);
+  const innerH = Math.max(4, height - pad * 2);
+  ctx.fillStyle = `rgb(${Math.max(0, r - 22)}, ${Math.max(0, g - 18)}, ${Math.max(0, b - 14)})`;
+  ctx.beginPath();
+  ctx.roundRect(x + pad, y + pad, innerW, innerH, Math.max(2, rad * 0.5));
+  ctx.fill();
+
+  // Horizontal plank seams inside recess
+  ctx.strokeStyle = 'rgba(15, 23, 42, 0.35)';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(x + pad + 1, y + height * 0.38);
+  ctx.lineTo(x + width - pad - 1, y + height * 0.38);
+  ctx.moveTo(x + pad + 1, y + height * 0.64);
+  ctx.lineTo(x + width - pad - 1, y + height * 0.64);
+  ctx.stroke();
+
+  // Diagonal cross-brace
+  ctx.strokeStyle = `rgb(${Math.min(255, r + 26)}, ${Math.min(255, g + 20)}, ${Math.min(255, b + 14)})`;
+  ctx.lineWidth = Math.max(3, Math.min(width, height) * 0.12);
+  ctx.lineCap = 'round';
+  ctx.beginPath();
+  ctx.moveTo(x + pad + 2, y + pad + 2);
+  ctx.lineTo(x + width - pad - 2, y + height - pad - 2);
+  ctx.stroke();
+
+  // Top highlight bevel
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.24)';
+  ctx.fillRect(x + 2, y + 1.5, Math.max(2, width - 4), 2.5);
+
+  // Corner metal rivets
+  ctx.fillStyle = '#e2e8f0';
+  const rOff = Math.max(3.5, pad * 0.52);
+  const rivets = [
+    [x + rOff, y + rOff],
+    [x + width - rOff, y + rOff],
+    [x + rOff, y + height - rOff],
+    [x + width - rOff, y + height - rOff],
+  ];
+  for (const [rx, ry] of rivets) {
+    ctx.beginPath();
+    ctx.arc(rx, ry, 1.6, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Crisp outer stroke
+  ctx.strokeStyle = 'rgba(254, 243, 199, 0.42)';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.roundRect(x + 0.8, y + 0.8, Math.max(2, width - 1.6), Math.max(2, height - 1.6), rad);
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+export function drawFogZoneEditorOverlay(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  fogIntensity = 0.88,
+  fogLightRadius = 185,
+  fogColor = '#020617',
+  isSelected = false
+) {
+  const { r, g, b } = hexToRgb(fogColor || '#020617');
+  const darknessPct = Math.round(Math.max(0.2, Math.min(0.98, fogIntensity)) * 100);
+  const lightPx = Math.round(Math.max(80, Math.min(400, fogLightRadius)));
+
+  ctx.save();
+
+  // Subtle misty zone body so elements inside stay completely editable
+  const mistGrad = ctx.createLinearGradient(x, y, x, y + height);
+  mistGrad.addColorStop(0, `rgba(${r}, ${g}, ${b}, 0.26)`);
+  mistGrad.addColorStop(0.5, `rgba(${r}, ${g}, ${b}, 0.16)`);
+  mistGrad.addColorStop(1, `rgba(${r}, ${g}, ${b}, 0.26)`);
+  ctx.fillStyle = mistGrad;
+  ctx.beginPath();
+  ctx.roundRect(x, y, width, height, 10);
+  ctx.fill();
+
+  // Dashed outer frame (grab edge to select/move fog zone)
+  ctx.strokeStyle = isSelected ? '#fde047' : 'rgba(148, 163, 184, 0.82)';
+  ctx.lineWidth = isSelected ? 2.6 : 2;
+  ctx.setLineDash([8, 6]);
+  ctx.beginPath();
+  ctx.roundRect(x + 1, y + 1, Math.max(2, width - 2), Math.max(2, height - 2), 10);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Top-left grab handle pill
+  const label = `Fog ${darknessPct}% · Light ${lightPx}px`;
+  ctx.font = 'bold 11px sans-serif';
+  const pillW = Math.min(Math.max(130, ctx.measureText(label).width + 20), Math.max(130, width - 8));
+  const pillH = 22;
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.86)';
+  ctx.beginPath();
+  ctx.roundRect(x + 6, y + 6, pillW, pillH, 7);
+  ctx.fill();
+  ctx.strokeStyle = isSelected ? '#fde047' : 'rgba(186, 230, 253, 0.55)';
+  ctx.lineWidth = 1.2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#e2e8f0';
+  ctx.textAlign = 'left';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, x + 15, y + 17.5);
+
+  ctx.restore();
+}
+
 

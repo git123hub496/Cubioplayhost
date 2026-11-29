@@ -153,6 +153,8 @@ export default function App() {
     show: boolean;
     clearTimeMs: number;
     deaths: number;
+    starCoinsCollected?: number;
+    starCoinsTotal?: number;
     checkingWorldRecord?: boolean;
     worldRecordResult?: WorldRecordClaimResult | null;
     petsEquippedBlockedWr?: boolean;
@@ -997,7 +999,11 @@ export default function App() {
 
   // Level Cleared Handler
   const handleVictory = useCallback(
-    (clearTimeMs: number, deaths: number) => {
+    (
+      clearTimeMs: number,
+      deaths: number,
+      extra?: { starCoinsCollected?: number; starCoinsTotal?: number }
+    ) => {
       const targetMap = activeMap;
       const equippedPets = !isVerificationMode ? getEquippedPetInstances() : [];
       const hasEquippedPets = equippedPets.length > 0;
@@ -1039,6 +1045,8 @@ export default function App() {
         show: true,
         clearTimeMs,
         deaths,
+        starCoinsCollected: extra?.starCoinsCollected ?? 0,
+        starCoinsTotal: extra?.starCoinsTotal ?? 0,
         checkingWorldRecord: canClaimWorldRecord,
         worldRecordResult: null,
         petsEquippedBlockedWr: hasEquippedPets,
@@ -1617,6 +1625,8 @@ export default function App() {
           map={activeMap}
           clearTimeMs={victoryData.clearTimeMs}
           deaths={victoryData.deaths}
+          starCoinsCollected={victoryData.starCoinsCollected}
+          starCoinsTotal={victoryData.starCoinsTotal}
           isVerificationMode={isVerificationMode}
           checkingWorldRecord={victoryData.checkingWorldRecord}
           worldRecordResult={victoryData.worldRecordResult}

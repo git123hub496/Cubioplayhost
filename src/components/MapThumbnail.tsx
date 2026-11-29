@@ -219,7 +219,7 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
 
     // Layer order: water/lava/decor -> blocks/platforms -> hazards -> interactive/actors
     const layerRank = (t: string): number => {
-      if (t === 'water' || t === 'lava') return 0;
+      if (t === 'water' || t === 'lava' || t === 'fogzone') return 0;
       if (
         t === 'tree' ||
         t === 'pinetree' ||
@@ -257,7 +257,8 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         t === 'windfan' ||
         t === 'bouncewall' ||
         t === 'boostpad' ||
-        t === 'lockeddoor'
+        t === 'lockeddoor' ||
+        t === 'crate'
       ) {
         return 2;
       }
@@ -476,6 +477,32 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           ctx.beginPath();
           ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
           ctx.fill();
+          break;
+        }
+        case 'starcoin': {
+          const r = Math.max(minPx * 2.4, Math.min(w, h) * 0.48);
+          ctx.fillStyle = '#f59e0b';
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#fef08a';
+          ctx.lineWidth = Math.max(minPx, 1.8);
+          ctx.stroke();
+          break;
+        }
+        case 'crate': {
+          ctx.fillStyle = el.crateColor || '#b45309';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#fde68a';
+          ctx.lineWidth = Math.max(minPx, 1.4);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'fogzone': {
+          ctx.fillStyle = el.fogColor || '#020617';
+          ctx.globalAlpha = Math.min(0.45, Math.max(0.18, (el.fogIntensity ?? 0.88) * 0.45));
+          ctx.fillRect(x, y, w, h);
+          ctx.globalAlpha = 1;
           break;
         }
         case 'key': {

@@ -165,6 +165,9 @@ import {
   drawBossEnemy,
   drawTriggerBlock,
   drawSpawnerBlock,
+  drawStarCoin,
+  drawPushableCrate,
+  drawFogZoneEditorOverlay,
 } from '../services/newMechanicsRenderer';
 import { ElementThumbnail } from './ElementThumbnail';
 import {
@@ -253,10 +256,13 @@ const ELEMENT_PALETTE: PaletteItem[] = [
   { type: 'key', label: 'Key', defaultW: 26, defaultH: 26, color: '#facc15', desc: 'Collect to unlock a matching Locked Door or Treasure Chest' },
   { type: 'lockeddoor', label: 'Locked Door', defaultW: 36, defaultH: 64, color: '#eab308', desc: 'Solid barrier opened with a matching colored Key' },
   { type: 'chest', label: 'Treasure Chest', defaultW: 48, defaultH: 40, color: '#b45309', desc: 'Unlocked with a Pirate Key to burst out a rain of collectible coins' },
-  { type: 'coin', label: 'Star Coin', defaultW: 24, defaultH: 24, color: '#eab308', desc: 'Collectible bonus' },
+  { type: 'coin', label: 'Coin', defaultW: 24, defaultH: 24, color: '#eab308', desc: 'Collectible bonus coin' },
+  { type: 'starcoin', label: 'Star Coin', defaultW: 44, defaultH: 44, color: '#f59e0b', desc: 'Big secret Star Coin (must place 3 if used)' },
+  { type: 'crate', label: 'Pushable Crate', defaultW: 40, defaultH: 40, color: '#b45309', desc: 'Pushable & stackable physics crate; presses switches & blocks bolts' },
   { type: 'checkpoint', label: 'Checkpoint', defaultW: 32, defaultH: 60, color: '#10b981', desc: 'Mid-stage respawn point' },
   { type: 'text', label: 'Floating Text', defaultW: 140, defaultH: 40, color: '#38bdf8', desc: 'Rotatable pass-through text' },
   { type: 'arrow', label: 'Arrow', defaultW: 48, defaultH: 48, color: '#38bdf8', desc: 'Rotatable pass-through arrow' },
+  { type: 'fogzone', label: 'Fog Zone', defaultW: 520, defaultH: 360, color: '#475569', desc: 'Dark mist zone lit up by players, lanterns, jack-o-lanterns, and lava' },
   { type: 'tree', label: 'Adaptive Tree', defaultW: 80, defaultH: 112, color: '#22c55e', desc: 'Lush tree whose leaves adapt to your grass & theme color' },
   { type: 'pinetree', label: 'Pine Tree', defaultW: 64, defaultH: 112, color: '#16a34a', desc: 'Tall pine tree that adapts to the grass & theme color' },
   { type: 'bush', label: 'Foliage Bush', defaultW: 64, defaultH: 36, color: '#22c55e', desc: 'Adaptive foliage bush with theme-colored blossoms' },
@@ -290,12 +296,12 @@ const CORE_PALETTE_CATEGORIES: Array<{
   {
     id: 'cat_interactive',
     label: 'Interactive & Goals',
-    types: ['spawn', 'spring', 'bouncewall', 'boostpad', 'windfan', 'bumperorb', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal', 'gravityflip', 'scaleblock', 'invisibilitytoken', 'key', 'lockeddoor', 'chest', 'coin', 'checkpoint', 'flag', 'coinvault'],
+    types: ['spawn', 'crate', 'spring', 'bouncewall', 'boostpad', 'windfan', 'bumperorb', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal', 'gravityflip', 'scaleblock', 'invisibilitytoken', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin', 'checkpoint', 'flag', 'coinvault'],
   },
   {
     id: 'cat_props',
     label: 'Props & Visuals',
-    types: ['tree', 'pinetree', 'bush', 'flower', 'rock', 'lantern', 'fence', 'signpost', 'text', 'arrow'],
+    types: ['fogzone', 'tree', 'pinetree', 'bush', 'flower', 'rock', 'lantern', 'fence', 'signpost', 'text', 'arrow'],
   },
 ];
 
@@ -1291,6 +1297,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
   // Add Element
   const addElementAt = (type: ElementType, worldX: number, worldY: number): string => {
+    if (type === 'starcoin') {
+      const existingStarCount = mapRef.current.elements.filter((e) => e.type === 'starcoin').length;
+      if (existingStarCount >= 3) {
+        sounds.playSpikeDeath();
+        setPublishNotice('Maps can only have 3 Star Coins max (3/3 already placed).');
+        return '';
+      }
+    }
     pushUndoSnapshot();
     sounds.playPlace();
     const preset = combinedPalette.find((p) => p.type === type) || {
@@ -1398,6 +1412,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       spawnerDurationSec: type === 'spawner' ? 20 : undefined,
       chestCoins: type === 'chest' ? 15 : undefined,
       bossHp: type === 'boss' ? 120 : undefined,
+      fogIntensity: type === 'fogzone' ? 0.88 : undefined,
+      fogLightRadius: type === 'fogzone' ? 185 : undefined,
+      fogColor: type === 'fogzone' ? '#020617' : undefined,
+      crateRespawn: type === 'crate' ? true : undefined,
+      crateColor: type === 'crate' ? '#b45309' : undefined,
       rotation: isTextOrArrow ? propRotation : 0,
       fontSize: type === 'text' ? 22 : undefined,
       fireIntervalMs: type === 'turret' ? 1800 : type === 'boss' ? 2200 : undefined,
@@ -1445,6 +1464,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const duplicateSelected = () => {
     const target = selectedElemRef.current || selectedElement;
     if (!target || target.type === 'spawn' || target.type === 'boss') return;
+    if (target.type === 'starcoin') {
+      const starCount = mapRef.current.elements.filter((e) => e.type === 'starcoin').length;
+      if (starCount >= 3) {
+        sounds.playSpikeDeath();
+        setPublishNotice('Maps can only have 3 Star Coins max.');
+        return;
+      }
+    }
     pushUndoSnapshot();
     sounds.playPlace();
     const dupId = createUniqueElemId();
@@ -1487,6 +1514,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const pasteClipboard = () => {
     const clip = clipboardRef.current;
     if (!clip) return;
+    if (clip.type === 'starcoin') {
+      const starCount = mapRef.current.elements.filter((e) => e.type === 'starcoin').length;
+      if (starCount >= 3) {
+        sounds.playSpikeDeath();
+        setPublishNotice('Maps can only have 3 Star Coins max.');
+        return;
+      }
+    }
     pushUndoSnapshot();
     sounds.playPlace();
     pasteCountRef.current += 1;
@@ -1847,10 +1882,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       }
     }
 
-    // 2. Check if clicked an existing element (search top-to-bottom)
+    // 2. Check if clicked an existing element (search non-fogzone elements top-to-bottom first)
     let clickedId: string | null = null;
     for (let i = map.elements.length - 1; i >= 0; i--) {
       const el = map.elements[i];
+      if (el.type === 'fogzone') continue;
       if (
         world.x >= el.x &&
         world.x <= el.x + el.width &&
@@ -1859,6 +1895,36 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       ) {
         clickedId = el.id;
         break;
+      }
+    }
+    // Check fogzone only on its perimeter or top-left handle pill (or when fogzone tool is active),
+    // so creators can freely click/place blocks inside a fog zone.
+    if (!clickedId) {
+      const edgePad = Math.max(16, 20 / zoom);
+      for (let i = map.elements.length - 1; i >= 0; i--) {
+        const el = map.elements[i];
+        if (el.type !== 'fogzone') continue;
+        if (
+          world.x >= el.x &&
+          world.x <= el.x + el.width &&
+          world.y >= el.y &&
+          world.y <= el.y + el.height
+        ) {
+          const nearBorder =
+            world.x <= el.x + edgePad ||
+            world.x >= el.x + el.width - edgePad ||
+            world.y <= el.y + edgePad ||
+            world.y >= el.y + el.height - edgePad;
+          const inGrabPill =
+            world.x >= el.x + 4 &&
+            world.x <= el.x + 190 &&
+            world.y >= el.y + 4 &&
+            world.y <= el.y + 34;
+          if (nearBorder || inGrabPill || selectedTool === 'fogzone') {
+            clickedId = el.id;
+            break;
+          }
+        }
       }
     }
 
@@ -2972,9 +3038,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     const editorTotalCoins = map.elements.filter(
       (e) => e.type === 'coin' || e.type === 'present' || e.type === 'pumpkinpie' || e.behavior === 'coin'
     ).length;
+    const orderedStarCoinIds = [...map.elements]
+      .filter((e) => e.type === 'starcoin')
+      .sort((a, b) => a.x - b.x || a.y - b.y)
+      .map((e) => e.id);
 
-    // Draw Map Elements
+    // Draw Map Elements (render fogzones cleanly after elements as light mist overlays, skip inside main loop)
     for (const elem of map.elements) {
+      if (elem.type === 'fogzone') continue;
       const isSelected = elem.id === selectedElemId;
 
       // Draw each element type cleanly with blended multi-theme awareness
@@ -3298,6 +3369,19 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         ctx.beginPath();
         ctx.arc(elem.x + elem.width / 2, elem.y + elem.height / 2, elem.width / 2, 0, Math.PI * 2);
         ctx.fill();
+      } else if (elem.type === 'starcoin') {
+        const starOrder = orderedStarCoinIds.indexOf(elem.id);
+        drawStarCoin(
+          ctx,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          0,
+          starOrder >= 0 ? starOrder + 1 : undefined
+        );
+      } else if (elem.type === 'crate') {
+        drawPushableCrate(ctx, elem.x, elem.y, elem.width, elem.height, elem.crateColor);
       } else if (elem.type === 'checkpoint') {
         ctx.fillStyle = '#94a3b8';
         ctx.fillRect(elem.x + 4, elem.y, 4, elem.height);
@@ -3504,6 +3588,22 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         ctx.lineWidth = 1;
         ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
       }
+    }
+
+    // Draw Fog Zones in editor as faint mist overlays with top-left grab pills
+    for (const elem of map.elements) {
+      if (elem.type !== 'fogzone') continue;
+      drawFogZoneEditorOverlay(
+        ctx,
+        elem.x,
+        elem.y,
+        elem.width,
+        elem.height,
+        elem.fogIntensity ?? 0.88,
+        elem.fogLightRadius ?? 185,
+        elem.fogColor || '#020617',
+        elem.id === selectedElemId
+      );
     }
 
     // In Halloween theme zones: render decorative pumpkins and glowing jack-o'-lanterns on top of grass
@@ -3906,6 +4006,15 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       return;
     }
 
+    const starCoinCount = map.elements.filter((e) => e.type === 'starcoin').length;
+    if (starCoinCount > 0 && starCoinCount !== 3) {
+      setPublishNotice(
+        `Maps with Star Coins must have exactly 3 Star Coins (currently ${starCoinCount}/3).`
+      );
+      sounds.playSpikeDeath();
+      return;
+    }
+
     setIsPublishing(true);
     setPublishNotice(null);
 
@@ -3982,6 +4091,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       const hasFlag = updatedMap.elements.some((el) => el.type === 'flag' || el.type === 'coinvault');
       if (!hasFlag) {
         setPublishNotice('Your map needs a Checkered Flag or Coin Vault at the end so players can finish it!');
+        sounds.playSpikeDeath();
+        return;
+      }
+      const starCoinCount = updatedMap.elements.filter((el) => el.type === 'starcoin').length;
+      if (starCoinCount > 0 && starCoinCount !== 3) {
+        setPublishNotice(
+          `Maps with Star Coins must have exactly 3 Star Coins (currently ${starCoinCount}/3).`
+        );
         sounds.playSpikeDeath();
         return;
       }
@@ -4468,6 +4585,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   sounds.playSpikeDeath();
                   setPublishNotice('Please rename your map! That map name contains inappropriate language.');
                   setActiveTab('settings');
+                  return;
+                }
+                const starCoinCount = map.elements.filter((e) => e.type === 'starcoin').length;
+                if (starCoinCount > 0 && starCoinCount !== 3) {
+                  sounds.playSpikeDeath();
+                  setPublishNotice(
+                    `Maps with Star Coins must have exactly 3 Star Coins (currently ${starCoinCount}/3).`
+                  );
                   return;
                 }
                 sounds.playClick();
@@ -7334,6 +7459,164 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     <div className="backdrop-blur-md bg-amber-500/10 border border-amber-400/30 rounded-xl p-3 text-[11px] text-amber-200 leading-relaxed">
                       <div className="font-bold text-amber-300 mb-1">Coin Vault Finish Gate</div>
                       Remains locked until the player collects every coin, Christmas Present, and custom coin object on the map!
+                    </div>
+                  )}
+
+                  {/* Star Coin Status Info */}
+                  {selectedElement.type === 'starcoin' && (() => {
+                    const totalPlaced = map.elements.filter((e) => e.type === 'starcoin').length;
+                    return (
+                      <div
+                        className={`backdrop-blur-md rounded-xl p-3 text-[11px] leading-relaxed border ${
+                          totalPlaced === 3
+                            ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-100'
+                            : 'bg-amber-500/15 border-amber-400/40 text-amber-100'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between font-bold mb-1">
+                          <span className="text-amber-300">Star Coins Rule</span>
+                          <span className="font-mono text-xs">{totalPlaced} / 3 Placed</span>
+                        </div>
+                        {totalPlaced === 3
+                          ? 'All 3 Star Coins are placed! This map is ready to verify and publish.'
+                          : `Place ${3 - totalPlaced} more Star Coin${3 - totalPlaced === 1 ? '' : 's'}. Maps that use Star Coins must have exactly 3.`}
+                      </div>
+                    );
+                  })()}
+
+                  {/* Pushable Crate Controls */}
+                  {selectedElement.type === 'crate' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-amber-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-amber-300 font-bold uppercase tracking-wide">
+                          Pushable Crate
+                        </span>
+                      </div>
+                      <label className="flex items-center justify-between gap-2 text-xs text-neutral-200 cursor-pointer">
+                        <span>Respawn if fallen in lava/void</span>
+                        <input
+                          type="checkbox"
+                          checked={selectedElement.crateRespawn !== false}
+                          onChange={(e) => {
+                            sounds.playClick();
+                            updateSelected({ crateRespawn: e.target.checked });
+                          }}
+                          className="accent-amber-400 w-4 h-4 cursor-pointer"
+                        />
+                      </label>
+                      <div>
+                        <span className="text-[10px] text-neutral-300 font-semibold block mb-1.5">
+                          Crate Finish
+                        </span>
+                        <div className="grid grid-cols-5 gap-1.5">
+                          {[
+                            { hex: '#b45309', name: 'Oak' },
+                            { hex: '#78350f', name: 'Dark' },
+                            { hex: '#475569', name: 'Steel' },
+                            { hex: '#0284c7', name: 'Frost' },
+                            { hex: '#7c3aed', name: 'Arcane' },
+                          ].map((sw) => {
+                            const active = (selectedElement.crateColor || '#b45309') === sw.hex;
+                            return (
+                              <button
+                                key={sw.hex}
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  updateSelected({ crateColor: sw.hex });
+                                }}
+                                title={sw.name}
+                                className={`h-7 rounded-lg border transition cursor-pointer ${
+                                  active ? 'border-white ring-2 ring-amber-300' : 'border-white/20 opacity-80 hover:opacity-100'
+                                }`}
+                                style={{ backgroundColor: sw.hex }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="text-[10px] text-amber-100/80 leading-relaxed">
+                        Players can push, stand on, stack crates, hold down Floor Switches, and shield against turret bolts.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Fog Zone Controls */}
+                  {selectedElement.type === 'fogzone' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-slate-400/35 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-sky-200 font-bold uppercase tracking-wide">
+                          Fog Zone Settings
+                        </span>
+                        <span className="text-[11px] font-mono text-sky-300">
+                          {Math.round((selectedElement.fogIntensity ?? 0.88) * 100)}%
+                        </span>
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-300 font-semibold block mb-1">
+                          Fog Darkness
+                        </label>
+                        <input
+                          type="range"
+                          min={0.4}
+                          max={0.98}
+                          step={0.02}
+                          value={selectedElement.fogIntensity ?? 0.88}
+                          onChange={(e) => updateSelected({ fogIntensity: Number(e.target.value) })}
+                          className="w-full accent-sky-400 cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-[10px] text-neutral-300 font-semibold mb-1">
+                          <span>Light Radius</span>
+                          <span className="font-mono text-amber-200">
+                            {Math.round(selectedElement.fogLightRadius ?? 185)}px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={95}
+                          max={360}
+                          step={5}
+                          value={selectedElement.fogLightRadius ?? 185}
+                          onChange={(e) => updateSelected({ fogLightRadius: Number(e.target.value) })}
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <span className="text-[10px] text-neutral-300 font-semibold block mb-1.5">
+                          Fog Color
+                        </span>
+                        <div className="grid grid-cols-5 gap-1.5">
+                          {[
+                            { hex: '#020617', name: 'Midnight' },
+                            { hex: '#0f172a', name: 'Slate' },
+                            { hex: '#1e1b4b', name: 'Violet' },
+                            { hex: '#2a0a12', name: 'Crimson' },
+                            { hex: '#052e16', name: 'Swamp' },
+                          ].map((sw) => {
+                            const active = (selectedElement.fogColor || '#020617') === sw.hex;
+                            return (
+                              <button
+                                key={sw.hex}
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  updateSelected({ fogColor: sw.hex });
+                                }}
+                                title={sw.name}
+                                className={`h-7 rounded-lg border transition cursor-pointer ${
+                                  active ? 'border-white ring-2 ring-sky-300' : 'border-white/20 opacity-80 hover:opacity-100'
+                                }`}
+                                style={{ backgroundColor: sw.hex }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+                      <div className="text-[10px] text-slate-200/80 leading-relaxed">
+                        Players, Street Lanterns, Jack-o-lanterns, and Lava automatically cut glowing light circles through this fog! Grab its dashed border or top pill to move or resize.
+                      </div>
                     </div>
                   )}
 

@@ -37,6 +37,7 @@ import {
   X,
   Mic,
   MicOff,
+  Star,
 } from 'lucide-react';
 import { PetDefinition } from '../types';
 import { addCoinsToWallet, getEquippedPetInstances } from '../services/petService';
@@ -145,6 +146,8 @@ import {
   drawTreasureChest,
   drawBossEnemy,
   drawSpawnerBlock,
+  drawStarCoin,
+  drawPushableCrate,
 } from '../services/newMechanicsRenderer';
 import { FpsCapOption, getFpsCap, isLowRamModeActive } from '../services/fpsService';
 import {
@@ -165,7 +168,11 @@ const SCALE_BLOCKS_AFFECT_EVERYONE = false;
 interface GameCanvasProps {
   map: GameMap;
   avatar: AvatarConfig;
-  onVictory: (clearTimeMs: number, deaths: number) => void;
+  onVictory: (
+    clearTimeMs: number,
+    deaths: number,
+    extra?: { starCoinsCollected?: number; starCoinsTotal?: number }
+  ) => void;
   onExit: () => void;
   onPlayAnother?: () => void;
   onOpenChat?: (roomId?: string) => void;
@@ -1933,6 +1940,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const [deaths, setDeaths] = useState(0);
   const [coinsCollected, setCoinsCollected] = useState(0);
   const [totalCoins, setTotalCoins] = useState(0);
+  const [starCoinsCollected, setStarCoinsCollected] = useState(0);
+  const [totalStarCoins, setTotalStarCoins] = useState(0);
   const [heldKeysHud, setHeldKeysHud] = useState<Record<KeyColor, number>>({
     gold: 0,
     red: 0,
@@ -2088,7 +2097,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         (isHost ? party.results.hostTime : party.results.guestTime) ??
         0;
       const t = window.setTimeout(() => {
-        onVictoryRef.current(myFinishTime, deaths);
+        onVictoryRef.current(myFinishTime, deaths, {
+          starCoinsCollected,
+          starCoinsTotal: totalStarCoins,
+        });
       }, 800);
       return () => window.clearTimeout(t);
     }
@@ -2099,11 +2111,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         (isHost ? party.results?.hostTime : party.results?.guestTime) ??
         0;
       const t = window.setTimeout(() => {
-        onVictoryRef.current(myFinishTime, deaths);
+        onVictoryRef.current(myFinishTime, deaths, {
+          starCoinsCollected,
+          starCoinsTotal: totalStarCoins,
+        });
       }, 700);
       return () => window.clearTimeout(t);
     }
-  }, [party, isHost, myId, localFinished, partyFinishSnapshot.allFinished, deaths]);
+  }, [party, isHost, myId, localFinished, partyFinishSnapshot.allFinished, deaths, starCoinsCollected, totalStarCoins]);
 
   // Input states stored in refs to avoid re-rendering loop
   const inputRef = useRef({
@@ -2287,12 +2302,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let coinsEarned = 0;
     const collectedCoins = new Set<string>();
     const sessionAwardedCoinIds = new Set<string>();
-    const collectWalletCoin = (elemId: string) => {
+    const collectWalletCoin = (elemId: string, amount = 1) => {
       if (!isVerificationMode && !isEditorPlaytest && !sessionAwardedCoinIds.has(elemId)) {
         sessionAwardedCoinIds.add(elemId);
-        addCoinsToWallet(1);
+        addCoinsToWallet(amount);
       }
     };
+    const getOrderedStarCoinIds = () =>
+      elements
+        .filter((e) => e.type === 'starcoin')
+        .sort((a, b) => a.x - b.x || a.y - b.y)
+        .map((e) => e.id);
+    let orderedStarCoinIds = getOrderedStarCoinIds();
+    let starCoinTotal = orderedStarCoinIds.length;
+    setTotalStarCoins(starCoinTotal);
+    setStarCoinsCollected(0);
+    const collectedStarCoins = new Set<string>();
+    const fogCanvas = document.createElement('canvas');
+    const fogCtx = fogCanvas.getContext('2d');
     const reachedCheckpoints = new Set<string>();
     let wasVaultUnlocked = coinCount === 0;
     let lastLockedNoticeTime = 0;
@@ -2454,6 +2481,109 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       });
 
     const enemyProjectiles: EnemyProjectile[] = [];
+
+    interface RuntimeCrate {
+      id: string;
+      elem: LevelElement;
+      startX: number;
+      startY: number;
+      x: number;
+      y: number;
+      prevX: number;
+      prevY: number;
+      vx: number;
+      vy: number;
+      width: number;
+      height: number;
+      onGround: boolean;
+      onIce: boolean;
+      ridingPlatformId: string | null;
+      broken: boolean;
+      respawnTimer: number;
+      fadeInTimer: number;
+    }
+
+    const runtimeCrates: RuntimeCrate[] = elements
+      .filter((e) => e.type === 'crate')
+      .map((e) => ({
+        id: e.id,
+        elem: e,
+        startX: e.x,
+        startY: e.y,
+        x: e.x,
+        y: e.y,
+        prevX: e.x,
+        prevY: e.y,
+        vx: 0,
+        vy: 0,
+        width: e.width || 40,
+        height: e.height || 40,
+        onGround: false,
+        onIce: false,
+        ridingPlatformId: null,
+        broken: false,
+        respawnTimer: 0,
+        fadeInTimer: 0,
+      }));
+    let standingCrateId: string | null = null;
+
+    const resetCratesState = () => {
+      standingCrateId = null;
+      for (const c of runtimeCrates) {
+        c.x = c.startX;
+        c.y = c.startY;
+        c.prevX = c.startX;
+        c.prevY = c.startY;
+        c.vx = 0;
+        c.vy = 0;
+        c.onGround = false;
+        c.onIce = false;
+        c.ridingPlatformId = null;
+        c.broken = false;
+        c.respawnTimer = 0;
+        c.fadeInTimer = 0;
+      }
+    };
+
+    const syncRuntimeCratesFromElements = () => {
+      const crateElems = elements.filter((e) => e.type === 'crate');
+      const byId = new Map(runtimeCrates.map((c) => [c.id, c]));
+      const nextIds = new Set(crateElems.map((e) => e.id));
+      for (let i = runtimeCrates.length - 1; i >= 0; i--) {
+        if (!nextIds.has(runtimeCrates[i].id)) runtimeCrates.splice(i, 1);
+      }
+      for (const e of crateElems) {
+        const existing = byId.get(e.id);
+        if (existing) {
+          existing.elem = e;
+          existing.startX = e.x;
+          existing.startY = e.y;
+          existing.width = e.width || 40;
+          existing.height = e.height || 40;
+        } else {
+          runtimeCrates.push({
+            id: e.id,
+            elem: e,
+            startX: e.x,
+            startY: e.y,
+            x: e.x,
+            y: e.y,
+            prevX: e.x,
+            prevY: e.y,
+            vx: 0,
+            vy: 0,
+            width: e.width || 40,
+            height: e.height || 40,
+            onGround: false,
+            onIce: false,
+            ridingPlatformId: null,
+            broken: false,
+            respawnTimer: 0,
+            fadeInTimer: 0,
+          });
+        }
+      }
+    };
 
     interface RuntimePet {
       instanceId: string;
@@ -3017,12 +3147,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       coinsEarned = 0;
       wasVaultUnlocked = coinCount === 0;
       setCoinsCollected(0);
+      collectedStarCoins.clear();
+      setStarCoinsCollected(0);
       setVaultLockedNotice(null);
       setVaultJustUnlocked(false);
       setPluginNotice(null);
       resetKeysAndDoorsState();
       reachedCheckpoints.clear();
       resetDynamicPlatformsState();
+      resetCratesState();
       resetSawbladesState();
       resetEnemiesState();
       resetTriggersAndSpawnersState();
@@ -3715,7 +3848,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         });
       }
       setTimeout(() => {
-        onVictoryRef.current(clearTime, currentDeaths);
+        onVictoryRef.current(clearTime, currentDeaths, {
+          starCoinsCollected: collectedStarCoins.size,
+          starCoinsTotal: starCoinTotal,
+        });
       }, 700);
     };
 
@@ -3818,6 +3954,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const cid of Array.from(collectedCoins)) {
         if (!activeIds.has(cid)) collectedCoins.delete(cid);
       }
+      for (const sid of Array.from(collectedStarCoins)) {
+        if (!activeIds.has(sid)) collectedStarCoins.delete(sid);
+      }
+      orderedStarCoinIds = getOrderedStarCoinIds();
+      starCoinTotal = orderedStarCoinIds.length;
+      setTotalStarCoins(starCoinTotal);
+      setStarCoinsCollected(collectedStarCoins.size);
+      syncRuntimeCratesFromElements();
       coinCount = elements.filter(isCoinElement).length;
       setTotalCoins(coinCount);
       coinsEarned = collectedCoins.size;
@@ -4395,10 +4539,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             coinsEarned = 0;
             wasVaultUnlocked = coinCount === 0;
             setCoinsCollected(0);
+            collectedStarCoins.clear();
+            setStarCoinsCollected(0);
             setVaultLockedNotice(null);
             resetKeysAndDoorsState();
             toggledSwitchColors.clear();
             reachedCheckpoints.clear();
+            resetCratesState();
             resetSawbladesState();
             resetEnemiesState();
             resetTriggersAndSpawnersState();
@@ -4563,6 +4710,321 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const carryDy = dpCarry.elem.y - dpCarry.prevY;
           player.x += carryDx;
           player.y += carryDy;
+        }
+      }
+
+      // Simulate Pushable Crates (gravity, wind, boost, ice, stacking, moving platforms, lava respawn)
+      if (runtimeCrates.length > 0) {
+        const crateGravity = activeGameMode === 'low_gravity' ? 0.28 : 0.52;
+        const crateMaxFall = activeGameMode === 'low_gravity' ? 9 : 13.5;
+
+        const isCrateSolidObstacle = (e: LevelElement): boolean => {
+          if (hiddenElementIds.has(e.id)) return false;
+          if (e.type === 'crumble') {
+            return dynamicPlatformById.get(e.id)?.collapseState !== 'broken';
+          }
+          if (e.type === 'lockeddoor') return !unlockedDoorIds.has(e.id);
+          if (e.type === 'beatblock') return isBeatBlockSolid(e.beatColor, beatSec);
+          if (e.type === 'bridgeblock') return isBridgeBlockSolid(e);
+          return (
+            e.type === 'ground' ||
+            e.type === 'grass' ||
+            e.type === 'ice' ||
+            e.type === 'slime' ||
+            e.type === 'haybale' ||
+            e.type === 'bouncewall' ||
+            e.type === 'windfan' ||
+            Boolean(e.customImg && e.behavior === 'solid')
+          );
+        };
+
+        for (const crate of runtimeCrates) {
+          if (hiddenElementIds.has(crate.id)) continue;
+          if (crate.fadeInTimer > 0) {
+            crate.fadeInTimer = Math.max(0, crate.fadeInTimer - dt);
+          }
+          if (crate.broken) {
+            if (crate.elem.crateRespawn !== false) {
+              crate.respawnTimer -= dt;
+              if (crate.respawnTimer <= 0) {
+                crate.x = crate.startX;
+                crate.y = crate.startY;
+                crate.prevX = crate.x;
+                crate.prevY = crate.y;
+                crate.vx = 0;
+                crate.vy = 0;
+                crate.onGround = false;
+                crate.onIce = false;
+                crate.ridingPlatformId = null;
+                crate.broken = false;
+                crate.fadeInTimer = 0.35;
+                for (let p = 0; p < 10; p++) {
+                  particles.push({
+                    x: crate.x + crate.width / 2,
+                    y: crate.y + crate.height / 2,
+                    vx: (Math.random() - 0.5) * 3.8,
+                    vy: (Math.random() - 0.5) * 3.8,
+                    color: '#fde68a',
+                    size: 2.8 + Math.random() * 2,
+                    alpha: 1,
+                    life: 0,
+                    maxLife: 18,
+                  });
+                }
+              }
+            }
+            continue;
+          }
+
+          crate.prevX = crate.x;
+          crate.prevY = crate.y;
+
+          // Carry crate on moving platform if resting on one
+          if (crate.ridingPlatformId) {
+            const dpCarry = dynamicPlatformById.get(crate.ridingPlatformId);
+            if (
+              dpCarry &&
+              dpCarry.collapseState !== 'broken' &&
+              dpCarry.collapseState !== 'falling'
+            ) {
+              crate.x += dpCarry.elem.x - dpCarry.prevX;
+              crate.y += dpCarry.elem.y - dpCarry.prevY;
+            }
+          }
+
+          // Water buoyancy & wind/boost forces on crate
+          let crateInWater = false;
+          for (const elem of elements) {
+            if (hiddenElementIds.has(elem.id)) continue;
+            if (elem.type === 'water') {
+              if (
+                crate.x + 4 < elem.x + elem.width &&
+                crate.x + crate.width - 4 > elem.x &&
+                crate.y + 4 < elem.y + elem.height &&
+                crate.y + crate.height - 4 > elem.y
+              ) {
+                crateInWater = true;
+              }
+            } else if (elem.type === 'windfan') {
+              const zone = getWindZoneRect(
+                elem.x,
+                elem.y,
+                elem.width,
+                elem.height,
+                elem.windDir || 'up',
+                elem.windRange ?? 180
+              );
+              if (
+                crate.x < zone.x + zone.width &&
+                crate.x + crate.width > zone.x &&
+                crate.y < zone.y + zone.height &&
+                crate.y + crate.height > zone.y
+              ) {
+                const power = Math.max(0.35, Math.min(2.4, (elem.windStrength ?? 100) / 100));
+                const wDir = elem.windDir || 'up';
+                if (wDir === 'up') crate.vy = Math.max(crate.vy - 0.65 * power, -6.5 * power);
+                else if (wDir === 'down') crate.vy = Math.min(crate.vy + 0.45 * power, 8.5 * power);
+                else if (wDir === 'left') crate.vx = Math.max(crate.vx - 0.45 * power, -5.5 * power);
+                else if (wDir === 'right') crate.vx = Math.min(crate.vx + 0.45 * power, 5.5 * power);
+              }
+            } else if (elem.type === 'boostpad') {
+              if (
+                crate.x < elem.x + elem.width &&
+                crate.x + crate.width > elem.x &&
+                crate.y < elem.y + elem.height + 4 &&
+                crate.y + crate.height > elem.y - 4
+              ) {
+                const dirSign = elem.boostDir === 'left' ? -1 : 1;
+                crate.vx = dirSign * 9.5;
+              }
+            }
+          }
+
+          if (crateInWater) {
+            crate.vy = Math.max(-3.5, Math.min(2.6, crate.vy + 0.14 - 0.24));
+            crate.vx *= 0.9;
+          } else {
+            crate.vy = Math.min(crate.vy + crateGravity, crateMaxFall);
+            crate.vx *= crate.onGround ? (crate.onIce ? 0.955 : 0.78) : 0.92;
+          }
+          if (Math.abs(crate.vx) < 0.04) crate.vx = 0;
+
+          // Crate Horizontal Move & Collisions
+          crate.x += crate.vx;
+          for (const elem of elements) {
+            if (!isCrateSolidObstacle(elem)) continue;
+            if (
+              crate.x < elem.x + elem.width &&
+              crate.x + crate.width > elem.x &&
+              crate.y < elem.y + elem.height &&
+              crate.y + crate.height > elem.y
+            ) {
+              if (elem.type === 'bouncewall') {
+                const hitFromLeft = crate.x + crate.width / 2 < elem.x + elem.width / 2;
+                crate.x = hitFromLeft ? elem.x - crate.width : elem.x + elem.width;
+                crate.vx = hitFromLeft ? -7.2 : 7.2;
+                crate.vy = -5.5;
+                bounceWallFlash.set(elem.id, 1);
+              } else if (crate.vx > 0) {
+                crate.x = elem.x - crate.width;
+                crate.vx = 0;
+              } else if (crate.vx < 0) {
+                crate.x = elem.x + elem.width;
+                crate.vx = 0;
+              }
+            }
+          }
+          for (const other of runtimeCrates) {
+            if (other === crate || other.broken || hiddenElementIds.has(other.id)) continue;
+            if (
+              crate.x < other.x + other.width &&
+              crate.x + crate.width > other.x &&
+              crate.y + 2 < other.y + other.height &&
+              crate.y + crate.height - 2 > other.y
+            ) {
+              if (crate.vx > 0) {
+                crate.x = other.x - crate.width;
+                crate.vx = 0;
+              } else if (crate.vx < 0) {
+                crate.x = other.x + other.width;
+                crate.vx = 0;
+              }
+            }
+          }
+
+          // Crate Vertical Move & Collisions
+          crate.onGround = false;
+          crate.onIce = false;
+          crate.ridingPlatformId = null;
+          crate.y += crate.vy;
+
+          for (const elem of elements) {
+            if (hiddenElementIds.has(elem.id)) continue;
+            const dpState = dynamicPlatformById.get(elem.id);
+            if (isCrateSolidObstacle(elem)) {
+              if (
+                crate.x < elem.x + elem.width &&
+                crate.x + crate.width > elem.x &&
+                crate.y < elem.y + elem.height &&
+                crate.y + crate.height > elem.y
+              ) {
+                if (crate.vy >= 0) {
+                  crate.y = elem.y - crate.height;
+                  crate.vy = 0;
+                  crate.onGround = true;
+                  if (elem.type === 'ice') crate.onIce = true;
+                  if (elem.type === 'crumble' && dpState && dpState.collapseState === 'idle') {
+                    crate.ridingPlatformId = elem.id;
+                    dpState.collapseState = 'shaking';
+                    dpState.stateTimerMs = elem.fallDelayMs ?? 450;
+                  }
+                } else {
+                  crate.y = elem.y + elem.height;
+                  crate.vy = 0;
+                }
+              }
+            } else if (
+              elem.type === 'platform' ||
+              elem.type === 'movingplatform' ||
+              elem.type === 'fallingplatform'
+            ) {
+              if (dpState && dpState.collapseState === 'broken') continue;
+              const platDy = dpState ? dpState.elem.y - dpState.prevY : 0;
+              const topPad = Math.max(14, Math.abs(platDy) + Math.abs(crate.vy) + 6);
+              if (
+                crate.x < elem.x + elem.width &&
+                crate.x + crate.width > elem.x &&
+                crate.y + crate.height >= elem.y - 2 &&
+                crate.y + crate.height <= elem.y + topPad &&
+                crate.vy >= Math.min(0, platDy)
+              ) {
+                crate.y = elem.y - crate.height;
+                crate.vy = 0;
+                crate.onGround = true;
+                if (dpState) {
+                  crate.ridingPlatformId = elem.id;
+                  if (elem.type === 'fallingplatform' && dpState.collapseState === 'idle') {
+                    dpState.collapseState = 'shaking';
+                    dpState.stateTimerMs = elem.fallDelayMs ?? 250;
+                  }
+                }
+              }
+            } else if (elem.type === 'spring') {
+              if (
+                crate.x < elem.x + elem.width &&
+                crate.x + crate.width > elem.x &&
+                crate.y + crate.height >= elem.y &&
+                crate.y + crate.height <= elem.y + elem.height + 8 &&
+                crate.vy > 0
+              ) {
+                crate.vy = -12.5;
+                crate.onGround = false;
+                sounds.playSpring();
+              }
+            }
+          }
+
+          // Stack crates on other active crates
+          for (const other of runtimeCrates) {
+            if (other === crate || other.broken || hiddenElementIds.has(other.id)) continue;
+            if (
+              crate.x + 2 < other.x + other.width &&
+              crate.x + crate.width - 2 > other.x &&
+              crate.y < other.y + other.height &&
+              crate.y + crate.height > other.y
+            ) {
+              if (crate.vy >= 0 && crate.y + crate.height - crate.vy <= other.y + 14) {
+                crate.y = other.y - crate.height;
+                crate.vy = 0;
+                crate.onGround = true;
+              } else if (crate.vy < 0) {
+                crate.y = other.y + other.height;
+                crate.vy = 0;
+              }
+            }
+          }
+
+          // Lava or Void breaks crate (with optional respawn)
+          let crateDestroyed = (!liveMap.disableBottomDeathLine && crate.y > 1800) || crate.y < -2200;
+          if (!crateDestroyed) {
+            for (const lava of lavaElements) {
+              if (
+                crate.x + 3 < lava.x + lava.width - 3 &&
+                crate.x + crate.width - 3 > lava.x + 3 &&
+                crate.y + crate.height > lava.y + 6 &&
+                crate.y < lava.y + lava.height
+              ) {
+                crateDestroyed = true;
+                break;
+              }
+            }
+          }
+          if (crateDestroyed) {
+            crate.broken = true;
+            crate.respawnTimer = 1.4;
+            for (let p = 0; p < 12; p++) {
+              particles.push({
+                x: crate.x + crate.width / 2,
+                y: crate.y + crate.height / 2,
+                vx: (Math.random() - 0.5) * 4.5,
+                vy: -Math.random() * 4.5,
+                color: p % 2 === 0 ? '#f97316' : '#d97706',
+                size: 3 + Math.random() * 2.5,
+                alpha: 1,
+                life: 0,
+                maxLife: 20,
+              });
+            }
+          }
+        }
+
+        // Carry player if standing on a moving/sliding crate
+        if (standingCrateId) {
+          const standingCrate = runtimeCrates.find((c) => c.id === standingCrateId && !c.broken);
+          if (standingCrate) {
+            player.x += standingCrate.x - standingCrate.prevX;
+            player.y += standingCrate.y - standingCrate.prevY;
+          }
         }
       }
 
@@ -5078,12 +5540,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const elem of elements) {
         if (hiddenElementIds.has(elem.id)) continue;
         if (elem.type === 'switchblock') {
-          if (
+          const playerOnSwitch =
             player.x < elem.x + elem.width &&
             player.x + player.width > elem.x &&
             player.y < elem.y + elem.height + 2 &&
-            player.y + player.height > elem.y - 2
-          ) {
+            player.y + player.height > elem.y - 2;
+          const crateOnSwitch = runtimeCrates.some(
+            (c) =>
+              !c.broken &&
+              !hiddenElementIds.has(c.id) &&
+              c.x < elem.x + elem.width &&
+              c.x + c.width > elem.x &&
+              c.y < elem.y + elem.height + 2 &&
+              c.y + c.height > elem.y - 2
+          );
+          if (playerOnSwitch || crateOnSwitch) {
             steppedSwitchesNow.add(elem.id);
             if (!activeSwitchStepIds.has(elem.id)) {
               const sCol = resolveBeatColor(elem.switchColor);
@@ -5234,6 +5705,74 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
+      // Horizontal Pushable Crate Interaction
+      if (runtimeCrates.length > 0 && player.vx !== 0) {
+        for (const crate of runtimeCrates) {
+          if (crate.broken || hiddenElementIds.has(crate.id)) continue;
+          if (
+            player.x < crate.x + crate.width &&
+            player.x + player.width > crate.x &&
+            player.y + 2 < crate.y + crate.height &&
+            player.y + player.height - 2 > crate.y
+          ) {
+            const pushDir = player.vx > 0 ? 1 : -1;
+            const desiredPush = Math.min(Math.abs(player.vx) * 0.85, 3.6) * pushDir;
+            const testX = crate.x + desiredPush;
+            let blocked = false;
+            for (const elem of elements) {
+              if (hiddenElementIds.has(elem.id)) continue;
+              const isSolid =
+                elem.type === 'ground' ||
+                elem.type === 'grass' ||
+                elem.type === 'ice' ||
+                elem.type === 'slime' ||
+                elem.type === 'haybale' ||
+                elem.type === 'bouncewall' ||
+                elem.type === 'windfan' ||
+                (elem.type === 'crumble' && dynamicPlatformById.get(elem.id)?.collapseState !== 'broken') ||
+                (elem.type === 'lockeddoor' && !unlockedDoorIds.has(elem.id)) ||
+                (elem.type === 'beatblock' && isBeatBlockSolid(elem.beatColor, beatSec)) ||
+                (elem.type === 'bridgeblock' && isBridgeBlockSolid(elem));
+              if (!isSolid) continue;
+              if (
+                testX < elem.x + elem.width &&
+                testX + crate.width > elem.x &&
+                crate.y + 2 < elem.y + elem.height &&
+                crate.y + crate.height - 2 > elem.y
+              ) {
+                blocked = true;
+                break;
+              }
+            }
+            if (!blocked) {
+              for (const other of runtimeCrates) {
+                if (other === crate || other.broken || hiddenElementIds.has(other.id)) continue;
+                if (
+                  testX < other.x + other.width &&
+                  testX + crate.width > other.x &&
+                  crate.y + 2 < other.y + other.height &&
+                  crate.y + crate.height - 2 > other.y
+                ) {
+                  blocked = true;
+                  break;
+                }
+              }
+            }
+            if (!blocked) {
+              crate.x = testX;
+              crate.vx = desiredPush;
+            }
+            if (pushDir > 0) {
+              player.x = crate.x - player.width;
+              player.vx = blocked ? 0 : Math.min(player.vx, 2.8);
+            } else {
+              player.x = crate.x + crate.width;
+              player.vx = blocked ? 0 : Math.max(player.vx, -2.8);
+            }
+          }
+        }
+      }
+
       // Vertical Collision Resolution
       const wasGrounded = player.isGrounded;
       const wasGroundedMp = wasGrounded;
@@ -5242,6 +5781,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       player.isGrounded = false;
       standingOnIce = false;
       standingPlatformId = null;
+      standingCrateId = null;
       player.y += player.vy;
 
       for (const elem of elements) {
@@ -5672,6 +6212,47 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
+        // Big Star Coins
+        if (elem.type === 'starcoin' && !collectedStarCoins.has(elem.id)) {
+          if (
+            player.x < elem.x + elem.width &&
+            player.x + player.width > elem.x &&
+            player.y < elem.y + elem.height &&
+            player.y + player.height > elem.y
+          ) {
+            collectedStarCoins.add(elem.id);
+            setStarCoinsCollected(collectedStarCoins.size);
+            collectWalletCoin(elem.id, 5);
+            sounds.playCheckpoint();
+            sounds.playCoin();
+            damagePopups.push({
+              x: elem.x + elem.width / 2,
+              y: elem.y - 8,
+              vy: -1.1,
+              text: `Star Coin ${collectedStarCoins.size}/${Math.max(1, starCoinTotal)}`,
+              color: '#fde047',
+              life: 0,
+              maxLife: 42,
+            });
+            for (let i = 0; i < 20; i++) {
+              const ang = Math.random() * Math.PI * 2;
+              const spd = 1.6 + Math.random() * 4.5;
+              particles.push({
+                x: elem.x + elem.width / 2,
+                y: elem.y + elem.height / 2,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd - 0.8,
+                color: i % 2 === 0 ? '#fde047' : '#ffffff',
+                size: 3.5 + Math.random() * 3,
+                alpha: 1,
+                life: 0,
+                maxLife: 26,
+                shape: 'spark',
+              });
+            }
+          }
+        }
+
         // Christmas Presents (Collectible Reward)
         if (elem.type === 'present' && !collectedCoins.has(elem.id)) {
           if (
@@ -5927,6 +6508,53 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
+      // Vertical Player <-> Pushable Crate Collision (stand, jump off, ceiling bump)
+      if (runtimeCrates.length > 0 && !player.dead) {
+        for (const crate of runtimeCrates) {
+          if (crate.broken || hiddenElementIds.has(crate.id)) continue;
+          if (
+            player.x < crate.x + crate.width &&
+            player.x + player.width > crate.x &&
+            player.y < crate.y + crate.height &&
+            player.y + player.height > crate.y
+          ) {
+            if (gravityDir === 1) {
+              if (player.vy >= 0) {
+                player.y = crate.y - player.height;
+                player.vy = 0;
+                player.isGrounded = true;
+                standingCrateId = crate.id;
+                if (!wasGrounded) {
+                  sounds.playLand();
+                  player.squashX = 1.25;
+                  player.squashY = 0.8;
+                  spawnLandDust(player.x, player.y);
+                }
+              } else if (player.vy < 0) {
+                player.y = crate.y + crate.height;
+                player.vy = 0;
+              }
+            } else {
+              if (player.vy <= 0) {
+                player.y = crate.y + crate.height;
+                player.vy = 0;
+                player.isGrounded = true;
+                standingCrateId = crate.id;
+                if (!wasGrounded) {
+                  sounds.playLand();
+                  player.squashX = 1.25;
+                  player.squashY = 0.8;
+                  spawnLandDust(player.x, player.y);
+                }
+              } else if (player.vy > 0) {
+                player.y = crate.y - player.height;
+                player.vy = 0;
+              }
+            }
+          }
+        }
+      }
+
       // Execute Advanced Plugin Word Blocks / Live Scripts (onTick, onTouch, onJump, onNear)
       if (!player.dead && pluginInstances.length > 0) {
         for (const inst of pluginInstances) {
@@ -6114,22 +6742,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       // Enemies Simulation & AI (Chaser, Hopper, Flyer, Turret, Spikeball, Boss)
-      const solidBlocks = elements.filter(
-        (e) =>
-          !hiddenElementIds.has(e.id) &&
-          (e.type === 'ground' ||
-            e.type === 'grass' ||
-            e.type === 'ice' ||
-            e.type === 'slime' ||
-            e.type === 'haybale' ||
-            e.type === 'bouncewall' ||
-            e.type === 'windfan' ||
-            (e.type === 'beatblock' && isBeatBlockSolid(e.beatColor, beatSec)) ||
-            (e.type === 'bridgeblock' && isBridgeBlockSolid(e)) ||
-            (e.type === 'lockeddoor' && !unlockedDoorIds.has(e.id)) ||
-            (e.type === 'crumble' && dynamicPlatformById.get(e.id)?.collapseState !== 'broken') ||
-            (e.customImg && e.behavior === 'solid'))
-      );
+      const solidBlocks: LevelElement[] = [
+        ...elements.filter(
+          (e) =>
+            !hiddenElementIds.has(e.id) &&
+            (e.type === 'ground' ||
+              e.type === 'grass' ||
+              e.type === 'ice' ||
+              e.type === 'slime' ||
+              e.type === 'haybale' ||
+              e.type === 'bouncewall' ||
+              e.type === 'windfan' ||
+              (e.type === 'beatblock' && isBeatBlockSolid(e.beatColor, beatSec)) ||
+              (e.type === 'bridgeblock' && isBridgeBlockSolid(e)) ||
+              (e.type === 'lockeddoor' && !unlockedDoorIds.has(e.id)) ||
+              (e.type === 'crumble' && dynamicPlatformById.get(e.id)?.collapseState !== 'broken') ||
+              (e.customImg && e.behavior === 'solid'))
+        ),
+        ...runtimeCrates
+          .filter((c) => !c.broken && !hiddenElementIds.has(c.id))
+          .map((c) => ({ ...c.elem, x: c.x, y: c.y, width: c.width, height: c.height })),
+      ];
 
       // TV Host: simulate connected Phone Controller players & broadcast their positions
       const activeTvParty = partyRef.current;
@@ -7655,8 +8288,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // 2. Render Map Elements
       for (const elem of elements) {
         if (enemyTypesSet.has(elem.type) || hiddenElementIds.has(elem.id)) continue;
-        // Triggers stay hidden during gameplay
-        if (elem.type === 'trigger') continue;
+        // Triggers, Fog Zones (composited later), and Crates (rendered from runtimeCrates)
+        if (elem.type === 'trigger' || elem.type === 'fogzone' || elem.type === 'crate') continue;
         if (!isElemInViewport(elem)) continue;
         // Ground & Grass (smoothly blended across multi-theme fade zones, fast-pathed when single theme)
         if (elem.type === 'ground' || elem.type === 'grass') {
@@ -8296,6 +8929,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.fill();
 
           ctx.restore();
+        }
+
+        // Big Star Coins
+        if (elem.type === 'starcoin' && !collectedStarCoins.has(elem.id)) {
+          const starNum = orderedStarCoinIds.indexOf(elem.id);
+          drawStarCoin(
+            ctx,
+            elem.x,
+            elem.y,
+            elem.width,
+            elem.height,
+            animSec,
+            starNum >= 0 ? starNum + 1 : undefined
+          );
         }
 
         // Checkpoint Flag (hidden/locked style in hardcore mode)
@@ -8987,6 +9634,29 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
+      // 6c. Render Active Pushable Crates
+      for (const crate of runtimeCrates) {
+        if (crate.broken || hiddenElementIds.has(crate.id)) continue;
+        if (
+          crate.x + crate.width < viewLeft ||
+          crate.x > viewRight ||
+          crate.y + crate.height < viewTop ||
+          crate.y > viewBottom
+        ) {
+          continue;
+        }
+        const respawnAlpha = crate.fadeInTimer > 0 ? 1 - crate.fadeInTimer / 0.35 : 0;
+        drawPushableCrate(
+          ctx,
+          crate.x,
+          crate.y,
+          crate.width,
+          crate.height,
+          crate.elem.crateColor,
+          respawnAlpha > 0 ? 0.35 + respawnAlpha * 0.65 : 0
+        );
+      }
+
       // 7. Render Translucent Water / Swim Zones over submerged entities
       for (const elem of elements) {
         if (elem.type === 'water' && isElemInViewport(elem)) {
@@ -8995,6 +9665,159 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       ctx.restore();
+
+      // 7b. Screen-space Fog Zones with Dynamic Lantern, Jack-o'-lantern, Lava & Player Lights
+      if (fogCtx) {
+        const visibleFogZones = elements.filter(
+          (el) => el.type === 'fogzone' && !hiddenElementIds.has(el.id) && isElemInViewport(el)
+        );
+        if (visibleFogZones.length > 0) {
+          if (fogCanvas.width !== canvas.width || fogCanvas.height !== canvas.height) {
+            fogCanvas.width = canvas.width;
+            fogCanvas.height = canvas.height;
+          }
+          const camX = Math.round(camera.x);
+          const camY = Math.round(camera.y);
+          const toScreenX = (wx: number) => (wx - camX) * renderWorldScale;
+          const toScreenY = (wy: number) => (wy - camY) * renderWorldScale;
+
+          fogCtx.clearRect(0, 0, fogCanvas.width, fogCanvas.height);
+          fogCtx.globalCompositeOperation = 'source-over';
+
+          let maxLightWorld = 160;
+          for (const fz of visibleFogZones) {
+            const sx = toScreenX(fz.x);
+            const sy = toScreenY(fz.y);
+            const sw = fz.width * renderWorldScale;
+            const sh = fz.height * renderWorldScale;
+            const intensity = Math.max(0.25, Math.min(0.98, fz.fogIntensity ?? 0.88));
+            const baseHex = (fz.fogColor || '#020617').replace('#', '');
+            const num = parseInt(baseHex.length === 3
+              ? baseHex.split('').map((ch) => ch + ch).join('')
+              : baseHex.slice(0, 6), 16) || 0x020617;
+            const fr = (num >> 16) & 255;
+            const fg = (num >> 8) & 255;
+            const fb = num & 255;
+            fogCtx.fillStyle = `rgba(${fr}, ${fg}, ${fb}, ${intensity})`;
+            fogCtx.fillRect(sx, sy, sw, sh);
+            maxLightWorld = Math.max(maxLightWorld, fz.fogLightRadius ?? 185);
+          }
+
+          // Carve radial light sources through the fog
+          fogCtx.globalCompositeOperation = 'destination-out';
+          const carveLight = (wx: number, wy: number, worldRadius: number, coreAlpha = 1) => {
+            const lx = toScreenX(wx);
+            const ly = toScreenY(wy);
+            const r = Math.max(12, worldRadius * renderWorldScale);
+            if (lx + r < 0 || lx - r > fogCanvas.width || ly + r < 0 || ly - r > fogCanvas.height) {
+              return;
+            }
+            const grad = fogCtx.createRadialGradient(lx, ly, r * 0.12, lx, ly, r);
+            grad.addColorStop(0, `rgba(0, 0, 0, ${coreAlpha})`);
+            grad.addColorStop(0.55, `rgba(0, 0, 0, ${(coreAlpha * 0.58).toFixed(2)})`);
+            grad.addColorStop(1, 'rgba(0, 0, 0, 0)');
+            fogCtx.fillStyle = grad;
+            fogCtx.beginPath();
+            fogCtx.arc(lx, ly, r, 0, Math.PI * 2);
+            fogCtx.fill();
+          };
+
+          if (!player.dead) {
+            carveLight(player.x + player.width / 2, player.y + player.height / 2, maxLightWorld, 1);
+          }
+
+          // Party & Split-screen players also emit light
+          if (currentParty && currentParty.players) {
+            for (const p of Object.values(currentParty.players)) {
+              if (!p || p.id === myId) continue;
+              const peer = peerRenderMapRef.current[p.id] || peerPositionsRef.current[p.id] || p.pos;
+              if (peer && !peer.isDead) {
+                carveLight(peer.x + 15, peer.y + 15, maxLightWorld * 0.85, 0.92);
+              }
+            }
+          }
+          if (splitPeer && !splitPeer.isDead) {
+            carveLight(splitPeer.x + 15, splitPeer.y + 15, maxLightWorld * 0.9, 0.95);
+          }
+
+          const warmGlowCenters: Array<{ sx: number; sy: number; r: number }> = [];
+
+          // Props & World Light Sources (Lanterns, Jack-o'-lanterns, Lava, Star Coins, Goals)
+          for (const elem of elements) {
+            if (hiddenElementIds.has(elem.id) || !isElemInViewport(elem)) continue;
+            if (elem.type === 'lantern') {
+              const bx = elem.x + elem.width * 0.52;
+              const by = elem.y + elem.height * 0.24;
+              const rad = maxLightWorld * 1.25;
+              carveLight(bx, by, rad, 1);
+              warmGlowCenters.push({ sx: toScreenX(bx), sy: toScreenY(by), r: rad * 0.48 * renderWorldScale });
+            } else if (elem.type === 'jackolantern') {
+              const bx = elem.x + elem.width / 2;
+              const by = elem.y + elem.height * 0.6;
+              const rad = maxLightWorld * 0.92;
+              carveLight(bx, by, rad, 0.96);
+              warmGlowCenters.push({ sx: toScreenX(bx), sy: toScreenY(by), r: rad * 0.42 * renderWorldScale });
+            } else if (elem.type === 'grass') {
+              const grassPal =
+                singleThemePal ||
+                getThemePaletteAtX(
+                  theme,
+                  activeCustomTheme,
+                  liveMap.themeZones,
+                  elem.x + elem.width * 0.5,
+                  addonThemes
+                );
+              if (grassPal.name === 'Halloween') {
+                for (const dec of getGrassHalloweenDecorations(elem)) {
+                  if (dec.type === 'jackolantern') {
+                    carveLight(dec.x, dec.y - 10, maxLightWorld * 0.72, 0.9);
+                  }
+                }
+              }
+            } else if (elem.type === 'lava') {
+              const segCount = Math.max(1, Math.min(6, Math.ceil(elem.width / 140)));
+              for (let s = 0; s < segCount; s++) {
+                const lx = elem.x + ((s + 0.5) / segCount) * elem.width;
+                carveLight(lx, elem.y + 12, Math.max(115, maxLightWorld * 0.7), 0.78);
+              }
+            } else if (elem.type === 'starcoin' && !collectedStarCoins.has(elem.id)) {
+              carveLight(elem.x + elem.width / 2, elem.y + elem.height / 2, 92, 0.82);
+            } else if (
+              elem.type === 'flag' ||
+              elem.type === 'coinvault' ||
+              elem.type === 'checkpoint' ||
+              elem.type === 'portal' ||
+              elem.type === 'spawn'
+            ) {
+              carveLight(elem.x + elem.width / 2, elem.y + elem.height / 2, 105, 0.85);
+            }
+          }
+
+          for (const bolt of enemyProjectiles) {
+            carveLight(bolt.x, bolt.y, 46, 0.72);
+          }
+
+          fogCtx.globalCompositeOperation = 'source-over';
+          ctx.drawImage(fogCanvas, 0, 0);
+
+          // Soft warm lantern ambient bloom on top of fog
+          if (warmGlowCenters.length > 0) {
+            ctx.save();
+            ctx.globalCompositeOperation = 'lighter';
+            for (const g of warmGlowCenters) {
+              const bloom = ctx.createRadialGradient(g.sx, g.sy, 2, g.sx, g.sy, g.r);
+              bloom.addColorStop(0, 'rgba(253, 224, 71, 0.18)');
+              bloom.addColorStop(0.5, 'rgba(245, 158, 11, 0.08)');
+              bloom.addColorStop(1, 'rgba(245, 158, 11, 0)');
+              ctx.fillStyle = bloom;
+              ctx.beginPath();
+              ctx.arc(g.sx, g.sy, g.r, 0, Math.PI * 2);
+              ctx.fill();
+            }
+            ctx.restore();
+          }
+        }
+      }
 
       // Screen-space Falling Snowflakes, Autumn Leaves & Custom Theme Particles (respects active multi-theme zone)
       if (snowflakes.length > 0) {
@@ -9455,6 +10278,31 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             <CircleDollarSign className="w-3.5 h-3.5 text-yellow-400" />
             <span>
               {coinsCollected} / {totalCoins}
+            </span>
+          </div>
+        )}
+
+        {/* Star Coins (3-slot tracker when level has Star Coins) */}
+        {totalStarCoins > 0 && (
+          <div
+            title={`Star Coins collected (${starCoinsCollected}/${totalStarCoins})`}
+            className="px-3 py-1.5 rounded-2xl bg-black/50 backdrop-blur-xl border border-amber-300/35 shadow flex items-center gap-1.5"
+          >
+            {Array.from({ length: totalStarCoins }).map((_, idx) => {
+              const filled = idx < starCoinsCollected;
+              return (
+                <Star
+                  key={idx}
+                  className={`w-4 h-4 transition-transform ${
+                    filled
+                      ? 'text-amber-300 fill-amber-300 scale-105 drop-shadow-[0_0_6px_rgba(252,211,77,0.75)]'
+                      : 'text-white/25 fill-white/5'
+                  }`}
+                />
+              );
+            })}
+            <span className="ml-0.5 font-mono font-bold text-xs text-amber-200 tabular-nums">
+              {starCoinsCollected}/{totalStarCoins}
             </span>
           </div>
         )}
