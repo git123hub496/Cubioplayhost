@@ -54,7 +54,7 @@ export function getThemeBackgroundClass(active: ActiveSeasonalTheme): string {
       return 'bg-gradient-to-br from-amber-100 via-orange-100 to-yellow-100 dark:from-stone-950 dark:via-amber-950 dark:to-orange-950';
     case 'normal':
     default:
-      return 'bg-gradient-to-br from-sky-200 via-indigo-100 to-rose-100 dark:from-slate-900 dark:via-indigo-950 dark:to-purple-950';
+      return 'bg-gradient-to-br from-orange-200 via-amber-100 to-yellow-100 dark:from-slate-900 dark:via-orange-950 dark:to-amber-950';
   }
 }
 
