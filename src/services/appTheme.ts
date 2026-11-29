@@ -47,56 +47,56 @@ export function useAppTheme(): AppThemeState {
 export function getThemeBackgroundClass(active: ActiveSeasonalTheme): string {
   switch (active) {
     case 'christmas':
-      return 'bg-gradient-to-br from-sky-200 via-cyan-100 to-emerald-200 dark:from-slate-900 dark:via-cyan-950 dark:to-emerald-950';
+      return 'bg-gradient-to-br from-sky-200 via-cyan-100 to-emerald-200 dark:from-black dark:via-orange-950/70 dark:to-black';
     case 'halloween':
-      return 'bg-gradient-to-br from-amber-200 via-orange-100 to-purple-200 dark:from-slate-900 dark:via-purple-950 dark:to-orange-950';
+      return 'bg-gradient-to-br from-amber-200 via-orange-100 to-purple-200 dark:from-black dark:via-orange-950/70 dark:to-black';
     case 'thanksgiving':
-      return 'bg-gradient-to-br from-amber-100 via-orange-100 to-yellow-100 dark:from-stone-950 dark:via-amber-950 dark:to-orange-950';
+      return 'bg-gradient-to-br from-amber-100 via-orange-100 to-yellow-100 dark:from-black dark:via-orange-950/70 dark:to-black';
     case 'normal':
     default:
-      return 'bg-gradient-to-br from-orange-200 via-amber-100 to-yellow-100 dark:from-slate-900 dark:via-orange-950 dark:to-amber-950';
+      return 'bg-gradient-to-br from-orange-200 via-amber-100 to-yellow-100 dark:from-black dark:via-orange-950/70 dark:to-black';
   }
 }
 
 export function getThemeHeaderClass(active: ActiveSeasonalTheme): string {
   switch (active) {
     case 'christmas':
-      return 'backdrop-blur-2xl bg-cyan-50/55 dark:bg-cyan-950/35 border-b border-cyan-100/90 dark:border-cyan-200/20';
+      return 'backdrop-blur-2xl bg-cyan-50/55 dark:bg-black/75 border-b border-cyan-100/90 dark:border-orange-400/25';
     case 'halloween':
-      return 'backdrop-blur-2xl bg-orange-50/55 dark:bg-purple-950/40 border-b border-orange-200/80 dark:border-orange-300/20';
+      return 'backdrop-blur-2xl bg-orange-50/55 dark:bg-black/75 border-b border-orange-200/80 dark:border-orange-400/25';
     case 'thanksgiving':
-      return 'backdrop-blur-2xl bg-amber-50/55 dark:bg-amber-950/40 border-b border-amber-200/80 dark:border-amber-300/20';
+      return 'backdrop-blur-2xl bg-amber-50/55 dark:bg-black/75 border-b border-amber-200/80 dark:border-orange-400/25';
     case 'normal':
     default:
-      return 'backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border-b border-white/75 dark:border-white/15';
+      return 'backdrop-blur-2xl bg-white/55 dark:bg-black/75 border-b border-white/75 dark:border-orange-400/25';
   }
 }
 
 export function getThemeModalSurfaceClass(active: ActiveSeasonalTheme): string {
   switch (active) {
     case 'christmas':
-      return 'backdrop-blur-3xl bg-cyan-50/85 dark:bg-cyan-950/75 border border-cyan-100/95 dark:border-cyan-200/25 shadow-2xl';
+      return 'backdrop-blur-3xl bg-cyan-50/85 dark:bg-black/90 border border-cyan-100/95 dark:border-orange-400/30 shadow-2xl';
     case 'halloween':
-      return 'backdrop-blur-3xl bg-orange-50/85 dark:bg-purple-950/80 border border-orange-200/90 dark:border-orange-300/25 shadow-2xl';
+      return 'backdrop-blur-3xl bg-orange-50/85 dark:bg-black/90 border border-orange-200/90 dark:border-orange-400/30 shadow-2xl';
     case 'thanksgiving':
-      return 'backdrop-blur-3xl bg-amber-50/85 dark:bg-amber-950/80 border border-amber-200/90 dark:border-amber-300/25 shadow-2xl';
+      return 'backdrop-blur-3xl bg-amber-50/85 dark:bg-black/90 border border-amber-200/90 dark:border-orange-400/30 shadow-2xl';
     case 'normal':
     default:
-      return 'backdrop-blur-3xl bg-white/80 dark:bg-slate-900/80 border border-white/90 dark:border-white/20 shadow-2xl';
+      return 'backdrop-blur-3xl bg-white/80 dark:bg-black/90 border border-white/90 dark:border-orange-400/30 shadow-2xl';
   }
 }
 
 export function getThemeModalOverlayClass(active: ActiveSeasonalTheme): string {
   switch (active) {
     case 'christmas':
-      return 'backdrop-blur-2xl bg-cyan-900/25 dark:bg-slate-950/65';
+      return 'backdrop-blur-2xl bg-cyan-900/25 dark:bg-black/80';
     case 'halloween':
-      return 'backdrop-blur-2xl bg-purple-950/30 dark:bg-slate-950/70';
+      return 'backdrop-blur-2xl bg-purple-950/30 dark:bg-black/80';
     case 'thanksgiving':
-      return 'backdrop-blur-2xl bg-amber-950/25 dark:bg-stone-950/65';
+      return 'backdrop-blur-2xl bg-amber-950/25 dark:bg-black/80';
     case 'normal':
     default:
-      return 'backdrop-blur-2xl bg-sky-900/20 dark:bg-slate-950/60';
+      return 'backdrop-blur-2xl bg-sky-900/20 dark:bg-black/80';
   }
 }
 
@@ -163,7 +163,7 @@ export const GlobalSeasonalBackdrop: React.FC<GlobalSeasonalBackdropProps> = ({
           ctx.arc(p.x, p.y, p.r, 0, Math.PI * 2);
           ctx.fill();
         } else if (theme.halloween) {
-          ctx.fillStyle = p.phase % 2 > 1 ? '#fb923c' : '#c084fc';
+          ctx.fillStyle = p.phase % 2 > 1 ? '#fb923c' : '#ea580c';
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.r * 0.85, 0, Math.PI * 2);
           ctx.fill();
@@ -191,17 +191,17 @@ export const GlobalSeasonalBackdrop: React.FC<GlobalSeasonalBackdropProps> = ({
           React.createElement('div', {
             key: 'c1',
             className:
-              'absolute top-1/6 right-1/4 w-96 h-96 rounded-full bg-cyan-300/45 dark:bg-cyan-500/20 blur-3xl',
+              'absolute top-1/6 right-1/4 w-96 h-96 rounded-full bg-cyan-300/45 dark:bg-orange-500/20 blur-3xl',
           }),
           React.createElement('div', {
             key: 'c2',
             className:
-              'absolute bottom-1/6 left-1/4 w-96 h-96 rounded-full bg-emerald-300/45 dark:bg-emerald-500/20 blur-3xl',
+              'absolute bottom-1/6 left-1/4 w-96 h-96 rounded-full bg-emerald-300/45 dark:bg-amber-500/20 blur-3xl',
           }),
           React.createElement('div', {
             key: 'c3',
             className:
-              'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-80 h-80 rounded-full bg-rose-300/35 dark:bg-rose-500/15 blur-3xl',
+              'absolute top-1/2 left-1/2 -translate-x-1/2 -translate-y-1/2 w-80 h-80 rounded-full bg-rose-300/35 dark:bg-orange-600/15 blur-3xl',
           }),
         ]
       : theme.active === 'halloween'
@@ -209,12 +209,12 @@ export const GlobalSeasonalBackdrop: React.FC<GlobalSeasonalBackdropProps> = ({
           React.createElement('div', {
             key: 'h1',
             className:
-              'absolute top-1/6 left-1/5 w-96 h-96 rounded-full bg-purple-300/50 dark:bg-purple-500/25 blur-3xl',
+              'absolute top-1/6 left-1/5 w-96 h-96 rounded-full bg-purple-300/50 dark:bg-orange-500/25 blur-3xl',
           }),
           React.createElement('div', {
             key: 'h2',
             className:
-              'absolute bottom-1/6 right-1/5 w-96 h-96 rounded-full bg-orange-300/55 dark:bg-orange-500/20 blur-3xl',
+              'absolute bottom-1/6 right-1/5 w-96 h-96 rounded-full bg-orange-300/55 dark:bg-amber-500/20 blur-3xl',
           }),
         ]
       : theme.active === 'thanksgiving'
@@ -222,34 +222,34 @@ export const GlobalSeasonalBackdrop: React.FC<GlobalSeasonalBackdropProps> = ({
           React.createElement('div', {
             key: 't1',
             className:
-              'absolute -top-24 -left-24 w-96 h-96 rounded-full bg-amber-300/50 dark:bg-amber-500/20 blur-3xl',
+              'absolute -top-24 -left-24 w-96 h-96 rounded-full bg-amber-300/50 dark:bg-orange-500/20 blur-3xl',
           }),
           React.createElement('div', {
             key: 't2',
             className:
-              'absolute top-1/3 -right-24 w-[28rem] h-[28rem] rounded-full bg-orange-300/45 dark:bg-orange-500/20 blur-3xl',
+              'absolute top-1/3 -right-24 w-[28rem] h-[28rem] rounded-full bg-orange-300/45 dark:bg-amber-500/20 blur-3xl',
           }),
           React.createElement('div', {
             key: 't3',
             className:
-              'absolute -bottom-24 left-1/3 w-96 h-96 rounded-full bg-yellow-200/55 dark:bg-yellow-500/15 blur-3xl',
+              'absolute -bottom-24 left-1/3 w-96 h-96 rounded-full bg-yellow-200/55 dark:bg-orange-600/15 blur-3xl',
           }),
         ]
       : [
           React.createElement('div', {
             key: 'n1',
             className:
-              'absolute -top-24 -left-24 w-96 h-96 rounded-full bg-cyan-300/50 dark:bg-cyan-500/20 blur-3xl',
+              'absolute -top-24 -left-24 w-96 h-96 rounded-full bg-cyan-300/50 dark:bg-orange-500/20 blur-3xl',
           }),
           React.createElement('div', {
             key: 'n2',
             className:
-              'absolute top-1/3 -right-24 w-[28rem] h-[28rem] rounded-full bg-violet-300/45 dark:bg-violet-500/25 blur-3xl',
+              'absolute top-1/3 -right-24 w-[28rem] h-[28rem] rounded-full bg-violet-300/45 dark:bg-amber-500/20 blur-3xl',
           }),
           React.createElement('div', {
             key: 'n3',
             className:
-              'absolute -bottom-24 left-1/3 w-96 h-96 rounded-full bg-amber-200/55 dark:bg-fuchsia-500/20 blur-3xl',
+              'absolute -bottom-24 left-1/3 w-96 h-96 rounded-full bg-amber-200/55 dark:bg-orange-600/15 blur-3xl',
           }),
         ];
 
@@ -289,4 +289,3 @@ export const GlobalSeasonalBackdrop: React.FC<GlobalSeasonalBackdropProps> = ({
     particleCanvas
   );
 };
-
