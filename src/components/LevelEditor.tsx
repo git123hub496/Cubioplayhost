@@ -120,6 +120,14 @@ import {
   Cpu,
   Flag,
   Trees,
+  Scissors,
+  Clipboard,
+  ArrowUpToLine,
+  ArrowDownToLine,
+  Pipette,
+  SlidersHorizontal,
+  Maximize2,
+  Crosshair,
 } from 'lucide-react';
 import { useFoldableState } from '../services/foldableService';
 import { drawPumpkin, drawJackOLantern, getGrassHalloweenDecorations } from '../services/halloweenDecorations';
@@ -973,6 +981,18 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const modeBtnRef = useRef<HTMLButtonElement | null>(null);
   const toolbarScrollRef = useRef<HTMLDivElement | null>(null);
   const popoverRef = useRef<HTMLDivElement | null>(null);
+
+  interface EditorContextMenuState {
+    screenX: number;
+    screenY: number;
+    worldX: number;
+    worldY: number;
+    elementId: string | null;
+  }
+  const [contextMenu, setContextMenu] = useState<EditorContextMenuState | null>(null);
+  const contextMenuRef = useRef<HTMLDivElement | null>(null);
+  const contextMenuOpenRef = useRef(false);
+  contextMenuOpenRef.current = Boolean(contextMenu);
 
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -1857,6 +1877,96 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     updateSelected({ spikeDir: nextDir, width: w, height: h });
   };
 
+  // Context menu helpers: Bring to Front, Send to Back, Reset Size, Paste at world pos, Move Spawn
+  const bringElementToFront = (targetId?: string) => {
+    const id = targetId || selectedElemIdRef.current || selectedElemId;
+    if (!id) return;
+    const idx = mapRef.current.elements.findIndex((e) => e.id === id);
+    if (idx === -1 || idx === mapRef.current.elements.length - 1) return;
+    pushUndoSnapshot();
+    sounds.playClick();
+    const target = mapRef.current.elements[idx];
+    const reordered = [
+      ...mapRef.current.elements.slice(0, idx),
+      ...mapRef.current.elements.slice(idx + 1),
+      target,
+    ];
+    const nextMap: GameMap = { ...mapRef.current, verified: false, elements: reordered };
+    setMap(nextMap);
+    emitFullSync(nextMap);
+  };
+
+  const sendElementToBack = (targetId?: string) => {
+    const id = targetId || selectedElemIdRef.current || selectedElemId;
+    if (!id) return;
+    const idx = mapRef.current.elements.findIndex((e) => e.id === id);
+    if (idx <= 0) return;
+    pushUndoSnapshot();
+    sounds.playClick();
+    const target = mapRef.current.elements[idx];
+    const reordered = [
+      target,
+      ...mapRef.current.elements.slice(0, idx),
+      ...mapRef.current.elements.slice(idx + 1),
+    ];
+    const nextMap: GameMap = { ...mapRef.current, verified: false, elements: reordered };
+    setMap(nextMap);
+    emitFullSync(nextMap);
+  };
+
+  const resetElementSize = (targetId?: string) => {
+    const id = targetId || selectedElemIdRef.current || selectedElemId;
+    if (!id) return;
+    const target = mapRef.current.elements.find((e) => e.id === id);
+    if (!target || target.type === 'spawn') return;
+    const preset = combinedPaletteRef.current.find((p) => p.type === target.type);
+    if (!preset) return;
+    if (target.width === preset.defaultW && target.height === preset.defaultH) return;
+    pushUndoSnapshot();
+    sounds.playClick();
+    const updated: LevelElement = {
+      ...target,
+      width: preset.defaultW,
+      height: preset.defaultH,
+    };
+    setMap((prev) => ({
+      ...prev,
+      verified: false,
+      elements: prev.elements.map((e) => (e.id === id ? updated : e)),
+    }));
+    emitUpsertElements([updated]);
+  };
+
+  const pasteClipboardAt = (worldX: number, worldY: number) => {
+    const clip = clipboardRef.current;
+    if (!clip) return;
+    lastMouseWorldRef.current = { x: worldX, y: worldY };
+    pasteCountRef.current = 0;
+    pasteClipboard();
+  };
+
+  const moveSpawnTo = (worldX: number, worldY: number) => {
+    const existingSpawn = mapRef.current.elements.find((e) => e.type === 'spawn');
+    if (existingSpawn) {
+      pushUndoSnapshot();
+      sounds.playPlace();
+      const movedSpawn: LevelElement = {
+        ...existingSpawn,
+        x: snap(worldX - existingSpawn.width / 2),
+        y: snap(worldY - existingSpawn.height / 2),
+      };
+      setMap((prev) => ({
+        ...prev,
+        verified: false,
+        elements: prev.elements.map((e) => (e.type === 'spawn' ? movedSpawn : e)),
+      }));
+      emitUpsertElements([movedSpawn]);
+      setSelectedElemId(existingSpawn.id);
+    } else {
+      addElementAt('spawn', worldX, worldY);
+    }
+  };
+
   // Circular resize handles definition
   const getResizeHandles = (elem: LevelElement) => {
     const x = elem.x;
@@ -1922,6 +2032,13 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   }, [pan, zoom]);
 
   const handlePointerDown = (clientX: number, clientY: number, isRightOrMiddleClick: boolean) => {
+    if (contextMenuOpenRef.current) {
+      setContextMenu(null);
+      if (!isRightOrMiddleClick) {
+        return null;
+      }
+    }
+
     // Middle click or drag for Panning
     if (isRightOrMiddleClick) {
       setFollowingPeerId(null);
@@ -2100,11 +2217,72 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   };
 
   const handleMouseDown = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    if (e.button === 2) return;
     const rect = canvasRef.current?.getBoundingClientRect();
     if (!rect) return;
     const clientX = e.clientX - rect.left;
     const clientY = e.clientY - rect.top;
     handlePointerDown(clientX, clientY, e.button === 1 || e.altKey);
+  };
+
+  const handleCanvasContextMenu = (e: React.MouseEvent<HTMLCanvasElement>) => {
+    e.preventDefault();
+    e.stopPropagation();
+    const rect = canvasRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    const clientX = e.clientX - rect.left;
+    const clientY = e.clientY - rect.top;
+    const world = screenToWorld(clientX, clientY);
+    lastMouseWorldRef.current = world;
+    setOpenMenu(null);
+
+    if (cursorPickModeRef.current) {
+      setCursorPickMode(null);
+    }
+
+    // Hit-test non-fogzone elements top-to-bottom first, then fogzones
+    let hitId: string | null = null;
+    for (let i = mapRef.current.elements.length - 1; i >= 0; i--) {
+      const el = mapRef.current.elements[i];
+      if (el.type === 'fogzone') continue;
+      if (
+        world.x >= el.x &&
+        world.x <= el.x + el.width &&
+        world.y >= el.y &&
+        world.y <= el.y + el.height
+      ) {
+        hitId = el.id;
+        break;
+      }
+    }
+    if (!hitId) {
+      for (let i = mapRef.current.elements.length - 1; i >= 0; i--) {
+        const el = mapRef.current.elements[i];
+        if (el.type !== 'fogzone') continue;
+        if (
+          world.x >= el.x &&
+          world.x <= el.x + el.width &&
+          world.y >= el.y &&
+          world.y <= el.y + el.height
+        ) {
+          hitId = el.id;
+          break;
+        }
+      }
+    }
+
+    if (hitId) {
+      setSelectedElemId(hitId);
+    }
+
+    sounds.playClick();
+    setContextMenu({
+      screenX: e.clientX,
+      screenY: e.clientY,
+      worldX: world.x,
+      worldY: world.y,
+      elementId: hitId,
+    });
   };
 
   const handlePointerMove = (clientX: number, clientY: number) => {
@@ -2524,6 +2702,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   // Wheel to Zoom
   const handleWheel = (e: React.WheelEvent) => {
     e.preventDefault();
+    if (contextMenuOpenRef.current) setContextMenu(null);
     const zoomFactor = e.deltaY < 0 ? 1.1 : 0.9;
     setZoom((z) => Math.min(Math.max(z * zoomFactor, 0.4), 2.5));
   };
@@ -2647,8 +2826,12 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         return;
       }
 
-      // Escape -> cancel cursor pick mode or deselect element
+      // Escape -> close context menu, cancel cursor pick mode, or deselect element
       if (key === 'Escape') {
+        if (contextMenuOpenRef.current) {
+          setContextMenu(null);
+          return;
+        }
         if (cursorPickModeRef.current) {
           setCursorPickMode(null);
           return;
@@ -4184,6 +4367,26 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       window.removeEventListener('keydown', handleEsc);
     };
   }, [openMenu]);
+
+  useEffect(() => {
+    if (!contextMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      const target = e.target as Node;
+      if (contextMenuRef.current?.contains(target)) return;
+      // Canvas handles its own mousedown dismissal so we don't place a block on dismiss
+      if (canvasRef.current && target === canvasRef.current && e.button !== 2) return;
+      setContextMenu(null);
+    };
+    const handleDismiss = () => setContextMenu(null);
+    window.addEventListener('mousedown', handleOutside);
+    window.addEventListener('resize', handleDismiss);
+    window.addEventListener('blur', handleDismiss);
+    return () => {
+      window.removeEventListener('mousedown', handleOutside);
+      window.removeEventListener('resize', handleDismiss);
+      window.removeEventListener('blur', handleDismiss);
+    };
+  }, [contextMenu]);
 
   const toggleToolbarMenu = (kind: 'theme' | 'mode') => {
     sounds.playClick();
@@ -9264,6 +9467,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             onMouseDown={handleMouseDown}
             onMouseMove={handleMouseMove}
             onMouseUp={handleMouseUp}
+            onContextMenu={handleCanvasContextMenu}
             onTouchStart={handleTouchStart}
             onTouchMove={handleTouchMove}
             onTouchEnd={handleTouchEnd}
@@ -10279,6 +10483,388 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           onClose={() => setProfileModalTarget(null)}
         />
       )}
+
+      {/* Blurred Transparent Glass Right-Click Context Menu */}
+      {contextMenu && (() => {
+        const targetElem = contextMenu.elementId
+          ? map.elements.find((e) => e.id === contextMenu.elementId) || null
+          : null;
+        const targetIdx = targetElem
+          ? map.elements.findIndex((e) => e.id === targetElem.id)
+          : -1;
+        const targetPreset = targetElem
+          ? combinedPalette.find((p) => p.type === targetElem.type)
+          : null;
+        const activeToolPreset = combinedPalette.find((p) => p.type === selectedTool);
+        const hasClipboard = Boolean(clipboardRef.current);
+
+        const menuW = 232;
+        const estimatedH = targetElem ? 380 : 260;
+        const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
+        const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+        const clampedLeft = Math.max(12, Math.min(contextMenu.screenX, vw - menuW - 12));
+        const clampedTop = Math.max(12, Math.min(contextMenu.screenY, vh - estimatedH - 12));
+
+        const closeCtx = () => setContextMenu(null);
+        const isSpawn = targetElem?.type === 'spawn';
+        const isBoss = targetElem?.type === 'boss';
+        const canResizeReset =
+          Boolean(targetElem && !isSpawn && targetPreset) &&
+          (targetElem!.width !== targetPreset!.defaultW ||
+            targetElem!.height !== targetPreset!.defaultH);
+
+        return (
+          <div
+            ref={contextMenuRef}
+            onContextMenu={(e) => e.preventDefault()}
+            onMouseDown={(e) => e.stopPropagation()}
+            style={{ left: `${clampedLeft}px`, top: `${clampedTop}px`, width: `${menuW}px` }}
+            className="fixed z-[65] max-h-[calc(100dvh-24px)] overflow-y-auto rounded-2xl backdrop-blur-2xl bg-slate-900/75 border border-white/20 shadow-2xl p-1.5 text-white select-none"
+          >
+            {targetElem ? (
+              <>
+                <div className="px-2.5 py-1.5 mb-1 rounded-xl backdrop-blur-md bg-white/10 border border-white/10 flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 min-w-0">
+                    <ElementThumbnail
+                      type={targetElem.type}
+                      customImg={targetElem.customImg || targetPreset?.customImg}
+                      size={18}
+                    />
+                    <span className="text-xs font-black text-white truncate">
+                      {targetElem.customName || targetPreset?.label || targetElem.type}
+                    </span>
+                  </div>
+                  <span className="text-[10px] font-mono text-cyan-300 shrink-0">
+                    {targetElem.width}x{targetElem.height}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={isSpawn || isBoss}
+                  onClick={() => {
+                    duplicateSelected();
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <span className="flex items-center gap-2">
+                    <Copy className="w-3.5 h-3.5 text-cyan-300" />
+                    <span>Duplicate</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-neutral-400">Ctrl+D</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    copySelected();
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Clipboard className="w-3.5 h-3.5 text-sky-300" />
+                    <span>Copy</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-neutral-400">Ctrl+C</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={isSpawn}
+                  onClick={() => {
+                    cutSelected();
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <span className="flex items-center gap-2">
+                    <Scissors className="w-3.5 h-3.5 text-amber-300" />
+                    <span>Cut</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-neutral-400">Ctrl+X</span>
+                </button>
+
+                {hasClipboard && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pasteClipboardAt(contextMenu.worldX, contextMenu.worldY);
+                      closeCtx();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Plus className="w-3.5 h-3.5 text-emerald-300" />
+                      <span>Paste Here</span>
+                    </span>
+                    <span className="text-[10px] font-mono text-neutral-400">Ctrl+V</span>
+                  </button>
+                )}
+
+                <div className="my-1 border-t border-white/15" />
+
+                <button
+                  type="button"
+                  disabled={targetIdx === map.elements.length - 1}
+                  onClick={() => {
+                    bringElementToFront(targetElem.id);
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <span className="flex items-center gap-2">
+                    <ArrowUpToLine className="w-3.5 h-3.5 text-indigo-300" />
+                    <span>Bring to Front</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={targetIdx <= 0}
+                  onClick={() => {
+                    sendElementToBack(targetElem.id);
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <span className="flex items-center gap-2">
+                    <ArrowDownToLine className="w-3.5 h-3.5 text-indigo-300" />
+                    <span>Send to Back</span>
+                  </span>
+                </button>
+
+                {targetElem.type === 'spike' && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      rotateSpike();
+                      closeCtx();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <RotateCw className="w-3.5 h-3.5 text-amber-300" />
+                      <span>Rotate Spike 90°</span>
+                    </span>
+                  </button>
+                )}
+
+                {(targetElem.type === 'text' || targetElem.type === 'arrow') && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      pushUndoSnapshot();
+                      sounds.playClick();
+                      updateSelected({ rotation: ((targetElem.rotation || 0) + 15) % 360 });
+                      closeCtx();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <RotateCw className="w-3.5 h-3.5 text-cyan-300" />
+                      <span>Rotate +15°</span>
+                    </span>
+                    <span className="text-[10px] font-mono text-neutral-400">E</span>
+                  </button>
+                )}
+
+                {canResizeReset && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      resetElementSize(targetElem.id);
+                      closeCtx();
+                    }}
+                    className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2">
+                      <Maximize2 className="w-3.5 h-3.5 text-purple-300" />
+                      <span>Reset Size</span>
+                    </span>
+                  </button>
+                )}
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    selectPaletteTool(targetElem.type);
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Pipette className="w-3.5 h-3.5 text-teal-300" />
+                    <span>Pick Tool</span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setSelectedElemId(targetElem.id);
+                    setActiveTab('properties');
+                    if (isFoldedLayout) setFoldedRightTab('inspector');
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <SlidersHorizontal className="w-3.5 h-3.5 text-neutral-300" />
+                    <span>Inspect Properties</span>
+                  </span>
+                </button>
+
+                <div className="my-1 border-t border-white/15" />
+
+                <button
+                  type="button"
+                  disabled={isSpawn}
+                  onClick={() => {
+                    deleteSelected();
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-bold text-rose-300 hover:bg-rose-500/20 border border-transparent hover:border-rose-400/40 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <span className="flex items-center gap-2">
+                    <Trash2 className="w-3.5 h-3.5 text-rose-400" />
+                    <span>Delete</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-rose-300/75">Del</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <div className="px-2.5 py-1.5 mb-1 rounded-xl backdrop-blur-md bg-white/10 border border-white/10 flex items-center justify-between gap-2">
+                  <span className="text-xs font-black text-white">Canvas</span>
+                  <span className="text-[10px] font-mono text-cyan-300">
+                    {snap(contextMenu.worldX)}, {snap(contextMenu.worldY)}
+                  </span>
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    addElementAt(selectedTool, contextMenu.worldX, contextMenu.worldY);
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 min-w-0">
+                    <Plus className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                    <span className="truncate">
+                      Place {activeToolPreset?.label || selectedTool}
+                    </span>
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={!hasClipboard}
+                  onClick={() => {
+                    pasteClipboardAt(contextMenu.worldX, contextMenu.worldY);
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <span className="flex items-center gap-2">
+                    <Clipboard className="w-3.5 h-3.5 text-emerald-300" />
+                    <span>Paste Here</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-neutral-400">Ctrl+V</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    moveSpawnTo(contextMenu.worldX, contextMenu.worldY);
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Crosshair className="w-3.5 h-3.5 text-amber-300" />
+                    <span>Move Spawn Here</span>
+                  </span>
+                </button>
+
+                <div className="my-1 border-t border-white/15" />
+
+                <button
+                  type="button"
+                  disabled={historyCounts.undo === 0}
+                  onClick={() => {
+                    undoAction();
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <span className="flex items-center gap-2">
+                    <Undo2 className="w-3.5 h-3.5 text-sky-300" />
+                    <span>Undo</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-neutral-400">Ctrl+Z</span>
+                </button>
+
+                <button
+                  type="button"
+                  disabled={historyCounts.redo === 0}
+                  onClick={() => {
+                    redoAction();
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  <span className="flex items-center gap-2">
+                    <Redo2 className="w-3.5 h-3.5 text-sky-300" />
+                    <span>Redo</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-neutral-400">Ctrl+Y</span>
+                </button>
+
+                <div className="my-1 border-t border-white/15" />
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setGridSnap((g) => !g);
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <Grid className="w-3.5 h-3.5 text-indigo-300" />
+                    <span>Grid Snap</span>
+                  </span>
+                  <span className="text-[10px] font-mono text-cyan-300">
+                    {gridSnap ? 'On' : 'Off'}
+                  </span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setZoom(1);
+                    setPan({ x: 60, y: 40 });
+                    closeCtx();
+                  }}
+                  className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs font-semibold text-neutral-100 hover:bg-white/15 border border-transparent hover:border-white/15 transition cursor-pointer"
+                >
+                  <span className="flex items-center gap-2">
+                    <RefreshCw className="w-3.5 h-3.5 text-neutral-300" />
+                    <span>Reset View</span>
+                  </span>
+                </button>
+              </>
+            )}
+          </div>
+        );
+      })()}
 
       {showLayoutPicker && (
         <div
