@@ -435,6 +435,7 @@ export type AppView =
   | 'chat'
   | 'fetcher'
   | 'monitor'
+  | 'mashups'
   | 'embed'
   | 'market';
 

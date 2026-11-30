@@ -1082,9 +1082,18 @@ export function drawCharacterAvatar(
 
   // 5. Eyes & Cute Mouth Expression (centered slightly forward)
   const eye = avatarConfig.eyeStyle || 'normal';
-  const fcx = width * 0.05; // subtle forward gaze shift
-  const fcy = -h + faceH * 0.56;
-  const eyeSep = width * 0.24;
+  // The face is drawn in "30px body" units and then scaled with the body, so a grown player gets a
+  // big face and a shrunken one a tiny face. Hats are drawn above, in fixed pixels, and stay normal.
+  const BASE_BODY_PX = 30;
+  const faceScale = Math.max(0.35, Math.min(4, Math.min(width, height) / BASE_BODY_PX));
+  const baseFaceH = BASE_BODY_PX * 0.87;
+  const fcx = BASE_BODY_PX * 0.05; // subtle forward gaze shift
+  const fcy = -BASE_BODY_PX + baseFaceH * 0.56;
+  const eyeSep = BASE_BODY_PX * 0.24;
+  ctx.save();
+  ctx.translate(width * 0.05, -h + faceH * 0.56);
+  ctx.scale(faceScale, faceScale);
+  ctx.translate(-fcx, -fcy);
   const lx = fcx - eyeSep;
   const rx = fcx + eyeSep;
   const ink = palette.inkColor;
@@ -1107,7 +1116,7 @@ export function drawCharacterAvatar(
 
   const drawUSmile = (cx: number, sy: number, sw: number, depth: number) => {
     ctx.strokeStyle = ink;
-    ctx.lineWidth = Math.max(1.6, width * 0.068);
+    ctx.lineWidth = Math.max(1.6, BASE_BODY_PX * 0.068);
     ctx.lineCap = 'round';
     ctx.beginPath();
     ctx.moveTo(cx - sw, sy);
@@ -1512,7 +1521,8 @@ export function drawCharacterAvatar(
     drawUSmile(fcx, fcy + 2.4, 2.6, 2.2);
   }
 
-  ctx.restore();
+  ctx.restore(); // end face scale
+  ctx.restore(); // end body transform
 
   // Floating name tag
   if (nameTag) {
@@ -1603,6 +1613,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const localMpRef = useRef(false);
   localMpRef.current = Boolean(party && party.scope === 'wifi' && party.status === 'playing');
   const peerScaleRef = useRef<Record<string, number>>({});
+  const peerVisRef = useRef<Record<string, { size: number; v: number; target: number }>>({});
   const mpInboxRef = useRef<Array<{ from: string; ev: WorldEvent }>>([]);
   const isHostRef = useRef(isHost);
   isHostRef.current = isHost;
@@ -2827,8 +2838,64 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let lastEnemyDiffMs = 0;
     let lastCrushAt = 0;
     let lastBumpAt = 0;
+    // Visual size is a spring chasing the real hitbox size, so growing/shrinking boings
+    // (overshoots, then settles) instead of popping. The hitbox itself changes instantly.
+    let scaleVisSize = 30;
+    let scaleVisV = 0;
+    const SCALE_SPRING_K = 0.2;
+    const SCALE_SPRING_DAMP = 0.72;
+    const playScaleFx = (
+      fromScale: number,
+      toScale: number,
+      cx: number,
+      cy: number,
+      opts: { volume?: number; local?: boolean } = {}
+    ) => {
+      const growing = toScale > fromScale;
+      const volume = opts.volume ?? 1;
+      if (growing) sounds.playGrow(volume);
+      else sounds.playShrink(volume);
+      const color = growing ? '#10b981' : toScale === 1 ? '#f59e0b' : '#fb923c';
+      const bodyPx = 30 * Math.max(fromScale, toScale);
+      // Expanding ring of sparks, plus a few white glints in the middle.
+      const ringCount = 26;
+      for (let i = 0; i < ringCount; i++) {
+        const ang = (i / ringCount) * Math.PI * 2;
+        const spd = 3.2 + bodyPx * 0.045;
+        particles.push({
+          x: cx + Math.cos(ang) * bodyPx * 0.3,
+          y: cy + Math.sin(ang) * bodyPx * 0.3,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd,
+          color,
+          size: 3.2,
+          alpha: 1,
+          life: 0,
+          maxLife: 24,
+          shape: 'spark',
+        });
+      }
+      for (let i = 0; i < 8; i++) {
+        const ang = Math.random() * Math.PI * 2;
+        const spd = 0.8 + Math.random() * 2.2;
+        particles.push({
+          x: cx,
+          y: cy,
+          vx: Math.cos(ang) * spd,
+          vy: Math.sin(ang) * spd - 0.6,
+          color: '#ffffff',
+          size: 2.4 + Math.random() * 1.8,
+          alpha: 1,
+          life: 0,
+          maxLife: 30,
+          shape: 'circle',
+        });
+      }
+      if (opts.local !== false) screenShake = Math.max(screenShake, growing ? 5 : 2.5);
+    };
     const applyPlayerScaleTo = (targetScale: number) => {
       if (targetScale === playerScale) return;
+      const prevScale = playerScale;
       const newW = Math.round(30 * targetScale);
       const newH = Math.round(30 * targetScale);
       if (gravityDir === 1) player.y -= newH - player.height;
@@ -2837,9 +2904,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       player.height = newH;
       playerScale = targetScale;
       scaleCooldown = 0.45;
-      player.squashX = targetScale > 1 ? 1.25 : 0.78;
-      player.squashY = targetScale > 1 ? 1.25 : 0.78;
-      sounds.playGravityFlip();
+      playScaleFx(prevScale, targetScale, player.x + player.width / 2, player.y + player.height / 2);
     };
     let invisTimer = 0;
     let invisTotalSec = 0;
@@ -5258,6 +5323,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       player.squashX += (1 - player.squashX) * 0.15;
       player.squashY += (1 - player.squashY) * 0.15;
 
+      // Grow/shrink spring: visual size chases the hitbox size with a bouncy overshoot.
+      scaleVisV += (player.width - scaleVisSize) * SCALE_SPRING_K;
+      scaleVisV *= SCALE_SPRING_DAMP;
+      scaleVisSize += scaleVisV;
+      if (Math.abs(player.width - scaleVisSize) < 0.05 && Math.abs(scaleVisV) < 0.05) {
+        scaleVisSize = player.width;
+        scaleVisV = 0;
+      }
+
       // Spawn movement trails if avatar config has one (including Shop trails)
       if (invisTimer <= 0 && avatar.trail !== 'none' && (Math.abs(player.vx) > 2 || Math.abs(player.vy) > 2)) {
         let tColor = avatar.color;
@@ -6112,38 +6186,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             const sMode = elem.scaleMode || 'grow';
             const targetScale = sMode === 'shrink' ? 0.5 : sMode === 'reset' ? 1 : 2;
             if (targetScale !== playerScale) {
-              const newW = Math.round(30 * targetScale);
-              const newH = Math.round(30 * targetScale);
-              if (gravityDir === 1) {
-                player.y -= newH - player.height;
-              }
-              player.x -= (newW - player.width) / 2;
-              player.width = newW;
-              player.height = newH;
-              playerScale = targetScale;
-              scaleCooldown = 0.45;
-              player.squashX = targetScale > 1 ? 1.25 : 0.78;
-              player.squashY = targetScale > 1 ? 1.25 : 0.78;
+              applyPlayerScaleTo(targetScale);
               if (SCALE_BLOCKS_AFFECT_EVERYONE) mpSend({ k: 'scale', to: targetScale });
-              sounds.playGravityFlip();
-              const sparkColor =
-                sMode === 'shrink' ? '#38bdf8' : sMode === 'reset' ? '#f59e0b' : '#10b981';
-              for (let i = 0; i < 16; i++) {
-                const ang = Math.random() * Math.PI * 2;
-                const spd = 1.6 + Math.random() * 4;
-                particles.push({
-                  x: player.x + player.width / 2,
-                  y: player.y + player.height / 2,
-                  vx: Math.cos(ang) * spd,
-                  vy: Math.sin(ang) * spd,
-                  color: sparkColor,
-                  size: 3 + Math.random() * 2.5,
-                  alpha: 1,
-                  life: 0,
-                  maxLife: 22,
-                  shape: 'spark',
-                });
-              }
             }
           }
         }
@@ -9400,12 +9444,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (invisTimer > 0) {
           ctx.globalAlpha = 0.24 + Math.sin(animSec * 10) * 0.05;
         }
+        const visSquare = Math.abs(player.width - player.height) < 0.01;
+        const drawSize = visSquare ? Math.max(4, scaleVisSize) : player.width;
+        const drawW = visSquare ? drawSize : player.width;
+        const drawH = visSquare ? drawSize : player.height;
         drawCharacterAvatar(
           ctx,
-          player.x,
-          player.y,
-          player.width,
-          player.height,
+          player.x + (player.width - drawW) / 2,
+          gravityDir === 1 ? player.y + player.height - drawH : player.y,
+          drawW,
+          drawH,
           player.facing,
           player.squashX,
           player.squashY,
@@ -9529,13 +9577,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           };
 
           const peerSize = 30 * (peerScaleRef.current[p.id] ?? 1);
+          let pv = peerVisRef.current[p.id];
+          if (!pv) {
+            pv = { size: peerSize, v: 0, target: peerSize };
+            peerVisRef.current[p.id] = pv;
+          }
+          if (pv.target !== peerSize) {
+            // Another player just grew or shrank: play the effect (quieter than your own).
+            playScaleFx(pv.target / 30, peerSize / 30, peerX + peerSize / 2, peerY + peerSize / 2, {
+              volume: 0.45,
+              local: false,
+            });
+            pv.target = peerSize;
+          }
+          pv.v += (pv.target - pv.size) * SCALE_SPRING_K;
+          pv.v *= SCALE_SPRING_DAMP;
+          pv.size += pv.v;
+          const peerDraw = Math.max(4, pv.size);
           if (!peerDead && !peerInvisible) {
             drawCharacterAvatar(
               ctx,
-              peerX,
-              peerY,
-              peerSize,
-              peerSize,
+              peerX + (peerSize - peerDraw) / 2,
+              peerY + (peerSize - peerDraw),
+              peerDraw,
+              peerDraw,
               peerFacing,
               1,
               1,

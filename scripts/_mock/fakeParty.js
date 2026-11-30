@@ -1,0 +1,11 @@
+const ME = typeof __ME__ !== 'undefined' ? __ME__ : 'unknown';
+const G = globalThis; G.__party = G.__party || { party: null, subs: new Set(), calls: [] };
+const P = G.__party;
+const push = () => { for (const s of P.subs) s.cb(P.party && JSON.parse(JSON.stringify(P.party)), s.me); };
+exports.normalizeRoomCode = (c) => c;
+exports.getPartyPlayerId = () => ME;
+exports.createWifiParty = async (avatar, map) => { P.party = { id: 'ROOM-' + map.id, hostId: ME, players: { [ME]: { id: ME } }, status: 'waiting', roundId: 0, gameMode: 'race', mapData: map }; push(); return P.party; };
+exports.joinWifiParty = async (code) => { if (!P.party || P.party.id !== code) throw new Error('no room'); P.party.players[ME] = { id: ME }; push(); return P.party; };
+exports.startPartyGame = async () => { P.party.status = 'playing'; P.party.roundId += 1; P.calls.push('start r' + P.party.roundId); push(); };
+exports.leaveParty = () => { if (P.party) { delete P.party.players[ME]; push(); } };
+exports.subscribeActiveParty = (cb) => { const s = { cb: (p) => cb(p), me: ME }; P.subs.add(s); return () => P.subs.delete(s); };

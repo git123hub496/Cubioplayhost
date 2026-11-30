@@ -718,3 +718,42 @@ export async function deleteChatMessage(roomId: string, messageId: string): Prom
     handleFirestoreError(err, OperationType.DELETE, `chat_rooms/${roomId}/messages/${messageId}`);
   }
 }
+
+/**
+ * One-shot read of the rooms I am in plus today's messages in my most recent rooms.
+ * Used by the Cubio Bar search (chat resets every night, so "today" is everything there is).
+ */
+export async function fetchMyChatsForSearch(
+  myId: string,
+  myName: string
+): Promise<{ rooms: ChatRoom[]; messages: ChatMessage[] }> {
+  const byId = new Map<string, ChatRoom>();
+  for (const r of readLocalRooms()) byId.set(r.id, r);
+  const queries: Query[] = [];
+  if (myId) queries.push(query(collection(db, 'chat_rooms'), where('memberIds', 'array-contains', myId)));
+  if (myName) queries.push(query(collection(db, 'chat_rooms'), where('memberNames', 'array-contains', myName)));
+  const snaps = await Promise.all(queries.map((q) => getDocs(q).catch(() => null)));
+  for (const snap of snaps) snap?.forEach((d) => byId.set(d.id, hydrateRoom(d.id, d.data())));
+
+  const rooms = Array.from(byId.values())
+    .filter((r) => isUserInChatRoom(r, myId, myName))
+    .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
+
+  const messages: ChatMessage[] = [];
+  await Promise.all(
+    rooms.slice(0, 8).map(async (room) => {
+      try {
+        const snap = await getDocs(
+          query(
+            collection(db, 'chat_rooms', room.id, 'messages'),
+            where('createdAt', '>=', getChatDayStartIso()),
+            orderBy('createdAt', 'desc'),
+            limit(60)
+          )
+        );
+        snap.forEach((d) => messages.push(hydrateMessage(d.id, room.id, d.data())));
+      } catch {}
+    })
+  );
+  return { rooms, messages };
+}

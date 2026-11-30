@@ -372,6 +372,94 @@ class SoundController {
     osc.stop(now + 0.2);
   }
 
+  /** Rising "boing-up" with a sparkle on top. Used when a player grows. */
+  public playGrow(volume = 1) {
+    if (this.isMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const v = Math.max(0, Math.min(1, volume));
+
+    const body = ctx.createOscillator();
+    const bodyGain = ctx.createGain();
+    body.type = 'triangle';
+    body.frequency.setValueAtTime(150, now);
+    body.frequency.exponentialRampToValueAtTime(520, now + 0.26);
+    body.frequency.exponentialRampToValueAtTime(430, now + 0.4); // little settle, like the visual spring
+    bodyGain.gain.setValueAtTime(0.0001, now);
+    bodyGain.gain.exponentialRampToValueAtTime(0.22 * v, now + 0.04);
+    bodyGain.gain.exponentialRampToValueAtTime(0.001, now + 0.42);
+    body.connect(bodyGain);
+    bodyGain.connect(ctx.destination);
+    body.start(now);
+    body.stop(now + 0.44);
+
+    const octave = ctx.createOscillator();
+    const octaveGain = ctx.createGain();
+    octave.type = 'sine';
+    octave.frequency.setValueAtTime(300, now);
+    octave.frequency.exponentialRampToValueAtTime(1040, now + 0.26);
+    octaveGain.gain.setValueAtTime(0.0001, now);
+    octaveGain.gain.exponentialRampToValueAtTime(0.09 * v, now + 0.05);
+    octaveGain.gain.exponentialRampToValueAtTime(0.001, now + 0.3);
+    octave.connect(octaveGain);
+    octaveGain.connect(ctx.destination);
+    octave.start(now);
+    octave.stop(now + 0.32);
+
+    [1320, 1760, 2349].forEach((freq, i) => {
+      const t = now + 0.2 + i * 0.06;
+      const o = ctx.createOscillator();
+      const g = ctx.createGain();
+      o.type = 'sine';
+      o.frequency.setValueAtTime(freq, t);
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.07 * v, t + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+      o.connect(g);
+      g.connect(ctx.destination);
+      o.start(t);
+      o.stop(t + 0.16);
+    });
+  }
+
+  /** Falling "squeak-down" with a tiny pip at the end. Used when a player shrinks. */
+  public playShrink(volume = 1) {
+    if (this.isMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+    const ctx = this.ctx;
+    const now = ctx.currentTime;
+    const v = Math.max(0, Math.min(1, volume));
+
+    const sweep = ctx.createOscillator();
+    const sweepGain = ctx.createGain();
+    sweep.type = 'sine';
+    sweep.frequency.setValueAtTime(1100, now);
+    sweep.frequency.exponentialRampToValueAtTime(260, now + 0.22);
+    sweepGain.gain.setValueAtTime(0.0001, now);
+    sweepGain.gain.exponentialRampToValueAtTime(0.2 * v, now + 0.025);
+    sweepGain.gain.exponentialRampToValueAtTime(0.001, now + 0.26);
+    sweep.connect(sweepGain);
+    sweepGain.connect(ctx.destination);
+    sweep.start(now);
+    sweep.stop(now + 0.28);
+
+    const squeak = ctx.createOscillator();
+    const squeakGain = ctx.createGain();
+    squeak.type = 'square';
+    squeak.frequency.setValueAtTime(1500, now + 0.2);
+    squeak.frequency.exponentialRampToValueAtTime(2100, now + 0.3);
+    squeakGain.gain.setValueAtTime(0.0001, now + 0.2);
+    squeakGain.gain.exponentialRampToValueAtTime(0.05 * v, now + 0.215);
+    squeakGain.gain.exponentialRampToValueAtTime(0.001, now + 0.32);
+    squeak.connect(squeakGain);
+    squeakGain.connect(ctx.destination);
+    squeak.start(now + 0.2);
+    squeak.stop(now + 0.34);
+  }
+
   public playKey() {
     if (this.isMuted) return;
     this.initCtx();

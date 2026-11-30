@@ -27,6 +27,11 @@ import { SoundEditorView } from './components/SoundEditorView';
 import { ChatView } from './components/ChatView';
 import { FetcherView } from './components/FetcherView';
 import { MonitorView } from './components/MonitorView';
+import { CubioBar, CubioBarDock } from './components/CubioBar';
+import { MashupsView, MashupResultsModal, useMashupState } from './components/MashupsView';
+import { ProfileModal } from './components/ProfileModal';
+import { SearchItem } from './services/cubioSearchService';
+import { findNewOpponent, isMashupActive, leaveMashup, requestRematch } from './services/mashupService';
 import { EmbedPortalView } from './components/EmbedView';
 import { PetMarketView } from './components/PetMarketView';
 import { WhatsNewModal } from './components/WhatsNewModal';
@@ -62,6 +67,7 @@ import {
   generateMapId,
   getMapEditPath,
   getMyCreatorId,
+  getCurrentUsername,
   attemptClaimWorldRecord,
   attemptClaimPetWorldRecord,
   syncUserOwnedMapsFromCloud,
@@ -155,6 +161,9 @@ export default function App() {
   const [gameRunId, setGameRunId] = useState(0);
 
   // Victory modal state
+  const [showCubioBar, setShowCubioBar] = useState(false);
+  const [barProfile, setBarProfile] = useState<{ id: string; name: string } | null>(null);
+  const mashup = useMashupState();
   const [victoryData, setVictoryData] = useState<{
     show: boolean;
     clearTimeMs: number;
@@ -426,6 +435,61 @@ export default function App() {
     [navigateTo]
   );
 
+
+  // Cubio Bar: open whatever the person picked.
+  const handleBarSelect = useCallback(
+    (item: SearchItem) => {
+      switch (item.kind) {
+        case 'map':
+          if (item.map) handlePlayMap(item.map);
+          break;
+        case 'world':
+          if (item.world) handleOpenWorld(item.world);
+          break;
+        case 'addon':
+          navigateTo('addon', '/addon');
+          break;
+        case 'plugin':
+          navigateTo('plugins', '/plugins');
+          break;
+        case 'person':
+          if (item.person) setBarProfile(item.person);
+          break;
+        case 'chat':
+        case 'message':
+          if (item.room) setTargetChatRoomId(item.room.id);
+          navigateTo('chat', '/chat');
+          break;
+        case 'page':
+          if (item.path) {
+            window.history.pushState(null, '', item.path);
+            window.dispatchEvent(new PopStateEvent('popstate'));
+          }
+          break;
+      }
+    },
+    [handlePlayMap, handleOpenWorld, navigateTo]
+  );
+
+  // Ctrl/Cmd+K opens the Cubio Bar from anywhere except during a game; "/" works when not typing.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (currentView === 'play') return;
+      const target = e.target as HTMLElement | null;
+      const typing =
+        target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable);
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setShowCubioBar((v) => !v);
+      } else if (e.key === '/' && !typing && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        e.preventDefault();
+        setShowCubioBar(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [currentView]);
+
   // Start a specific stage inside the active World
   const handlePlayWorldStage = useCallback(
     async (stageIdx: number, worldOverride?: GameWorld) => {
@@ -588,6 +652,11 @@ export default function App() {
       cleanLowerHash === '#/fetcher'
     ) {
       setCurrentView('fetcher');
+      return;
+    }
+
+    if (cleanLowerPath === '/mashups' || cleanLowerHash === '#mashups' || cleanLowerHash === '#/mashups') {
+      setCurrentView('mashups');
       return;
     }
 
@@ -1168,6 +1237,7 @@ export default function App() {
     currentView === 'chat' ||
     currentView === 'fetcher' ||
     currentView === 'monitor' ||
+    currentView === 'mashups' ||
     currentView === 'embed';
 
   return (
@@ -1400,6 +1470,8 @@ export default function App() {
       {/* 2D. Data Fetcher (/fetcher), Monitor (/monitor), Embed Portal (/embed) */}
       {currentView === 'monitor' && <MonitorView onBack={goHomeScreen} />}
 
+      {currentView === 'mashups' && <MashupsView avatar={avatar} onBack={goHomeScreen} />}
+
       {currentView === 'embed' && <EmbedPortalView onBack={goHomeScreen} />}
 
       {currentView === 'fetcher' && (
@@ -1442,6 +1514,7 @@ export default function App() {
             }}
             party={activeParty}
             onLeaveParty={() => {
+              if (isMashupActive()) void leaveMashup();
               leaveParty(activeParty?.id);
               setActiveParty(null);
               setPendingRoomCode(null);
@@ -1662,7 +1735,27 @@ export default function App() {
       )}
 
       {/* Victory Modal Overlay with Replay & World Stage Progression */}
-      {victoryData?.show && (
+      {victoryData?.show && isMashupActive() && activeParty?.gameMode === 'race' && (
+        <MashupResultsModal
+          map={activeMap}
+          party={activeParty}
+          mashup={mashup}
+          myClearTimeMs={victoryData.clearTimeMs}
+          onRematch={requestRematch}
+          onNewOpponent={() => {
+            setVictoryData(null);
+            navigateTo('mashups', '/mashups');
+            void findNewOpponent(avatar);
+          }}
+          onMenu={() => {
+            setVictoryData(null);
+            void leaveMashup();
+            setActiveParty(null);
+            goHomeScreen();
+          }}
+        />
+      )}
+      {victoryData?.show && !(isMashupActive() && activeParty?.gameMode === 'race') && (
         <VictoryModal
           map={activeMap}
           clearTimeMs={victoryData.clearTimeMs}
@@ -1949,6 +2042,37 @@ export default function App() {
             </button>
           </div>
         </div>
+      )}
+
+      <CubioBar
+        open={showCubioBar}
+        myId={getMyCreatorId()}
+        myName={getCurrentUsername()}
+        onClose={() => setShowCubioBar(false)}
+        onSelect={handleBarSelect}
+      />
+      {!showCubioBar &&
+        ['title', 'cubio', 'explore', 'workshop', 'leaderboards', 'pets', 'plugins', 'addon'].includes(currentView) && (
+          <CubioBarDock
+            onOpen={() => setShowCubioBar(true)}
+            onMashups={() => navigateTo('mashups', '/mashups')}
+          />
+        )}
+      {barProfile && (
+        <ProfileModal
+          onClose={() => setBarProfile(null)}
+          targetProfileId={barProfile.id}
+          targetAuthorName={barProfile.name}
+          currentAvatar={avatar}
+          onPlayMap={(m) => {
+            setBarProfile(null);
+            handlePlayMap(m);
+          }}
+          onPlayWorld={(w) => {
+            setBarProfile(null);
+            handleOpenWorld(w);
+          }}
+        />
       )}
 
       {/* Adaptable Update Notice Modal */}
