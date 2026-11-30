@@ -207,7 +207,7 @@ export const CreatePickerModal: React.FC<CreatePickerModalProps> = ({
                 <div>
                   <div className="text-sm font-black text-slate-900 dark:text-white">Create Advanced Plugin</div>
                   <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                    Design Studio with word blocks, code, and Game.ai
+                    Design Studio with word blocks, code, and Cubio.ai
                   </div>
                 </div>
               </div>

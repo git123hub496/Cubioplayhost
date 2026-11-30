@@ -192,10 +192,16 @@ import {
   getAllActiveAddonElements,
   getAllActiveAddonGroups,
   getAllActiveAddonThemes,
+  getInstalledAddons,
+  isAddonEnabled,
   ActiveAddonGroup,
 } from '../services/addonService';
 import { getAllActivePluginItems, isAdvancedPluginsEnabled } from '../services/pluginService';
-import { extractPackagableContentFromMap, packageAiPropsIntoAddon } from '../services/gameAiService';
+import {
+  extractPackagableContentFromMap,
+  modifyMapWithGameAi,
+  packageAiPropsIntoAddon,
+} from '../services/gameAiService';
 import { getCachedImage } from '../services/imageCache';
 import { CustomAddonElement, PluginItemDefinition, PluginWordBlock, PublishedPlugin } from '../types';
 import { AddonHubModal } from './AddonHubModal';
@@ -719,6 +725,54 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const [nameModalError, setNameModalError] = useState('');
   const [pendingActionAfterName, setPendingActionAfterName] = useState<'verify' | 'save' | 'publish' | null>(null);
   const [showDeleteMapModal, setShowDeleteMapModal] = useState(false);
+
+  // Cubio.ai Level Modification Modal state
+  const [showGameAiEditModal, setShowGameAiEditModal] = useState(false);
+  const [gameAiEditPrompt, setGameAiEditPrompt] = useState('');
+  const [gameAiEditTheme, setGameAiEditTheme] = useState<ThemeType | 'Auto' | 'Custom'>('Auto');
+  const [gameAiEditDifficulty, setGameAiEditDifficulty] = useState<DifficultyType | 'Auto'>('Auto');
+  const [gameAiEditMode, setGameAiEditMode] = useState<MapGameMode | 'Auto'>('Auto');
+  const [gameAiAllowCustomProps, setGameAiAllowCustomProps] = useState(false);
+  const [isApplyingGameAi, setIsApplyingGameAi] = useState(false);
+  const [gameAiEditError, setGameAiEditError] = useState<string | null>(null);
+
+  const handleApplyGameAiEdit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (isApplyingGameAi) return;
+    const trimmed = gameAiEditPrompt.trim();
+    if (!trimmed) {
+      setGameAiEditError('Describe how Cubio.ai should change your level.');
+      return;
+    }
+    sounds.playClick();
+    setIsApplyingGameAi(true);
+    setGameAiEditError(null);
+    try {
+      const enabledAddons = getInstalledAddons().filter((a) => isAddonEnabled(a.id));
+      const res = await modifyMapWithGameAi({
+        map: mapRef.current,
+        prompt: trimmed,
+        theme: gameAiEditTheme,
+        difficulty: gameAiEditDifficulty,
+        gameMode: gameAiEditMode,
+        selectedAddons: enabledAddons,
+        allowCustomProps: gameAiAllowCustomProps,
+      });
+      pushUndoSnapshot();
+      setMap(res.map);
+      emitFullSync(res.map);
+      setSelectedElemId(null);
+      sounds.playVictory();
+      setShowGameAiEditModal(false);
+      setGameAiEditPrompt('');
+      setPublishNotice('Cubio.ai updated your level.');
+    } catch (err: any) {
+      sounds.playSpikeDeath();
+      setGameAiEditError(err?.message || 'Cubio.ai could not update the level.');
+    } finally {
+      setIsApplyingGameAi(false);
+    }
+  };
 
   // Publishing & modal states
   const [isPublishing, setIsPublishing] = useState(false);
@@ -5007,6 +5061,21 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             <span>Layout</span>
           </button>
 
+          {/* Cubio.ai Change Level Button */}
+          <button
+            type="button"
+            onClick={() => {
+              sounds.playClick();
+              setGameAiEditError(null);
+              setShowGameAiEditModal(true);
+            }}
+            title="Change or expand this level with Cubio.ai"
+            className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-violet-500/20 hover:bg-violet-500/30 border border-violet-400/35 text-xs font-bold text-violet-100 transition cursor-pointer"
+          >
+            <Sparkles className="w-3.5 h-3.5 text-violet-300" />
+            <span>Cubio.ai</span>
+          </button>
+
           {/* Undo & Redo */}
           <button
             type="button"
@@ -5153,7 +5222,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                 setPackageAddonTitle(`${map.title.trim() || 'Custom Map'} Add-on`);
                 setPackageAddonDesc(
                   map.isAiGenerated
-                    ? `Custom objects and theme coded by Game.ai in "${map.title.trim() || 'AI Map'}".`
+                    ? `Custom objects and theme coded by Cubio.ai in "${map.title.trim() || 'AI Map'}".`
                     : `Custom blocks and theme packaged from "${map.title.trim() || 'My Map'}".`
                 );
                 setPackageMapError(null);
@@ -9068,7 +9137,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                       setPackageAddonTitle(`${map.title.trim() || 'Custom Map'} Add-on`);
                       setPackageAddonDesc(
                         map.isAiGenerated
-                          ? `Custom objects and theme coded by Game.ai in "${map.title.trim() || 'AI Map'}".`
+                          ? `Custom objects and theme coded by Cubio.ai in "${map.title.trim() || 'AI Map'}".`
                           : `Custom blocks and theme packaged from "${map.title.trim() || 'My Map'}".`
                       );
                       setPackageMapError(null);
@@ -10979,6 +11048,180 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
               </button>
             </div>
           </div>
+        </div>
+      )}
+
+      {showGameAiEditModal && (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center p-4 backdrop-blur-2xl bg-slate-950/55"
+          onClick={() => {
+            if (!isApplyingGameAi) setShowGameAiEditModal(false);
+          }}
+        >
+          <form
+            onSubmit={handleApplyGameAiEdit}
+            className="w-full max-w-lg rounded-3xl backdrop-blur-3xl bg-slate-900/75 border border-white/20 shadow-2xl p-6 text-white space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-black tracking-tight flex items-center gap-2">
+                  <Sparkles className="w-5 h-5 text-violet-300" />
+                  <span>Change Level with Cubio.ai</span>
+                </h2>
+                <p className="text-xs text-neutral-300 mt-1">
+                  Tell Cubio.ai what to change, add, or remix. You can add backwards paths, portals, new sections, traps, or redesign existing areas.
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={isApplyingGameAi}
+                onClick={() => setShowGameAiEditModal(false)}
+                className="p-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 border border-white/15 text-neutral-300 hover:text-white transition cursor-pointer disabled:opacity-40"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold uppercase tracking-wider text-neutral-300 mb-1.5">
+                What should Cubio.ai change?
+              </label>
+              <textarea
+                rows={4}
+                value={gameAiEditPrompt}
+                disabled={isApplyingGameAi}
+                onChange={(e) => setGameAiEditPrompt(e.target.value)}
+                placeholder="Example: Add a backwards secret tunnel to the left of spawn with a portal pair A, a gravity pipe bridge, and a hidden Star Coin vault."
+                className="w-full rounded-2xl backdrop-blur-md bg-white/10 border border-white/20 px-3.5 py-2.5 text-xs text-white placeholder-neutral-400 focus:outline-none focus:border-violet-400 resize-none disabled:opacity-60"
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-2.5">
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-300 mb-1">
+                  Theme
+                </label>
+                <select
+                  value={gameAiEditTheme}
+                  disabled={isApplyingGameAi}
+                  onChange={(e) => setGameAiEditTheme(e.target.value as any)}
+                  className="w-full rounded-xl backdrop-blur-md bg-white/10 border border-white/20 px-2.5 py-2 text-xs text-white focus:outline-none focus:border-violet-400"
+                >
+                  <option value="Auto" className="bg-slate-900">Keep / Auto</option>
+                  <option value="Grassland" className="bg-slate-900">Grassland</option>
+                  <option value="Volcano" className="bg-slate-900">Volcano</option>
+                  <option value="Cyber" className="bg-slate-900">Cyber</option>
+                  <option value="Underground" className="bg-slate-900">Underground</option>
+                  <option value="Halloween" className="bg-slate-900">Halloween</option>
+                  <option value="Christmas" className="bg-slate-900">Christmas</option>
+                  <option value="Thanksgiving" className="bg-slate-900">Thanksgiving</option>
+                  <option value="Custom" className="bg-slate-900">New Custom</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-300 mb-1">
+                  Difficulty
+                </label>
+                <select
+                  value={gameAiEditDifficulty}
+                  disabled={isApplyingGameAi}
+                  onChange={(e) => setGameAiEditDifficulty(e.target.value as any)}
+                  className="w-full rounded-xl backdrop-blur-md bg-white/10 border border-white/20 px-2.5 py-2 text-xs text-white focus:outline-none focus:border-violet-400"
+                >
+                  <option value="Auto" className="bg-slate-900">Keep / Auto</option>
+                  <option value="Easy" className="bg-slate-900">Easy</option>
+                  <option value="Normal" className="bg-slate-900">Normal</option>
+                  <option value="Hard" className="bg-slate-900">Hard</option>
+                  <option value="Insane" className="bg-slate-900">Insane</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[10px] font-bold uppercase tracking-wider text-neutral-300 mb-1">
+                  Mode
+                </label>
+                <select
+                  value={gameAiEditMode}
+                  disabled={isApplyingGameAi}
+                  onChange={(e) => setGameAiEditMode(e.target.value as any)}
+                  className="w-full rounded-xl backdrop-blur-md bg-white/10 border border-white/20 px-2.5 py-2 text-xs text-white focus:outline-none focus:border-violet-400"
+                >
+                  <option value="Auto" className="bg-slate-900">Keep / Auto</option>
+                  <option value="classic" className="bg-slate-900">Classic</option>
+                  <option value="coin_hunt" className="bg-slate-900">Coin Hunt</option>
+                  <option value="speed_trial" className="bg-slate-900">Speed Trial</option>
+                  <option value="hardcore" className="bg-slate-900">Hardcore</option>
+                  <option value="low_gravity" className="bg-slate-900">Low Gravity</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl backdrop-blur-md bg-white/[0.07] border border-white/15">
+              <div>
+                <div className="text-xs font-bold text-white">Create custom props if needed</div>
+                <div className="text-[11px] text-neutral-300">
+                  Allow Cubio.ai to code new custom vector objects for this edit.
+                </div>
+              </div>
+              <button
+                type="button"
+                role="switch"
+                aria-checked={gameAiAllowCustomProps}
+                disabled={isApplyingGameAi}
+                onClick={() => {
+                  sounds.playClick();
+                  setGameAiAllowCustomProps((v) => !v);
+                }}
+                className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer items-center rounded-full border transition-colors ${
+                  gameAiAllowCustomProps
+                    ? 'bg-violet-500 border-violet-400'
+                    : 'bg-white/15 border-white/20'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow transition-transform ${
+                    gameAiAllowCustomProps ? 'translate-x-6' : 'translate-x-1'
+                  }`}
+                />
+              </button>
+            </div>
+
+            {gameAiEditError && (
+              <div className="p-3 rounded-2xl backdrop-blur-md bg-rose-500/20 border border-rose-400/45 text-xs text-rose-100 font-semibold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
+                <span>{gameAiEditError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                disabled={isApplyingGameAi}
+                onClick={() => setShowGameAiEditModal(false)}
+                className="px-4 py-2.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-neutral-200 transition cursor-pointer disabled:opacity-50"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isApplyingGameAi}
+                className="px-4 py-2.5 rounded-xl bg-gradient-to-r from-violet-600/90 to-indigo-600/90 hover:from-violet-500 hover:to-indigo-500 border border-violet-300/35 text-xs font-black text-white flex items-center gap-2 shadow-lg transition cursor-pointer disabled:opacity-60 disabled:cursor-wait"
+              >
+                {isApplyingGameAi ? (
+                  <>
+                    <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                    <span>Updating Level...</span>
+                  </>
+                ) : (
+                  <>
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Apply Changes</span>
+                  </>
+                )}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

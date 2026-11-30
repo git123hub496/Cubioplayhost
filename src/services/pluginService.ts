@@ -745,6 +745,15 @@ export interface PluginRuntimeApi {
   playerFalling: () => boolean;
   playerGrounded: () => boolean;
   distanceToPlayer: () => number;
+  stompCheck: () => boolean;
+  itemX: () => number;
+  itemY: () => number;
+  itemW: () => number;
+  itemH: () => number;
+  setPosition: (x: number, y: number) => void;
+  playerX: () => number;
+  playerY: () => number;
+  bouncePlayer: (vy?: number) => void;
   coins: () => number;
   timer: () => number;
   isVisible: () => boolean;
@@ -778,10 +787,20 @@ export interface CompiledPluginProgram {
   error?: string;
 }
 
+const DISALLOWED_PLUGIN_TOKENS =
+  /\b(window|document|globalThis|self|top|parent|frames|fetch|XMLHttpRequest|WebSocket|EventSource|navigator|location|history|localStorage|sessionStorage|indexedDB|eval|Function|importScripts|require|process|module)\b/;
+
+export function isPluginCodeSafe(code: string): boolean {
+  return !DISALLOWED_PLUGIN_TOKENS.test(String(code || ''));
+}
+
 export function compilePluginCodeString(code: string): CompiledPluginProgram {
   try {
     const trimmed = String(code || '').trim();
     if (!trimmed) return {};
+    if (!isPluginCodeSafe(trimmed)) {
+      return { error: 'Plugin script uses restricted browser globals.' };
+    }
     const factory = new Function(
       `"use strict";
       ${trimmed}

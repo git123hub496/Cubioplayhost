@@ -113,10 +113,10 @@ export const GameAiSettingsPanel: React.FC<GameAiSettingsPanelProps> = ({
                 ? 'bg-white/40 dark:bg-white/5 border-white/60 dark:border-white/10 text-slate-400 dark:text-slate-500 cursor-default'
                 : 'bg-violet-600 hover:bg-violet-500 border-violet-500 text-white shadow cursor-pointer'
             }`}
-            title="Reset engine back to default GAME.AI"
+            title="Reset engine back to default CUBIO.AI"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset to GAME.AI</span>
+            <span>Reset to CUBIO.AI</span>
           </button>
 
           <button
@@ -137,7 +137,7 @@ export const GameAiSettingsPanel: React.FC<GameAiSettingsPanelProps> = ({
           const info = quotaStatus?.providers?.[pid];
           const isSelected = activeProvider === pid;
           const title =
-            pid === 'gameai' ? 'GAME.AI' : pid === 'groq' ? 'Groq' : 'ChatGPT';
+            pid === 'gameai' ? 'CUBIO.AI' : pid === 'groq' ? 'Groq' : 'ChatGPT';
           const subtitle =
             pid === 'gameai'
               ? 'Built-in Default'
@@ -296,14 +296,14 @@ export const GameAiSettingsPanel: React.FC<GameAiSettingsPanelProps> = ({
         <div>
           <span className="font-bold text-slate-900 dark:text-white">Hidden Server Secrets:</span>{' '}
           API keys are never shown or typed in the browser.{' '}
-          <span className="font-bold text-slate-900 dark:text-white">GAME.AI</span> uses{' '}
+          <span className="font-bold text-slate-900 dark:text-white">CUBIO.AI</span> uses{' '}
           <code className="font-mono text-indigo-700 dark:text-sky-300 font-semibold">GEMINI_API_KEY</code> by default.
           To enable <span className="font-bold text-slate-900 dark:text-white">Groq</span> or{' '}
           <span className="font-bold text-slate-900 dark:text-white">ChatGPT</span>, configure{' '}
           <code className="font-mono text-indigo-700 dark:text-sky-300 font-semibold">GROQ_API_KEY</code> or{' '}
           <code className="font-mono text-indigo-700 dark:text-sky-300 font-semibold">OPENAI_API_KEY</code> in{' '}
           <span className="font-bold text-slate-900 dark:text-white">Settings &gt; Secrets</span>, or
-          press <span className="font-bold text-slate-900 dark:text-white">Reset to GAME.AI</span>{' '}
+          press <span className="font-bold text-slate-900 dark:text-white">Reset to CUBIO.AI</span>{' '}
           anytime.
         </div>
       </div>

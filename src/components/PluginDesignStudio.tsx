@@ -31,6 +31,7 @@ import {
   ArrowRight,
   ArrowUp,
   RotateCcw,
+  Code2,
 } from 'lucide-react';
 import {
   AvatarConfig,
@@ -393,14 +394,17 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
   );
   const [items, setItems] = useState<PluginItemDefinition[]>(() =>
     initialPlugin?.items && initialPlugin.items.length > 0
-      ? initialPlugin.items.map((it) => ({ ...it, useCustomCode: false }))
+      ? initialPlugin.items.map((it) => ({
+          ...it,
+          useCustomCode: Boolean(it.useCustomCode && it.code && it.code.trim()),
+        }))
       : [createEmptyItem(1)]
   );
   const [activeItemIndex, setActiveItemIndex] = useState(0);
   const activeItem = items[activeItemIndex] || items[0];
 
-  // Top-left editor mode tabs ("Blocks" | "Design")
-  const [studioTab, setStudioTab] = useState<'blocks' | 'design'>('blocks');
+  // Top-left editor mode tabs ("Blocks" | "Code" | "Design")
+  const [studioTab, setStudioTab] = useState<'blocks' | 'code' | 'design'>('blocks');
 
   // Category rail + script zoom
   const [selectedCategory, setSelectedCategory] = useState<BlockCategoryId>('events');
@@ -422,7 +426,7 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
   }>({ parentId: null, branch: 'children', label: 'Workspace' });
   const [draggedNewBlockType, setDraggedNewBlockType] = useState<PluginWordBlockType | null>(null);
 
-  // Game.ai inside Studio
+  // Cubio.ai inside Studio
   const [aiPrompt, setAiPrompt] = useState('');
   const [aiGenerating, setAiGenerating] = useState(false);
 
@@ -689,11 +693,23 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
     };
 
     let program: CompiledPluginProgram = {};
-    const blocksNow = activeItemRef.current?.blocks || [];
-    if (isStageRunning && blocksNow.length > 0) {
-      const code = compileBlocksToCode(blocksNow);
-      program = compilePluginCodeString(code);
+    let activeScriptSource = '';
+    const itemNow = activeItemRef.current;
+    const blocksNow = itemNow?.blocks || [];
+    if (isStageRunning) {
+      if (itemNow?.useCustomCode && itemNow?.code?.trim()) {
+        activeScriptSource = itemNow.code;
+        program = compilePluginCodeString(activeScriptSource);
+      } else if (blocksNow.length > 0) {
+        activeScriptSource = compileBlocksToCode(blocksNow);
+        program = compilePluginCodeString(activeScriptSource);
+      }
+      if (program.error) {
+        setStageMessage(`Script Error: ${program.error}`);
+      }
     }
+    const handlesDamageInScript =
+      activeScriptSource.includes('hurtPlayer') || activeScriptSource.includes('stompCheck');
 
     const api: PluginRuntimeApi = {
       alive: () => alive && isRunningRef.current,
@@ -745,6 +761,28 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
         const ix = itemSim.x + itemSim.w / 2;
         const iy = itemSim.y + itemSim.h / 2;
         return Math.hypot(px - ix, py - iy);
+      },
+      stompCheck: () =>
+        itemSim.visible &&
+        playerSim.vy > 0.3 &&
+        playerSim.x < itemSim.x + itemSim.w &&
+        playerSim.x + playerSim.w > itemSim.x &&
+        playerSim.y < itemSim.y + itemSim.h &&
+        playerSim.y + playerSim.h > itemSim.y &&
+        playerSim.y + playerSim.h - playerSim.vy <= itemSim.y + Math.max(18, itemSim.h * 0.55),
+      itemX: () => itemSim.x,
+      itemY: () => itemSim.y,
+      itemW: () => itemSim.w,
+      itemH: () => itemSim.h,
+      setPosition: (nx: number, ny: number) => {
+        if (Number.isFinite(nx)) itemSim.x = Math.max(8, Math.min(W - itemSim.w - 8, nx));
+        if (Number.isFinite(ny)) itemSim.y = Math.max(8, Math.min(FLOOR_Y - itemSim.h, ny));
+      },
+      playerX: () => playerSim.x,
+      playerY: () => playerSim.y,
+      bouncePlayer: (vy?: number) => {
+        playerSim.vy = typeof vy === 'number' && !Number.isNaN(vy) ? Math.max(-18, vy) : -12;
+        playerSim.grounded = false;
       },
       coins: () => coinsCount,
       timer: () => Math.max(0, (performance.now() - startMs) / 1000),
@@ -972,6 +1010,10 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
             playerSim.grounded = false;
             sounds.playSpring();
           }
+        } else if (itemSim.visible && currentDef?.baseBehavior === 'hazard' && !handlesDamageInScript) {
+          if (api.touchingPlayer()) {
+            api.hurtPlayer();
+          }
         }
 
         // Execute user's compiled Word Blocks!
@@ -1134,18 +1176,20 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
     };
   }, [isStageRunning, stageRunSeed, activeItemIndex]);
 
-  // Game.ai Generator inside Studio
+  // Cubio.ai Generator inside Studio
   const handleGenerateWithAi = async (e?: React.FormEvent) => {
     e?.preventDefault();
     if (!aiPrompt.trim() || aiGenerating) return;
     sounds.playClick();
     setAiGenerating(true);
     setErrorMessage(null);
-    setStatusMessage('Game.ai is designing shapes and word blocks...');
+    setStatusMessage('Cubio.ai is designing shapes, word blocks, and code...');
     try {
       const generated = await generatePluginWithGameAi(aiPrompt);
       const renderedUrl = await renderPluginShapesToDataUrl(generated.shapes, 160);
-      const compiledCode = compileBlocksToCode(generated.blocks);
+      const compiledFromBlocks = compileBlocksToCode(generated.blocks);
+      const useCustom = Boolean(generated.useCustomCode && generated.code?.trim());
+      const finalCode = useCustom ? String(generated.code || '').trim() : compiledFromBlocks;
       setPluginTitle(generated.pluginTitle || pluginTitle);
       setPluginDescription(generated.pluginDescription || pluginDescription);
       updateActiveItem((it) => ({
@@ -1156,15 +1200,19 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
         shapes: generated.shapes,
         imageDataUrl: renderedUrl || renderFallbackVectorSvg(generated.shapes),
         blocks: generated.blocks,
-        code: compiledCode,
-        useCustomCode: false,
+        code: finalCode,
+        useCustomCode: useCustom,
       }));
       setSelectedShapeId(generated.shapes[0]?.id || null);
       setInsertTarget({ parentId: null, branch: 'children', label: 'Workspace' });
       sounds.playVictory();
-      setStatusMessage('Game.ai generated your custom item shapes and word blocks. Press the Green Flag to test.');
+      setStatusMessage(
+        useCustom
+          ? 'Cubio.ai generated your custom item shapes, word blocks, and JS code. Press Run to test.'
+          : 'Cubio.ai generated your custom item shapes and word blocks. Press Run to test.'
+      );
     } catch (err) {
-      setErrorMessage(err instanceof Error ? err.message : 'Game.ai plugin generation failed.');
+      setErrorMessage(err instanceof Error ? err.message : 'Cubio.ai plugin generation failed.');
       setStatusMessage(null);
     } finally {
       setAiGenerating(false);
@@ -1175,11 +1223,16 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
     const hydratedItems = await Promise.all(
       items.map(async (it) => {
         const png = await renderPluginShapesToDataUrl(it.shapes, 160);
-        const compiled = it.blocks.length > 0 ? compileBlocksToCode(it.blocks) : '';
+        const keepCustom = Boolean(it.useCustomCode && it.code && it.code.trim());
+        const compiled = keepCustom
+          ? it.code.trim()
+          : it.blocks.length > 0
+          ? compileBlocksToCode(it.blocks)
+          : '';
         return {
           ...it,
           code: compiled,
-          useCustomCode: false,
+          useCustomCode: keepCustom,
           imageDataUrl: png || it.imageDataUrl || renderFallbackVectorSvg(it.shapes),
         };
       })
@@ -1614,7 +1667,7 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
                 type="text"
                 value={aiPrompt}
                 onChange={(e) => setAiPrompt(e.target.value)}
-                placeholder="Game.ai: describe an item & word blocks..."
+                placeholder="Cubio.ai: describe a bad guy, item, code, or word blocks..."
                 className="w-full pl-8 pr-3 py-2 rounded-2xl backdrop-blur-xl bg-violet-500/10 dark:bg-violet-500/15 border border-violet-400/40 text-xs text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-300 focus:outline-none"
               />
             </div>
@@ -1628,7 +1681,7 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
               ) : (
                 <Sparkles className="w-3.5 h-3.5" />
               )}
-              <span>{aiGenerating ? 'Building...' : 'Game.ai'}</span>
+              <span>{aiGenerating ? 'Building...' : 'Cubio.ai'}</span>
             </button>
           </form>
         </div>
@@ -1701,6 +1754,21 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
               >
                 <Blocks className="w-3.5 h-3.5" />
                 <span>Word Blocks</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setStudioTab('code');
+                }}
+                className={`px-4 py-2 rounded-t-2xl text-xs font-black flex items-center gap-1.5 border-t border-x transition cursor-pointer ${
+                  studioTab === 'code'
+                    ? 'bg-white/80 dark:bg-slate-900/75 border-white dark:border-white/25 text-sky-700 dark:text-sky-300 shadow-sm'
+                    : 'border-transparent text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                }`}
+              >
+                <Code2 className="w-3.5 h-3.5" />
+                <span>Code</span>
               </button>
               <button
                 type="button"
@@ -1863,6 +1931,124 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
                     <Equal className="w-3.5 h-3.5" />
                   </button>
                 </div>
+              </div>
+            </div>
+          ) : studioTab === 'code' ? (
+            /* CODE TAB: Direct JS Scripting for Custom Bad Guys & Interactive Plugins */
+            <div className="flex-1 p-4 flex flex-col gap-3 overflow-y-auto">
+              <div className="p-3 rounded-2xl backdrop-blur-xl bg-white/60 dark:bg-white/[0.06] border border-white/85 dark:border-white/15 flex flex-wrap items-center justify-between gap-2.5">
+                <div>
+                  <div className="text-xs font-black text-slate-900 dark:text-white">
+                    Plugin JavaScript Script
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    {activeItem.useCustomCode
+                      ? 'Custom JS Code mode active. Runs onStart, onTick, onTouch, onNear, and onJump.'
+                      : 'Currently using Word Blocks. Switch to Custom JS Code to edit logic directly.'}
+                  </div>
+                </div>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      const synced = compileBlocksToCode(activeItem.blocks);
+                      updateActiveItem((it) => ({
+                        ...it,
+                        code: it.code?.trim() ? it.code : synced,
+                        useCustomCode: !it.useCustomCode,
+                      }));
+                    }}
+                    className={`px-3 py-1.5 rounded-xl border text-[11px] font-black transition cursor-pointer ${
+                      activeItem.useCustomCode
+                        ? 'bg-violet-600 text-white border-violet-400 shadow-sm'
+                        : 'backdrop-blur-md bg-white/80 dark:bg-white/10 border-white/85 dark:border-white/20 text-slate-800 dark:text-white'
+                    }`}
+                  >
+                    {activeItem.useCustomCode ? 'Custom Code: ON' : 'Enable Custom Code'}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      const badGuyScript = `// Stompable Patrol Bad Guy
+function onStart(api) {
+  api.setVar(2); // 2 HP
+}
+
+function onTick(api) {
+  if (!api.isVisible()) return;
+  if (api.distanceToPlayer() < 160) {
+    api.chasePlayer(1.8);
+  } else {
+    api.oscillate('horizontal', 46, 2.2);
+  }
+}
+
+function onTouch(api) {
+  if (api.stompCheck()) {
+    api.changeVar(-1);
+    api.bouncePlayer(-13);
+    api.spawnParticles('#ef4444', 14);
+    if (api.getVar() <= 0) {
+      api.playSound('victory');
+      api.showMessage('Bad Guy Defeated!');
+      api.hideItem();
+    } else {
+      api.playSound('spring');
+    }
+  } else {
+    api.hurtPlayer();
+  }
+}`;
+                      updateActiveItem((it) => ({
+                        ...it,
+                        baseBehavior: 'hazard',
+                        code: badGuyScript,
+                        useCustomCode: true,
+                      }));
+                    }}
+                    className="px-3 py-1.5 rounded-xl backdrop-blur-md bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/45 text-rose-900 dark:text-rose-200 text-[11px] font-black transition cursor-pointer"
+                  >
+                    Insert Bad Guy Code
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      updateActiveItem((it) => ({
+                        ...it,
+                        code: compileBlocksToCode(it.blocks),
+                      }));
+                    }}
+                    className="px-3 py-1.5 rounded-xl backdrop-blur-md bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-800 dark:text-white text-[11px] font-bold transition cursor-pointer"
+                  >
+                    Sync From Blocks
+                  </button>
+                </div>
+              </div>
+
+              <textarea
+                value={
+                  activeItem.useCustomCode
+                    ? activeItem.code
+                    : activeItem.code?.trim() || compileBlocksToCode(activeItem.blocks)
+                }
+                onChange={(e) => {
+                  const nextCode = e.target.value;
+                  updateActiveItem((it) => ({
+                    ...it,
+                    code: nextCode,
+                    useCustomCode: true,
+                  }));
+                }}
+                spellCheck={false}
+                placeholder="// Write onStart(api), onTick(api), onTouch(api), onNear(api), onJump(api)..."
+                className="flex-1 min-h-[300px] w-full p-3.5 rounded-2xl backdrop-blur-xl bg-slate-950/80 border border-white/20 text-emerald-200 font-mono text-xs leading-relaxed focus:outline-none focus:border-sky-400 resize-none shadow-inner"
+              />
+
+              <div className="p-2.5 rounded-2xl backdrop-blur-xl bg-white/50 dark:bg-white/[0.05] border border-white/75 dark:border-white/15 text-[10px] font-semibold text-slate-700 dark:text-slate-300">
+                API: api.oscillate(axis, range, speed), api.chasePlayer(speed), api.stompCheck(), api.bouncePlayer(vy), api.hurtPlayer(), api.launchPlayer(vx, vy), api.moveItem(dx, dy), api.spawnParticles(color, count), api.playSound(name), api.hideItem(), api.showItem(), api.getVar(), api.setVar(v), api.changeVar(d)
               </div>
             </div>
           ) : (

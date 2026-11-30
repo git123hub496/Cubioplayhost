@@ -3629,6 +3629,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       onTouchBusy: boolean;
       onNearBusy: boolean;
       onJumpBusy: boolean;
+      handlesDamageInScript?: boolean;
     }
 
     const pluginInstances: PluginInstance[] = [];
@@ -3706,6 +3707,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const ix = inst.elem.x + inst.elem.width / 2;
           const iy = inst.elem.y + inst.elem.height / 2;
           return Math.hypot(px - ix, py - iy);
+        },
+        stompCheck: () =>
+          !player.dead &&
+          inst.visible &&
+          player.vy * gravityDir > 0.3 &&
+          player.x < inst.elem.x + inst.elem.width &&
+          player.x + player.width > inst.elem.x &&
+          player.y < inst.elem.y + inst.elem.height &&
+          player.y + player.height > inst.elem.y &&
+          (gravityDir === 1
+            ? player.y + player.height - player.vy <= inst.elem.y + Math.max(18, inst.elem.height * 0.55)
+            : player.y - player.vy >= inst.elem.y + Math.min(inst.elem.height - 18, inst.elem.height * 0.45)),
+        itemX: () => inst.elem.x,
+        itemY: () => inst.elem.y,
+        itemW: () => inst.elem.width,
+        itemH: () => inst.elem.height,
+        setPosition: (nx: number, ny: number) => {
+          if (Number.isFinite(nx)) inst.elem.x = nx;
+          if (Number.isFinite(ny)) inst.elem.y = ny;
+        },
+        playerX: () => player.x,
+        playerY: () => player.y,
+        bouncePlayer: (vy?: number) => {
+          player.vy = (typeof vy === 'number' && !Number.isNaN(vy) ? vy : -13) * gravityDir;
+          player.isGrounded = false;
+          player.squashX = 0.7;
+          player.squashY = 1.35;
         },
         coins: () => coinsEarned,
         timer: () => Math.max(0, (performance.now() - startTime) / 1000),
@@ -3922,6 +3950,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           onTouchBusy: false,
           onNearBusy: false,
           onJumpBusy: false,
+          handlesDamageInScript:
+            scriptCode.includes('hurtPlayer') || scriptCode.includes('stompCheck'),
         };
         pluginInstances.push(inst);
         pluginInstanceById.set(elem.id, inst);
@@ -6910,7 +6940,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 spawnLandDust(player.x, player.y);
               }
             }
-          } else if (elem.behavior === 'hazard') {
+          } else if (elem.behavior === 'hazard' && !pluginInst?.handlesDamageInScript) {
             if (
               player.x + 4 < elem.x + elem.width - 4 &&
               player.x + player.width - 4 > elem.x + 4 &&

@@ -333,7 +333,7 @@ export const PluginsView: React.FC<PluginsViewProps> = ({
                       : 'No plugins available yet.'}
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 max-w-md mx-auto">
-                  Open /Plugins/studio to snap custom Word Blocks, test live with the Green Flag, drag shapes &amp; custom icons in Design Studio, or generate one with Game.ai.
+                  Open /Plugins/studio to snap custom Word Blocks, test live with the Green Flag, drag shapes &amp; custom icons in Design Studio, or generate one with Cubio.ai.
                 </p>
                 <button
                   type="button"

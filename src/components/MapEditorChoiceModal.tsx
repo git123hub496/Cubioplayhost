@@ -325,7 +325,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
 
     setAiError(null);
     if (!aiPrompt.trim()) {
-      setAiError('Tell Game.ai what kind of map you want first.');
+      setAiError('Tell Cubio.ai what kind of map you want first.');
       return;
     }
 
@@ -373,7 +373,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
       sounds.playCoin();
     } catch (err: any) {
       setAiError(
-        err?.message || 'Game.ai could not generate the map. Please try again.'
+        err?.message || 'Cubio.ai could not generate the map. Please try again.'
       );
     } finally {
       setIsGeneratingAi(false);
@@ -399,7 +399,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
     try {
       const published = await packageAiPropsIntoAddon({
         title: addonTitleInput.trim() || `${generatedProject.title} Add-on`,
-        description: `Custom props, theme, and colors coded by Game.ai for "${generatedProject.title}".`,
+        description: `Custom props, theme, and colors coded by Cubio.ai for "${generatedProject.title}".`,
         customObjects: generatedCustomObjects,
         customTheme: generatedCustomTheme || undefined,
         customColors: generatedCustomColors,
@@ -428,7 +428,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
     setOpenMapPackageTitle(`${targetMap.title || 'Custom Map'} Add-on`);
     setOpenMapPackageDesc(
       targetMap.isAiGenerated
-        ? `Custom props and theme coded by Game.ai for "${targetMap.title || 'AI Map'}".`
+        ? `Custom props and theme coded by Cubio.ai for "${targetMap.title || 'AI Map'}".`
         : `Custom props and theme packaged from "${targetMap.title || 'My Map'}".`
     );
     setOpenMapPackagedAddon(null);
@@ -482,16 +482,16 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
 
   const shellTitle =
     viewMode === 'ai-options'
-      ? 'Game.ai Settings'
+      ? 'Cubio.ai Settings'
       : viewMode === 'gameai'
-      ? 'Game.ai Studio'
+      ? 'Cubio.ai Studio'
       : viewMode === 'open'
       ? 'Saved Maps'
       : 'Map Editor';
 
   const shellSubtitle =
     viewMode === 'ai-options'
-      ? 'Switch AI engine (GAME.AI, Groq, ChatGPT) and inspect live server quota'
+      ? 'Switch AI engine (CUBIO.AI, Groq, ChatGPT) and inspect live server quota'
       : viewMode === 'gameai'
       ? 'Describe your map once, pick theme and add-ons, then edit your project'
       : viewMode === 'open'
@@ -515,7 +515,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
         viewMode === 'open' && packagingMapTarget
           ? 'Saved Maps'
           : viewMode === 'ai-options'
-          ? 'Back to Game.ai'
+          ? 'Back to Cubio.ai'
           : 'Home'
       }
       maxWidthClass="max-w-4xl"
@@ -528,7 +528,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
               setViewMode('ai-options');
             }}
             className="px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
-            title="Open Game.ai Settings & Quota"
+            title="Open Cubio.ai Settings & Quota"
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
             <span>Options</span>
@@ -580,7 +580,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
             </button>
           </div>
 
-          {/* Game.ai Card */}
+          {/* Cubio.ai Card */}
           <div className="w-full p-6 rounded-3xl backdrop-blur-2xl bg-white/60 hover:bg-white/75 dark:bg-white/[0.08] dark:hover:bg-white/[0.12] border border-white/85 dark:border-white/20 flex flex-col sm:flex-row items-center justify-between gap-4 text-left transition group shadow-xl">
             <div
               onClick={() => {
@@ -604,14 +604,14 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
               </div>
               <div>
                 <div className="flex items-center gap-2 flex-wrap">
-                  <h3 className="text-lg font-black text-slate-900 dark:text-white">Game.ai</h3>
+                  <h3 className="text-lg font-black text-slate-900 dark:text-white">Cubio.ai</h3>
                   <span className="px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-400/40 text-violet-700 dark:text-violet-300 text-[10px] font-black tracking-wider uppercase flex items-center gap-1">
                     <Sparkles className="w-2.5 h-2.5" />
                     AI
                   </span>
                 </div>
                 <p className="text-xs text-slate-600 dark:text-slate-300 mt-1 leading-relaxed">
-                  Tell Game.ai what you want with any theme and add-ons, or switch AI engines and check quota in Options.
+                  Tell Cubio.ai what you want with any theme and add-ons, or switch AI engines and check quota in Options.
                 </p>
               </div>
             </div>
@@ -645,7 +645,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
                 }}
                 className="flex-1 sm:flex-initial px-4 py-2.5 rounded-2xl bg-violet-600 hover:bg-violet-500 text-white text-xs font-black flex items-center gap-1.5 transition justify-center cursor-pointer shadow-md"
               >
-                <span>Use Game.ai</span>
+                <span>Use Cubio.ai</span>
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>
             </div>
@@ -939,14 +939,14 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
         </div>
       )}
 
-      {/* View 3: Game.ai Creation & One-Time Generated Project */}
+      {/* View 3: Cubio.ai Creation & One-Time Generated Project */}
       {viewMode === 'gameai' && (
         <div className="p-6 rounded-3xl backdrop-blur-2xl bg-white/60 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 shadow-xl space-y-5">
           <div className="flex items-center justify-between gap-2 flex-wrap">
             <div className="flex items-center gap-2 flex-wrap">
               <span className="text-xs font-black text-violet-700 dark:text-violet-300 uppercase tracking-wider flex items-center gap-1.5">
                 <Bot className="w-4 h-4" />
-                <span>{generatedProject ? 'Project Created' : 'New Game.ai Project'}</span>
+                <span>{generatedProject ? 'Project Created' : 'New Cubio.ai Project'}</span>
               </span>
               <button
                 type="button"
@@ -957,7 +957,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
                 className="px-2.5 py-0.5 rounded-full bg-white/80 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-slate-200 dark:border-white/20 text-[11px] font-bold text-indigo-700 dark:text-indigo-200 transition cursor-pointer"
                 title="Change AI engine or open Options"
               >
-                Engine: {activeProvider === 'groq' ? 'Groq' : activeProvider === 'chatgpt' ? 'ChatGPT' : 'GAME.AI'}
+                Engine: {activeProvider === 'groq' ? 'Groq' : activeProvider === 'chatgpt' ? 'ChatGPT' : 'CUBIO.AI'}
               </button>
             </div>
             <button
@@ -1015,7 +1015,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
                 </div>
 
                 <div className="p-3 rounded-xl bg-sky-500/10 border border-sky-300/60 dark:border-sky-400/35 text-[11px] text-slate-700 dark:text-slate-200 font-medium">
-                  Game.ai created this project once and saved it to your maps with an AI tag. Open it now to edit and verify it.
+                  Cubio.ai created this project once and saved it to your maps with an AI tag. Open it now to edit and verify it.
                 </div>
 
                 {(generatedCustomObjects.length > 0 || generatedCustomTheme || generatedCustomColors.length > 0) && (
@@ -1178,7 +1178,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
             <form onSubmit={handleGenerateWithAi} className="space-y-4">
               <div>
                 <label className="text-xs font-bold text-slate-800 dark:text-slate-200 block mb-1.5">
-                  What do you want Game.ai to make?
+                  What do you want Cubio.ai to make?
                 </label>
                 <textarea
                   rows={3}
@@ -1425,7 +1425,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
                 <label className="text-xs font-bold text-slate-800 dark:text-slate-200 mb-1.5 flex items-center justify-between">
                   <span className="flex items-center gap-1.5">
                     <Package className="w-3.5 h-3.5 text-violet-600 dark:text-violet-300" />
-                    <span>Select Add-ons for Game.ai</span>
+                    <span>Select Add-ons for Cubio.ai</span>
                   </span>
                   <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
                     {selectedAddonIds.length} selected
@@ -1496,10 +1496,10 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
                   </div>
                   <div className="min-w-0">
                     <div className="text-xs font-bold text-slate-900 dark:text-white">
-                      Let Game.ai make props, themes, and custom objects.
+                      Let Cubio.ai make props, themes, and custom objects.
                     </div>
                     <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                      Game.ai will code custom themes, vector props, blocks, traps, and avatar colors you can package into an AI add-on.
+                      Cubio.ai will code custom themes, vector props, blocks, traps, and avatar colors you can package into an AI add-on.
                     </div>
                   </div>
                 </div>
@@ -1508,7 +1508,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
                   type="button"
                   role="switch"
                   aria-checked={allowCustomProps}
-                  aria-label="Let Game.ai make props and custom objects."
+                  aria-label="Let Cubio.ai make props and custom objects."
                   disabled={isGeneratingAi}
                   onClick={() => {
                     sounds.playClick();
@@ -1536,7 +1536,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
               )}
 
               <div className="p-2.5 rounded-xl bg-white/70 dark:bg-white/10 border border-white dark:border-white/15 text-[11px] text-slate-600 dark:text-slate-300 text-center">
-                Game.ai builds the map once as a new project with an AI tag, then you can edit it yourself.
+                Cubio.ai builds the map as a new project with an AI tag, and you can edit it yourself or ask Cubio.ai to change it anytime in the editor.
               </div>
 
               <button
@@ -1547,12 +1547,12 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
                 {isGeneratingAi ? (
                   <>
                     <RefreshCw className="w-4 h-4 animate-spin" />
-                    <span>Game.ai is designing your 5-section level...</span>
+                    <span>Cubio.ai is designing your level...</span>
                   </>
                 ) : (
                   <>
                     <Sparkles className="w-4 h-4" />
-                    <span>Make Map Project with Game.ai</span>
+                    <span>Make Map Project with Cubio.ai</span>
                   </>
                 )}
               </button>
@@ -1561,7 +1561,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
         </div>
       )}
 
-      {/* View 4: Game.ai Settings */}
+      {/* View 4: Cubio.ai Settings */}
       {viewMode === 'ai-options' && (
         <GameAiSettingsPanel onProviderChange={(p) => setActiveProvider(p)} />
       )}
