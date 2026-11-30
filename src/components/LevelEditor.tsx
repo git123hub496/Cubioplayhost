@@ -111,6 +111,15 @@ import {
   Globe,
   Music,
   Square,
+  LayoutGrid,
+  Clock,
+  Layers,
+  AlertTriangle,
+  Skull,
+  Zap,
+  Cpu,
+  Flag,
+  Trees,
 } from 'lucide-react';
 import { useFoldableState } from '../services/foldableService';
 import { drawPumpkin, drawJackOLantern, getGrassHalloweenDecorations } from '../services/halloweenDecorations';
@@ -308,6 +317,74 @@ const CORE_PALETTE_CATEGORIES: Array<{
   },
 ];
 
+const SQUARE_PALETTE_CATEGORIES: Array<{
+  id: string;
+  label: string;
+  shortLabel: string;
+  types: ElementType[];
+}> = [
+  {
+    id: 'sq_blocks',
+    label: 'Blocks',
+    shortLabel: 'Blocks',
+    types: ['grass', 'ground', 'ice', 'slime', 'beatblock', 'water'],
+  },
+  {
+    id: 'sq_platforms',
+    label: 'Platforms & Pipes',
+    shortLabel: 'Platforms',
+    types: ['platform', 'movingplatform', 'fallingplatform', 'crumble', 'gravitypipe', 'trapdoor'],
+  },
+  {
+    id: 'sq_hazards',
+    label: 'Hazards',
+    shortLabel: 'Hazards',
+    types: ['spike', 'lava', 'sawblade', 'spikeball'],
+  },
+  {
+    id: 'sq_enemies',
+    label: 'Enemies',
+    shortLabel: 'Enemies',
+    types: ['chaser', 'hopper', 'flyer', 'turret', 'boss'],
+  },
+  {
+    id: 'sq_motion',
+    label: 'Motion & Physics',
+    shortLabel: 'Motion',
+    types: ['crate', 'spring', 'bouncewall', 'boostpad', 'windfan', 'bumperorb'],
+  },
+  {
+    id: 'sq_logic',
+    label: 'Logic & Spawners',
+    shortLabel: 'Logic',
+    types: ['switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal'],
+  },
+  {
+    id: 'sq_effects',
+    label: 'Powers & Effects',
+    shortLabel: 'Effects',
+    types: ['gravityflip', 'scaleblock', 'invisibilitytoken'],
+  },
+  {
+    id: 'sq_goals',
+    label: 'Goals & Keys',
+    shortLabel: 'Goals',
+    types: ['spawn', 'checkpoint', 'flag', 'coinvault', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin'],
+  },
+  {
+    id: 'sq_nature',
+    label: 'Nature',
+    shortLabel: 'Nature',
+    types: ['tree', 'pinetree', 'bush', 'flower', 'rock'],
+  },
+  {
+    id: 'sq_props',
+    label: 'Props & Fog',
+    shortLabel: 'Props',
+    types: ['fogzone', 'lantern', 'fence', 'signpost', 'text', 'arrow'],
+  },
+];
+
 
 export const LevelEditor: React.FC<LevelEditorProps> = ({
   initialMap,
@@ -483,6 +560,64 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   );
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [showAddonHub, setShowAddonHub] = useState(false);
+
+  const [editorLayout, setEditorLayout] = useState<'normal' | 'squares'>(() => {
+    try {
+      const saved = localStorage.getItem('cag_editor_layout_v1');
+      return saved === 'squares' ? 'squares' : 'normal';
+    } catch {
+      return 'normal';
+    }
+  });
+  const [showLayoutPicker, setShowLayoutPicker] = useState<boolean>(() => {
+    try {
+      return !sessionStorage.getItem('cag_editor_layout_session_v1');
+    } catch {
+      return true;
+    }
+  });
+  const [recentTools, setRecentTools] = useState<ElementType[]>(() => {
+    const fallback: ElementType[] = ['grass', 'ground', 'platform', 'spike', 'coin', 'flag'];
+    try {
+      const raw = localStorage.getItem('cag_editor_recent_tools_v1');
+      if (!raw) return fallback;
+      const parsed = JSON.parse(raw);
+      return Array.isArray(parsed) && parsed.length > 0 ? parsed : fallback;
+    } catch {
+      return fallback;
+    }
+  });
+  const [activeSquareCategory, setActiveSquareCategory] = useState<string>('sq_recent');
+  const squareSectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  const recordRecentTool = useCallback((toolType: ElementType) => {
+    setRecentTools((prev) => {
+      const next = [toolType, ...prev.filter((t) => t !== toolType)].slice(0, 12);
+      try {
+        localStorage.setItem('cag_editor_recent_tools_v1', JSON.stringify(next));
+      } catch {}
+      return next;
+    });
+  }, []);
+
+  const chooseEditorLayout = (layout: 'normal' | 'squares') => {
+    sounds.playClick();
+    setEditorLayout(layout);
+    setShowLayoutPicker(false);
+    try {
+      localStorage.setItem('cag_editor_layout_v1', layout);
+      sessionStorage.setItem('cag_editor_layout_session_v1', '1');
+    } catch {}
+  };
+
+  const selectPaletteTool = (toolType: ElementType) => {
+    sounds.playClick();
+    setSelectedTool(toolType);
+    recordRecentTool(toolType);
+    if (hasControllerFocus()) {
+      clearControllerFocus();
+    }
+  };
 
   const toggleCategory = (catId: string) => {
     sounds.playClick();
@@ -1458,6 +1593,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       elements: [...prev.elements, newElement],
     }));
     emitUpsertElements([newElement]);
+    recordRecentTool(type);
     setSelectedElemId(newId);
     setActiveTab('properties');
     return newId;
@@ -4654,6 +4790,20 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             <ChevronDown className="w-3 h-3 opacity-75" />
           </button>
 
+          {/* Editor Layout Chooser Button */}
+          <button
+            type="button"
+            onClick={() => {
+              sounds.playClick();
+              setShowLayoutPicker(true);
+            }}
+            title="Choose Editor Layout"
+            className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-neutral-100 transition cursor-pointer"
+          >
+            <LayoutGrid className="w-3.5 h-3.5 text-cyan-300" />
+            <span>Layout</span>
+          </button>
+
           {/* Undo & Redo */}
           <button
             type="button"
@@ -5123,7 +5273,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           className={
             isFoldedLayout
               ? 'order-4 flex-1 min-h-0 w-full flex gap-2 p-2 overflow-hidden backdrop-blur-2xl bg-slate-950/75'
-              : 'w-44 sm:w-56 md:w-64 border-r border-white/15 backdrop-blur-xl bg-black/60 flex flex-col shrink-0'
+              : `${editorLayout === 'squares' ? 'w-48 sm:w-60 md:w-64' : 'w-44 sm:w-56 md:w-64'} border-r border-white/15 backdrop-blur-xl bg-black/60 flex flex-col shrink-0`
           }
         >
           {/* Standard Mode Tab buttons */}
@@ -5163,7 +5313,295 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           )}
 
           {/* Tab 1: Condensed Palette (Always visible on Left side in Foldable L-Shape Mode) */}
-          {(isFoldedLayout || activeTab === 'palette') && (
+          {(isFoldedLayout || activeTab === 'palette') && editorLayout === 'squares' && (
+            <div
+              className={
+                isFoldedLayout
+                  ? 'w-[48%] sm:w-[38%] h-full min-h-0 rounded-2xl backdrop-blur-2xl bg-white/[0.06] border border-white/15 shadow-2xl flex overflow-hidden shrink-0'
+                  : 'flex-1 min-h-0 flex overflow-hidden'
+              }
+            >
+              {/* Far-left scrollable Category & Most Recent Rail */}
+              <div className="w-14 shrink-0 border-r border-white/15 backdrop-blur-xl bg-black/25 overflow-y-auto overscroll-contain p-1.5 flex flex-col gap-1.5">
+                {[
+                  { id: 'sq_recent', label: 'Recent', icon: Clock },
+                  { id: 'sq_blocks', label: 'Blocks', icon: Square },
+                  { id: 'sq_platforms', label: 'Platforms', icon: Layers },
+                  { id: 'sq_hazards', label: 'Hazards', icon: AlertTriangle },
+                  { id: 'sq_enemies', label: 'Enemies', icon: Skull },
+                  { id: 'sq_motion', label: 'Motion', icon: Zap },
+                  { id: 'sq_logic', label: 'Logic', icon: Cpu },
+                  { id: 'sq_effects', label: 'Effects', icon: Sparkles },
+                  { id: 'sq_goals', label: 'Goals', icon: Flag },
+                  { id: 'sq_nature', label: 'Nature', icon: Trees },
+                  { id: 'sq_props', label: 'Props', icon: Eye },
+                  ...(addonGroups.length > 0 ? [{ id: 'sq_addons', label: 'Add-ons', icon: Package }] : []),
+                  ...(pluginItems.length > 0 ? [{ id: 'sq_plugins', label: 'Plugins', icon: Wand2 }] : []),
+                ].map((cat) => {
+                  const CatIcon = cat.icon;
+                  const isActive = activeSquareCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setActiveSquareCategory(cat.id);
+                        squareSectionRefs.current[cat.id]?.scrollIntoView({
+                          behavior: 'smooth',
+                          block: 'start',
+                        });
+                      }}
+                      title={cat.label}
+                      className={`w-full aspect-square rounded-xl backdrop-blur-md border flex flex-col items-center justify-center gap-0.5 transition cursor-pointer shrink-0 ${
+                        isActive
+                          ? 'border-cyan-400/80 bg-cyan-500/25 text-white shadow-sm'
+                          : 'border-white/10 bg-white/[0.05] hover:bg-white/[0.12] text-neutral-300'
+                      }`}
+                    >
+                      <CatIcon className="w-4 h-4 shrink-0" />
+                      <span className="text-[8px] font-bold leading-none truncate max-w-[44px]">
+                        {cat.label}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Right Scrollable Grid of Pure Icon Squares */}
+              <div className="flex-1 min-w-0 overflow-y-auto overscroll-contain p-2 flex flex-col gap-3">
+                {/* Most Recent Squares */}
+                <div
+                  ref={(el) => {
+                    squareSectionRefs.current['sq_recent'] = el;
+                  }}
+                >
+                  <div className="flex items-center justify-between px-0.5 mb-1.5">
+                    <span className="text-[10px] font-bold text-cyan-300 uppercase tracking-wider">
+                      Most Recent
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setShowAddonHub(true)}
+                      className="text-[9px] font-bold text-purple-300 hover:text-purple-200 cursor-pointer"
+                      title="Open Add-on Studio"
+                    >
+                      Add-ons
+                    </button>
+                  </div>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                    {recentTools
+                      .map((t) => combinedPalette.find((p) => p.type === t))
+                      .filter((p): p is PaletteItem => Boolean(p))
+                      .map((item) => {
+                        const isSelected = selectedTool === item.type;
+                        return (
+                          <button
+                            key={`recent_${item.type}`}
+                            type="button"
+                            onClick={() => selectPaletteTool(item.type)}
+                            title={item.label}
+                            aria-label={item.label}
+                            className={`aspect-square rounded-xl backdrop-blur-md border flex items-center justify-center p-1.5 transition cursor-pointer ${
+                              isSelected
+                                ? 'border-cyan-400/90 bg-cyan-500/25 shadow-[0_0_12px_rgba(34,211,238,0.28)]'
+                                : 'border-white/12 bg-white/[0.06] hover:bg-white/[0.14]'
+                            }`}
+                          >
+                            <ElementThumbnail type={item.type} customImg={item.customImg} size={28} />
+                          </button>
+                        );
+                      })}
+                  </div>
+                </div>
+
+                {/* Expanded Granular Categories (all scrollable) */}
+                {SQUARE_PALETTE_CATEGORIES.map((cat) => {
+                  const catItems = cat.types
+                    .map((t) => combinedPalette.find((p) => p.type === t))
+                    .filter((p): p is PaletteItem => Boolean(p));
+                  if (catItems.length === 0) return null;
+                  return (
+                    <div
+                      key={cat.id}
+                      ref={(el) => {
+                        squareSectionRefs.current[cat.id] = el;
+                      }}
+                    >
+                      <div className="text-[10px] font-bold text-neutral-300 uppercase tracking-wider px-0.5 mb-1.5">
+                        {cat.label}
+                      </div>
+                      <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                        {catItems.map((item) => {
+                          const isSelected = selectedTool === item.type;
+                          return (
+                            <button
+                              key={item.type}
+                              type="button"
+                              data-gamepad-editor-start={isSelected ? 'true' : undefined}
+                              onClick={() => selectPaletteTool(item.type)}
+                              title={item.label}
+                              aria-label={item.label}
+                              className={`aspect-square rounded-xl backdrop-blur-md border flex items-center justify-center p-1.5 transition cursor-pointer ${
+                                isSelected
+                                  ? 'border-cyan-400/90 bg-cyan-500/25 shadow-[0_0_12px_rgba(34,211,238,0.28)]'
+                                  : 'border-white/12 bg-white/[0.06] hover:bg-white/[0.14]'
+                              }`}
+                            >
+                              <ElementThumbnail type={item.type} customImg={item.customImg} size={28} />
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {/* Add-ons Icon Squares */}
+                {addonGroups.length > 0 && (
+                  <div
+                    ref={(el) => {
+                      squareSectionRefs.current['sq_addons'] = el;
+                    }}
+                  >
+                    <div className="text-[10px] font-bold text-purple-300 uppercase tracking-wider px-0.5 mb-1.5">
+                      Add-ons
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {addonGroups.flatMap((g) =>
+                        g.elements
+                          .map((ae) => combinedPalette.find((p) => p.type === ae.id))
+                          .filter((p): p is PaletteItem => Boolean(p))
+                      ).map((item) => {
+                        const isSelected = selectedTool === item.type;
+                        return (
+                          <button
+                            key={item.type}
+                            type="button"
+                            onClick={() => selectPaletteTool(item.type)}
+                            title={item.label}
+                            aria-label={item.label}
+                            className={`aspect-square rounded-xl backdrop-blur-md border flex items-center justify-center p-1.5 transition cursor-pointer ${
+                              isSelected
+                                ? 'border-purple-400/90 bg-purple-500/25'
+                                : 'border-white/12 bg-white/[0.06] hover:bg-white/[0.14]'
+                            }`}
+                          >
+                            <ElementThumbnail type={item.type} customImg={item.customImg} size={26} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Plugins Icon Squares */}
+                {pluginItems.length > 0 && (
+                  <div
+                    ref={(el) => {
+                      squareSectionRefs.current['sq_plugins'] = el;
+                    }}
+                  >
+                    <div className="text-[10px] font-bold text-sky-300 uppercase tracking-wider px-0.5 mb-1.5">
+                      Plugins
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {pluginItems
+                        .map(({ item: pi }) => combinedPalette.find((p) => p.type === pi.id))
+                        .filter((p): p is PaletteItem => Boolean(p))
+                        .map((item) => {
+                          const isSelected = selectedTool === item.type;
+                          return (
+                            <button
+                              key={item.type}
+                              type="button"
+                              onClick={() => selectPaletteTool(item.type)}
+                              title={item.label}
+                              aria-label={item.label}
+                              className={`aspect-square rounded-xl backdrop-blur-md border flex items-center justify-center p-1.5 transition cursor-pointer ${
+                                isSelected
+                                  ? 'border-sky-400/90 bg-sky-500/25'
+                                  : 'border-white/12 bg-white/[0.06] hover:bg-white/[0.14]'
+                              }`}
+                            >
+                              <ElementThumbnail type={item.type} customImg={item.customImg} size={26} />
+                            </button>
+                          );
+                        })}
+                    </div>
+                  </div>
+                )}
+                {/* Active Tool Setup Card when Text or Arrow is selected */}
+                {(selectedTool === 'text' || selectedTool === 'arrow') && (
+                  <div className="backdrop-blur-md bg-white/5 border border-white/15 rounded-xl p-2.5 flex flex-col gap-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold text-white uppercase tracking-wider">
+                        {selectedTool === 'text' ? 'Text Setup' : 'Arrow Setup'}
+                      </span>
+                      <span className="text-[10px] font-mono text-cyan-300 font-bold px-1.5 py-0.5 rounded backdrop-blur-md bg-black/40 border border-white/10">
+                        {propRotation}°
+                      </span>
+                    </div>
+                    {selectedTool === 'text' && (
+                      <input
+                        type="text"
+                        value={propText}
+                        onChange={(e) => setPropText(e.target.value)}
+                        placeholder="Text to place..."
+                        maxLength={60}
+                        className="w-full backdrop-blur-md bg-black/40 border border-white/20 rounded-lg px-2 py-1 text-white text-xs font-semibold focus:outline-none focus:border-cyan-400"
+                      />
+                    )}
+                    <div className="flex items-center gap-1 flex-wrap">
+                      {['#ffffff', '#38bdf8', '#22c55e', '#facc15', '#f97316', '#ef4444', '#ec4899', '#a855f7'].map((c) => (
+                        <button
+                          key={c}
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            setPropColor(c);
+                          }}
+                          className={`w-4 h-4 rounded border transition cursor-pointer ${
+                            propColor.toLowerCase() === c.toLowerCase()
+                              ? 'border-white ring-1 ring-cyan-400'
+                              : 'border-white/20'
+                          }`}
+                          style={{ backgroundColor: c }}
+                          title={c}
+                        />
+                      ))}
+                    </div>
+                    <div className="grid grid-cols-2 gap-1">
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setPropRotation((prev) => (prev - 15 + 360) % 360);
+                        }}
+                        className="flex items-center justify-center gap-1 py-1 rounded backdrop-blur-md bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-white border border-white/15 cursor-pointer"
+                      >
+                        <RotateCcw className="w-3 h-3 text-cyan-400" />
+                        <span>-15°</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setPropRotation((prev) => (prev + 15) % 360);
+                        }}
+                        className="flex items-center justify-center gap-1 py-1 rounded backdrop-blur-md bg-white/10 hover:bg-white/20 text-[10px] font-semibold text-white border border-white/15 cursor-pointer"
+                      >
+                        <RotateCw className="w-3 h-3 text-cyan-400" />
+                        <span>+15°</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
+          {(isFoldedLayout || activeTab === 'palette') && editorLayout === 'normal' && (
             <div
               className={
                 isFoldedLayout
@@ -5221,13 +5659,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                               <button
                                 key={item.type}
                                 data-gamepad-editor-start={isSelected ? 'true' : undefined}
-                                onClick={() => {
-                                  sounds.playClick();
-                                  setSelectedTool(item.type);
-                                  if (hasControllerFocus()) {
-                                    clearControllerFocus();
-                                  }
-                                }}
+                                onClick={() => selectPaletteTool(item.type)}
                                 title={item.desc}
                                 className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition border cursor-pointer backdrop-blur-sm ${
                                   isSelected
@@ -5309,13 +5741,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                       return (
                                         <button
                                           key={item.type}
-                                          onClick={() => {
-                                            sounds.playClick();
-                                            setSelectedTool(item.type);
-                                            if (hasControllerFocus()) {
-                                              clearControllerFocus();
-                                            }
-                                          }}
+                                          onClick={() => selectPaletteTool(item.type)}
                                           title={item.desc}
                                           className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition border cursor-pointer backdrop-blur-sm ${
                                             isSelected
@@ -5409,13 +5835,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                         return (
                                           <button
                                             key={item.type}
-                                            onClick={() => {
-                                              sounds.playClick();
-                                              setSelectedTool(item.type);
-                                              if (hasControllerFocus()) {
-                                                clearControllerFocus();
-                                              }
-                                            }}
+                                            onClick={() => selectPaletteTool(item.type)}
                                             title={item.desc}
                                             className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition border cursor-pointer backdrop-blur-sm ${
                                               isSelected
@@ -9858,6 +10278,122 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           currentAvatar={avatar}
           onClose={() => setProfileModalTarget(null)}
         />
+      )}
+
+      {showLayoutPicker && (
+        <div
+          className="fixed inset-0 z-[70] flex items-center justify-center p-4 backdrop-blur-2xl bg-slate-950/55"
+          onClick={() => chooseEditorLayout(editorLayout)}
+        >
+          <div
+            className="w-full max-w-xl rounded-3xl backdrop-blur-3xl bg-slate-900/75 border border-white/20 shadow-2xl p-6 text-white space-y-5"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h2 className="text-lg font-black tracking-tight flex items-center gap-2">
+                  <LayoutGrid className="w-5 h-5 text-cyan-300" />
+                  <span>Choose Editor Layout</span>
+                </h2>
+                <p className="text-xs text-neutral-300 mt-1">
+                  Pick how you want the left blocks panel arranged.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => chooseEditorLayout(editorLayout)}
+                className="p-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 border border-white/15 text-neutral-300 hover:text-white transition cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+              {/* Normal Layout Option */}
+              <button
+                type="button"
+                onClick={() => chooseEditorLayout('normal')}
+                className={`group rounded-2xl backdrop-blur-2xl border p-4 text-left transition cursor-pointer flex flex-col gap-3 ${
+                  editorLayout === 'normal'
+                    ? 'bg-indigo-500/20 border-indigo-400/75 shadow-[0_0_24px_rgba(99,102,241,0.22)]'
+                    : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15'
+                }`}
+              >
+                <div className="h-24 rounded-xl backdrop-blur-md bg-black/30 border border-white/15 p-2 flex gap-2">
+                  <div className="w-20 h-full rounded-lg bg-white/10 border border-white/15 p-1.5 flex flex-col gap-1">
+                    <div className="h-3 rounded bg-white/20 flex items-center gap-1 px-1">
+                      <div className="w-1.5 h-1.5 rounded-sm bg-emerald-400" />
+                      <div className="h-1 flex-1 rounded bg-white/40" />
+                    </div>
+                    <div className="h-3 rounded bg-white/15 flex items-center gap-1 px-1">
+                      <div className="w-1.5 h-1.5 rounded-sm bg-amber-400" />
+                      <div className="h-1 flex-1 rounded bg-white/35" />
+                    </div>
+                    <div className="h-3 rounded bg-white/15 flex items-center gap-1 px-1">
+                      <div className="w-1.5 h-1.5 rounded-sm bg-sky-400" />
+                      <div className="h-1 flex-1 rounded bg-white/35" />
+                    </div>
+                  </div>
+                  <div className="flex-1 rounded-lg bg-sky-500/10 border border-white/10" />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-black">Normal</span>
+                    {editorLayout === 'normal' && (
+                      <CheckCircle2 className="w-4 h-4 text-indigo-300 shrink-0" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-neutral-300 mt-0.5 leading-snug">
+                    Standard left bar with labeled rows and collapsible groups.
+                  </p>
+                </div>
+              </button>
+
+              {/* Icon Squares Layout Option */}
+              <button
+                type="button"
+                onClick={() => chooseEditorLayout('squares')}
+                className={`group rounded-2xl backdrop-blur-2xl border p-4 text-left transition cursor-pointer flex flex-col gap-3 ${
+                  editorLayout === 'squares'
+                    ? 'bg-cyan-500/20 border-cyan-400/75 shadow-[0_0_24px_rgba(34,211,238,0.22)]'
+                    : 'bg-white/[0.06] hover:bg-white/[0.12] border-white/15'
+                }`}
+              >
+                <div className="h-24 rounded-xl backdrop-blur-md bg-black/30 border border-white/15 p-2 flex gap-2">
+                  <div className="w-24 h-full rounded-lg bg-white/10 border border-white/15 p-1 flex gap-1">
+                    <div className="w-4 h-full flex flex-col gap-1 border-r border-white/15 pr-1">
+                      <div className="w-full aspect-square rounded-sm bg-cyan-400/70" />
+                      <div className="w-full aspect-square rounded-sm bg-white/25" />
+                      <div className="w-full aspect-square rounded-sm bg-white/25" />
+                      <div className="w-full aspect-square rounded-sm bg-white/25" />
+                    </div>
+                    <div className="flex-1 grid grid-cols-3 gap-1 content-start">
+                      <div className="aspect-square rounded bg-emerald-400/55" />
+                      <div className="aspect-square rounded bg-amber-400/55" />
+                      <div className="aspect-square rounded bg-rose-400/55" />
+                      <div className="aspect-square rounded bg-sky-400/55" />
+                      <div className="aspect-square rounded bg-violet-400/55" />
+                      <div className="aspect-square rounded bg-yellow-400/55" />
+                    </div>
+                  </div>
+                  <div className="flex-1 rounded-lg bg-sky-500/10 border border-white/10" />
+                </div>
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-sm font-black">Icon Squares</span>
+                    {editorLayout === 'squares' && (
+                      <CheckCircle2 className="w-4 h-4 text-cyan-300 shrink-0" />
+                    )}
+                  </div>
+                  <p className="text-[11px] text-neutral-300 mt-0.5 leading-snug">
+                    Scrollable icon-only squares with more categories and most recent on the left.
+                  </p>
+                </div>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );
