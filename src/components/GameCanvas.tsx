@@ -4910,6 +4910,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       // Update Gravity Pipes (bend under normal weight; creak, crack & collapse under big player or too many enemies)
+      let playerStandingOnAnyPipe = false;
       for (const gp of gravityPipesState) {
         if (hiddenElementIds.has(gp.elem.id)) continue;
         if (gp.collapsed) {
@@ -4927,7 +4928,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           continue;
         }
 
-        const surfaceY = gp.elem.y + Math.round(gp.bendY * 0.65);
+        const prevDip = gravityDir === 1 ? Math.round(gp.bendY * 0.65) : 0;
+        const surfaceY = gp.elem.y + prevDip;
+        const playerOnSurface =
+          !player.dead &&
+          player.x < gp.elem.x + gp.elem.width - 1 &&
+          player.x + player.width > gp.elem.x + 1 &&
+          (gravityDir === 1
+            ? player.y + player.height >= surfaceY - 3 &&
+              player.y + player.height <= surfaceY + 12 &&
+              player.vy >= -0.6
+            : player.y <= gp.elem.y + gp.elem.height + 3 &&
+              player.y >= gp.elem.y + gp.elem.height - 12 &&
+              player.vy <= 0.6);
+        const effectivePlayerStanding = gp.playerStanding || playerOnSurface;
+        if (effectivePlayerStanding) {
+          playerStandingOnAnyPipe = true;
+        }
+
         let enemyLoad = 0;
         for (const enemy of runtimeEnemies) {
           if (enemy.isSquished) continue;
@@ -4955,21 +4973,25 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         const enemyLimit = Math.max(1, gp.elem.pipeEnemyLimit ?? 3);
-        const playerBig = gp.playerStanding && playerScale > 1.1;
+        const playerBig = effectivePlayerStanding && playerScale > 1.1;
         const enemyOverload = enemyLoad >= enemyLimit;
         const isOverloaded = playerBig || enemyOverload;
-        const hasWeight = gp.playerStanding || enemyLoad > 0 || crateLoad > 0;
+        const hasWeight = effectivePlayerStanding || enemyLoad > 0 || crateLoad > 0;
 
         let targetBend = 0;
         if (isOverloaded) {
           targetBend = Math.min(14, 9 + gp.crackProgress * 5);
         } else if (hasWeight) {
           targetBend =
-            gp.playerStanding && playerScale < 0.8
+            effectivePlayerStanding && playerScale < 0.8
               ? 2.2
               : Math.min(6.2, 4.2 + (enemyLoad + crateLoad) * 0.7);
         }
         gp.bendY += (targetBend - gp.bendY) * Math.min(1, dt * 14);
+        const nextDip = gravityDir === 1 ? Math.round(gp.bendY * 0.65) : 0;
+        if (effectivePlayerStanding && gravityDir === 1 && !player.dead && nextDip !== prevDip) {
+          player.y += nextDip - prevDip;
+        }
 
         if (isOverloaded) {
           const collapseDuration = Math.max(350, gp.elem.pipeCollapseMs ?? 1300);
@@ -6053,6 +6075,42 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y < elem.y + elem.height &&
             player.y + player.height > elemTopY
           ) {
+            const topStepTolerance = Math.min(12, player.height * 0.45);
+            if (isActivePipe) {
+              if (
+                gravityDir === 1 &&
+                player.y < elemTopY - 2 &&
+                player.y + player.height <= elemTopY + topStepTolerance &&
+                player.vy >= -0.6
+              ) {
+                player.y = elemTopY - player.height;
+                player.isGrounded = true;
+                if (gpState) gpState.playerStanding = true;
+                continue;
+              }
+              if (
+                gravityDir === -1 &&
+                player.y + player.height > elem.y + elem.height + 2 &&
+                player.y >= elem.y + elem.height - topStepTolerance &&
+                player.vy <= 0.6
+              ) {
+                player.y = elem.y + elem.height;
+                player.isGrounded = true;
+                if (gpState) gpState.playerStanding = true;
+                continue;
+              }
+            } else if (
+              playerStandingOnAnyPipe &&
+              elem.type !== 'bouncewall' &&
+              gravityDir === 1 &&
+              player.y < elemTopY - 2 &&
+              player.y + player.height - elemTopY <= topStepTolerance &&
+              player.vy >= -0.6
+            ) {
+              player.y = elemTopY - player.height;
+              player.isGrounded = true;
+              continue;
+            }
             if (elem.type === 'slime') {
               touchingSlimeNow = true;
               if (!slimeWobbleMap.has(elem.id) || (slimeWobbleMap.get(elem.id) || 0) < 0.65) {
