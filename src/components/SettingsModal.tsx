@@ -331,7 +331,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
-                  <span>Foldable L-Shape Editor</span>
+                  <span>Foldable L-Shape Mode</span>
                   <span
                     className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
                       foldable.isFolded
@@ -345,11 +345,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <div className="text-xs text-slate-600 dark:text-slate-300">
                   {foldable.mode === 'auto'
                     ? foldable.hardwareFolded
-                      ? 'Folded posture detected: top half shows map + joystick; bottom half holds toolbar, palette, and settings.'
-                      : 'Auto: switches Level Editor to L-shape split when your phone is folded, or choose Always On to use anytime.'
+                      ? 'Folded posture detected: top half shows the map; bottom half holds the top bar and controls.'
+                      : 'Auto: switches gameplay & editor to L-shape split when folded (map on top; top bar, joystick, jump & settings below).'
                     : foldable.mode === 'on'
-                    ? 'Always On: Level Editor displays map + joystick on top half and top bar, palette, and settings below.'
-                    : 'Off: keeps standard side-by-side editor layout even when device posture is folded.'}
+                    ? 'Always On: shows map on the top half with the top bar, joystick, jump button & editor panels below.'
+                    : 'Off: keeps standard full-screen layout even when device posture is folded.'}
                 </div>
               </div>
             </div>

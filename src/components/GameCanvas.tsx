@@ -99,6 +99,7 @@ import {
   useConsoleMode,
   focusFirstInActiveScope,
 } from '../services/gamepadService';
+import { useFoldableState } from '../services/foldableService';
 import {
   compileBlocksToCode,
   compilePluginCodeString,
@@ -1628,6 +1629,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     setLiveHudMap(map);
   }, [map.id, party?.roundId]);
   const consoleMode = useConsoleMode();
+  const foldable = useFoldableState();
+  const isFoldedLayout = foldable.isFolded && !consoleMode && !compactSplitHud;
   const [showConsolePauseMenu, setShowConsolePauseMenu] = useState(false);
   const showConsolePauseMenuRef = useRef(false);
   showConsolePauseMenuRef.current = showConsolePauseMenu;
@@ -2155,12 +2158,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const joystickAxisRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const prevJoyUpRef = useRef(false);
   const [joystickKnob, setJoystickKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
+  const touchJumpPointerIdRef = useRef<number | null>(null);
+  const touchJumpHeldRef = useRef(false);
+  const prevTouchJumpHeldRef = useRef(false);
+  const [touchJumpActive, setTouchJumpActive] = useState(false);
 
   const resetMobileJoystick = useCallback(() => {
     joystickPointerIdRef.current = null;
     joystickAxisRef.current = { x: 0, y: 0 };
     prevJoyUpRef.current = false;
     setJoystickKnob({ x: 0, y: 0 });
+  }, []);
+
+  const resetTouchJump = useCallback(() => {
+    touchJumpPointerIdRef.current = null;
+    touchJumpHeldRef.current = false;
+    prevTouchJumpHeldRef.current = false;
+    setTouchJumpActive(false);
   }, []);
 
   const updateMobileJoystickFromPoint = useCallback((clientX: number, clientY: number) => {
@@ -2184,10 +2198,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   }, []);
 
   useEffect(() => {
-    if (!touchEnabled) {
-      resetMobileJoystick();
+    if (isFoldedLayout) {
+      setTouchEnabled(true);
     }
-  }, [touchEnabled, resetMobileJoystick]);
+  }, [isFoldedLayout]);
+
+  useEffect(() => {
+    if (!touchEnabled && !isFoldedLayout) {
+      resetMobileJoystick();
+      resetTouchJump();
+    }
+  }, [touchEnabled, isFoldedLayout, resetMobileJoystick, resetTouchJump]);
 
   // Sound mute handler
   const handleToggleMute = useCallback(() => {
@@ -2735,6 +2756,56 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       dynamicPlatformById.set(dp.elem.id, dp);
     }
 
+    interface GravityPipeState {
+      elem: LevelElement;
+      bendY: number;
+      crackProgress: number;
+      creakTimerMs: number;
+      collapsed: boolean;
+      respawnTimerMs: number;
+      shakeX: number;
+      shakeY: number;
+      playerStanding: boolean;
+    }
+
+    const gravityPipesState: GravityPipeState[] = elements
+      .filter((e) => e.type === 'gravitypipe')
+      .map((e) => ({
+        elem: e,
+        bendY: 0,
+        crackProgress: 0,
+        creakTimerMs: 0,
+        collapsed: false,
+        respawnTimerMs: 0,
+        shakeX: 0,
+        shakeY: 0,
+        playerStanding: false,
+      }));
+    const gravityPipeById = new Map<string, GravityPipeState>();
+    for (const gp of gravityPipesState) {
+      gravityPipeById.set(gp.elem.id, gp);
+    }
+
+    interface TrapdoorState {
+      elem: LevelElement;
+      state: 'closed' | 'rattling' | 'open';
+      timerMs: number;
+      openAngle: number;
+    }
+
+    const trapdoorsState: TrapdoorState[] = elements
+      .filter((e) => e.type === 'trapdoor')
+      .map((e) => ({
+        elem: e,
+        state: 'closed',
+        timerMs: 0,
+        openAngle: 0,
+      }));
+    const trapdoorById = new Map<string, TrapdoorState>();
+    for (const td of trapdoorsState) {
+      trapdoorById.set(td.elem.id, td);
+    }
+
     let standingPlatformId: string | null = null;
 
     const resetDynamicPlatformsState = () => {
@@ -2751,6 +2822,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         dp.opacity = 1;
         dp.shakeOffsetX = 0;
         dp.shakeOffsetY = 0;
+      }
+      for (const gp of gravityPipesState) {
+        gp.bendY = 0;
+        gp.crackProgress = 0;
+        gp.creakTimerMs = 0;
+        gp.collapsed = false;
+        gp.respawnTimerMs = 0;
+        gp.shakeX = 0;
+        gp.shakeY = 0;
+        gp.playerStanding = false;
+      }
+      for (const td of trapdoorsState) {
+        td.state = 'closed';
+        td.timerMs = 0;
+        td.openAngle = 0;
       }
     };
 
@@ -3434,6 +3520,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       petInputRef.current.down = false;
       petInputRef.current.attackPressed = false;
       resetMobileJoystick();
+      resetTouchJump();
     };
 
     window.addEventListener('keydown', onKeyDown);
@@ -4146,6 +4233,53 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (dpIdx >= 0) dynamicPlatforms.splice(dpIdx, 1);
       }
 
+      // Sync Gravity Pipe state
+      const existingGp = gravityPipeById.get(el.id);
+      if (storedEl.type === 'gravitypipe') {
+        if (existingGp) {
+          existingGp.elem = storedEl;
+        } else {
+          const gp: GravityPipeState = {
+            elem: storedEl,
+            bendY: 0,
+            crackProgress: 0,
+            creakTimerMs: 0,
+            collapsed: false,
+            respawnTimerMs: 0,
+            shakeX: 0,
+            shakeY: 0,
+            playerStanding: false,
+          };
+          gravityPipesState.push(gp);
+          gravityPipeById.set(el.id, gp);
+        }
+      } else if (existingGp) {
+        gravityPipeById.delete(el.id);
+        const gpIdx = gravityPipesState.indexOf(existingGp);
+        if (gpIdx >= 0) gravityPipesState.splice(gpIdx, 1);
+      }
+
+      // Sync Trapdoor state
+      const existingTd = trapdoorById.get(el.id);
+      if (storedEl.type === 'trapdoor') {
+        if (existingTd) {
+          existingTd.elem = storedEl;
+        } else {
+          const td: TrapdoorState = {
+            elem: storedEl,
+            state: 'closed',
+            timerMs: 0,
+            openAngle: 0,
+          };
+          trapdoorsState.push(td);
+          trapdoorById.set(el.id, td);
+        }
+      } else if (existingTd) {
+        trapdoorById.delete(el.id);
+        const tdIdx = trapdoorsState.indexOf(existingTd);
+        if (tdIdx >= 0) trapdoorsState.splice(tdIdx, 1);
+      }
+
       // Sync sawblade state
       const existingSb = sawbladeById.get(el.id);
       if (storedEl.type === 'sawblade') {
@@ -4254,6 +4388,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         dynamicPlatformById.delete(elId);
         const idx = dynamicPlatforms.indexOf(dp);
         if (idx >= 0) dynamicPlatforms.splice(idx, 1);
+      }
+      const gp = gravityPipeById.get(elId);
+      if (gp) {
+        gravityPipeById.delete(elId);
+        const idx = gravityPipesState.indexOf(gp);
+        if (idx >= 0) gravityPipesState.splice(idx, 1);
+      }
+      const td = trapdoorById.get(elId);
+      if (td) {
+        trapdoorById.delete(elId);
+        const idx = trapdoorsState.indexOf(td);
+        if (idx >= 0) trapdoorsState.splice(idx, 1);
       }
       const sb = sawbladeById.get(elId);
       if (sb) {
@@ -4763,6 +4909,153 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
+      // Update Gravity Pipes (bend under normal weight; creak, crack & collapse under big player or too many enemies)
+      for (const gp of gravityPipesState) {
+        if (hiddenElementIds.has(gp.elem.id)) continue;
+        if (gp.collapsed) {
+          gp.respawnTimerMs -= dtMsPlat;
+          gp.playerStanding = false;
+          if (gp.respawnTimerMs <= 0) {
+            gp.collapsed = false;
+            gp.crackProgress = 0;
+            gp.bendY = 0;
+            gp.creakTimerMs = 0;
+            gp.shakeX = 0;
+            gp.shakeY = 0;
+            spawnLandDust(gp.elem.x + gp.elem.width / 2 - 12, gp.elem.y + 6);
+          }
+          continue;
+        }
+
+        const surfaceY = gp.elem.y + Math.round(gp.bendY * 0.65);
+        let enemyLoad = 0;
+        for (const enemy of runtimeEnemies) {
+          if (enemy.isSquished) continue;
+          if (
+            enemy.x + enemy.width > gp.elem.x + 2 &&
+            enemy.x < gp.elem.x + gp.elem.width - 2 &&
+            enemy.y + enemy.height >= surfaceY - 6 &&
+            enemy.y + enemy.height <= surfaceY + 14 &&
+            enemy.vy >= -0.6
+          ) {
+            enemyLoad += enemy.scaleFactor > 1.1 ? 2 : 1;
+          }
+        }
+        let crateLoad = 0;
+        for (const c of runtimeCrates) {
+          if (c.broken || hiddenElementIds.has(c.id)) continue;
+          if (
+            c.x + c.width > gp.elem.x + 2 &&
+            c.x < gp.elem.x + gp.elem.width - 2 &&
+            c.y + c.height >= surfaceY - 6 &&
+            c.y + c.height <= surfaceY + 14
+          ) {
+            crateLoad += 1;
+          }
+        }
+
+        const enemyLimit = Math.max(1, gp.elem.pipeEnemyLimit ?? 3);
+        const playerBig = gp.playerStanding && playerScale > 1.1;
+        const enemyOverload = enemyLoad >= enemyLimit;
+        const isOverloaded = playerBig || enemyOverload;
+        const hasWeight = gp.playerStanding || enemyLoad > 0 || crateLoad > 0;
+
+        let targetBend = 0;
+        if (isOverloaded) {
+          targetBend = Math.min(14, 9 + gp.crackProgress * 5);
+        } else if (hasWeight) {
+          targetBend =
+            gp.playerStanding && playerScale < 0.8
+              ? 2.2
+              : Math.min(6.2, 4.2 + (enemyLoad + crateLoad) * 0.7);
+        }
+        gp.bendY += (targetBend - gp.bendY) * Math.min(1, dt * 14);
+
+        if (isOverloaded) {
+          const collapseDuration = Math.max(350, gp.elem.pipeCollapseMs ?? 1300);
+          const overloadMult = enemyOverload ? Math.max(1, enemyLoad / enemyLimit) : 1;
+          gp.crackProgress = Math.min(1, gp.crackProgress + (dtMsPlat * overloadMult) / collapseDuration);
+          const shakeAmp = 1.2 + gp.crackProgress * 3.8;
+          gp.shakeX = (Math.random() - 0.5) * shakeAmp;
+          gp.shakeY = (Math.random() - 0.5) * (shakeAmp * 0.65);
+          gp.creakTimerMs -= dtMsPlat;
+          if (gp.creakTimerMs <= 0) {
+            gp.creakTimerMs = 310;
+            sounds.playPipeCreak();
+            for (let s = 0; s < 4; s++) {
+              particles.push({
+                x: gp.elem.x + gp.elem.width * (0.25 + Math.random() * 0.5),
+                y: gp.elem.y + gp.elem.height + gp.bendY * 0.6,
+                vx: (Math.random() - 0.5) * 2.2,
+                vy: 1 + Math.random() * 2,
+                color: s % 2 === 0 ? '#f59e0b' : '#94a3b8',
+                size: 2.2 + Math.random() * 1.6,
+                alpha: 0.9,
+                life: 0,
+                maxLife: 18,
+              });
+            }
+          }
+          if (gp.crackProgress >= 1) {
+            gp.collapsed = true;
+            gp.respawnTimerMs = gp.elem.respawnDelayMs ?? 3500;
+            gp.bendY = 0;
+            gp.shakeX = 0;
+            gp.shakeY = 0;
+            sounds.playPipeCrack();
+            const debrisColors = ['#64748b', '#94a3b8', '#334155', '#f59e0b'];
+            for (let i = 0; i < 18; i++) {
+              particles.push({
+                x: gp.elem.x + Math.random() * gp.elem.width,
+                y: gp.elem.y + Math.random() * gp.elem.height,
+                vx: (Math.random() - 0.5) * 5.2,
+                vy: -1.5 + Math.random() * 5,
+                color: debrisColors[i % debrisColors.length],
+                size: 3 + Math.random() * 3.5,
+                alpha: 1,
+                life: 0,
+                maxLife: 26,
+              });
+            }
+          }
+        } else {
+          gp.crackProgress = Math.max(0, gp.crackProgress - dt * 0.45);
+          gp.shakeX = 0;
+          gp.shakeY = 0;
+          if (gp.crackProgress === 0) gp.creakTimerMs = 0;
+        }
+        gp.playerStanding = false;
+      }
+
+      // Update Trapdoors (rattle -> swing open -> reclose once clear)
+      for (const td of trapdoorsState) {
+        if (hiddenElementIds.has(td.elem.id)) continue;
+        if (td.state === 'rattling') {
+          td.timerMs -= dtMsPlat;
+          if (td.timerMs <= 0) {
+            td.state = 'open';
+            td.timerMs = td.elem.trapRecloseMs ?? 2000;
+            sounds.playTrapdoorOpen();
+          }
+        } else if (td.state === 'open') {
+          td.openAngle = Math.min(1, td.openAngle + dt * 11);
+          td.timerMs -= dtMsPlat;
+          if (td.timerMs <= 0) {
+            const playerInside =
+              !player.dead &&
+              player.x < td.elem.x + td.elem.width &&
+              player.x + player.width > td.elem.x &&
+              player.y < td.elem.y + td.elem.height &&
+              player.y + player.height > td.elem.y;
+            if (!playerInside) {
+              td.state = 'closed';
+            }
+          }
+        } else {
+          td.openAngle = Math.max(0, td.openAngle - dt * 11);
+        }
+      }
+
       // Carry player along with the moving platform they are standing on
       if (standingPlatformId) {
         const dpCarry = dynamicPlatformById.get(standingPlatformId);
@@ -4787,6 +5080,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (hiddenElementIds.has(e.id)) return false;
           if (e.type === 'crumble') {
             return dynamicPlatformById.get(e.id)?.collapseState !== 'broken';
+          }
+          if (e.type === 'gravitypipe') {
+            return !gravityPipeById.get(e.id)?.collapsed;
+          }
+          if (e.type === 'trapdoor') {
+            return trapdoorById.get(e.id)?.state !== 'open';
           }
           if (e.type === 'lockeddoor') return !unlockedDoorIds.has(e.id);
           if (e.type === 'beatblock') return isBeatBlockSolid(e.beatColor, beatSec);
@@ -5113,10 +5412,25 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const joyUpNow = joyY <= -0.42;
       if (joyUpNow && !prevJoyUpRef.current) {
         inputRef.current.jumpPressed = true;
-      } else if (!joyUpNow && prevJoyUpRef.current && !inputRef.current.up && player.vy * gravityDir < -3) {
+      } else if (!joyUpNow && prevJoyUpRef.current && !inputRef.current.up && !touchJumpHeldRef.current && player.vy * gravityDir < -3) {
         player.vy *= 0.45;
       }
       prevJoyUpRef.current = joyUpNow;
+
+      // Dedicated Mobile Jump Button input (Foldable L-Shape Mode)
+      const touchJumpNow = touchJumpHeldRef.current;
+      if (touchJumpNow && !prevTouchJumpHeldRef.current) {
+        inputRef.current.jumpPressed = true;
+      } else if (
+        !touchJumpNow &&
+        prevTouchJumpHeldRef.current &&
+        !inputRef.current.up &&
+        !joyUpNow &&
+        player.vy * gravityDir < -3
+      ) {
+        player.vy *= 0.45;
+      }
+      prevTouchJumpHeldRef.current = touchJumpNow;
 
       // Update Moving Sawblades
       for (const sb of sawbladesState) {
@@ -5205,7 +5519,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           inputRef.current.up ||
           inputRef.current.jumpPressed ||
           (gp.connected && gp.jumpA) ||
-          joyUpNow;
+          joyUpNow ||
+          touchJumpNow;
         if (holdingSwim) {
           const swimLift = inputRef.current.jumpPressed ? -5.0 : -4.2;
           if (gravityDir === 1) {
@@ -5707,6 +6022,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (hiddenElementIds.has(elem.id)) continue;
         const dpState = elem.type === 'crumble' ? dynamicPlatformById.get(elem.id) : undefined;
         const isActiveCrumble = elem.type === 'crumble' && dpState?.collapseState !== 'broken';
+        const gpState = elem.type === 'gravitypipe' ? gravityPipeById.get(elem.id) : undefined;
+        const isActivePipe = elem.type === 'gravitypipe' && !gpState?.collapsed;
+        const tdState = elem.type === 'trapdoor' ? trapdoorById.get(elem.id) : undefined;
+        const isClosedTrapdoor = elem.type === 'trapdoor' && tdState?.state !== 'open';
         const isLockedDoor = elem.type === 'lockeddoor' && !unlockedDoorIds.has(elem.id);
         const isSolidBeat = elem.type === 'beatblock' && isBeatBlockSolid(elem.beatColor, beatSec);
         const isSolidBridge = elem.type === 'bridgeblock' && isBridgeBlockSolid(elem);
@@ -5719,15 +6038,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type === 'bouncewall' ||
           elem.type === 'windfan' ||
           isActiveCrumble ||
+          isActivePipe ||
+          isClosedTrapdoor ||
           isLockedDoor ||
           isSolidBeat ||
           isSolidBridge
         ) {
+          const elemTopY = isActivePipe
+            ? elem.y + (gravityDir === 1 ? Math.round((gpState?.bendY || 0) * 0.65) : 0)
+            : elem.y;
           if (
             player.x < elem.x + elem.width &&
             player.x + player.width > elem.x &&
             player.y < elem.y + elem.height &&
-            player.y + player.height > elem.y
+            player.y + player.height > elemTopY
           ) {
             if (elem.type === 'slime') {
               touchingSlimeNow = true;
@@ -5804,6 +6128,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 elem.type === 'bouncewall' ||
                 elem.type === 'windfan' ||
                 (elem.type === 'crumble' && dynamicPlatformById.get(elem.id)?.collapseState !== 'broken') ||
+                (elem.type === 'gravitypipe' && !gravityPipeById.get(elem.id)?.collapsed) ||
+                (elem.type === 'trapdoor' && trapdoorById.get(elem.id)?.state !== 'open') ||
                 (elem.type === 'lockeddoor' && !unlockedDoorIds.has(elem.id)) ||
                 (elem.type === 'beatblock' && isBeatBlockSolid(elem.beatColor, beatSec)) ||
                 (elem.type === 'bridgeblock' && isBridgeBlockSolid(elem));
@@ -5862,6 +6188,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (hiddenElementIds.has(elem.id)) continue;
         const dpState = dynamicPlatformById.get(elem.id);
         const isActiveCrumble = elem.type === 'crumble' && dpState?.collapseState !== 'broken';
+        const gpState = elem.type === 'gravitypipe' ? gravityPipeById.get(elem.id) : undefined;
+        const isActivePipe = elem.type === 'gravitypipe' && !gpState?.collapsed;
+        const tdState = elem.type === 'trapdoor' ? trapdoorById.get(elem.id) : undefined;
+        const isClosedTrapdoor = elem.type === 'trapdoor' && tdState?.state !== 'open';
         const isLockedDoor = elem.type === 'lockeddoor' && !unlockedDoorIds.has(elem.id);
         const isSolidBeat = elem.type === 'beatblock' && isBeatBlockSolid(elem.beatColor, beatSec);
         const isSolidBridge = elem.type === 'bridgeblock' && isBridgeBlockSolid(elem);
@@ -5911,7 +6241,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // Solid Ground / Grass / Ice / Slime / BeatBlock / BridgeBlock / WindFan / Hay Bale / Bounce Wall / Crumble / Locked Door blocks
+        // Solid Ground / Grass / Ice / Slime / BeatBlock / BridgeBlock / WindFan / Hay Bale / Bounce Wall / Crumble / Gravity Pipe / Trapdoor / Locked Door blocks
         if (
           elem.type === 'ground' ||
           elem.type === 'grass' ||
@@ -5921,16 +6251,41 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type === 'bouncewall' ||
           elem.type === 'windfan' ||
           isActiveCrumble ||
+          isActivePipe ||
+          isClosedTrapdoor ||
           isLockedDoor ||
           isSolidBeat ||
           isSolidBridge
         ) {
+          const elemTopY = isActivePipe
+            ? elem.y + (gravityDir === 1 ? Math.round((gpState?.bendY || 0) * 0.65) : 0)
+            : elem.y;
           if (
             player.x < elem.x + elem.width &&
             player.x + player.width > elem.x &&
             player.y < elem.y + elem.height &&
-            player.y + player.height > elem.y
+            player.y + player.height > elemTopY
           ) {
+            if (isClosedTrapdoor && tdState && ((gravityDir === 1 && player.vy > 0) || (gravityDir === -1 && player.vy < 0))) {
+              if (inputRef.current.down) {
+                tdState.state = 'open';
+                tdState.timerMs = elem.trapRecloseMs ?? 2000;
+                sounds.playTrapdoorOpen();
+                continue;
+              }
+              if (tdState.state === 'closed') {
+                const delay = elem.trapDelayMs ?? 220;
+                if (delay <= 0) {
+                  tdState.state = 'open';
+                  tdState.timerMs = elem.trapRecloseMs ?? 2000;
+                  sounds.playTrapdoorOpen();
+                  continue;
+                }
+                tdState.state = 'rattling';
+                tdState.timerMs = delay;
+                sounds.playTrapdoorLatch();
+              }
+            }
             if (elem.type === 'slime') {
               touchingSlimeNow = true;
               if (!wasGrounded || Math.abs(player.vx) > 0.5) {
@@ -5939,11 +6294,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
             if (gravityDir === 1) {
               if (player.vy > 0) {
-                player.y = elem.y - player.height;
+                player.y = elemTopY - player.height;
                 player.vy = 0;
                 player.isGrounded = true;
                 if (elem.type === 'ice') {
                   standingOnIce = true;
+                }
+                if (isActivePipe && gpState) {
+                  gpState.playerStanding = true;
                 }
                 if (elem.type === 'crumble' && dpState) {
                   standingPlatformId = elem.id;
@@ -5970,6 +6328,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 if (elem.type === 'ice') {
                   standingOnIce = true;
                 }
+                if (isActivePipe && gpState) {
+                  gpState.playerStanding = true;
+                }
                 if (elem.type === 'crumble' && dpState) {
                   standingPlatformId = elem.id;
                   if (dpState.collapseState === 'idle') {
@@ -5984,7 +6345,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   spawnLandDust(player.x, player.y);
                 }
               } else if (player.vy > 0) {
-                player.y = elem.y - player.height;
+                player.y = elemTopY - player.height;
                 player.vy = 0;
               }
             }
@@ -6787,22 +7148,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       // Enemies Simulation & AI (Chaser, Hopper, Flyer, Turret, Spikeball, Boss)
       const solidBlocks: LevelElement[] = [
-        ...elements.filter(
-          (e) =>
-            !hiddenElementIds.has(e.id) &&
-            (e.type === 'ground' ||
-              e.type === 'grass' ||
-              e.type === 'ice' ||
-              e.type === 'slime' ||
-              e.type === 'haybale' ||
-              e.type === 'bouncewall' ||
-              e.type === 'windfan' ||
-              (e.type === 'beatblock' && isBeatBlockSolid(e.beatColor, beatSec)) ||
-              (e.type === 'bridgeblock' && isBridgeBlockSolid(e)) ||
-              (e.type === 'lockeddoor' && !unlockedDoorIds.has(e.id)) ||
-              (e.type === 'crumble' && dynamicPlatformById.get(e.id)?.collapseState !== 'broken') ||
-              (e.customImg && e.behavior === 'solid'))
-        ),
+        ...elements
+          .filter(
+            (e) =>
+              !hiddenElementIds.has(e.id) &&
+              (e.type === 'ground' ||
+                e.type === 'grass' ||
+                e.type === 'ice' ||
+                e.type === 'slime' ||
+                e.type === 'haybale' ||
+                e.type === 'bouncewall' ||
+                e.type === 'windfan' ||
+                (e.type === 'beatblock' && isBeatBlockSolid(e.beatColor, beatSec)) ||
+                (e.type === 'bridgeblock' && isBridgeBlockSolid(e)) ||
+                (e.type === 'lockeddoor' && !unlockedDoorIds.has(e.id)) ||
+                (e.type === 'crumble' && dynamicPlatformById.get(e.id)?.collapseState !== 'broken') ||
+                (e.type === 'gravitypipe' && !gravityPipeById.get(e.id)?.collapsed) ||
+                (e.type === 'trapdoor' && trapdoorById.get(e.id)?.state !== 'open') ||
+                (e.customImg && e.behavior === 'solid'))
+          )
+          .map((e) => {
+            if (e.type !== 'gravitypipe') return e;
+            const gp = gravityPipeById.get(e.id);
+            const dip = gp ? Math.round(gp.bendY * 0.65) : 0;
+            if (dip <= 0) return e;
+            return { ...e, y: e.y + dip, height: Math.max(8, e.height - dip) };
+          }),
         ...runtimeCrates
           .filter((c) => !c.broken && !hiddenElementIds.has(c.id))
           .map((c) => ({ ...c.elem, x: c.x, y: c.y, width: c.width, height: c.height })),
@@ -8615,6 +8986,135 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
+        // Gravity Pipe
+        if (elem.type === 'gravitypipe') {
+          const gpState = gravityPipeById.get(elem.id);
+          if (gpState?.collapsed) {
+            ctx.save();
+            ctx.strokeStyle = 'rgba(148, 163, 184, 0.3)';
+            ctx.lineWidth = 1.5;
+            ctx.setLineDash([5, 5]);
+            ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+            ctx.restore();
+          } else {
+            const bend = gpState?.bendY || 0;
+            const crack = gpState?.crackProgress || 0;
+            const sx = gpState?.shakeX || 0;
+            const sy = gpState?.shakeY || 0;
+            const px = elem.x + sx;
+            const py = elem.y + sy;
+            const collarW = Math.min(12, elem.width * 0.14);
+            const midX = px + elem.width / 2;
+
+            ctx.save();
+            const grad = ctx.createLinearGradient(0, py, 0, py + elem.height + bend);
+            grad.addColorStop(0, crack > 0.35 ? '#cbd5e1' : '#94a3b8');
+            grad.addColorStop(0.28, crack > 0.55 ? '#fed7aa' : '#cbd5e1');
+            grad.addColorStop(0.68, crack > 0.55 ? '#9a3412' : '#475569');
+            grad.addColorStop(1, '#1e293b');
+            ctx.fillStyle = grad;
+            ctx.beginPath();
+            ctx.moveTo(px + collarW * 0.5, py + 2);
+            ctx.quadraticCurveTo(midX, py + 2 + bend * 1.15, px + elem.width - collarW * 0.5, py + 2);
+            ctx.lineTo(px + elem.width - collarW * 0.5, py + elem.height - 2);
+            ctx.quadraticCurveTo(midX, py + elem.height - 2 + bend * 1.15, px + collarW * 0.5, py + elem.height - 2);
+            ctx.closePath();
+            ctx.fill();
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+
+            // Center seam ring follows the bend
+            const ringY = py + bend * 0.65;
+            ctx.fillStyle = crack > 0.4 ? '#7c2d12' : '#334155';
+            ctx.fillRect(midX - 4, ringY, 8, elem.height);
+            ctx.strokeRect(midX - 4, ringY, 8, elem.height);
+
+            // Stress cracks when big player or too many enemies overload it
+            if (crack > 0.05) {
+              ctx.strokeStyle = crack > 0.65 ? '#ef4444' : '#f59e0b';
+              ctx.lineWidth = 1.4 + crack * 1.2;
+              ctx.beginPath();
+              ctx.moveTo(midX - 10, ringY + 3);
+              ctx.lineTo(midX - 16, ringY + elem.height * 0.45);
+              ctx.lineTo(midX - 11, ringY + elem.height * 0.78);
+              if (crack > 0.35) {
+                ctx.moveTo(midX + 9, ringY + 4);
+                ctx.lineTo(midX + 15, ringY + elem.height * 0.52);
+                ctx.lineTo(midX + 11, ringY + elem.height - 3);
+              }
+              if (crack > 0.65) {
+                ctx.moveTo(midX - 24, ringY + 6);
+                ctx.lineTo(midX - 28, ringY + elem.height - 4);
+                ctx.moveTo(midX + 24, ringY + 5);
+                ctx.lineTo(midX + 29, ringY + elem.height - 5);
+              }
+              ctx.stroke();
+            }
+
+            // Pinned end collars
+            ctx.fillStyle = '#334155';
+            ctx.fillRect(px, py - 2, collarW, elem.height + 4);
+            ctx.fillRect(px + elem.width - collarW, py - 2, collarW, elem.height + 4);
+            ctx.strokeStyle = '#cbd5e1';
+            ctx.lineWidth = 1;
+            ctx.strokeRect(px, py - 2, collarW, elem.height + 4);
+            ctx.strokeRect(px + elem.width - collarW, py - 2, collarW, elem.height + 4);
+            ctx.fillStyle = '#e2e8f0';
+            ctx.beginPath();
+            ctx.arc(px + collarW / 2, py + 5, 1.5, 0, Math.PI * 2);
+            ctx.arc(px + collarW / 2, py + elem.height - 5, 1.5, 0, Math.PI * 2);
+            ctx.arc(px + elem.width - collarW / 2, py + 5, 1.5, 0, Math.PI * 2);
+            ctx.arc(px + elem.width - collarW / 2, py + elem.height - 5, 1.5, 0, Math.PI * 2);
+            ctx.fill();
+            ctx.restore();
+          }
+        }
+
+        // Trapdoor
+        if (elem.type === 'trapdoor') {
+          const tdState = trapdoorById.get(elem.id);
+          const openRatio = tdState?.openAngle ?? 0;
+          const rattleY = tdState?.state === 'rattling' ? (Math.random() - 0.5) * 2.5 : 0;
+          const angle = openRatio * (Math.PI * 0.46);
+          const halfW = elem.width / 2;
+
+          ctx.save();
+          // Left leaf hinged at (elem.x, elem.y + elem.height/2)
+          ctx.save();
+          ctx.translate(elem.x + 2, elem.y + elem.height / 2 + rattleY);
+          ctx.rotate(-angle);
+          ctx.fillStyle = '#78350f';
+          ctx.fillRect(-2, -elem.height / 2, halfW, elem.height);
+          ctx.fillStyle = '#b45309';
+          ctx.fillRect(-2, -elem.height / 2, halfW, Math.min(4, elem.height * 0.3));
+          ctx.strokeStyle = '#291002';
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(-2, -elem.height / 2, halfW, elem.height);
+          ctx.restore();
+
+          // Right leaf hinged at (elem.x + elem.width, elem.y + elem.height/2)
+          ctx.save();
+          ctx.translate(elem.x + elem.width - 2, elem.y + elem.height / 2 + rattleY);
+          ctx.rotate(angle);
+          ctx.fillStyle = '#78350f';
+          ctx.fillRect(-halfW + 2, -elem.height / 2, halfW, elem.height);
+          ctx.fillStyle = '#b45309';
+          ctx.fillRect(-halfW + 2, -elem.height / 2, halfW, Math.min(4, elem.height * 0.3));
+          ctx.strokeStyle = '#291002';
+          ctx.lineWidth = 1.4;
+          ctx.strokeRect(-halfW + 2, -elem.height / 2, halfW, elem.height);
+          ctx.restore();
+
+          // Hinge pins
+          ctx.fillStyle = '#94a3b8';
+          ctx.beginPath();
+          ctx.arc(elem.x + 5, elem.y + elem.height / 2, 2.5, 0, Math.PI * 2);
+          ctx.arc(elem.x + elem.width - 5, elem.y + elem.height / 2, 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+        }
+
         // Ice Block
         if (elem.type === 'ice') {
           drawIceBlock(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
@@ -9963,6 +10463,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           petInputRef.current.down = false;
           petInputRef.current.attackPressed = false;
           resetMobileJoystick();
+          resetTouchJump();
         }
       } else if (pauseStartedAt !== null) {
         startTime += performance.now() - pauseStartedAt;
@@ -10017,13 +10518,58 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   }, [map.id, isVerificationMode, party?.roundId]);
 
   return (
-    <div className="relative w-full h-full overflow-hidden select-none bg-black">
-      {/* 60fps Isolated Game Canvas */}
-      <canvas ref={canvasRef} className="block w-full h-full cursor-default" />
+    <div
+      className={
+        isFoldedLayout
+          ? 'relative flex flex-col w-full h-full overflow-hidden select-none bg-neutral-950'
+          : 'relative w-full h-full overflow-hidden select-none bg-black'
+      }
+    >
+      {/* 60fps Isolated Game Canvas (in Foldable L-Shape Mode, top half is strictly the map) */}
+      <div
+        style={
+          isFoldedLayout
+            ? { height: foldable.topHeightPx ? `${foldable.topHeightPx}px` : '50dvh' }
+            : undefined
+        }
+        className={
+          isFoldedLayout
+            ? 'order-1 relative w-full shrink-0 overflow-hidden bg-black'
+            : 'contents'
+        }
+      >
+        <canvas ref={canvasRef} className="block w-full h-full cursor-default" />
+      </div>
 
+      {/* Hardware Hinge Crease Spacer / Divider (Foldable L-Shape Mode only) */}
+      {isFoldedLayout && (
+        <div
+          style={foldable.hingeHeightPx > 0 ? { height: `${foldable.hingeHeightPx}px` } : undefined}
+          className={`order-2 shrink-0 w-full ${
+            foldable.hingeHeightPx > 0
+              ? 'backdrop-blur-2xl bg-slate-950/90 border-y border-white/15'
+              : 'h-px bg-white/25'
+          }`}
+        />
+      )}
+
+      {/* HUD Wrapper: Top Left + Top Right overlays in Standard Mode OR a single Top Bar at the top of the Bottom Half in Foldable L-Shape Mode */}
+      <div
+        className={
+          isFoldedLayout
+            ? 'order-3 w-full shrink-0 border-b border-white/15 backdrop-blur-2xl bg-slate-950/75 px-2.5 sm:px-3 py-2 flex items-center justify-between gap-2 overflow-x-auto whitespace-nowrap z-30'
+            : 'contents'
+        }
+      >
       {/* Top Left: Map Info, Active Game Mode & Verification Badge */}
-      <div className="absolute top-3 left-3 z-20 flex flex-col gap-1.5 pointer-events-none">
-        <div className="flex flex-wrap items-center gap-2">
+      <div
+        className={
+          isFoldedLayout
+            ? 'flex items-center gap-1.5 shrink-0'
+            : 'absolute top-3 left-3 z-20 flex flex-col gap-1.5 pointer-events-none'
+        }
+      >
+        <div className={isFoldedLayout ? 'flex items-center gap-1.5 flex-nowrap' : 'flex flex-wrap items-center gap-2'}>
           {splitBadge && (
             <span className="px-2.5 py-1 rounded-2xl backdrop-blur-xl bg-white/15 border border-white/30 text-white font-black text-xs tracking-wide shadow-lg">
               {splitBadge}
@@ -10172,7 +10718,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       )}
 
       {/* Top Right: Stats Cluster & Control Actions */}
-      <div className="absolute top-4 right-4 z-20 flex items-center gap-2">
+      <div
+        className={
+          isFoldedLayout
+            ? 'flex items-center gap-1.5 shrink-0'
+            : 'absolute top-4 right-4 z-20 flex items-center gap-2'
+        }
+      >
         {/* Party Badge & Voice Chat Toggle (hidden in Console Mode since Party Info lives in bottom-left 1/7th) */}
         {party && !consoleMode && (
           <div className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl bg-slate-950/45 backdrop-blur-xl border border-white/25 text-xs font-bold text-emerald-200 shadow-lg">
@@ -10543,6 +11095,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           </button>
         )}
       </div>
+      </div>
 
       {/* Race Countdown Overlay */}
       {party && party.gameMode === 'race' && countdown !== null && (
@@ -10598,8 +11151,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         </div>
       )}
 
-      {/* Control Hint Banner at Bottom Center (hidden in Console Mode & Compact Split Screen) */}
-      {!compactSplitHud && !touchEnabled && !consoleMode && (
+      {/* Control Hint Banner at Bottom Center (hidden in Console Mode, Compact Split Screen, & Foldable Mode) */}
+      {!compactSplitHud && !touchEnabled && !consoleMode && !isFoldedLayout && (
         <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none text-center">
           <span className="text-[11px] font-medium tracking-wide text-neutral-300 backdrop-blur-xl bg-black/60 px-4 py-1.5 rounded-2xl border border-white/15 shadow-lg">
             WASD / Arrows to Move · Space / W to Jump · K for Next Map · R to Reset · Esc to Exit
@@ -10609,7 +11162,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       {/* Joystick Side Switched Glass Notification */}
       {joystickSwitchBanner && !consoleMode && (
-        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none">
+        <div
+          className={`${
+            isFoldedLayout ? 'bottom-40' : 'top-16'
+          } absolute left-1/2 -translate-x-1/2 z-40 pointer-events-none`}
+        >
           <div className="px-4 py-2 rounded-2xl backdrop-blur-2xl bg-black/55 border border-white/20 shadow-xl text-white text-xs font-bold flex items-center gap-2">
             <Smartphone className="w-3.5 h-3.5 text-cyan-300" />
             <span>
@@ -10619,8 +11176,128 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         </div>
       )}
 
-      {/* Mobile Touch Screen Virtual Joystick (disabled in Console Mode) */}
-      {touchEnabled && !consoleMode && (
+      {/* Foldable L-Shape Bottom Control Deck (Joystick + Jump Button at bottom of lower half) */}
+      {isFoldedLayout && !consoleMode && (
+        <div className="order-4 flex-1 min-h-0 w-full backdrop-blur-2xl bg-slate-950/65 px-5 sm:px-8 pb-5 pt-3 flex flex-col justify-end relative overflow-hidden">
+          {!touchEnabled ? (
+            <div className="my-auto text-center text-xs text-slate-300 font-semibold">
+              Tap the phone icon on the bar above to enable touch joystick and jump controls.
+            </div>
+          ) : (
+            <div
+              className={`w-full flex items-end justify-between gap-4 ${
+                joystickSide === 'right' ? 'flex-row-reverse' : 'flex-row'
+              }`}
+            >
+              {/* Left / Right Virtual Joystick */}
+              <div className="pointer-events-auto select-none">
+                <div
+                  ref={joystickZoneRef}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    joystickPointerIdRef.current = e.pointerId;
+                    updateMobileJoystickFromPoint(e.clientX, e.clientY);
+                  }}
+                  onPointerMove={(e) => {
+                    if (joystickPointerIdRef.current !== e.pointerId) return;
+                    e.preventDefault();
+                    updateMobileJoystickFromPoint(e.clientX, e.clientY);
+                  }}
+                  onPointerUp={(e) => {
+                    if (joystickPointerIdRef.current !== e.pointerId) return;
+                    e.preventDefault();
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    resetMobileJoystick();
+                  }}
+                  onPointerCancel={(e) => {
+                    if (joystickPointerIdRef.current !== e.pointerId) return;
+                    resetMobileJoystick();
+                  }}
+                  style={{ touchAction: 'none' }}
+                  className="relative w-36 h-36 sm:w-44 sm:h-44 rounded-full backdrop-blur-2xl bg-white/[0.08] border-2 border-white/25 shadow-2xl flex items-center justify-center cursor-pointer"
+                >
+                  <div className="absolute inset-4 rounded-full border border-white/15 bg-white/[0.03] pointer-events-none" />
+                  <ArrowUp
+                    className={`absolute top-2.5 sm:top-3 w-5 h-5 pointer-events-none transition-colors ${
+                      joystickKnob.y <= -18 ? 'text-cyan-300' : 'text-white/40'
+                    }`}
+                  />
+                  <ChevronLeft
+                    className={`absolute left-2.5 sm:left-3 w-5 h-5 pointer-events-none transition-colors ${
+                      joystickKnob.x <= -14 ? 'text-cyan-300' : 'text-white/40'
+                    }`}
+                  />
+                  <ChevronRight
+                    className={`absolute right-2.5 sm:right-3 w-5 h-5 pointer-events-none transition-colors ${
+                      joystickKnob.x >= 14 ? 'text-cyan-300' : 'text-white/40'
+                    }`}
+                  />
+                  <div
+                    style={{
+                      transform: `translate3d(${joystickKnob.x}px, ${joystickKnob.y}px, 0)`,
+                    }}
+                    className={`w-14 h-14 sm:w-[70px] sm:h-[70px] rounded-full backdrop-blur-xl bg-white/25 border-2 border-white/50 shadow-2xl pointer-events-none flex items-center justify-center ${
+                      joystickKnob.x === 0 && joystickKnob.y === 0
+                        ? 'transition-transform duration-150 ease-out'
+                        : ''
+                    }`}
+                  >
+                    <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-white/25 border border-white/40" />
+                  </div>
+                </div>
+              </div>
+
+              {/* Dedicated Jump Button (Blurred Transparent Glass) */}
+              <div className="pointer-events-auto select-none">
+                <button
+                  type="button"
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    touchJumpPointerIdRef.current = e.pointerId;
+                    touchJumpHeldRef.current = true;
+                    setTouchJumpActive(true);
+                  }}
+                  onPointerUp={(e) => {
+                    if (touchJumpPointerIdRef.current !== e.pointerId) return;
+                    e.preventDefault();
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    resetTouchJump();
+                  }}
+                  onPointerCancel={(e) => {
+                    if (touchJumpPointerIdRef.current !== e.pointerId) return;
+                    resetTouchJump();
+                  }}
+                  style={{ touchAction: 'none' }}
+                  aria-label="Jump"
+                  className={`w-28 h-28 sm:w-36 sm:h-36 rounded-full backdrop-blur-2xl border-2 shadow-2xl flex flex-col items-center justify-center gap-1 cursor-pointer transition-transform ${
+                    touchJumpActive
+                      ? 'bg-sky-400/35 border-cyan-300 text-white scale-95 shadow-cyan-500/30'
+                      : 'bg-white/[0.10] hover:bg-white/[0.16] border-white/30 text-white'
+                  }`}
+                >
+                  <ArrowUp
+                    className={`w-8 h-8 sm:w-9 sm:h-9 transition-colors ${
+                      touchJumpActive ? 'text-cyan-200' : 'text-white'
+                    }`}
+                  />
+                  <span className="text-xs sm:text-sm font-black tracking-wide uppercase">
+                    Jump
+                  </span>
+                </button>
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Standard Mode Mobile Touch Screen Virtual Joystick (disabled in Console Mode & Foldable Mode) */}
+      {!isFoldedLayout && touchEnabled && !consoleMode && (
         <div
           className={`absolute ${
             joystickSide === 'right' ? 'right-6' : 'left-6'

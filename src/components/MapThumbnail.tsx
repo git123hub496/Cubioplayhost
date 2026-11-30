@@ -258,7 +258,9 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         t === 'bouncewall' ||
         t === 'boostpad' ||
         t === 'lockeddoor' ||
-        t === 'crate'
+        t === 'crate' ||
+        t === 'gravitypipe' ||
+        t === 'trapdoor'
       ) {
         return 2;
       }
@@ -306,6 +308,25 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           ctx.fillStyle =
             el.type === 'movingplatform' ? '#38bdf8' : elPal.platformHighlight;
           ctx.fillRect(x, y, w, Math.max(minPx, Math.min(5, h * 0.35)));
+          break;
+        }
+        case 'gravitypipe': {
+          ctx.fillStyle = '#475569';
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = '#94a3b8';
+          ctx.fillRect(x, y + h * 0.18, w, Math.max(minPx, h * 0.25));
+          const cw = Math.max(minPx * 2, Math.min(w * 0.14, 10));
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(x, y - h * 0.1, cw, h * 1.2);
+          ctx.fillRect(x + w - cw, y - h * 0.1, cw, h * 1.2);
+          break;
+        }
+        case 'trapdoor': {
+          ctx.fillStyle = '#78350f';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#fde68a';
+          ctx.lineWidth = Math.max(minPx, 1.2);
+          ctx.strokeRect(x, y, w, h);
           break;
         }
         case 'ice': {

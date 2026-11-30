@@ -65,6 +65,7 @@ import {
   PawPrint,
   ArrowLeft,
   Pin,
+  Swords,
 } from 'lucide-react';
 import { getPetWallet, subscribePetWallet } from '../services/petService';
 import { togglePinnedHomescreen, usePinnedHomescreen } from '../services/pinService';
@@ -87,6 +88,7 @@ interface TitleScreenProps {
   onPlayWorld?: (world: GameWorld) => void;
   onOpenWifiParty?: (scope?: PartyScope) => void;
   onOpenSplitScreen?: () => void;
+  onOpenMashups?: () => void;
   activePartyCode?: string | null;
 }
 
@@ -241,6 +243,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   onPlayWorld,
   onOpenWifiParty,
   onOpenSplitScreen,
+  onOpenMashups,
   activePartyCode,
 }) => {
   const advancedPluginsEnabled = useAdvancedPluginsEnabled();
@@ -1176,6 +1179,26 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                   </button>
                 )}
 
+                {onOpenMashups && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setShowMenuDrawer(false);
+                      onOpenMashups();
+                    }}
+                    className="p-5 rounded-3xl backdrop-blur-2xl bg-white/75 hover:bg-white/95 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-left flex flex-col justify-between gap-4 shadow-md transition cursor-pointer min-h-[120px]"
+                  >
+                    <div className="p-2.5 rounded-2xl bg-sky-500/20 border border-sky-400/40 text-sky-700 dark:text-sky-300 w-fit">
+                      <Swords className="w-5 h-5" />
+                    </div>
+                    <div>
+                      <div className="text-base font-black text-slate-900 dark:text-white leading-tight">Mini Mashups</div>
+                      <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">Random 1v1 race</div>
+                    </div>
+                  </button>
+                )}
+
                 <button
                   type="button"
                   onClick={() => {
@@ -1531,6 +1554,21 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                         {activePartyCode}
                       </span>
                     )}
+                  </button>
+                )}
+
+                {onOpenMashups && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setShowMenuDrawer(false);
+                      onOpenMashups();
+                    }}
+                    className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white dark:border-white/15 text-left text-xs font-bold text-slate-900 dark:text-white flex items-center gap-3 transition cursor-pointer shadow-sm"
+                  >
+                    <Swords className="w-4 h-4 text-sky-600 dark:text-sky-300 shrink-0" />
+                    <span>Mini Mashups</span>
                   </button>
                 )}
 

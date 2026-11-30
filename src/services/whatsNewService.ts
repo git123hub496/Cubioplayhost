@@ -117,6 +117,24 @@ export const BUILTIN_BLOCKS_CATALOG: CatalogBlockEntry[] = [
       'Covers an area in atmospheric darkness with adjustable density, tint color, and light radius. Players, Street Lanterns, Jack-o-Lanterns, Lava, Star Coins, Goals, and Portals carve glowing radial light circles through the fog as you explore.',
     whereToFind: 'Level Editor -> Props & Visuals',
   },
+  {
+    type: 'gravitypipe',
+    label: 'Gravity Pipe',
+    category: 'Interactive',
+    description: 'Bends slightly for normal players, creaks and collapses under big players or too many enemies',
+    details:
+      'Weight-sensitive steel pipe platform. Normal players make it sag gently; if a giant scaled player stands on it or too many enemies pile onto it, it creaks, cracks, and collapses before repairing itself.',
+    whereToFind: 'Level Editor -> Terrain & Platforms',
+  },
+  {
+    type: 'trapdoor',
+    label: 'Trapdoor',
+    category: 'Interactive',
+    description: 'Hinged hatch that swings open so players can fall through',
+    details:
+      'Stepping onto a Trapdoor unlatches it and swings the hatch open downward so players drop through (press Down to drop immediately). It closes again automatically after a short delay.',
+    whereToFind: 'Level Editor -> Terrain & Platforms',
+  },
   { type: 'checkpoint', label: 'Checkpoint', category: 'Interactive', description: 'Mid-level respawn point', baseline: true },
   { type: 'flag', label: 'Checkered Flag', category: 'Interactive', description: 'Goal finish line', baseline: true },
   { type: 'coinvault', label: 'Coin Vault', category: 'Interactive', description: 'Unlocks after all coins collected', baseline: true },

@@ -54,6 +54,8 @@ export type ElementType =
   | 'starcoin'
   | 'fogzone'
   | 'crate'
+  | 'gravitypipe'
+  | 'trapdoor'
   | string;
 
 export type TriggerEventType =
@@ -157,6 +159,10 @@ export interface LevelElement {
   fogColor?: string;
   crateRespawn?: boolean;
   crateColor?: string;
+  pipeEnemyLimit?: number;
+  pipeCollapseMs?: number;
+  trapDelayMs?: number;
+  trapRecloseMs?: number;
 }
 
 export type BuiltinThemeType =

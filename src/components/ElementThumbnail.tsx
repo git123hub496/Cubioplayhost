@@ -740,6 +740,25 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
           <path d="M4,17 Q8,15 12,17 T20,17" fill="none" stroke="#cbd5e1" strokeOpacity="0.6" strokeWidth="1.3" strokeLinecap="round" />
         </svg>
       )}
+
+      {type === 'gravitypipe' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <path d="M 3 10 Q 12 13 21 10 L 21 16 Q 12 19 3 16 Z" fill="#475569" stroke="#cbd5e1" strokeWidth="1" />
+          <path d="M 3 10.5 Q 12 13.5 21 10.5" fill="none" stroke="#94a3b8" strokeWidth="1.4" />
+          <rect x="1.5" y="8" width="3" height="10" rx="1" fill="#334155" stroke="#e2e8f0" strokeWidth="1" />
+          <rect x="19.5" y="8" width="3" height="10" rx="1" fill="#334155" stroke="#e2e8f0" strokeWidth="1" />
+          <path d="M 11 12 L 10 14.5 L 12 15.5 L 11 17.5" fill="none" stroke="#f59e0b" strokeWidth="1.2" strokeLinecap="round" />
+        </svg>
+      )}
+
+      {type === 'trapdoor' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2" y="8" width="20" height="4.5" rx="1" fill="#78350f" stroke="#fde68a" strokeWidth="1" />
+          <circle cx="4.5" cy="10.25" r="1.4" fill="#94a3b8" />
+          <circle cx="19.5" cy="10.25" r="1.4" fill="#94a3b8" />
+          <path d="M 12 15 L 12 20 M 9.5 17.5 L 12 20.5 L 14.5 17.5" fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
     </div>
   );
 };

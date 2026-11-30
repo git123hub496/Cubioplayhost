@@ -229,6 +229,8 @@ const ELEMENT_PALETTE: PaletteItem[] = [
   { type: 'movingplatform', label: 'Moving Platform', defaultW: 120, defaultH: 24, color: '#0ea5e9', desc: 'Glides along a horizontal or vertical path' },
   { type: 'fallingplatform', label: 'Falling Platform', defaultW: 96, defaultH: 24, color: '#f59e0b', desc: 'Shakes and drops after you step on it, then respawns' },
   { type: 'crumble', label: 'Crumble Tile', defaultW: 64, defaultH: 32, color: '#a8a29e', desc: 'Cracks and shatters shortly after standing on it' },
+  { type: 'gravitypipe', label: 'Gravity Pipe', defaultW: 128, defaultH: 32, color: '#64748b', desc: 'Bends slightly for normal players; creaks, cracks & collapses when big or overloaded with enemies' },
+  { type: 'trapdoor', label: 'Trapdoor', defaultW: 64, defaultH: 16, color: '#92400e', desc: 'Hinged hatch that swings open when stepped on so players fall through' },
   { type: 'spike', label: 'Spikes', defaultW: 96, defaultH: 32, color: '#ef4444', desc: 'Scalable sharp spikes hazard' },
   { type: 'lava', label: 'Lava Pool', defaultW: 192, defaultH: 64, color: '#f97316', desc: 'Scalable sizzling deadly magma' },
   { type: 'sawblade', label: 'Moving Sawblade', defaultW: 44, defaultH: 44, color: '#f43f5e', desc: 'Spinning circular sawblade gliding along a track' },
@@ -282,7 +284,7 @@ const CORE_PALETTE_CATEGORIES: Array<{
   {
     id: 'cat_terrain',
     label: 'Terrain & Platforms',
-    types: ['grass', 'ground', 'ice', 'slime', 'beatblock', 'water', 'platform', 'movingplatform', 'fallingplatform', 'crumble'],
+    types: ['grass', 'ground', 'ice', 'slime', 'beatblock', 'water', 'platform', 'movingplatform', 'fallingplatform', 'crumble', 'gravitypipe', 'trapdoor'],
   },
   {
     id: 'cat_hazards',
@@ -1439,7 +1441,15 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       fallDelayMs:
         type === 'fallingplatform' ? 250 : type === 'crumble' ? 450 : undefined,
       respawnDelayMs:
-        type === 'fallingplatform' || type === 'crumble' ? 3000 : undefined,
+        type === 'fallingplatform' || type === 'crumble'
+          ? 3000
+          : type === 'gravitypipe'
+          ? 3500
+          : undefined,
+      pipeEnemyLimit: type === 'gravitypipe' ? 3 : undefined,
+      pipeCollapseMs: type === 'gravitypipe' ? 1300 : undefined,
+      trapDelayMs: type === 'trapdoor' ? 220 : undefined,
+      trapRecloseMs: type === 'trapdoor' ? 2000 : undefined,
     };
 
     setMap((prev) => ({
@@ -3249,6 +3259,58 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         ctx.moveTo(cx + 4, cy + 4);
         ctx.lineTo(elem.x + elem.width - 10, cy - 3);
         ctx.stroke();
+      } else if (elem.type === 'gravitypipe') {
+        const collarW = Math.min(12, elem.width * 0.14);
+        const midX = elem.x + elem.width / 2;
+        const grad = ctx.createLinearGradient(0, elem.y, 0, elem.y + elem.height);
+        grad.addColorStop(0, '#94a3b8');
+        grad.addColorStop(0.28, '#cbd5e1');
+        grad.addColorStop(0.65, '#475569');
+        grad.addColorStop(1, '#1e293b');
+        ctx.fillStyle = grad;
+        ctx.fillRect(elem.x + collarW * 0.5, elem.y + 2, elem.width - collarW, elem.height - 4);
+        ctx.strokeStyle = '#0f172a';
+        ctx.lineWidth = 1.4;
+        ctx.strokeRect(elem.x + collarW * 0.5, elem.y + 2, elem.width - collarW, elem.height - 4);
+        // Center seam ring
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(midX - 4, elem.y, 8, elem.height);
+        ctx.strokeRect(midX - 4, elem.y, 8, elem.height);
+        // End collars
+        ctx.fillStyle = '#334155';
+        ctx.fillRect(elem.x, elem.y - 2, collarW, elem.height + 4);
+        ctx.fillRect(elem.x + elem.width - collarW, elem.y - 2, collarW, elem.height + 4);
+        ctx.strokeStyle = '#cbd5e1';
+        ctx.lineWidth = 1;
+        ctx.strokeRect(elem.x, elem.y - 2, collarW, elem.height + 4);
+        ctx.strokeRect(elem.x + elem.width - collarW, elem.y - 2, collarW, elem.height + 4);
+        // Rivet dots
+        ctx.fillStyle = '#e2e8f0';
+        ctx.beginPath();
+        ctx.arc(elem.x + collarW / 2, elem.y + 5, 1.5, 0, Math.PI * 2);
+        ctx.arc(elem.x + collarW / 2, elem.y + elem.height - 5, 1.5, 0, Math.PI * 2);
+        ctx.arc(elem.x + elem.width - collarW / 2, elem.y + 5, 1.5, 0, Math.PI * 2);
+        ctx.arc(elem.x + elem.width - collarW / 2, elem.y + elem.height - 5, 1.5, 0, Math.PI * 2);
+        ctx.fill();
+      } else if (elem.type === 'trapdoor') {
+        const halfW = elem.width / 2;
+        ctx.fillStyle = '#78350f';
+        ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+        ctx.fillStyle = '#b45309';
+        ctx.fillRect(elem.x, elem.y, elem.width, Math.min(4, elem.height * 0.3));
+        // Center split seam & hinges
+        ctx.strokeStyle = '#291002';
+        ctx.lineWidth = 1.5;
+        ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+        ctx.beginPath();
+        ctx.moveTo(elem.x + halfW, elem.y);
+        ctx.lineTo(elem.x + halfW, elem.y + elem.height);
+        ctx.stroke();
+        ctx.fillStyle = '#94a3b8';
+        ctx.beginPath();
+        ctx.arc(elem.x + 5, elem.y + elem.height / 2, 2.5, 0, Math.PI * 2);
+        ctx.arc(elem.x + elem.width - 5, elem.y + elem.height / 2, 2.5, 0, Math.PI * 2);
+        ctx.fill();
       } else if (elem.type === 'ice') {
         drawIceBlock(ctx, elem.x, elem.y, elem.width, elem.height, 0);
       } else if (elem.type === 'slime') {
@@ -6708,6 +6770,115 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                         {selectedElement.type === 'fallingplatform'
                           ? 'Shakes briefly when stepped on, drops down, and respawns automatically.'
                           : 'Shakes and shatters into fragments when stood on, then reforms after respawn delay.'}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Gravity Pipe Properties */}
+                  {selectedElement.type === 'gravitypipe' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-slate-300/30 rounded-xl p-3 flex flex-col gap-3">
+                      <span className="text-xs text-slate-200 font-bold uppercase tracking-wide">
+                        Gravity Pipe Load
+                      </span>
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">Enemy Collapse Limit</span>
+                          <span className="font-mono text-amber-300 font-bold">
+                            {selectedElement.pipeEnemyLimit ?? 3} enemies
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={8}
+                          step={1}
+                          value={selectedElement.pipeEnemyLimit ?? 3}
+                          onChange={(e) => updateSelected({ pipeEnemyLimit: Number(e.target.value) })}
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">Crack Delay (Big / Overloaded)</span>
+                          <span className="font-mono text-amber-300 font-bold">
+                            {((selectedElement.pipeCollapseMs ?? 1300) / 1000).toFixed(2)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={400}
+                          max={3000}
+                          step={100}
+                          value={selectedElement.pipeCollapseMs ?? 1300}
+                          onChange={(e) => updateSelected({ pipeCollapseMs: Number(e.target.value) })}
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">Repair Delay</span>
+                          <span className="font-mono text-amber-300 font-bold">
+                            {((selectedElement.respawnDelayMs ?? 3500) / 1000).toFixed(1)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1000}
+                          max={8000}
+                          step={250}
+                          value={selectedElement.respawnDelayMs ?? 3500}
+                          onChange={(e) => updateSelected({ respawnDelayMs: Number(e.target.value) })}
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                      </div>
+                      <div className="text-[10px] text-slate-300/85 text-center leading-relaxed">
+                        Normal players make it bend slightly. Big scaled players or too many enemies make it creak, crack, and collapse.
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Trapdoor Properties */}
+                  {selectedElement.type === 'trapdoor' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-amber-400/30 rounded-xl p-3 flex flex-col gap-3">
+                      <span className="text-xs text-amber-300 font-bold uppercase tracking-wide">
+                        Trapdoor Timing
+                      </span>
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">Open Delay on Step</span>
+                          <span className="font-mono text-amber-300 font-bold">
+                            {((selectedElement.trapDelayMs ?? 220) / 1000).toFixed(2)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={0}
+                          max={1200}
+                          step={40}
+                          value={selectedElement.trapDelayMs ?? 220}
+                          onChange={(e) => updateSelected({ trapDelayMs: Number(e.target.value) })}
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                      </div>
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">Stay Open Duration</span>
+                          <span className="font-mono text-amber-300 font-bold">
+                            {((selectedElement.trapRecloseMs ?? 2000) / 1000).toFixed(1)}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={600}
+                          max={6000}
+                          step={200}
+                          value={selectedElement.trapRecloseMs ?? 2000}
+                          onChange={(e) => updateSelected({ trapRecloseMs: Number(e.target.value) })}
+                          className="w-full accent-amber-400 cursor-pointer"
+                        />
+                      </div>
+                      <div className="text-[10px] text-amber-200/85 text-center leading-relaxed">
+                        Swings open downward shortly after stepping on it (or immediately when pressing Down) so players fall through.
                       </div>
                     </div>
                   )}

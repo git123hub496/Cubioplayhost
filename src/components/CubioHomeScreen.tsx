@@ -29,6 +29,7 @@ import {
   Store,
   WifiOff,
   Cloud,
+  Swords,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -103,6 +104,7 @@ interface CubioHomeScreenProps {
   onOpenSplitScreen?: () => void;
   onOpenSoundEditor?: () => void;
   onOpenChat?: () => void;
+  onOpenMashups?: () => void;
   activePartyCode?: string | null;
 }
 
@@ -128,6 +130,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenSplitScreen,
   onOpenSoundEditor,
   onOpenChat,
+  onOpenMashups,
   activePartyCode,
 }) => {
   const theme = useAppTheme();
@@ -470,6 +473,18 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         sounds.playClick();
         if (activePartyCode) onOpenWifiParty?.();
         else setShowPartyPicker(true);
+      },
+    },
+    {
+      id: 'mashups',
+      title: 'Mini Mashups',
+      subtitle: 'Random 1v1 race',
+      icon: Swords,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        onOpenMashups?.();
       },
     },
     {
