@@ -21,6 +21,8 @@ import {
 } from '../services/chatNotificationService';
 import { getMyCreatorId } from '../services/mapStorage';
 import { AvatarRenderer } from './AvatarRenderer';
+import { BtTag } from './OfficialTag';
+import { isBtUser } from '../services/cubioService';
 import { MapPreviewCard, ReactionBar, ShareMapModal, extractMapIds } from './ChatExtras';
 import { sounds } from '../services/sound';
 
@@ -276,6 +278,11 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
                 }`}
               >
                 <span className="max-w-[110px] truncate">{room.name}</span>
+                {!room.isGroup &&
+                  isBtUser(
+                    room.memberNames.find((m) => m.toLowerCase() !== myName.toLowerCase()) ||
+                      room.name
+                  ) && <BtTag size="xs" />}
                 {roomStatus === 'pending' && (
                   <span className="px-1 py-0.5 rounded bg-amber-400 text-slate-950 text-[8px] font-black uppercase">
                     Req
@@ -309,8 +316,12 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
               <span>Chat Request</span>
             </div>
             <div>
-              <div className="text-xs font-black text-white">
-                {selectedRoom.createdByName} wants to chat
+              <div className="text-xs font-black text-white inline-flex items-center justify-center gap-1 flex-wrap">
+                <span>{selectedRoom.createdByName}</span>
+                {isBtUser(selectedRoom.createdByName, selectedRoom.createdById) && (
+                  <BtTag size="xs" />
+                )}
+                <span>wants to chat</span>
               </div>
               <div className="text-[10px] text-slate-300 inline-flex items-center gap-1 mt-1">
                 <Clock className="w-3 h-3" />
@@ -403,7 +414,10 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-[9px] font-bold text-slate-200/80 mb-0.5">
-                    <span className="truncate">{isMine ? 'You' : msg.senderName}</span>
+                    <span className="inline-flex items-center gap-1 min-w-0">
+                      <span className="truncate">{isMine ? 'You' : msg.senderName}</span>
+                      {isBtUser(msg.senderName, msg.senderId) && <BtTag size="xs" />}
+                    </span>
                     {timeLabel && <span className="shrink-0 opacity-75">{timeLabel}</span>}
                   </div>
                   {msg.type === 'party_invite' && msg.partyCode ? (

@@ -57,8 +57,8 @@ import {
 } from '../services/profileService';
 import { AvatarRenderer, AvatarHatSvg, AvatarFaceSvg, AvatarTrailSvg } from './AvatarRenderer';
 import { AvatarCustomizer } from './AvatarCustomizer';
-import { OfficialTag } from './OfficialTag';
-import { isOfficialCubioUser } from '../services/cubioService';
+import { BtTag, OfficialTag } from './OfficialTag';
+import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
 import { getAvatarBodyPalette } from '../services/avatarStyle';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { sounds } from '../services/sound';
@@ -766,6 +766,9 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       <span className="text-lg font-black text-slate-900 dark:text-white">{profile.name}</span>
                       {isOfficialCubioUser(profile.name, profile.id) && (
                         <OfficialTag size="sm" />
+                      )}
+                      {isBtUser(profile.name, profile.id) && (
+                        <BtTag size="sm" />
                       )}
                       {isSelf && (
                         <button

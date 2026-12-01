@@ -32,6 +32,8 @@ import {
   cleanupDuplicateAndOrphanAccounts,
   isRawAccountIdString,
 } from '../services/authService';
+import { BtTag, OfficialTag } from './OfficialTag';
+import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
 
 interface FetcherViewProps {
   onBack: () => void;
@@ -624,13 +626,16 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
                       setSearchQuery(acc.name);
                       setActiveTab('accounts');
                     }}
-                    className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-xs font-bold cursor-pointer text-left"
+                    className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-xs font-bold cursor-pointer text-left inline-flex items-center gap-1.5 flex-wrap"
                   >
+                    <span>{acc.name}</span>
+                    {isOfficialCubioUser(acc.name, ...acc.accountIds) && <OfficialTag size="xs" />}
+                    {isBtUser(acc.name, ...acc.accountIds) && <BtTag size="xs" />}
                     <span>
-                      {acc.name} · {acc.ownedMaps.length} maps · {acc.ownedPets.length} pets
+                      · {acc.ownedMaps.length} maps · {acc.ownedPets.length} pets
                     </span>
                     {acc.createdAt && (
-                      <span className="ml-1.5 text-[10px] opacity-70 font-semibold">
+                      <span className="text-[10px] opacity-70 font-semibold">
                         · {formatAccountSentTime(acc.createdAt)}
                       </span>
                     )}
@@ -651,7 +656,10 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
                     className="px-3 py-2 rounded-xl backdrop-blur-md bg-white/45 dark:bg-white/[0.06] border border-white/60 dark:border-white/15 flex items-center justify-between gap-2"
                   >
                     <span className="font-black truncate">World: {w.title || w.id}</span>
-                    <span className="opacity-75 shrink-0">By {w.authorName || 'Creator'}</span>
+                    <span className="opacity-75 shrink-0 inline-flex items-center gap-1">
+                      <span>By {w.authorName || 'Creator'}</span>
+                      {isBtUser(w.authorName, w.authorId) && <BtTag size="xs" />}
+                    </span>
                   </div>
                 ))}
                 {addonsData.map((a) => (
@@ -660,7 +668,10 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
                     className="px-3 py-2 rounded-xl backdrop-blur-md bg-white/45 dark:bg-white/[0.06] border border-white/60 dark:border-white/15 flex items-center justify-between gap-2"
                   >
                     <span className="font-black truncate">Add-on: {a.title || a.id}</span>
-                    <span className="opacity-75 shrink-0">By {a.authorName || 'Creator'}</span>
+                    <span className="opacity-75 shrink-0 inline-flex items-center gap-1">
+                      <span>By {a.authorName || 'Creator'}</span>
+                      {isBtUser(a.authorName, a.authorId) && <BtTag size="xs" />}
+                    </span>
                   </div>
                 ))}
               </div>
@@ -681,12 +692,18 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
                       <span className="font-black truncate">{m.title || 'Untitled Map'}</span>
                       <span className="font-mono text-[10px] opacity-70">{m.id}</span>
                     </div>
-                    <div className="opacity-80">
-                      Owner: <span className="font-bold">{m.authorName || 'Creator'}</span> · {m.theme || 'Grassland'}
+                    <div className="opacity-80 flex items-center gap-1 flex-wrap">
+                      <span>Owner:</span>
+                      <span className="font-bold">{m.authorName || 'Creator'}</span>
+                      {isBtUser(m.authorName, m.authorId) && <BtTag size="xs" />}
+                      <span>· {m.theme || 'Grassland'}</span>
                     </div>
-                    <div className="text-[11px] opacity-75">
-                      {m.worldRecordTimeMs ? `WR: ${formatRecordTimeMs(m.worldRecordTimeMs)} (${m.worldRecordHolderName || 'Player'})` : 'WR: None'}
-                      {m.petWorldRecordTimeMs ? ` · Pet WR: ${formatRecordTimeMs(m.petWorldRecordTimeMs)}` : ''}
+                    <div className="text-[11px] opacity-75 flex items-center gap-1 flex-wrap">
+                      <span>
+                        {m.worldRecordTimeMs ? `WR: ${formatRecordTimeMs(m.worldRecordTimeMs)} (${m.worldRecordHolderName || 'Player'})` : 'WR: None'}
+                      </span>
+                      {m.worldRecordTimeMs && isBtUser(m.worldRecordHolderName, m.worldRecordHolderId) ? <BtTag size="xs" /> : null}
+                      <span>{m.petWorldRecordTimeMs ? ` · Pet WR: ${formatRecordTimeMs(m.petWorldRecordTimeMs)}` : ''}</span>
                     </div>
                   </div>
                 ))}
@@ -702,7 +719,11 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
               >
                 <div className="flex items-center justify-between gap-2">
                   <div>
-                    <h3 className="text-base font-black">{acc.name}</h3>
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <h3 className="text-base font-black">{acc.name}</h3>
+                      {isOfficialCubioUser(acc.name, ...acc.accountIds) && <OfficialTag size="xs" />}
+                      {isBtUser(acc.name, ...acc.accountIds) && <BtTag size="xs" />}
+                    </div>
                     <p className="text-[11px] font-mono opacity-65">
                       IDs: {acc.accountIds.join(', ') || 'None'}
                     </p>

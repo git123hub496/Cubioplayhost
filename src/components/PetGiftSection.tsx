@@ -21,9 +21,9 @@ import {
   sendPlayerGift,
 } from '../services/petService';
 import { lookupUserAvatarByUsername, LookedUpShareUser } from '../services/profileService';
-import { isCurrentUserCubio } from '../services/cubioService';
+import { isBtUser, isCurrentUserCubio } from '../services/cubioService';
 import { AvatarRenderer } from './AvatarRenderer';
-import { OfficialTag } from './OfficialTag';
+import { BtTag, OfficialTag } from './OfficialTag';
 import { PetVisual } from './PetVisual';
 import { sounds } from '../services/sound';
 
@@ -493,6 +493,7 @@ export const PetGiftSection: React.FC<PetGiftSectionProps> = ({
                             From {gift.fromUsername}
                           </span>
                           {gift.isCubioGrant && <OfficialTag size="xs" />}
+                          {isBtUser(gift.fromUsername, gift.fromUserId) && <BtTag size="xs" />}
                         </div>
                         {gift.message && (
                           <p className="text-xs text-slate-700 dark:text-slate-200 mt-0.5">

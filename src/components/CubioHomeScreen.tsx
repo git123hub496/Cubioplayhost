@@ -39,7 +39,7 @@ import {
 } from '../services/appTheme';
 import { DancingAvatar } from './DancingAvatar';
 import { AvatarRenderer } from './AvatarRenderer';
-import { OfficialTag } from './OfficialTag';
+import { BtTag, OfficialTag } from './OfficialTag';
 import { MapThumbnail } from './MapThumbnail';
 import { SettingsModal } from './SettingsModal';
 import { ProfileModal } from './ProfileModal';
@@ -57,6 +57,7 @@ import {
   CUBIO_DESCRIPTION,
   fetchCubioAvatar,
   fetchCubioShowcase,
+  isBtUser,
   isOfficialCubioUser,
 } from '../services/cubioService';
 import {
@@ -631,6 +632,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           >
             <AvatarRenderer avatar={avatar} size={22} />
             <span className="max-w-[96px] truncate">{avatar.name || 'Account'}</span>
+            {isBtUser(avatar.name || getCurrentUsername()) && <BtTag size="xs" />}
           </button>
 
           <button
@@ -817,6 +819,9 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                       </span>
                       {getMapAuthorList(m).some((a) => isOfficialCubioUser(a.name, a.id)) && (
                         <OfficialTag size="xs" />
+                      )}
+                      {getMapAuthorList(m).some((a) => isBtUser(a.name, a.id)) && (
+                        <BtTag size="xs" />
                       )}
                     </div>
                   </div>
@@ -1082,8 +1087,11 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   <div className="p-3.5 space-y-2.5">
                     <div>
                       <h3 className="text-sm font-semibold truncate">{m.title}</h3>
-                      <div className="flex items-center justify-between text-[11px] opacity-70 mt-0.5">
-                        <span className="truncate">By {m.authorName || 'Cubio'}</span>
+                      <div className="flex items-center justify-between text-[11px] opacity-70 mt-0.5 gap-2">
+                        <span className="inline-flex items-center gap-1 min-w-0">
+                          <span className="truncate">By {m.authorName || 'Cubio'}</span>
+                          {isBtUser(m.authorName, m.authorId) && <BtTag size="xs" />}
+                        </span>
                         {m.worldRecordTimeMs ? (
                           <span className="flex items-center gap-1 font-medium text-[#994200] dark:text-[#ffae52]">
                             <Trophy className="w-3 h-3" />

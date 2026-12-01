@@ -43,6 +43,7 @@ import { PetDefinition } from '../types';
 import { addCoinsToWallet, getEquippedPetInstances } from '../services/petService';
 import { drawPetOnCanvas } from '../services/petRenderer';
 import { getMyCreatorId } from '../services/mapStorage';
+import { isBtUser } from '../services/cubioService';
 import {
   CollabCursor,
   CollabOp,
@@ -1532,23 +1533,47 @@ export function drawCharacterAvatar(
   if (nameTag) {
     ctx.save();
     ctx.font = 'bold 10px sans-serif';
+    const hasBt = isBtUser(nameTag, avatarConfig.name);
     const textWidth = ctx.measureText(nameTag).width;
+    const btBadgeW = hasBt ? 20 : 0;
+    const btGap = hasBt ? 4 : 0;
+    const totalInnerW = textWidth + btGap + btBadgeW;
     const tagPad = 6;
+    const boxX = x + width / 2 - totalInnerW / 2 - tagPad;
+    const boxW = totalInnerW + tagPad * 2;
     ctx.fillStyle = 'rgba(0, 0, 0, 0.7)';
     ctx.beginPath();
-    ctx.roundRect(x + width / 2 - textWidth / 2 - tagPad, y - 26, textWidth + tagPad * 2, 16, 5);
+    ctx.roundRect(boxX, y - 26, boxW, 16, 5);
     ctx.fill();
     ctx.strokeStyle = 'rgba(255, 255, 255, 0.3)';
     ctx.lineWidth = 1;
     ctx.stroke();
     ctx.fillStyle = '#ffffff';
-    ctx.textAlign = 'center';
+    ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(nameTag, x + width / 2, y - 18);
+    const textX = boxX + tagPad;
+    ctx.fillText(nameTag, textX, y - 18);
+
+    if (hasBt) {
+      const badgeX = textX + textWidth + btGap;
+      const badgeY = y - 24;
+      ctx.fillStyle = 'rgba(139, 92, 246, 0.38)';
+      ctx.beginPath();
+      ctx.roundRect(badgeX, badgeY, btBadgeW, 12, 4);
+      ctx.fill();
+      ctx.strokeStyle = 'rgba(196, 181, 253, 0.75)';
+      ctx.lineWidth = 0.9;
+      ctx.stroke();
+      ctx.fillStyle = '#ede9fe';
+      ctx.font = '900 8px sans-serif';
+      ctx.textAlign = 'center';
+      ctx.fillText('BT', badgeX + btBadgeW / 2, y - 18);
+    }
 
     if (isFinished) {
       ctx.fillStyle = '#10b981';
       ctx.font = 'bold 9px sans-serif';
+      ctx.textAlign = 'center';
       ctx.fillText('Arrived', x + width / 2, y - 35);
     }
     ctx.restore();

@@ -2,6 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Home, Loader2, Radar, RotateCcw, Swords, Trophy, UserRoundSearch, Zap } from 'lucide-react';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { AvatarRenderer } from './AvatarRenderer';
+import { BtTag } from './OfficialTag';
+import { isBtUser } from '../services/cubioService';
 import { AvatarConfig, GameMap } from '../types';
 import { PartyData, getPartyPlayerId } from '../services/partyService';
 import {
@@ -126,12 +128,18 @@ export const MashupsView: React.FC<{ avatar: AvatarConfig; onBack: () => void }>
             <div className="flex items-center justify-center gap-5 sm:gap-8">
               <div className="space-y-1.5">
                 <AvatarRenderer avatar={avatar} size={64} />
-                <div className="text-sm font-black truncate max-w-[8rem]">{avatar.name || 'You'}</div>
+                <div className="text-sm font-black flex items-center justify-center gap-1 max-w-[10rem]">
+                  <span className="truncate">{avatar.name || 'You'}</span>
+                  {isBtUser(avatar.name) && <BtTag size="xs" />}
+                </div>
               </div>
               <div className="text-3xl font-black text-sky-500">VS</div>
               <div className="space-y-1.5">
                 {s.opponent?.avatar ? <AvatarRenderer avatar={s.opponent.avatar} size={64} /> : null}
-                <div className="text-sm font-black truncate max-w-[8rem]">{s.opponent?.name || 'Opponent'}</div>
+                <div className="text-sm font-black flex items-center justify-center gap-1 max-w-[10rem]">
+                  <span className="truncate">{s.opponent?.name || 'Opponent'}</span>
+                  {isBtUser(s.opponent?.name, s.opponent?.id) && <BtTag size="xs" />}
+                </div>
               </div>
             </div>
             {s.map && (
@@ -196,7 +204,10 @@ export const MashupResultsModal: React.FC<{
             <div className="text-lg font-black">{myFinish ? formatTime(myFinish) : '—'}</div>
           </div>
           <div className="rounded-2xl bg-white/60 dark:bg-white/10 p-3">
-            <div className="text-[11px] uppercase opacity-60 truncate">{oppName}</div>
+            <div className="text-[11px] uppercase opacity-60 inline-flex items-center justify-center gap-1 max-w-full">
+              <span className="truncate">{oppName}</span>
+              {isBtUser(oppName, oppId) && <BtTag size="xs" />}
+            </div>
             <div className="text-lg font-black">{oppFinish ? formatTime(oppFinish) : 'Did not finish'}</div>
           </div>
         </div>

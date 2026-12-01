@@ -28,6 +28,8 @@ import {
   unblockChatUser,
 } from '../services/chatService';
 import { AvatarRenderer } from './AvatarRenderer';
+import { BtTag } from './OfficialTag';
+import { isBtUser } from '../services/cubioService';
 import { MapPreviewCard, ReactionBar, ShareMapModal, extractMapIds } from './ChatExtras';
 import {
   PartyData,
@@ -637,6 +639,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           )}
                         </span>
                         <span className="text-xs font-black truncate">{room.name}</span>
+                        {!room.isGroup &&
+                          isBtUser(
+                            room.memberNames.find(
+                              (m) => m.toLowerCase() !== myName.toLowerCase()
+                            ) || room.name
+                          ) && <BtTag size="xs" />}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {roomStatus === 'pending' && (
@@ -702,6 +710,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       >
                         <AvatarRenderer avatar={resolveUserAvatar(member)} size={14} />
                         <span>{member}</span>
+                        {isBtUser(member) && <BtTag size="xs" />}
                         {selectedRoom.isGroup &&
                           member.toLowerCase() !== myName.toLowerCase() &&
                           selectedRoom.memberNames.length > 2 && (
@@ -871,8 +880,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         <ShieldAlert className="w-3 h-3" />
                         <span>Incoming Chat Request</span>
                       </div>
-                      <h3 className="text-lg font-black">
-                        {selectedRoom.createdByName} wants to chat
+                      <h3 className="text-lg font-black inline-flex items-center justify-center gap-1.5 flex-wrap">
+                        <span>{selectedRoom.createdByName}</span>
+                        {isBtUser(selectedRoom.createdByName, selectedRoom.createdById) && (
+                          <BtTag size="xs" />
+                        )}
+                        <span>wants to chat</span>
                       </h3>
                       <p className="text-xs opacity-75">
                         {selectedRoom.isGroup
@@ -997,8 +1010,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               )}
                             </div>
 
-                            <div className="text-xs font-bold">
-                              {msg.senderName} invited the chat to play{' '}
+                            <div className="text-xs font-bold flex items-center gap-1 flex-wrap">
+                              <span>{msg.senderName}</span>
+                              {isBtUser(msg.senderName, msg.senderId) && <BtTag size="xs" />}
+                              <span>invited the chat to play</span>
                               <span className="font-black">
                                 {msg.partyMapTitle || 'Cubio Level'}
                               </span>
@@ -1058,6 +1073,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               <span className="text-[10px] font-black opacity-85">
                                 {msg.senderName}
                               </span>
+                              {isBtUser(msg.senderName, msg.senderId) && <BtTag size="xs" />}
                               {msgTime && (
                                 <span className="text-[10px] font-semibold opacity-60 tabular-nums">
                                   {msgTime}
@@ -1272,6 +1288,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl backdrop-blur-md bg-sky-500/20 border border-sky-400/50 text-xs font-bold"
                     >
                       <span>{m}</span>
+                      {isBtUser(m) && <BtTag size="xs" />}
                       <button
                         type="button"
                         onClick={() =>
@@ -1302,6 +1319,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         >
                           <AvatarRenderer avatar={resolveUserAvatar(u.name, undefined, u.id)} size={14} />
                           <span>+ {u.name}</span>
+                          {isBtUser(u.name, u.id) && <BtTag size="xs" />}
                         </button>
                       ))}
                   </div>

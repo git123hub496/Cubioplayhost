@@ -15,6 +15,8 @@ import {
 } from 'lucide-react';
 import { db } from '../firebase';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
+import { BtTag, OfficialTag } from './OfficialTag';
+import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
 import {
   DeviceRecord,
   DeviceWarning,
@@ -347,7 +349,11 @@ const AccountsTab: React.FC<{
               className="p-3 rounded-2xl backdrop-blur-xl bg-white/45 dark:bg-white/5 border border-white/70 dark:border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
             >
               <div className="min-w-0">
-                <div className="text-sm font-black truncate">{r.username}</div>
+                <div className="text-sm font-black flex items-center gap-1.5 min-w-0">
+                  <span className="truncate">{r.username}</span>
+                  {isOfficialCubioUser(r.username, r.id) && <OfficialTag size="xs" />}
+                  {isBtUser(r.username, r.id) && <BtTag size="xs" />}
+                </div>
                 <div className="text-[11px] font-semibold opacity-75 truncate">
                   {r.coins.toLocaleString()} coins · {r.petsCount} pets · {r.mapsCount} maps · {r.worldsCount} worlds
                   {r.email ? ` · ${r.email}` : ''}

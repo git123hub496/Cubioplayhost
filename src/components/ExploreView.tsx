@@ -63,12 +63,13 @@ import {
 } from '../services/appTheme';
 import { MapThumbnail } from './MapThumbnail';
 import { RemixTreeModal } from './RemixTreeModal';
-import { OfficialTag } from './OfficialTag';
+import { BtTag, OfficialTag } from './OfficialTag';
 import { DancingAvatar } from './DancingAvatar';
 import {
   CUBIO_DEFAULT_AVATAR,
   CUBIO_DESCRIPTION,
   fetchCubioAvatar,
+  isBtUser,
   isOfficialCubioUser,
 } from '../services/cubioService';
 
@@ -733,6 +734,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                               isMine ? avatar.name : worldItem.authorName,
                               isMine ? myCreatorId : worldItem.authorId
                             ) && <OfficialTag size="xs" />}
+                            {isBtUser(
+                              isMine ? avatar.name : worldItem.authorName,
+                              isMine ? myCreatorId : worldItem.authorId
+                            ) && <BtTag size="xs" />}
                           </button>
                           <div className="flex items-center gap-3 tabular-nums">
                             <span>{worldItem.levels.length} Stages</span>
@@ -1270,6 +1275,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                                   mapItem.worldRecordHolderName,
                                   mapItem.worldRecordHolderId
                                 ) && <OfficialTag size="xs" />}
+                                {isBtUser(
+                                  mapItem.worldRecordHolderName,
+                                  mapItem.worldRecordHolderId
+                                ) && <BtTag size="xs" />}
                               </div>
                             <span className="font-mono font-black text-amber-800 dark:text-amber-200 tabular-nums shrink-0">
                               {formatRecordTimeMs(mapItem.worldRecordTimeMs)}
@@ -1310,6 +1319,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                               >
                                 {mapItem.petWorldRecordHolderName || 'Player'}
                               </button>
+                              {isBtUser(
+                                mapItem.petWorldRecordHolderName,
+                                mapItem.petWorldRecordHolderId
+                              ) && <BtTag size="xs" />}
                             </div>
                             <span className="font-mono font-black text-pink-800 dark:text-pink-200 tabular-nums shrink-0">
                               {formatRecordTimeMs(mapItem.petWorldRecordTimeMs)}
@@ -1327,6 +1340,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                           const hasOfficialCubio = authorList.some((a) =>
                             isOfficialCubioUser(a.name, a.id)
                           );
+                          const hasBtUser = authorList.some((a) => isBtUser(a.name, a.id));
                           if (hasCoAuthors) {
                             return (
                               <button
@@ -1349,6 +1363,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                                 <User className="w-3 h-3 shrink-0" />
                                 <span className="truncate">Made by {formatMapAuthors(mapItem)}</span>
                                 {hasOfficialCubio && <OfficialTag size="xs" />}
+                                {hasBtUser && <BtTag size="xs" />}
                               </button>
                             );
                           }
@@ -1367,6 +1382,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                               <span>Created by You ({avatar.name})</span>
                               {isOfficialCubioUser(avatar.name, myCreatorId) && (
                                 <OfficialTag size="xs" />
+                              )}
+                              {isBtUser(avatar.name, myCreatorId) && (
+                                <BtTag size="xs" />
                               )}
                             </button>
                           ) : (
@@ -1387,6 +1405,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                               <span>By {mapItem.authorName || 'Community Creator'}</span>
                               {isOfficialCubioUser(mapItem.authorName, mapItem.authorId) && (
                                 <OfficialTag size="xs" />
+                              )}
+                              {isBtUser(mapItem.authorName, mapItem.authorId) && (
+                                <BtTag size="xs" />
                               )}
                             </button>
                           );

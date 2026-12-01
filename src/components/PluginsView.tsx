@@ -31,8 +31,8 @@ import {
 } from '../services/pluginService';
 import { PluginDesignStudio } from './PluginDesignStudio';
 import { ProfileModal } from './ProfileModal';
-import { OfficialTag } from './OfficialTag';
-import { isOfficialCubioUser } from '../services/cubioService';
+import { BtTag, OfficialTag } from './OfficialTag';
+import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
 import { sounds } from '../services/sound';
 import {
   GlobalSeasonalBackdrop,
@@ -378,6 +378,9 @@ export const PluginsView: React.FC<PluginsViewProps> = ({
                                 <span>By {plg.authorName}</span>
                                 {isOfficialCubioUser(plg.authorName, plg.authorId) && (
                                   <OfficialTag size="xs" />
+                                )}
+                                {isBtUser(plg.authorName, plg.authorId) && (
+                                  <BtTag size="xs" />
                                 )}
                               </button>
                               <span>· {plg.items.length} item(s)</span>

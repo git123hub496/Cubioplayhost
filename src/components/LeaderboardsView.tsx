@@ -30,8 +30,8 @@ import { getMyProfile } from '../services/profileService';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { DancingAvatar } from './DancingAvatar';
 import { ProfileModal } from './ProfileModal';
-import { OfficialTag } from './OfficialTag';
-import { isOfficialCubioUser } from '../services/cubioService';
+import { BtTag, OfficialTag } from './OfficialTag';
+import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
 import { sounds } from '../services/sound';
 
 interface LeaderboardsViewProps {
@@ -286,6 +286,9 @@ export const LeaderboardsView: React.FC<LeaderboardsViewProps> = ({
             {isOfficialCubioUser(entry.name, entry.playerId) && (
               <OfficialTag size="xs" />
             )}
+            {isBtUser(entry.name, entry.playerId) && (
+              <BtTag size="xs" />
+            )}
           </div>
           <div className="text-xs text-slate-600 dark:text-slate-300 truncate min-h-[16px]">
             {getSecondarySummary(entry)}
@@ -467,6 +470,9 @@ export const LeaderboardsView: React.FC<LeaderboardsViewProps> = ({
                             </span>
                             {isOfficialCubioUser(entry.name, entry.playerId) && (
                               <OfficialTag size="xs" />
+                            )}
+                            {isBtUser(entry.name, entry.playerId) && (
+                              <BtTag size="xs" />
                             )}
                             {mine && (
                               <span className="text-[11px] font-bold text-indigo-700 dark:text-sky-300 shrink-0">

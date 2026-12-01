@@ -29,6 +29,21 @@ export function isOfficialCubioUser(name?: string, id?: string): boolean {
   return cleanName === 'cubio' || cleanId === 'cubio';
 }
 
+const BT_ACCOUNT_NAMES = new Set([
+  'sebby',
+  'dominicr',
+  'elsbeth',
+  'elizabeth',
+  'winston-_',
+  'august_',
+]);
+
+export function isBtUser(name?: string, id?: string): boolean {
+  const cleanName = (name || '').trim().toLowerCase();
+  const cleanId = (id || '').trim().toLowerCase();
+  return BT_ACCOUNT_NAMES.has(cleanName) || BT_ACCOUNT_NAMES.has(cleanId);
+}
+
 export function isCurrentUserCubio(avatarName?: string): boolean {
   if ((avatarName || '').trim().toLowerCase() === 'cubio') return true;
   if ((getCurrentUsername() || '').trim().toLowerCase() === 'cubio') return true;

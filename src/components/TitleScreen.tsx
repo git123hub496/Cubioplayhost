@@ -31,8 +31,8 @@ import {
   formatMapAuthors,
   getMapAuthorList,
 } from '../services/mapStorage';
-import { CUBIO_DEFAULT_AVATAR, isOfficialCubioUser } from '../services/cubioService';
-import { OfficialTag } from './OfficialTag';
+import { CUBIO_DEFAULT_AVATAR, isBtUser, isOfficialCubioUser } from '../services/cubioService';
+import { BtTag, OfficialTag } from './OfficialTag';
 import { DEFAULT_MAPS } from '../services/defaultMaps';
 import { sounds } from '../services/sound';
 import {
@@ -635,6 +635,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
           >
             <AvatarRenderer avatar={avatar} size={22} />
             <span className="hidden sm:inline max-w-[110px] truncate">{avatar.name || 'White Square'}</span>
+            {isBtUser(avatar.name || getCurrentUsername()) && <BtTag size="xs" />}
           </button>
 
           <button
@@ -714,6 +715,9 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     </span>
                     {getMapAuthorList(m).some((a) => isOfficialCubioUser(a.name, a.id)) && (
                       <OfficialTag size="xs" />
+                    )}
+                    {getMapAuthorList(m).some((a) => isBtUser(a.name, a.id)) && (
+                      <BtTag size="xs" />
                     )}
                     {m.isAiGenerated && (
                       <>
@@ -1004,6 +1008,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
                     <span className="max-w-[140px] truncate">
                       {getCurrentUsername() || avatar.name || 'Player'}
                     </span>
+                    {isBtUser(getCurrentUsername() || avatar.name) && <BtTag size="xs" />}
                   </div>
                   <button
                     type="button"
@@ -1635,10 +1640,13 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               </nav>
             </div>
 
-            <div className="pt-3 mt-3 border-t border-slate-200/80 dark:border-white/15 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between shrink-0">
+            <div className="pt-3 mt-3 border-t border-slate-200/80 dark:border-white/15 text-[11px] text-slate-600 dark:text-slate-300 flex items-center justify-between gap-2 shrink-0">
               <span>Signed in as</span>
-              <span className="font-bold text-slate-900 dark:text-white truncate max-w-[140px]">
-                {getCurrentUsername() || avatar.name || 'Player'}
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <span className="font-bold text-slate-900 dark:text-white truncate max-w-[140px]">
+                  {getCurrentUsername() || avatar.name || 'Player'}
+                </span>
+                {isBtUser(getCurrentUsername() || avatar.name) && <BtTag size="xs" />}
               </span>
             </div>
           </aside>

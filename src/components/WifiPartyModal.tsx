@@ -39,6 +39,8 @@ import {
   resolveWorldStageMap,
 } from '../services/worldStorage';
 import { AvatarRenderer } from './AvatarRenderer';
+import { BtTag } from './OfficialTag';
+import { isBtUser } from '../services/cubioService';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { MapThumbnail } from './MapThumbnail';
 import { sounds } from '../services/sound';
@@ -1164,9 +1166,12 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
                       <div className="flex items-center gap-3 min-w-0">
                         <AvatarRenderer avatar={p.avatar} size={28} />
                         <div className="min-w-0">
-                          <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
-                            {p.name}
-                            {p.id === myId ? ' (You)' : ''}
+                          <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5 min-w-0">
+                            <span className="truncate">
+                              {p.name}
+                              {p.id === myId ? ' (You)' : ''}
+                            </span>
+                            {isBtUser(p.name, p.id) && <BtTag size="xs" />}
                           </div>
                           {!isOnline && (
                             <div className="text-[10px] font-semibold text-slate-500 dark:text-slate-300">
@@ -1540,8 +1545,11 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
                                   </span>
                                 )}
                               </div>
-                              <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
-                                {m.theme} · {m.difficulty} · By {m.authorName || 'Creator'}
+                              <div className="text-[11px] text-slate-600 dark:text-slate-300 flex items-center gap-1 flex-wrap">
+                                <span className="truncate">
+                                  {m.theme} · {m.difficulty} · By {m.authorName || 'Creator'}
+                                </span>
+                                {isBtUser(m.authorName, m.authorId) && <BtTag size="xs" />}
                               </div>
                             </div>
                           </div>
@@ -1586,8 +1594,11 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
                                 </span>
                               )}
                             </div>
-                            <div className="text-[11px] text-slate-600 dark:text-slate-300">
-                              {w.levels.length} Stages · By {w.authorName || 'Creator'}
+                            <div className="text-[11px] text-slate-600 dark:text-slate-300 flex items-center gap-1 flex-wrap">
+                              <span>
+                                {w.levels.length} Stages · By {w.authorName || 'Creator'}
+                              </span>
+                              {isBtUser(w.authorName, w.authorId) && <BtTag size="xs" />}
                             </div>
                           </div>
                           <button

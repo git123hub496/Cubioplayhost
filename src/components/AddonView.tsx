@@ -37,8 +37,8 @@ import {
 import { ElementThumbnail } from './ElementThumbnail';
 import { ThemeEditorModal } from './ThemeEditorModal';
 import { ProfileModal } from './ProfileModal';
-import { OfficialTag } from './OfficialTag';
-import { isOfficialCubioUser } from '../services/cubioService';
+import { BtTag, OfficialTag } from './OfficialTag';
+import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
 import { sounds } from '../services/sound';
 import { incrementProfileStat } from '../services/profileService';
 import { getMyCreatorId } from '../services/mapStorage';
@@ -1018,6 +1018,9 @@ export const AddonView: React.FC<AddonViewProps> = ({
                                       {isOfficialCubioUser(addon.authorName, addon.authorId) && (
                                         <OfficialTag size="xs" />
                                       )}
+                                      {isBtUser(addon.authorName, addon.authorId) && (
+                                        <BtTag size="xs" />
+                                      )}
                                     </button>
                                   )}
                                 </div>
@@ -1126,6 +1129,9 @@ export const AddonView: React.FC<AddonViewProps> = ({
                                     <span>By {addon.authorName}</span>
                                     {isOfficialCubioUser(addon.authorName, addon.authorId) && (
                                       <OfficialTag size="xs" />
+                                    )}
+                                    {isBtUser(addon.authorName, addon.authorId) && (
+                                      <BtTag size="xs" />
                                     )}
                                   </button>
                                 )}

@@ -30,3 +30,29 @@ export const OfficialTag: React.FC<OfficialTagProps> = ({
     </span>
   );
 };
+
+interface BtTagProps {
+  size?: 'xs' | 'sm' | 'md';
+  className?: string;
+}
+
+export const BtTag: React.FC<BtTagProps> = ({
+  size = 'xs',
+  className = '',
+}) => {
+  const sizeClasses =
+    size === 'md'
+      ? 'px-2.5 py-0.5 text-xs'
+      : size === 'sm'
+      ? 'px-2 py-0.5 text-[11px]'
+      : 'px-1.5 py-0.5 text-[10px]';
+
+  return (
+    <span
+      title="BT"
+      className={`inline-flex items-center justify-center rounded-full backdrop-blur-md bg-violet-500/20 dark:bg-violet-400/20 border border-violet-400/55 text-violet-900 dark:text-violet-200 font-black tracking-wider uppercase shrink-0 leading-none ${sizeClasses} ${className}`}
+    >
+      BT
+    </span>
+  );
+};

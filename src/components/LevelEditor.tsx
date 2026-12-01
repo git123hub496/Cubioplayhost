@@ -49,7 +49,7 @@ import {
   isCensoredMapTitle,
 } from '../services/profanityFilter';
 import { lookupUserAvatarByUsername, LookedUpShareUser } from '../services/profileService';
-import { isOfficialCubioUser } from '../services/cubioService';
+import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
 import {
   CollabCursor,
   CollabMetaPatch,
@@ -69,7 +69,7 @@ import {
   shareMapWithUser,
 } from '../services/mapCollabService';
 import { AvatarRenderer } from './AvatarRenderer';
-import { OfficialTag } from './OfficialTag';
+import { BtTag, OfficialTag } from './OfficialTag';
 import { ProfileModal } from './ProfileModal';
 import {
   Play,
@@ -9267,6 +9267,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                         {collab.avatar && <AvatarRenderer avatar={collab.avatar} size={14} />}
                         <span>{collab.name}</span>
                         {isOfficialCubioUser(collab.name, collab.id) && <OfficialTag size="xs" />}
+                        {isBtUser(collab.name, collab.id) && <BtTag size="xs" />}
                       </span>
                     ))}
                   </div>
@@ -9796,6 +9797,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                           {rc.name}
                         </span>
                         {isOfficialCubioUser(rc.name) && <OfficialTag />}
+                        {isBtUser(rc.name) && <BtTag />}
                         <span className="text-[9px] font-bold text-amber-300 uppercase tracking-wider">
                           {rc.isDead ? 'Respawning' : 'Verifying'}
                         </span>
@@ -9884,6 +9886,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                         {rc.name}
                       </span>
                       {isOfficialCubioUser(rc.name) && <OfficialTag />}
+                      {isBtUser(rc.name) && <BtTag />}
                     </div>
                   </div>
                 );
@@ -9938,6 +9941,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                             {hoveredCursor.name}
                           </span>
                           {isOfficialCubioUser(hoveredCursor.name) && <OfficialTag />}
+                          {isBtUser(hoveredCursor.name) && <BtTag />}
                         </div>
                         <div className="text-[10px] font-bold text-slate-300 truncate">
                           {hoveredCursor.mode === 'verifying'
@@ -10236,6 +10240,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                 <span>Made by {formatMapAuthors(map)}</span>
                 {getMapAuthorList(map).some((a) => isOfficialCubioUser(a.name, a.id)) && (
                   <OfficialTag size="xs" />
+                )}
+                {getMapAuthorList(map).some((a) => isBtUser(a.name, a.id)) && (
+                  <BtTag size="xs" />
                 )}
               </p>
               <p className="text-xs text-slate-600 dark:text-slate-300">
