@@ -20,6 +20,7 @@ import { AvatarConfig, ChatMessage, ChatRoom } from '../types';
 import { getMyCreatorId, getCurrentUsername } from './mapStorage';
 import { censorMapTitleForDisplay } from './profanityFilter';
 import { getChatDayStartIso, isChatTimestampExpired } from './chatReset';
+import { stripLocalSkinFromAvatar } from './avatarStyle';
 
 const LOCAL_CHAT_ROOMS_KEY = 'cag_local_chat_rooms_v1';
 const LOCAL_CHAT_MSGS_PREFIX = 'cag_local_chat_msgs_v1_';
@@ -988,7 +989,10 @@ export async function sendChatMessage(
   if (!senderAvatarJson) {
     try {
       const rawAv = localStorage.getItem('cag_player_avatar');
-      if (rawAv) senderAvatarJson = rawAv.slice(0, 1200);
+      if (rawAv) {
+        const parsedAv = JSON.parse(rawAv);
+        senderAvatarJson = JSON.stringify(stripLocalSkinFromAvatar(parsedAv)).slice(0, 1200);
+      }
     } catch {}
   }
   const cleanText = censorMapTitleForDisplay(params.text.trim(), '...').slice(0, 500);

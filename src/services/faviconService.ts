@@ -1,5 +1,9 @@
 import { AvatarConfig } from '../types';
-import { getAvatarBodyPalette } from './avatarStyle';
+import {
+  getAvatarBodyPalette,
+  isValidCubeSkinDataUrl,
+  SKIN_CUBE_ACCENT,
+} from './avatarStyle';
 
 function escapeXml(str: string): string {
   return String(str)
@@ -137,6 +141,11 @@ function renderFaviconHat(avatar: AvatarConfig): string {
       return `<path d="M 32 3 L 35 8 L 29 8 Z" fill="#573d2a" />
         <path d="M 16 19 C 16 8 48 8 48 19 Z" fill="#78350f" />
         <rect x="14" y="17.5" width="36" height="3.5" rx="1.5" fill="#92400e" />`;
+    case 'cubiomas2026':
+      return `<path d="M 18 19 C 20 8 44 8 46 19 Z" fill="#dc2626" />
+        <path d="M 25 18 L 32 7 L 39 18 Z" fill="#15803d" />
+        <rect x="15" y="16.5" width="34" height="4.5" rx="2.2" fill="#f8fafc" stroke="#bae6fd" stroke-width="1" />
+        <circle cx="32" cy="6" r="3.2" fill="#facc15" />`;
     default:
       return '';
   }
@@ -237,30 +246,50 @@ export function buildAvatarFaviconDataUrl(avatar: AvatarConfig): string {
   const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(avatar.color || '')
     ? avatar.color
     : '#ffffff';
+  const hasSkin = isValidCubeSkinDataUrl(avatar.customSkinImg);
   const palette = getAvatarBodyPalette(safeColor);
   const hatMarkup = renderFaviconHat(avatar);
   const eyesMarkup = renderFaviconEyes(
     avatar.eyeStyle || 'normal',
-    palette.inkColor,
-    palette.catchlightColor
+    hasSkin ? '#162436' : palette.inkColor,
+    hasSkin ? '#ffffff' : palette.catchlightColor
   );
 
+  const skinBodyMarkup = hasSkin
+    ? `<defs>
+        <linearGradient id="bgGlow" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#e0f2fe" />
+          <stop offset="100%" stop-color="#ede9fe" />
+        </linearGradient>
+        <clipPath id="skinFaceClip">
+          <rect x="13" y="18" width="38" height="34" rx="10" />
+        </clipPath>
+      </defs>
+      <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bgGlow)" />
+      <rect x="13" y="19" width="38" height="39" rx="10" fill="${escapeXml(SKIN_CUBE_ACCENT.orangeBevel)}" />
+      <rect x="13" y="18" width="38" height="34" rx="10" fill="${escapeXml(SKIN_CUBE_ACCENT.whiteBase)}" />
+      <image href="${escapeXml(avatar.customSkinImg!)}" x="13" y="18" width="38" height="34" preserveAspectRatio="xMidYMid slice" clip-path="url(#skinFaceClip)" />
+      <rect x="14" y="19" width="36" height="32" rx="9" fill="none" stroke="#ffffff" stroke-opacity="0.65" stroke-width="1" />
+      <rect x="13" y="18" width="38" height="34" rx="10" fill="none" stroke="${escapeXml(SKIN_CUBE_ACCENT.orangeOutline)}" stroke-width="1.6" />
+      <rect x="15" y="19.5" width="34" height="12" rx="6" fill="#ffffff" fill-opacity="0.4" />`
+    : `<defs>
+        <linearGradient id="bgGlow" x1="0" y1="0" x2="1" y2="1">
+          <stop offset="0%" stop-color="#e0f2fe" />
+          <stop offset="100%" stop-color="#ede9fe" />
+        </linearGradient>
+        <linearGradient id="faceGrad" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="${escapeXml(palette.faceHighlight)}" />
+          <stop offset="30%" stop-color="${escapeXml(palette.faceColor)}" />
+          <stop offset="100%" stop-color="${escapeXml(palette.faceLowlight)}" />
+        </linearGradient>
+      </defs>
+      <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bgGlow)" />
+      <rect x="13" y="19" width="38" height="39" rx="10" fill="${escapeXml(palette.bevelColor)}" />
+      <rect x="13" y="18" width="38" height="34" rx="10" fill="url(#faceGrad)" stroke="${escapeXml(palette.outlineColor)}" stroke-width="1.2" />
+      <rect x="15" y="19.5" width="34" height="12" rx="6" fill="#ffffff" fill-opacity="0.32" />`;
+
   const svg = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
-    <defs>
-      <linearGradient id="bgGlow" x1="0" y1="0" x2="1" y2="1">
-        <stop offset="0%" stop-color="#e0f2fe" />
-        <stop offset="100%" stop-color="#ede9fe" />
-      </linearGradient>
-      <linearGradient id="faceGrad" x1="0" y1="0" x2="0" y2="1">
-        <stop offset="0%" stop-color="${escapeXml(palette.faceHighlight)}" />
-        <stop offset="30%" stop-color="${escapeXml(palette.faceColor)}" />
-        <stop offset="100%" stop-color="${escapeXml(palette.faceLowlight)}" />
-      </linearGradient>
-    </defs>
-    <rect x="2" y="2" width="60" height="60" rx="16" fill="url(#bgGlow)" />
-    <rect x="13" y="19" width="38" height="39" rx="10" fill="${escapeXml(palette.bevelColor)}" />
-    <rect x="13" y="18" width="38" height="34" rx="10" fill="url(#faceGrad)" stroke="${escapeXml(palette.outlineColor)}" stroke-width="1.2" />
-    <rect x="15" y="19.5" width="34" height="12" rx="6" fill="#ffffff" fill-opacity="0.32" />
+    ${skinBodyMarkup}
     ${eyesMarkup}
     ${hatMarkup}
   </svg>`;

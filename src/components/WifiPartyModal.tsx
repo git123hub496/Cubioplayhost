@@ -44,6 +44,7 @@ import { isBtUser } from '../services/cubioService';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { MapThumbnail } from './MapThumbnail';
 import { sounds } from '../services/sound';
+import { isValidCubeSkinDataUrl } from '../services/avatarStyle';
 import {
   Wifi,
   Globe,
@@ -57,6 +58,7 @@ import {
   Radio,
   ArrowRight,
   AlertCircle,
+  AlertTriangle,
   Eye,
   EyeOff,
   Layers,
@@ -551,6 +553,15 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
         </div>
       )}
 
+      {isValidCubeSkinDataUrl(avatar.customSkinImg) && (
+        <div className="mb-4 p-3.5 rounded-2xl backdrop-blur-2xl bg-amber-500/15 border border-amber-400/50 text-xs text-amber-950 dark:text-amber-100 font-bold flex items-center gap-2.5 shadow-sm">
+          <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" />
+          <span>
+            Custom cube skins are local only and will not show in multiplayer rooms. You and other players will see your Cube Color instead.
+          </span>
+        </div>
+      )}
+
       {!party ? (
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
           {/* Host / Share a Room Code */}
@@ -913,7 +924,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
                     className="p-3.5 rounded-2xl backdrop-blur-xl bg-white/75 hover:bg-white dark:bg-white/[0.09] dark:hover:bg-white/[0.15] border border-white dark:border-white/15 flex items-center justify-between gap-3 transition shadow-sm"
                   >
                     <div className="flex items-center gap-3 min-w-0">
-                      <AvatarRenderer avatar={room.hostAvatar} size={32} />
+                      <AvatarRenderer avatar={room.hostAvatar} size={32} hideSkin />
                       <div className="min-w-0">
                         <div className="flex items-center gap-2">
                           <span className="text-sm font-black text-slate-900 dark:text-white truncate">
@@ -1164,7 +1175,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
                       className="p-3 rounded-2xl backdrop-blur-xl bg-white/75 dark:bg-white/10 border border-white dark:border-white/15 flex items-center justify-between gap-2"
                     >
                       <div className="flex items-center gap-3 min-w-0">
-                        <AvatarRenderer avatar={p.avatar} size={28} />
+                        <AvatarRenderer avatar={p.avatar} size={28} hideSkin />
                         <div className="min-w-0">
                           <div className="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-1.5 min-w-0">
                             <span className="truncate">

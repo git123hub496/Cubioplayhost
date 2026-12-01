@@ -10,6 +10,7 @@ import {
 } from 'firebase/auth';
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { getMyProfile } from './profileService';
+import { attachLocalSkinToAvatar, stripLocalSkinFromAvatar } from './avatarStyle';
 import { PlayerProfile, AvatarConfig } from '../types';
 
 export type AuthProviderType = 'password' | 'google' | 'apple' | 'microsoft';
@@ -346,7 +347,7 @@ export async function loginWithAccount(
       try {
         if (pData.avatarJson) avatar = JSON.parse(pData.avatarJson);
       } catch {}
-      avatar = { ...avatar, name: data.username };
+      avatar = attachLocalSkinToAvatar({ ...stripLocalSkinFromAvatar(avatar), name: data.username });
 
       loadedProfile = {
         id: profileId,
@@ -361,13 +362,13 @@ export async function loginWithAccount(
         updatedAt: String(pData.updatedAt || new Date().toISOString()),
       };
     } else {
-      const defaultAvatar: AvatarConfig = {
+      const defaultAvatar: AvatarConfig = attachLocalSkinToAvatar({
         name: data.username,
         color: '#ffffff',
         eyeStyle: 'normal',
         hat: 'none',
         trail: 'none',
-      };
+      });
       loadedProfile = {
         id: profileId,
         name: data.username,
@@ -464,10 +465,10 @@ export async function createAccountWithPassword(
       updatedAt: now,
     };
 
-    const initialAvatar: AvatarConfig = {
+    const initialAvatar: AvatarConfig = stripLocalSkinFromAvatar({
       ...newProfile.avatar,
       name: trimmedUser,
-    };
+    });
     const avatarJson = JSON.stringify(initialAvatar);
 
     const accountData: AccountRecord & { avatarJson: string } = {
@@ -498,10 +499,12 @@ export async function createAccountWithPassword(
       }),
     ]);
 
+    const localAvatar = attachLocalSkinToAvatar(newProfile.avatar);
+    const localNewProfile = { ...newProfile, avatar: localAvatar };
     localStorage.setItem('cag_party_player_id', newProfileId);
     localStorage.setItem('cag_my_creator_id', newProfileId);
-    localStorage.setItem('cag_player_profile', JSON.stringify(newProfile));
-    localStorage.setItem('cag_player_avatar', JSON.stringify(newProfile.avatar));
+    localStorage.setItem('cag_player_profile', JSON.stringify(localNewProfile));
+    localStorage.setItem('cag_player_avatar', JSON.stringify(localAvatar));
 
     saveStoredAuthSession({
       username: trimmedUser,
@@ -558,10 +561,10 @@ export async function changeUsernameAndSyncAllMaps(
   const newUserDocId = normalizeAccountId(trimmedNew);
 
   try {
-    const syncedAvatar: AvatarConfig = {
+    const syncedAvatar: AvatarConfig = stripLocalSkinFromAvatar({
       ...profile.avatar,
       name: trimmedNew,
-    };
+    });
     const avatarJson = JSON.stringify(syncedAvatar);
 
     // 1. Update Firestore profile document
@@ -1066,7 +1069,7 @@ export async function loginWithEmailCode(
       try {
         if (pData.avatarJson) avatar = JSON.parse(pData.avatarJson);
       } catch {}
-      avatar = { ...avatar, name: data.username };
+      avatar = attachLocalSkinToAvatar({ ...stripLocalSkinFromAvatar(avatar), name: data.username });
 
       loadedProfile = {
         id: profileId,
@@ -1084,13 +1087,13 @@ export async function loginWithEmailCode(
       loadedProfile = {
         id: profileId,
         name: data.username,
-        avatar: {
+        avatar: attachLocalSkinToAvatar({
           name: data.username,
           color: '#ffffff',
           eyeStyle: 'normal',
           hat: 'none',
           trail: 'none',
-        },
+        }),
         isPublic: true,
         mapsCleared: 0,
         mapsCreated: 0,
@@ -1330,7 +1333,7 @@ export async function completePendingFirebaseEmailLink(): Promise<{
       try {
         if (pData.avatarJson) avatar = JSON.parse(String(pData.avatarJson));
       } catch {}
-      avatar = { ...avatar, name: data.username };
+      avatar = attachLocalSkinToAvatar({ ...stripLocalSkinFromAvatar(avatar), name: data.username });
 
       const loadedProfile: PlayerProfile = {
         id: profileId,
@@ -1467,7 +1470,7 @@ async function signInWithFederatedProvider(
         loadedProfile = {
           id: profileId,
           name: resolvedName,
-          avatar,
+          avatar: attachLocalSkinToAvatar(stripLocalSkinFromAvatar(avatar)),
           isPublic: pData.isPublic !== undefined ? Boolean(pData.isPublic) : true,
           mapsCleared: Number(pData.mapsCleared || 0),
           mapsCreated: Number(pData.mapsCreated || 0),
@@ -1482,13 +1485,13 @@ async function signInWithFederatedProvider(
     }
 
     if (!loadedProfile) {
-      const defaultAvatar: AvatarConfig = {
+      const defaultAvatar: AvatarConfig = attachLocalSkinToAvatar({
         name: fallbackName,
         color: '#ffffff',
         eyeStyle: 'normal',
         hat: 'none',
         trail: 'none',
-      };
+      });
 
       loadedProfile = {
         id: profileId,
@@ -1504,6 +1507,7 @@ async function signInWithFederatedProvider(
       };
 
       try {
+        const cloudSafeAvatarJson = JSON.stringify(stripLocalSkinFromAvatar(loadedProfile.avatar));
         const accountData: AccountRecord & { avatarJson: string } = {
           username: loadedProfile.name,
           usernameLower: loadedProfile.name.toLowerCase(),
@@ -1511,7 +1515,7 @@ async function signInWithFederatedProvider(
           profileId,
           email: user.email || '',
           provider: providerKey,
-          avatarJson: JSON.stringify(loadedProfile.avatar),
+          avatarJson: cloudSafeAvatarJson,
           createdAt: now,
           updatedAt: now,
         };
@@ -1520,7 +1524,7 @@ async function signInWithFederatedProvider(
             id: profileId,
             name: loadedProfile.name,
             nameLower: loadedProfile.name.toLowerCase(),
-            avatarJson: JSON.stringify(loadedProfile.avatar),
+            avatarJson: cloudSafeAvatarJson,
             isPublic: true,
             mapsCleared: 0,
             mapsCreated: 0,
@@ -1545,7 +1549,7 @@ async function signInWithFederatedProvider(
             profileId,
             email: user.email || '',
             provider: providerKey,
-            avatarJson: JSON.stringify(loadedProfile.avatar),
+            avatarJson: JSON.stringify(stripLocalSkinFromAvatar(loadedProfile.avatar)),
             updatedAt: now,
           },
           { merge: true }

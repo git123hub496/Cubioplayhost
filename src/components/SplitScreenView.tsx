@@ -17,6 +17,7 @@ import {
 import { sounds } from '../services/sound';
 import { GameCanvas } from './GameCanvas';
 import { getThemeBackgroundClass, getThemeHeaderClass, useAppTheme } from '../services/appTheme';
+import { stripLocalSkinFromAvatar } from '../services/avatarStyle';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -92,11 +93,11 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
     const baseColor = (avatar.color || '#ffffff').toLowerCase();
     const p2Color =
       baseColor === '#38bdf8' || baseColor === '#0ea5e9' ? '#f43f5e' : '#38bdf8';
-    return {
+    return stripLocalSkinFromAvatar({
       ...avatar,
       name: 'Player 2',
       color: p2Color,
-    };
+    });
   }, [avatar]);
 
   const p1Meta = useMemo(() => ({ name: p1Avatar.name || 'Player 1', avatar: p1Avatar }), [p1Avatar]);

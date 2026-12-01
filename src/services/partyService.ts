@@ -1,5 +1,6 @@
 // Party real-time multiplayer service (Rooms Wi-Fi LAN & Online WebRTC P2P + Relay & Static Cloud Fallback)
 import { AvatarConfig, GameMap, GameWorld } from '../types';
+import { stripLocalSkinFromAvatar } from './avatarStyle';
 
 export const DEFAULT_AVATAR: AvatarConfig = {
   name: 'Player',
@@ -876,7 +877,7 @@ function notifyPartyListeners(nextParty: PartyData | null) {
     const myId = getPartyPlayerId();
     const myEntry = nextParty.players?.[myId];
     if (myEntry?.avatar) {
-      lastAvatarUsed = myEntry.avatar;
+      lastAvatarUsed = stripLocalSkinFromAvatar(myEntry.avatar);
     }
     if (myEntry?.deviceRole) {
       lastRoleUsed = myEntry.deviceRole;
@@ -912,10 +913,11 @@ function sendRejoinPayload(socket: WebSocket, partySnapshot: PartyData) {
   if (socket.readyState !== WebSocket.OPEN) return;
   const myId = getPartyPlayerId();
   const selfPlayer = partySnapshot.players?.[myId];
-  const avatarToSend =
+  const avatarToSend = stripLocalSkinFromAvatar(
     lastAvatarUsed.name !== 'Player'
       ? lastAvatarUsed
-      : selfPlayer?.avatar || lastAvatarUsed;
+      : selfPlayer?.avatar || lastAvatarUsed
+  );
 
   socket.send(
     JSON.stringify({
@@ -1542,7 +1544,8 @@ export async function createWifiParty(
     window.clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
-  lastAvatarUsed = avatar;
+  const cleanAvatar = stripLocalSkinFromAvatar(avatar);
+  lastAvatarUsed = cleanAvatar;
   lastRoleUsed = deviceRole;
   const playerId = getPartyPlayerId();
 
@@ -1563,8 +1566,8 @@ export async function createWifiParty(
           type: 'create_party',
           scope,
           playerId,
-          name: avatar.name || 'Player',
-          avatar,
+          name: cleanAvatar.name || 'Player',
+          avatar: cleanAvatar,
           deviceRole,
           mapData,
           ...(worldData ? { worldData, worldStageIndex } : {}),
@@ -1580,8 +1583,8 @@ export async function createWifiParty(
     const nowIso = new Date().toISOString();
     const hostPlayer: PartyPlayer = {
       id: playerId,
-      name: avatar.name || 'Host',
-      avatar,
+      name: cleanAvatar.name || 'Host',
+      avatar: cleanAvatar,
       pos: null,
       deviceRole,
       voiceEnabled: false,
@@ -1593,7 +1596,7 @@ export async function createWifiParty(
       originalHostId: playerId,
       hostId: playerId,
       hostName: hostPlayer.name,
-      hostAvatar: avatar,
+      hostAvatar: cleanAvatar,
       players: { [playerId]: hostPlayer },
       playerCount: 1,
       maxPlayers: clampedMaxPlayers,
@@ -1638,7 +1641,8 @@ export async function joinWifiParty(
     window.clearTimeout(reconnectTimer);
     reconnectTimer = null;
   }
-  lastAvatarUsed = avatar;
+  const cleanAvatar = stripLocalSkinFromAvatar(avatar);
+  lastAvatarUsed = cleanAvatar;
   lastRoleUsed = deviceRole;
   const playerId = getPartyPlayerId();
 
@@ -1659,8 +1663,8 @@ export async function joinWifiParty(
           type: 'join_party',
           code: cleanCode,
           playerId,
-          name: avatar.name || 'Player',
-          avatar,
+          name: cleanAvatar.name || 'Player',
+          avatar: cleanAvatar,
           deviceRole,
         })
       );
@@ -1686,8 +1690,8 @@ export async function joinWifiParty(
           }
           const myPlayer: PartyPlayer = {
             id: playerId,
-            name: avatar.name || 'Player',
-            avatar,
+            name: cleanAvatar.name || 'Player',
+            avatar: cleanAvatar,
             pos: null,
             deviceRole,
             voiceEnabled: false,
@@ -1718,8 +1722,8 @@ export async function joinWifiParty(
     if (scopeHint === 'online') {
       const myPlayer: PartyPlayer = {
         id: playerId,
-        name: avatar.name || 'Player',
-        avatar,
+        name: cleanAvatar.name || 'Player',
+        avatar: cleanAvatar,
         pos: null,
         deviceRole,
         joinedAt: Date.now(),

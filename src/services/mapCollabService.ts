@@ -22,6 +22,7 @@ import {
 } from '../types';
 import { getCurrentUsername, getMapIdCandidates, getMyCreatorId } from './mapStorage';
 import { censorMapTitleForDisplay } from './profanityFilter';
+import { stripLocalSkinFromAvatar } from './avatarStyle';
 
 export type CollabScope = 'wifi' | 'online';
 export type CollabTransportMode =
@@ -867,7 +868,7 @@ export async function joinCollabSession(
     mapId: params.mapId,
     creatorId: params.creatorId,
     name: params.name,
-    avatar: params.avatar,
+    avatar: stripLocalSkinFromAvatar(params.avatar),
     initialMap: params.initialMap,
   };
   activeCallbacks = callbacks;
@@ -979,12 +980,13 @@ export function sendCollabCursor(
   if (!mapId) return;
   const myPeer = getCollabPeerId();
   const creatorId = (opts?.creatorId || getMyCreatorId() || '').trim() || undefined;
+  const cleanAvatar = stripLocalSkinFromAvatar(myAvatar);
   const cursor: CollabCursor = {
     id: myPeer,
     peerId: myPeer,
     ...(creatorId ? { creatorId } : {}),
-    name: myAvatar.name || 'Creator',
-    avatar: myAvatar,
+    name: cleanAvatar.name || 'Creator',
+    avatar: cleanAvatar,
     x: Math.round(x),
     y: Math.round(y),
     ...(tool ? { tool } : {}),
@@ -1013,8 +1015,8 @@ export function sendCollabCursor(
           mapId,
           peerId: myPeer,
           ...(creatorId ? { creatorId } : {}),
-          name: myAvatar.name || 'Creator',
-          avatar: myAvatar,
+          name: cleanAvatar.name || 'Creator',
+          avatar: cleanAvatar,
           x: cursor.x,
           y: cursor.y,
           ...(tool ? { tool } : {}),
@@ -1252,10 +1254,15 @@ export async function shareMapWithUser(
   targetUser: { id: string; name: string; avatar: AvatarConfig },
   scope: CollabScope = activeScope
 ): Promise<{ collaborators: MapCollaborator[]; collaboratorIds: string[]; session?: MapCollabSession }> {
+  const cleanOwnerAvatar = stripLocalSkinFromAvatar(ownerAvatar);
+  const cleanTargetUser = {
+    ...targetUser,
+    avatar: stripLocalSkinFromAvatar(targetUser.avatar),
+  };
   const res = await fetch('/api/map-collab/share', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ map, ownerAvatar, targetUser, scope }),
+    body: JSON.stringify({ map, ownerAvatar: cleanOwnerAvatar, targetUser: cleanTargetUser, scope }),
   });
 
   if (res.ok) {
@@ -1285,13 +1292,13 @@ export async function shareMapWithUser(
     map.authorId && map.authorId !== 'unknown' && map.authorId !== 'imported'
       ? map.authorId
       : myId;
-  const ownerName = (map.authorName || ownerAvatar.name || 'Creator').trim();
+  const ownerName = (map.authorName || cleanOwnerAvatar.name || 'Creator').trim();
   const list: MapCollaborator[] = map.collaborators?.length
     ? [...map.collaborators]
-    : [{ id: ownerId, name: ownerName, avatar: ownerAvatar }];
+    : [{ id: ownerId, name: ownerName, avatar: cleanOwnerAvatar }];
 
-  if (!list.some((c) => c.id === targetUser.id || c.name.trim().toLowerCase() === targetUser.name.trim().toLowerCase())) {
-    list.push({ id: targetUser.id, name: targetUser.name, avatar: targetUser.avatar });
+  if (!list.some((c) => c.id === cleanTargetUser.id || c.name.trim().toLowerCase() === cleanTargetUser.name.trim().toLowerCase())) {
+    list.push({ id: cleanTargetUser.id, name: cleanTargetUser.name, avatar: cleanTargetUser.avatar });
   }
   const collaboratorIds = Array.from(new Set(list.map((c) => c.id).filter(Boolean)));
   await saveCollabDraftToCloud({

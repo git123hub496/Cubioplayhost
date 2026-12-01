@@ -33,6 +33,7 @@ import {
 } from './mapStorage';
 import { invalidatePluginsCloudCache } from './pluginService';
 import { invalidateLeaderboardCache } from './leaderboardService';
+import { attachLocalSkinToAvatar, stripLocalSkinFromAvatar } from './avatarStyle';
 
 export interface MergeProgressUpdate {
   percent: number;
@@ -902,7 +903,11 @@ export async function mergeUserAccounts(params: {
     };
     try {
       if (targetProfData?.avatarJson) {
-        targetAvatar = { ...targetAvatar, ...JSON.parse(targetProfData.avatarJson), name: targetName };
+        targetAvatar = stripLocalSkinFromAvatar({
+          ...targetAvatar,
+          ...JSON.parse(targetProfData.avatarJson),
+          name: targetName,
+        });
       }
     } catch {}
 
@@ -943,7 +948,7 @@ export async function mergeUserAccounts(params: {
           id: targetId,
           name: targetName,
           nameLower: targetName.toLowerCase(),
-          avatarJson: JSON.stringify(targetAvatar),
+          avatarJson: JSON.stringify(stripLocalSkinFromAvatar(targetAvatar)),
           isPublic: mergedProfile.isPublic,
           mapsCleared: mergedMapsCleared,
           mapsCreated: mergedMapsCreated,
@@ -1002,10 +1007,11 @@ export async function mergeUserAccounts(params: {
 
     // Persist local merged session as the primary account
     try {
+      const localTargetAvatar = attachLocalSkinToAvatar(targetAvatar);
       localStorage.setItem('cag_party_player_id', targetId);
       localStorage.setItem('cag_my_creator_id', targetId);
-      localStorage.setItem('cag_player_profile', JSON.stringify(mergedProfile));
-      localStorage.setItem('cag_player_avatar', JSON.stringify(targetAvatar));
+      localStorage.setItem('cag_player_profile', JSON.stringify({ ...mergedProfile, avatar: localTargetAvatar }));
+      localStorage.setItem('cag_player_avatar', JSON.stringify(localTargetAvatar));
       localStorage.setItem(`cag_pet_wallet_v1_${targetId}`, JSON.stringify(mergedWallet));
       localStorage.removeItem(`cag_pet_wallet_v1_${sourceId}`);
     } catch {}

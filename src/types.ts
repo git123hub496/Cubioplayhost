@@ -383,6 +383,7 @@ export type HatStyle =
   | 'chefhat'
   | 'jester'
   | 'angelwings'
+  | 'cubiomas2026'
   | string;
 
 export type TrailStyle =
@@ -420,6 +421,7 @@ export interface AvatarConfig {
   hat: HatStyle;
   trail: TrailStyle;
   customHatImg?: string;
+  customSkinImg?: string;
 }
 
 export type AppView =
@@ -447,7 +449,8 @@ export type AppView =
   | 'monitor'
   | 'mashups'
   | 'embed'
-  | 'market';
+  | 'market'
+  | 'cubiomas';
 
 export type LeaderboardCategory =
   | 'worldRecords'
@@ -638,6 +641,7 @@ export interface PlayerProfile {
   partiesPlayed: number;
   partiesWon: number;
   addonsCreated: number;
+  cubiomas2026Completed?: boolean;
   updatedAt: string;
 }
 

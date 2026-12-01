@@ -22,6 +22,7 @@ import { ConsoleSidebar } from './components/ConsoleSidebar';
 import { PartyPickerModal } from './components/PartyPickerModal';
 import { SplitScreenView } from './components/SplitScreenView';
 import { CubioHomeScreen } from './components/CubioHomeScreen';
+import { CubiomasEventView } from './components/CubiomasEventView';
 import { SurvivalView } from './components/SurvivalView';
 import { SoundEditorView } from './components/SoundEditorView';
 import { ChatView } from './components/ChatView';
@@ -89,6 +90,11 @@ import {
   syncPetWalletFromCloud,
 } from './services/petService';
 import { updateFaviconFromAvatar } from './services/faviconService';
+import {
+  attachLocalSkinToAvatar,
+  saveLocalCubeSkin,
+  stripLocalSkinFromAvatar,
+} from './services/avatarStyle';
 import { getPinnedHomescreen } from './services/pinService';
 import {
   IncomingChatAlert,
@@ -106,15 +112,15 @@ export default function App() {
   const [avatar, setAvatar] = useState<AvatarConfig>(() => {
     try {
       const saved = localStorage.getItem(AVATAR_STORAGE_KEY);
-      if (saved) return JSON.parse(saved);
+      if (saved) return attachLocalSkinToAvatar(JSON.parse(saved));
     } catch {}
-    return {
+    return attachLocalSkinToAvatar({
       name: 'White Square',
       color: '#ffffff',
       eyeStyle: 'normal',
       hat: 'none',
       trail: 'none',
-    };
+    });
   });
 
   // App navigation state
@@ -304,22 +310,24 @@ export default function App() {
 
   const avatarCloudSyncTimerRef = useRef<number | null>(null);
 
-  // Save avatar changes to localStorage and sync to Firestore under user account/name
+  // Save avatar changes to localStorage (keeping customSkinImg strictly local) and sync stripped avatar to Firestore
   const handleUpdateAvatar = (updated: AvatarConfig) => {
+    saveLocalCubeSkin(updated.customSkinImg);
     setAvatar(updated);
     updateFaviconFromAvatar(updated);
     try {
       localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(updated));
     } catch {}
 
+    const cloudSafeAvatar = stripLocalSkinFromAvatar(updated);
     if (avatarCloudSyncTimerRef.current !== null) {
       window.clearTimeout(avatarCloudSyncTimerRef.current);
     }
     avatarCloudSyncTimerRef.current = window.setTimeout(() => {
       avatarCloudSyncTimerRef.current = null;
       saveMyProfile(
-        { name: updated.name?.trim() || undefined },
-        updated
+        { name: cloudSafeAvatar.name?.trim() || undefined },
+        cloudSafeAvatar
       ).catch(() => {});
     }, 400);
   };
@@ -544,6 +552,15 @@ export default function App() {
       hash.toLowerCase() === '#/pets'
     ) {
       setCurrentView('pets');
+      return;
+    }
+
+    if (
+      path.toLowerCase() === '/cubiomas' ||
+      hash.toLowerCase() === '#cubiomas' ||
+      hash.toLowerCase() === '#/cubiomas'
+    ) {
+      setCurrentView('cubiomas');
       return;
     }
 
@@ -818,7 +835,7 @@ export default function App() {
         if (savedAvatarRaw) {
           const parsed = JSON.parse(savedAvatarRaw);
           if (parsed && typeof parsed === 'object') {
-            setAvatar(parsed);
+            setAvatar(attachLocalSkinToAvatar(parsed));
           }
         }
       } catch {}
@@ -843,7 +860,7 @@ export default function App() {
         if (savedAvatarRaw) {
           const parsed = JSON.parse(savedAvatarRaw);
           if (parsed && typeof parsed === 'object') {
-            setAvatar(parsed);
+            setAvatar(attachLocalSkinToAvatar(parsed));
           }
         }
       } catch {}
@@ -1266,6 +1283,9 @@ export default function App() {
           onOpenMashups={() => {
             navigateTo('mashups', '/mashups');
           }}
+          onOpenCubiomas={() => {
+            navigateTo('cubiomas', '/cubiomas');
+          }}
           activePartyCode={activeParty?.id || null}
         />
       )}
@@ -1629,6 +1649,15 @@ export default function App() {
           onBack={() => {
             navigateTo('title', '/');
           }}
+        />
+      )}
+
+      {/* 10A. Cubiomas 2026 Winter Event (/cubiomas) */}
+      {currentView === 'cubiomas' && (
+        <CubiomasEventView
+          avatar={avatar}
+          onUpdateAvatar={handleUpdateAvatar}
+          onBack={goHomeScreen}
         />
       )}
 

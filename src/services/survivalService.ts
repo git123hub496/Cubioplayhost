@@ -13,6 +13,7 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { AvatarConfig } from '../types';
 import { getMyCreatorId, getCurrentUsername } from './mapStorage';
+import { stripLocalSkinFromAvatar } from './avatarStyle';
 import {
   BLOCK_SIZE,
   CHUNK_WIDTH,
@@ -2050,7 +2051,7 @@ export class SurvivalWsClient {
           serverId: this.serverId,
           playerId: this.playerId,
           name: this.name,
-          avatar: this.avatar,
+          avatar: stripLocalSkinFromAvatar(this.avatar),
           seed: this.seed,
           worldTimeSec: this.initialWorldTimeSec,
           rules: this.initialRules,

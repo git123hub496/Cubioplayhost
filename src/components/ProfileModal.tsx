@@ -57,8 +57,9 @@ import {
 } from '../services/profileService';
 import { AvatarRenderer, AvatarHatSvg, AvatarFaceSvg, AvatarTrailSvg } from './AvatarRenderer';
 import { AvatarCustomizer } from './AvatarCustomizer';
-import { BtTag, OfficialTag } from './OfficialTag';
+import { BtTag, Cubiomas2026Tag, OfficialTag } from './OfficialTag';
 import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
+import { hasCompletedCubiomas2026 } from '../services/cubiomasService';
 import { getAvatarBodyPalette } from '../services/avatarStyle';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { sounds } from '../services/sound';
@@ -595,8 +596,11 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   />
 
                   <div className="relative">
-                    <div className="p-4 rounded-3xl backdrop-blur-xl bg-white/70 dark:bg-white/10 border border-white/85 dark:border-white/20 shadow-lg">
+                    <div className="p-4 rounded-3xl backdrop-blur-xl bg-white/70 dark:bg-white/10 border border-white/85 dark:border-white/20 shadow-lg flex flex-col items-center gap-2">
                       <AvatarRenderer avatar={currentAvatarConfig} size={68} />
+                      {isSelf && (profile.cubiomas2026Completed || hasCompletedCubiomas2026()) && (
+                        <Cubiomas2026Tag size="xs" />
+                      )}
                     </div>
                     {isSelf && (
                       <button

@@ -17,6 +17,7 @@ import {
   ArrowRight,
   ChevronLeft,
   RotateCcw,
+  AlertTriangle,
 } from 'lucide-react';
 import {
   AvatarConfig,
@@ -29,6 +30,7 @@ import { GlobalSeasonalBackdrop } from '../services/appTheme';
 import { AvatarRenderer } from './AvatarRenderer';
 import { PetVisual } from './PetVisual';
 import { drawCharacterAvatar } from './GameCanvas';
+import { isValidCubeSkinDataUrl } from '../services/avatarStyle';
 import { drawPetOnCanvas } from '../services/petRenderer';
 import { getEggById, getPetById } from '../services/petCatalog';
 import {
@@ -791,7 +793,10 @@ export const PetMarketView: React.FC<PetMarketViewProps> = ({ avatar, onBack }) 
           1,
           1,
           peer.avatar,
-          peer.name
+          peer.name,
+          false,
+          1,
+          true
         );
       }
 
@@ -829,7 +834,10 @@ export const PetMarketView: React.FC<PetMarketViewProps> = ({ avatar, onBack }) 
           squashX,
           squashY,
           avatar,
-          avatar.name || 'You'
+          avatar.name || 'You',
+          false,
+          1,
+          true
         );
       }
 
@@ -1073,6 +1081,15 @@ export const PetMarketView: React.FC<PetMarketViewProps> = ({ avatar, onBack }) 
                 <X className="w-3.5 h-3.5" />
               </button>
             )}
+          </div>
+        </div>
+      )}
+
+      {!notice && !blockedHint && isValidCubeSkinDataUrl(avatar.customSkinImg) && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-20 max-w-md w-[92%] pointer-events-none">
+          <div className="px-3.5 py-2 rounded-2xl backdrop-blur-2xl bg-amber-500/20 border border-amber-400/50 shadow-xl text-[11px] font-bold text-amber-950 dark:text-amber-100 flex items-center gap-2">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0" />
+            <span>Custom cube skin is hidden in Pet Market multiplayer — showing your Cube Color instead.</span>
           </div>
         </div>
       )}

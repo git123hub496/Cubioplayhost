@@ -24,6 +24,7 @@ import {
   startPartyGame,
   subscribeActiveParty,
 } from './partyService';
+import { stripLocalSkinFromAvatar } from './avatarStyle';
 
 /**
  * Cubio Mini Mashups: press one button, get paired with a random player who is also searching,
@@ -131,7 +132,9 @@ export function isMashupActive(): boolean {
 
 function parseAvatar(json: unknown, fallbackName: string): AvatarConfig | null {
   try {
-    if (typeof json === 'string' && json) return JSON.parse(json) as AvatarConfig;
+    if (typeof json === 'string' && json) {
+      return stripLocalSkinFromAvatar(JSON.parse(json) as AvatarConfig);
+    }
   } catch {}
   return {
     name: fallbackName,
@@ -175,13 +178,14 @@ async function removeMyQueueEntry() {
 export async function startMashupSearch(avatar: AvatarConfig): Promise<void> {
   await leaveMashup({ silent: true });
   const mySeq = ++seq;
-  myAvatar = avatar;
+  const cleanAvatar = stripLocalSkinFromAvatar(avatar);
+  myAvatar = cleanAvatar;
   guestJoinStarted = false;
   hostStartedRound = 0;
   bothSeenInParty = false;
 
   const myId = getPartyPlayerId();
-  const myName = (avatar.name || 'Player').trim() || 'Player';
+  const myName = (cleanAvatar.name || 'Player').trim() || 'Player';
   setState({ ...IDLE, phase: 'searching', searchStartedAt: Date.now() });
 
   const queueRef = doc(db, QUEUE, myId);
@@ -189,7 +193,7 @@ export async function startMashupSearch(avatar: AvatarConfig): Promise<void> {
     await setDoc(queueRef, {
       id: myId,
       name: myName,
-      avatarJson: JSON.stringify(avatar),
+      avatarJson: JSON.stringify(cleanAvatar),
       status: 'waiting',
       matchId: null,
       joinedAt: Date.now(),
@@ -214,7 +218,7 @@ export async function startMashupSearch(avatar: AvatarConfig): Promise<void> {
     if (d && d.status === 'matched' && d.matchId) void onMatched(String(d.matchId), mySeq);
   });
 
-  const tick = () => void findOpponent(mySeq, myId, myName, avatar);
+  const tick = () => void findOpponent(mySeq, myId, myName, cleanAvatar);
   pollTimer = window.setInterval(tick, MATCH_POLL_MS);
   tick();
 }

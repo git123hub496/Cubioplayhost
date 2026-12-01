@@ -1,6 +1,10 @@
 import React from 'react';
 import { AvatarConfig, EyeStyle, HatStyle, TrailStyle } from '../types';
-import { getAvatarBodyPalette } from '../services/avatarStyle';
+import {
+  getAvatarBodyPalette,
+  isValidCubeSkinDataUrl,
+  SKIN_CUBE_ACCENT,
+} from '../services/avatarStyle';
 
 interface AvatarRendererProps {
   avatar: AvatarConfig;
@@ -10,6 +14,7 @@ interface AvatarRendererProps {
   isMoving?: boolean;
   facing?: 'left' | 'right';
   className?: string;
+  hideSkin?: boolean;
 }
 
 export const AvatarFaceSvg: React.FC<{
@@ -845,6 +850,17 @@ export const AvatarHatSvg: React.FC<{
           <ellipse cx="22" cy="11" rx="8" ry="2.5" fill="none" stroke="#fbbf24" strokeWidth="2.4" />
         </svg>
       );
+    case 'cubiomas2026':
+      return (
+        <svg viewBox="0 0 44 26" className={className}>
+          <path d="M 8 20 C 10 8, 17 4, 22 4 C 27 4, 34 8, 36 20 Z" fill="#dc2626" stroke="#991b1b" strokeWidth="1" />
+          <path d="M 15 19 L 22 6 L 29 19 Z" fill="#15803d" opacity="0.88" />
+          <rect x="6" y="18" width="32" height="5" rx="2.5" fill="#f8fafc" stroke="#bae6fd" strokeWidth="1" />
+          <polygon points="22,2 24,7 29,7 25,10 26.5,15 22,12 17.5,15 19,10 15,7 20,7" fill="#facc15" stroke="#ca8a04" strokeWidth="0.7" />
+          <circle cx="11" cy="13" r="1.4" fill="#e0f2fe" />
+          <circle cx="33" cy="13" r="1.4" fill="#e0f2fe" />
+        </svg>
+      );
     default:
       return null;
   }
@@ -1061,8 +1077,10 @@ export const AvatarRenderer: React.FC<AvatarRendererProps> = ({
   isMoving = false,
   facing = 'right',
   className = '',
+  hideSkin = false,
 }) => {
   const { color = '#ffffff', eyeStyle = 'normal', hat = 'none' } = avatar;
+  const hasSkin = !hideSkin && isValidCubeSkinDataUrl(avatar.customSkinImg);
   const palette = getAvatarBodyPalette(color);
   const cornerRadius = Math.max(6, Math.round(size * 0.25));
   const hatWidth = Math.round(size * 0.92);
@@ -1095,8 +1113,10 @@ export const AvatarRenderer: React.FC<AvatarRendererProps> = ({
         className="w-full h-full relative"
         style={{
           borderRadius: cornerRadius,
-          backgroundColor: palette.bevelColor,
-          boxShadow: `0 ${Math.max(2, Math.round(size * 0.08))}px ${Math.max(4, Math.round(size * 0.16))}px rgba(15, 23, 42, 0.22)`,
+          backgroundColor: hasSkin ? SKIN_CUBE_ACCENT.orangeBevel : palette.bevelColor,
+          boxShadow: hasSkin
+            ? `0 ${Math.max(2, Math.round(size * 0.08))}px ${Math.max(4, Math.round(size * 0.16))}px ${SKIN_CUBE_ACCENT.orangeSoftGlow}`
+            : `0 ${Math.max(2, Math.round(size * 0.08))}px ${Math.max(4, Math.round(size * 0.16))}px rgba(15, 23, 42, 0.22)`,
         }}
       >
         {/* Main Glossy Top Face */}
@@ -1105,26 +1125,48 @@ export const AvatarRenderer: React.FC<AvatarRendererProps> = ({
           style={{
             height: '87%',
             borderRadius: cornerRadius,
-            background: `linear-gradient(180deg, ${palette.faceHighlight} 0%, ${palette.faceColor} 28%, ${palette.faceLowlight} 100%)`,
-            border: `1.5px solid ${palette.outlineColor}`,
+            background: hasSkin
+              ? SKIN_CUBE_ACCENT.whiteBase
+              : `linear-gradient(180deg, ${palette.faceHighlight} 0%, ${palette.faceColor} 28%, ${palette.faceLowlight} 100%)`,
+            border: hasSkin
+              ? `1.5px solid ${SKIN_CUBE_ACCENT.orangeOutline}`
+              : `1.5px solid ${palette.outlineColor}`,
+            boxShadow: hasSkin ? `inset 0 0 0 1px ${SKIN_CUBE_ACCENT.whiteInnerRim}` : undefined,
           }}
         >
+          {hasSkin && (
+            <img
+              src={avatar.customSkinImg}
+              alt=""
+              draggable={false}
+              className="absolute inset-0 w-full h-full object-cover pointer-events-none"
+            />
+          )}
+
           {/* Soft upper gloss sheen */}
           <div
-            className="absolute inset-x-1 top-0.5 h-[36%] pointer-events-none"
+            className="absolute inset-x-1 top-0.5 h-[36%] pointer-events-none z-[5]"
             style={{
               borderRadius: Math.max(4, cornerRadius - 2),
-              background:
-                'linear-gradient(180deg, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.0) 100%)',
+              background: hasSkin
+                ? `linear-gradient(180deg, ${SKIN_CUBE_ACCENT.whiteGlossTop} 0%, rgba(255,255,255,0.0) 100%)`
+                : 'linear-gradient(180deg, rgba(255,255,255,0.42) 0%, rgba(255,255,255,0.0) 100%)',
             }}
           />
 
           {/* Cute Face Expression */}
-          <div className="relative z-10 w-[86%] h-[68%] mt-[10%] flex items-center justify-center">
+          <div
+            className="relative z-10 w-[86%] h-[68%] mt-[10%] flex items-center justify-center"
+            style={
+              hasSkin
+                ? { filter: 'drop-shadow(0 0 1.5px rgba(255, 255, 255, 0.92))' }
+                : undefined
+            }
+          >
             <AvatarFaceSvg
               eyeStyle={eyeStyle}
-              inkColor={palette.inkColor}
-              catchlightColor={palette.catchlightColor}
+              inkColor={hasSkin ? '#162436' : palette.inkColor}
+              catchlightColor={hasSkin ? '#ffffff' : palette.catchlightColor}
             />
           </div>
         </div>

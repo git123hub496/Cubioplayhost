@@ -2776,6 +2776,48 @@ export function drawPetOnCanvas(
         timeSec,
       });
       break;
+    case 'cubiomas_spirit': {
+      drawQuadrupedPet(ctx, {
+        bodyColor: '#bae6fd',
+        bellyColor: '#f8fafc',
+        earColor: '#0284c7',
+        snoutColor: '#e0f2fe',
+        tailStyle: 'bob',
+        earShape: 'round',
+        antlers: true,
+        glowEyes: true,
+        eyeColor: '#38bdf8',
+        redNose: true,
+        size,
+        timeSec,
+      });
+      const ps = size / 44;
+      // Crimson holiday collar + golden jingle bell & glowing frost aura
+      ctx.strokeStyle = '#dc2626';
+      ctx.lineWidth = Math.max(1.5, 2.6 * ps);
+      ctx.lineCap = 'round';
+      ctx.beginPath();
+      ctx.moveTo(0 * ps, 4 * ps);
+      ctx.lineTo(8 * ps, 4 * ps);
+      ctx.stroke();
+      ctx.fillStyle = '#fde047';
+      ctx.strokeStyle = '#b45309';
+      ctx.lineWidth = Math.max(0.8, 1 * ps);
+      ctx.beginPath();
+      ctx.arc(4 * ps, 6.5 * ps, 3.2 * ps, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.stroke();
+      for (let i = 0; i < 4; i++) {
+        const angle = timeSec * 2.4 + (i * Math.PI) / 2;
+        const fx = Math.cos(angle) * 16 * ps;
+        const fy = Math.sin(angle * 1.1) * 11 * ps - 4 * ps;
+        ctx.fillStyle = i % 2 === 0 ? '#e0f2fe' : '#fde047';
+        ctx.beginPath();
+        ctx.arc(fx, fy, 1.8 * ps, 0, Math.PI * 2);
+        ctx.fill();
+      }
+      break;
+    }
 
     default: {
       const def = getPetById(petId);

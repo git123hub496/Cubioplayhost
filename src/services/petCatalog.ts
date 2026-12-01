@@ -1557,6 +1557,18 @@ export const PET_CATALOG: PetDefinition[] = [
     accentColor: '#fef9c3',
     description: 'Mythic star-core firebird unleashing blinding supernova bolts.',
   }),
+  makePet({
+    id: 'cubiomas_spirit',
+    name: 'Frostbell Reindeer',
+    eggId: 'holiday',
+    chancePct: 0.5,
+    movementStyle: 'ground',
+    attackStyle: 'dash',
+    primaryColor: '#38bdf8',
+    secondaryColor: '#dc2626',
+    accentColor: '#fef08a',
+    description: 'Exclusive Cubiomas 2026 companion gifted by Cubio Clause after delivering winter presents.',
+  }),
 ];
 
 const PET_BY_ID = new Map<string, PetDefinition>(PET_CATALOG.map((p) => [p.id, p]));

@@ -29,10 +29,12 @@ import {
   ChevronRight,
   Swords,
   Backpack,
+  AlertTriangle,
 } from 'lucide-react';
 import { AvatarConfig } from '../types';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { GlobalSeasonalBackdrop } from '../services/appTheme';
+import { isValidCubeSkinDataUrl } from '../services/avatarStyle';
 import { drawCharacterAvatar } from './GameCanvas';
 import { SurvivalItemIcon } from './SurvivalItemIcon';
 import { addCoinsToWallet } from '../services/petService';
@@ -2654,7 +2656,10 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
             hat: 'none',
             trail: 'none',
           },
-          peer.name
+          peer.name,
+          false,
+          1,
+          true
         );
       }
 
@@ -2739,7 +2744,10 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
           walkSquash,
           2 - walkSquash,
           avatar,
-          avatar.name || 'Survivor'
+          avatar.name || 'Survivor',
+          false,
+          1,
+          true
         );
       }
 
@@ -3174,6 +3182,15 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
             </div>
           )}
 
+          {isValidCubeSkinDataUrl(avatar.customSkinImg) && (
+            <div className="rounded-2xl backdrop-blur-2xl bg-amber-500/15 border border-amber-400/50 px-4 py-2.5 text-xs font-bold text-amber-950 dark:text-amber-100 flex items-center gap-2.5 shadow-sm">
+              <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" />
+              <span>
+                Custom cube skins are local only and will not show in Survival multiplayer servers. Your Cube Color is shown instead.
+              </span>
+            </div>
+          )}
+
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             <form
               onSubmit={handleCreateServer}
@@ -3427,6 +3444,13 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
           </button>
         </div>
       </div>
+
+      {isValidCubeSkinDataUrl(avatar.customSkinImg) && (
+        <div className="fixed top-16 right-3 z-20 max-w-xs px-3 py-2 rounded-2xl backdrop-blur-2xl bg-amber-500/20 border border-amber-400/55 text-amber-950 dark:text-amber-100 text-[11px] font-bold flex items-center gap-2 shadow-lg pointer-events-none">
+          <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0" />
+          <span>Custom cube skins are local only and hidden in multiplayer.</span>
+        </div>
+      )}
 
       {/* Chat Feed & Input Overlay (opened via Esc -> Open Chat or T) */}
       {(chatOpen || chatMessages.length > 0) && (

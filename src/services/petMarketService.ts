@@ -24,6 +24,7 @@ import {
   persistWalletToCloud,
 } from './petService';
 import { getMyProfile } from './profileService';
+import { stripLocalSkinFromAvatar } from './avatarStyle';
 
 export const MARKET_STANDS_PER_ROW = 4;
 export const MARKET_STAND_W = 240;
@@ -151,7 +152,8 @@ export async function ensureMyMarketStand(avatar: AvatarConfig): Promise<MarketS
   const profile = getMyProfile();
   const ownerId = profile.id;
   const ownerName = (avatar.name || profile.name || 'Trader').trim().slice(0, 32) || 'Trader';
-  const avatarJson = JSON.stringify({ ...avatar, name: ownerName });
+  const cleanAvatar = stripLocalSkinFromAvatar({ ...avatar, name: ownerName });
+  const avatarJson = JSON.stringify(cleanAvatar);
   const standRef = doc(db, 'market_stands', ownerId);
   const nowIso = new Date().toISOString();
 
@@ -175,7 +177,7 @@ export async function ensureMyMarketStand(avatar: AvatarConfig): Promise<MarketS
         return {
           ...stand,
           ownerName,
-          ownerAvatar: { ...avatar, name: ownerName },
+          ownerAvatar: cleanAvatar,
           updatedAt: nowIso,
         };
       }
@@ -199,7 +201,7 @@ export async function ensureMyMarketStand(avatar: AvatarConfig): Promise<MarketS
     const freshStand: MarketStand = {
       ownerId,
       ownerName,
-      ownerAvatar: { ...avatar, name: ownerName },
+      ownerAvatar: cleanAvatar,
       standIndex: nextSlot,
       listings: [],
       updatedAt: nowIso,
@@ -220,7 +222,7 @@ export async function ensureMyMarketStand(avatar: AvatarConfig): Promise<MarketS
     return {
       ownerId,
       ownerName,
-      ownerAvatar: { ...avatar, name: ownerName },
+      ownerAvatar: cleanAvatar,
       standIndex: 0,
       listings: [],
       updatedAt: nowIso,

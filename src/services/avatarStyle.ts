@@ -1,3 +1,5 @@
+import type { AvatarConfig } from '../types';
+
 export interface AvatarBodyPalette {
   faceColor: string;
   faceHighlight: string;
@@ -7,6 +9,125 @@ export interface AvatarBodyPalette {
   inkColor: string;
   catchlightColor: string;
   isDarkBody: boolean;
+}
+
+export const LOCAL_CUBE_SKIN_STORAGE_KEY = 'cag_local_cube_skin';
+
+export const SKIN_CUBE_ACCENT = {
+  whiteBase: '#ffffff',
+  whiteGlossTop: 'rgba(255, 255, 255, 0.44)',
+  whiteInnerRim: 'rgba(255, 255, 255, 0.65)',
+  orangeBevel: '#ea580c',
+  orangeOutline: '#f97316',
+  orangeSoftGlow: 'rgba(251, 146, 60, 0.35)',
+};
+
+export function isValidCubeSkinDataUrl(src?: string | null): src is string {
+  return Boolean(
+    src &&
+      typeof src === 'string' &&
+      /^data:image\/(png|jpeg|jpg|webp|gif);base64,/i.test(src)
+  );
+}
+
+export function getLocalCubeSkin(): string | undefined {
+  try {
+    const raw = localStorage.getItem(LOCAL_CUBE_SKIN_STORAGE_KEY);
+    if (isValidCubeSkinDataUrl(raw)) {
+      return raw;
+    }
+  } catch {}
+  return undefined;
+}
+
+export function saveLocalCubeSkin(dataUrl?: string | null): void {
+  try {
+    if (isValidCubeSkinDataUrl(dataUrl)) {
+      localStorage.setItem(LOCAL_CUBE_SKIN_STORAGE_KEY, dataUrl);
+    } else {
+      localStorage.removeItem(LOCAL_CUBE_SKIN_STORAGE_KEY);
+    }
+  } catch {}
+}
+
+export function stripLocalSkinFromAvatar(avatar: AvatarConfig): AvatarConfig {
+  if (!avatar || typeof avatar !== 'object') return avatar;
+  if (!('customSkinImg' in avatar) || avatar.customSkinImg === undefined) {
+    return avatar;
+  }
+  const { customSkinImg: _ignored, ...rest } = avatar;
+  return rest;
+}
+
+export function attachLocalSkinToAvatar(avatar: AvatarConfig): AvatarConfig {
+  const localSkin = getLocalCubeSkin();
+  if (isValidCubeSkinDataUrl(avatar.customSkinImg)) {
+    return avatar;
+  }
+  if (localSkin) {
+    return { ...avatar, customSkinImg: localSkin };
+  }
+  return stripLocalSkinFromAvatar(avatar);
+}
+
+export function processUploadedCubeSkinFile(file: File, targetSize = 192): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (!file || !file.type.startsWith('image/')) {
+      reject(new Error('Please select a valid image file (PNG, JPG, WebP, or GIF).'));
+      return;
+    }
+    if (file.size > 10 * 1024 * 1024) {
+      reject(new Error('Image file is too large (max 10 MB).'));
+      return;
+    }
+
+    const reader = new FileReader();
+    reader.onerror = () => reject(new Error('Could not read the selected image file.'));
+    reader.onload = () => {
+      const rawUrl = typeof reader.result === 'string' ? reader.result : '';
+      if (!rawUrl) {
+        reject(new Error('Could not read the selected image file.'));
+        return;
+      }
+
+      const img = new Image();
+      img.onerror = () => reject(new Error('That image could not be decoded.'));
+      img.onload = () => {
+        const w = img.naturalWidth || img.width;
+        const h = img.naturalHeight || img.height;
+        if (!w || !h) {
+          reject(new Error('Image has invalid dimensions.'));
+          return;
+        }
+        const canvas = document.createElement('canvas');
+        canvas.width = targetSize;
+        canvas.height = targetSize;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          reject(new Error('Canvas is unavailable in this browser.'));
+          return;
+        }
+
+        // Center-crop square cover fit while preserving transparency for drawn skins (e.g. cow spots)
+        const scale = Math.max(targetSize / w, targetSize / h);
+        const drawW = w * scale;
+        const drawH = h * scale;
+        const dx = (targetSize - drawW) / 2;
+        const dy = (targetSize - drawH) / 2;
+        ctx.clearRect(0, 0, targetSize, targetSize);
+        ctx.drawImage(img, dx, dy, drawW, drawH);
+
+        try {
+          const outUrl = canvas.toDataURL('image/png');
+          resolve(outUrl);
+        } catch {
+          reject(new Error('Failed to encode cube skin image.'));
+        }
+      };
+      img.src = rawUrl;
+    };
+    reader.readAsDataURL(file);
+  });
 }
 
 function parseHexToRgb(hex: string): { r: number; g: number; b: number } {

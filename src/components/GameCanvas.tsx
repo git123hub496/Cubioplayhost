@@ -38,6 +38,7 @@ import {
   Mic,
   MicOff,
   Star,
+  AlertTriangle,
 } from 'lucide-react';
 import { PetDefinition } from '../types';
 import { addCoinsToWallet, getEquippedPetInstances } from '../services/petService';
@@ -92,7 +93,11 @@ import {
 import { resolvePeerContact } from '../services/playerContact';
 import { resolveWorldStageMap } from '../services/worldStorage';
 import { getCachedImage } from '../services/imageCache';
-import { getAvatarBodyPalette } from '../services/avatarStyle';
+import {
+  getAvatarBodyPalette,
+  isValidCubeSkinDataUrl,
+  SKIN_CUBE_ACCENT,
+} from '../services/avatarStyle';
 import {
   readGamepadSnapshot,
   registerGameplayActive,
@@ -276,7 +281,8 @@ export function drawCharacterAvatar(
   avatarConfig: AvatarConfig,
   nameTag?: string,
   isFinished?: boolean,
-  gravityDir: 1 | -1 = 1
+  gravityDir: 1 | -1 = 1,
+  hideSkin = false
 ) {
   ctx.save();
   const px = x + width / 2;
@@ -289,33 +295,81 @@ export function drawCharacterAvatar(
   const h = height;
   const faceH = height * 0.87;
   const radius = Math.max(5, Math.min(width, height) * 0.25);
+  const hasSkin = !hideSkin && isValidCubeSkinDataUrl(avatarConfig.customSkinImg);
   const palette = getAvatarBodyPalette(avatarConfig.color || '#ffffff');
 
   // 1. 3D Extruded Bottom Bevel Base
-  ctx.fillStyle = palette.bevelColor;
+  ctx.fillStyle = hasSkin ? SKIN_CUBE_ACCENT.orangeBevel : palette.bevelColor;
   ctx.beginPath();
   ctx.roundRect(-hw, -h, width, height, radius);
   ctx.fill();
 
   // 2. Main Glossy Front Face
-  const faceGrad = ctx.createLinearGradient(0, -h, 0, -h + faceH);
-  faceGrad.addColorStop(0, palette.faceHighlight);
-  faceGrad.addColorStop(0.28, palette.faceColor);
-  faceGrad.addColorStop(1, palette.faceLowlight);
-  ctx.fillStyle = faceGrad;
-  ctx.beginPath();
-  ctx.roundRect(-hw, -h, width, faceH, radius);
-  ctx.fill();
+  if (hasSkin) {
+    ctx.save();
+    ctx.beginPath();
+    ctx.roundRect(-hw, -h, width, faceH, radius);
+    ctx.clip();
 
-  ctx.strokeStyle = palette.outlineColor;
-  ctx.lineWidth = 1.4;
-  ctx.stroke();
+    // White backing behind custom drawn skins (e.g., cow spots)
+    ctx.fillStyle = SKIN_CUBE_ACCENT.whiteBase;
+    ctx.fillRect(-hw, -h, width, faceH);
 
-  // 3. Soft Upper Specular Gloss Sheen
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
-  ctx.beginPath();
-  ctx.roundRect(-hw + 2, -h + 1.5, width - 4, faceH * 0.35, Math.max(3, radius - 2));
-  ctx.fill();
+    const skinImg = avatarConfig.customSkinImg
+      ? getCachedImage(avatarConfig.customSkinImg)
+      : undefined;
+    if (skinImg && skinImg.complete && skinImg.naturalWidth > 0) {
+      const iw = skinImg.naturalWidth;
+      const ih = skinImg.naturalHeight;
+      const scale = Math.max(width / iw, faceH / ih);
+      const dw = iw * scale;
+      const dh = ih * scale;
+      ctx.drawImage(skinImg, -dw / 2, -h + (faceH - dh) / 2, dw, dh);
+    }
+    ctx.restore();
+
+    // Inner white highlight rim
+    ctx.strokeStyle = SKIN_CUBE_ACCENT.whiteInnerRim;
+    ctx.lineWidth = 1.1;
+    ctx.beginPath();
+    ctx.roundRect(-hw + 1, -h + 1, Math.max(2, width - 2), Math.max(2, faceH - 2), Math.max(4, radius - 1));
+    ctx.stroke();
+
+    // Outer orange cube frame
+    ctx.strokeStyle = SKIN_CUBE_ACCENT.orangeOutline;
+    ctx.lineWidth = 1.6;
+    ctx.beginPath();
+    ctx.roundRect(-hw, -h, width, faceH, radius);
+    ctx.stroke();
+
+    // 3. Soft Upper White Specular Gloss Sheen
+    const skinGlossGrad = ctx.createLinearGradient(0, -h + 1.5, 0, -h + 1.5 + faceH * 0.36);
+    skinGlossGrad.addColorStop(0, SKIN_CUBE_ACCENT.whiteGlossTop);
+    skinGlossGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = skinGlossGrad;
+    ctx.beginPath();
+    ctx.roundRect(-hw + 2, -h + 1.5, Math.max(2, width - 4), faceH * 0.36, Math.max(3, radius - 2));
+    ctx.fill();
+  } else {
+    const faceGrad = ctx.createLinearGradient(0, -h, 0, -h + faceH);
+    faceGrad.addColorStop(0, palette.faceHighlight);
+    faceGrad.addColorStop(0.28, palette.faceColor);
+    faceGrad.addColorStop(1, palette.faceLowlight);
+    ctx.fillStyle = faceGrad;
+    ctx.beginPath();
+    ctx.roundRect(-hw, -h, width, faceH, radius);
+    ctx.fill();
+
+    ctx.strokeStyle = palette.outlineColor;
+    ctx.lineWidth = 1.4;
+    ctx.stroke();
+
+    // 3. Soft Upper Specular Gloss Sheen
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
+    ctx.beginPath();
+    ctx.roundRect(-hw + 2, -h + 1.5, width - 4, faceH * 0.35, Math.max(3, radius - 2));
+    ctx.fill();
+  }
 
   // 4. Hat / Head Accessory
   const hat = avatarConfig.hat;
@@ -1083,6 +1137,32 @@ export function drawCharacterAvatar(
     ctx.beginPath();
     ctx.ellipse(0, -h - 9, 7, 2.2, 0, 0, Math.PI * 2);
     ctx.stroke();
+  } else if (hat === 'cubiomas2026') {
+    ctx.fillStyle = '#dc2626';
+    ctx.strokeStyle = '#991b1b';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.arc(0, -h + 1, 11.5, Math.PI, 0);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#15803d';
+    ctx.beginPath();
+    ctx.moveTo(-6, -h + 0.5);
+    ctx.lineTo(0, -h - 10);
+    ctx.lineTo(6, -h + 0.5);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#f8fafc';
+    ctx.strokeStyle = '#bae6fd';
+    ctx.beginPath();
+    ctx.roundRect(-13, -h - 2, 26, 4.5, 2.2);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#facc15';
+    ctx.beginPath();
+    ctx.arc(0, -h - 11.5, 3, 0, Math.PI * 2);
+    ctx.fill();
   }
 
   // 5. Eyes & Cute Mouth Expression (centered slightly forward)
@@ -1101,8 +1181,12 @@ export function drawCharacterAvatar(
   ctx.translate(-fcx, -fcy);
   const lx = fcx - eyeSep;
   const rx = fcx + eyeSep;
-  const ink = palette.inkColor;
-  const shine = palette.catchlightColor;
+  const ink = hasSkin ? '#162436' : palette.inkColor;
+  const shine = hasSkin ? '#ffffff' : palette.catchlightColor;
+  if (hasSkin) {
+    ctx.shadowColor = 'rgba(255, 255, 255, 0.92)';
+    ctx.shadowBlur = 2;
+  }
 
   const drawDomeEye = (ex: number, ey: number, rX: number, rY: number) => {
     ctx.fillStyle = ink;
@@ -2005,6 +2089,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const [lastChatAlertRoomId, setLastChatAlertRoomId] = useState<string | null>(null);
   const mapChatToastTimerRef = useRef<number | null>(null);
   const [isMuted, setIsMuted] = useState(sounds.getMuted());
+  const [skinPartyWarningDismissed, setSkinPartyWarningDismissed] = useState(false);
+
+  useEffect(() => {
+    setSkinPartyWarningDismissed(false);
+  }, [party?.id]);
 
   useEffect(() => {
     if (compactSplitHud) return;
@@ -10319,7 +10408,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           avatar,
           undefined,
           undefined,
-          gravityDir
+          gravityDir,
+          Boolean(partyRef.current || isCollabPlaytestRef.current)
         );
         ctx.restore();
         if (invisTimer > 0) {
@@ -10465,7 +10555,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               1,
               activePeerAvatar,
               p.name || 'Player',
-              peerDone
+              peerDone,
+              1,
+              true
             );
           }
         }
@@ -10520,7 +10612,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 1,
                 peerAvatar,
                 `${rc.name || 'Player'} · Verifying`,
-                false
+                false,
+                1,
+                true
               );
             }
           } else {
@@ -11075,6 +11169,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           </div>
         </div>
       )}
+
+      {!compactSplitHud &&
+        party &&
+        !skinPartyWarningDismissed &&
+        isValidCubeSkinDataUrl(avatar.customSkinImg) && (
+          <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 max-w-md w-[calc(100vw-2rem)]">
+            <div className="px-3.5 py-2 rounded-2xl backdrop-blur-2xl bg-amber-500/20 border border-amber-400/50 shadow-xl flex items-center justify-between gap-2.5 text-amber-50">
+              <div className="flex items-center gap-2 min-w-0">
+                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                <span className="text-[11px] font-bold">
+                  Custom cube skins are local only and hidden in multiplayer. Your Cube Color is shown instead.
+                </span>
+              </div>
+              <button
+                type="button"
+                onClick={() => setSkinPartyWarningDismissed(true)}
+                className="p-1 rounded-lg hover:bg-white/15 text-amber-100 cursor-pointer shrink-0"
+                title="Dismiss"
+              >
+                <X className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        )}
 
       {/* Top Right: Stats Cluster & Control Actions */}
       <div

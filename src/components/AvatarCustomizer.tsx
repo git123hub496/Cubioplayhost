@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { AvatarConfig, EyeStyle, HatStyle, TrailStyle } from '../types';
 import {
   AvatarRenderer,
@@ -8,7 +8,12 @@ import {
 } from './AvatarRenderer';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { sounds } from '../services/sound';
-import { getAvatarBodyPalette } from '../services/avatarStyle';
+import {
+  getAvatarBodyPalette,
+  isValidCubeSkinDataUrl,
+  processUploadedCubeSkinFile,
+  SKIN_CUBE_ACCENT,
+} from '../services/avatarStyle';
 import {
   isHalloweenEnabled,
   isChristmasEnabled,
@@ -16,7 +21,18 @@ import {
   getAllActiveAddonHats,
   getAllActiveAddonColors,
 } from '../services/addonService';
-import { Check, Sparkles, User, Palette, Smile, Crown } from 'lucide-react';
+import {
+  Check,
+  Sparkles,
+  User,
+  Palette,
+  Smile,
+  Crown,
+  Upload,
+  Trash2,
+  AlertTriangle,
+  Image as ImageIcon,
+} from 'lucide-react';
 import {
   getPetWallet,
   isCosmeticKeyUnlocked,
@@ -193,6 +209,9 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
   const [addonHats, setAddonHats] = useState(() => getAllActiveAddonHats());
   const [addonColors, setAddonColors] = useState(() => getAllActiveAddonColors());
   const [wallet, setWallet] = useState(() => getPetWallet());
+  const [skinUploadError, setSkinUploadError] = useState<string | null>(null);
+  const [isProcessingSkin, setIsProcessingSkin] = useState(false);
+  const skinFileInputRef = useRef<HTMLInputElement | null>(null);
 
   useEffect(() => {
     const handleAddonUpdate = () => {
@@ -217,6 +236,32 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
 
   const handleCustomColorChange = (hex: string) => {
     onChange({ ...avatar, color: hex });
+  };
+
+  const handleSkinFileSelected = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+    setSkinUploadError(null);
+    setIsProcessingSkin(true);
+    try {
+      const processedUrl = await processUploadedCubeSkinFile(file, 192);
+      sounds.playClick();
+      onChange({ ...avatar, customSkinImg: processedUrl });
+    } catch (err) {
+      sounds.playSpikeDeath();
+      setSkinUploadError(
+        err instanceof Error ? err.message : 'Could not load that image as a cube skin.'
+      );
+    } finally {
+      setIsProcessingSkin(false);
+    }
+  };
+
+  const handleClearSkin = () => {
+    sounds.playClick();
+    setSkinUploadError(null);
+    onChange({ ...avatar, customSkinImg: undefined });
   };
 
   const handleDone = () => {
@@ -248,6 +293,9 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
       for (const h of CHRISTMAS_HATS) {
         if (!byId.has(h.id)) byId.set(h.id, h);
       }
+    }
+    if (isCosmeticKeyUnlocked('hat', 'cubiomas2026', wallet) && !byId.has('cubiomas2026')) {
+      byId.set('cubiomas2026', { id: 'cubiomas2026', label: 'Cubiomas 2026' });
     }
     for (const sh of SHOP_HATS) {
       if (isCosmeticKeyUnlocked('hat', sh.id, wallet) && !byId.has(sh.id)) {
@@ -282,6 +330,7 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
     return Array.from(byKey.values());
   })();
 
+  const hasCustomSkin = isValidCubeSkinDataUrl(avatar.customSkinImg);
   const previewPalette = getAvatarBodyPalette(avatar.color || '#ffffff');
 
   return (
@@ -349,12 +398,104 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
             <div className="flex items-center justify-between mb-2.5">
               <label className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200 flex items-center gap-1.5">
                 <Palette className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
-                <span>Cube Color</span>
+                <span>Cube Color &amp; Local Image Skin</span>
               </label>
               {halloweenActive && (
                 <span className="text-[11px] font-bold text-orange-700 dark:text-orange-300">
                   Halloween Colors Unlocked
                 </span>
+              )}
+            </div>
+
+            {/* Custom Local Cube Skin Upload Card (Blurred Transparent Glass) */}
+            <div className="p-3.5 mb-3 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 shadow-sm space-y-2.5">
+              <input
+                ref={skinFileInputRef}
+                type="file"
+                accept="image/*"
+                onChange={handleSkinFileSelected}
+                className="hidden"
+              />
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div
+                    className="w-10 h-10 rounded-xl shrink-0 relative overflow-hidden flex items-center justify-center shadow-sm"
+                    style={{ backgroundColor: SKIN_CUBE_ACCENT.orangeBevel }}
+                  >
+                    <div
+                      className="w-full h-[86%] self-start rounded-xl overflow-hidden flex items-center justify-center relative"
+                      style={{
+                        backgroundColor: SKIN_CUBE_ACCENT.whiteBase,
+                        border: `1.5px solid ${SKIN_CUBE_ACCENT.orangeOutline}`,
+                      }}
+                    >
+                      {hasCustomSkin ? (
+                        <img
+                          src={avatar.customSkinImg}
+                          alt="Custom cube skin"
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <ImageIcon className="w-4 h-4 text-orange-500" />
+                      )}
+                      <div
+                        className="absolute inset-x-0.5 top-0.5 h-[36%] rounded-md pointer-events-none"
+                        style={{
+                          background: `linear-gradient(180deg, ${SKIN_CUBE_ACCENT.whiteGlossTop} 0%, rgba(255,255,255,0) 100%)`,
+                        }}
+                      />
+                    </div>
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <span>Upload Cube Skin Image (Local Only)</span>
+                      {hasCustomSkin && (
+                        <span className="px-1.5 py-0.5 rounded-md backdrop-blur-md bg-orange-500/20 border border-orange-400/50 text-[10px] font-black text-orange-800 dark:text-orange-200">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                      Draw or upload any image (like a cow skin) — adds white gloss/backing &amp; orange cube edges automatically.
+                    </div>
+                  </div>
+                </div>
+
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    disabled={isProcessingSkin}
+                    onClick={() => skinFileInputRef.current?.click()}
+                    className="px-3 py-1.5 rounded-xl backdrop-blur-md bg-orange-500/85 hover:bg-orange-500 disabled:opacity-60 text-white text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                  >
+                    <Upload className="w-3.5 h-3.5" />
+                    <span>{isProcessingSkin ? 'Loading...' : hasCustomSkin ? 'Replace Image' : 'Upload Image'}</span>
+                  </button>
+                  {hasCustomSkin && (
+                    <button
+                      type="button"
+                      onClick={handleClearSkin}
+                      className="px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/45 text-rose-800 dark:text-rose-200 text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                      title="Remove custom skin"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                      <span>Remove</span>
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <div className="px-3 py-2 rounded-xl backdrop-blur-xl bg-amber-500/15 border border-amber-400/45 text-amber-950 dark:text-amber-100 text-[11px] font-semibold flex items-start gap-2">
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300 shrink-0 mt-0.5" />
+                <span>
+                  Local only warning: Custom cube skins stay on this device only and will NOT show in multiplayer (Wi-Fi rooms, Online Party, Mashups, Survival, Collab, or Pet Market). Multiplayer uses your Cube Color below instead.
+                </span>
+              </div>
+
+              {skinUploadError && (
+                <div className="px-3 py-2 rounded-xl backdrop-blur-xl bg-rose-500/20 border border-rose-400/50 text-rose-900 dark:text-rose-100 text-[11px] font-bold">
+                  {skinUploadError}
+                </div>
               )}
             </div>
 
@@ -509,6 +650,7 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
                   'earmuffs',
                   'winterbeanie',
                   'tophatsnowman',
+                  'cubiomas2026',
                 ].includes(h.id);
                 return (
                   <button

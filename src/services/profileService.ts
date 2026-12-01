@@ -10,6 +10,11 @@ import {
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { PlayerProfile, AvatarConfig } from '../types';
 import { getPartyPlayerId } from './partyService';
+import {
+  attachLocalSkinToAvatar,
+  saveLocalCubeSkin,
+  stripLocalSkinFromAvatar,
+} from './avatarStyle';
 
 const PROFILE_STORAGE_KEY = 'cag_player_profile';
 const AVATAR_STORAGE_KEY = 'cag_player_avatar';
@@ -35,10 +40,10 @@ function getStoredAvatarFallback(): AvatarConfig | null {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
-        return {
+        return attachLocalSkinToAvatar({
           ...DEFAULT_AVATAR,
           ...parsed,
-        };
+        });
       }
     }
   } catch {}
@@ -99,16 +104,17 @@ export function getMyProfile(): PlayerProfile {
       return {
         id: myId,
         name: resolvedName,
-        avatar: {
+        avatar: attachLocalSkinToAvatar({
           ...mergedAvatar,
           name: mergedAvatar.name || resolvedName,
-        },
+        }),
         isPublic: parsed.isPublic !== undefined ? Boolean(parsed.isPublic) : true,
         mapsCleared: Number(parsed.mapsCleared || 0),
         mapsCreated: Number(parsed.mapsCreated || 0),
         partiesPlayed: Number(parsed.partiesPlayed || 0),
         partiesWon: Number(parsed.partiesWon || 0),
         addonsCreated: Number(parsed.addonsCreated || 0),
+        cubiomas2026Completed: Boolean(parsed.cubiomas2026Completed),
         updatedAt: String(parsed.updatedAt || new Date().toISOString()),
       };
     }
@@ -118,9 +124,11 @@ export function getMyProfile(): PlayerProfile {
   return {
     id: myId,
     name: fallbackName,
-    avatar: storedAvatar
-      ? { ...DEFAULT_AVATAR, ...storedAvatar, name: fallbackName }
-      : { ...DEFAULT_AVATAR, name: fallbackName },
+    avatar: attachLocalSkinToAvatar(
+      storedAvatar
+        ? { ...DEFAULT_AVATAR, ...storedAvatar, name: fallbackName }
+        : { ...DEFAULT_AVATAR, name: fallbackName }
+    ),
     isPublic: true,
     mapsCleared: 0,
     mapsCreated: 0,
@@ -163,6 +171,7 @@ export async function saveMyProfile(
   };
 
   try {
+    saveLocalCubeSkin(updated.avatar.customSkinImg);
     localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(updated));
     localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(updated.avatar));
     localStorage.setItem(CREATOR_ID_KEY, updated.id);
@@ -170,7 +179,7 @@ export async function saveMyProfile(
     window.dispatchEvent(new CustomEvent('cag_profile_update'));
   } catch {}
 
-  const avatarJson = JSON.stringify(updated.avatar);
+  const avatarJson = JSON.stringify(stripLocalSkinFromAvatar(updated.avatar));
   const path = `profiles/${updated.id}`;
   try {
     await setDoc(
@@ -186,6 +195,7 @@ export async function saveMyProfile(
         partiesPlayed: Number(updated.partiesPlayed || 0),
         partiesWon: Number(updated.partiesWon || 0),
         addonsCreated: Number(updated.addonsCreated || 0),
+        cubiomas2026Completed: Boolean(updated.cubiomas2026Completed),
         updatedAt: updated.updatedAt,
       },
       { merge: true }
@@ -267,6 +277,7 @@ function hydrateProfileDoc(fallbackId: string, data: Record<string, any>): Playe
     partiesPlayed: Number(data.partiesPlayed || 0),
     partiesWon: Number(data.partiesWon || 0),
     addonsCreated: Number(data.addonsCreated || 0),
+    cubiomas2026Completed: Boolean(data.cubiomas2026Completed),
     updatedAt: String(data.updatedAt || ''),
   };
 }
@@ -373,6 +384,7 @@ export async function syncMyProfileFromCloud(): Promise<PlayerProfile> {
           partiesPlayed: Math.max(current.partiesPlayed || 0, cloud.partiesPlayed || 0),
           partiesWon: Math.max(current.partiesWon || 0, cloud.partiesWon || 0),
           addonsCreated: Math.max(current.addonsCreated || 0, cloud.addonsCreated || 0),
+          cubiomas2026Completed: Boolean(current.cubiomas2026Completed || cloud.cubiomas2026Completed),
         };
         try {
           localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(merged));

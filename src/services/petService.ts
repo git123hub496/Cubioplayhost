@@ -32,6 +32,7 @@ import { getMyProfile, lookupUserAvatarByUsername } from './profileService';
 import { isCurrentUserCubio } from './cubioService';
 import { getStoredAuthSession } from './authService';
 import { getCurrentUsername } from './mapStorage';
+import { stripLocalSkinFromAvatar } from './avatarStyle';
 
 const WALLET_KEY_PREFIX = 'cag_pet_wallet_v1_';
 const MAX_EQUIPPED_PETS = 2;
@@ -251,10 +252,12 @@ export function persistWalletToCloud(
       const latest = walletMemoryCache.get(profileId) || normalized;
       const profile = getMyProfile();
       const resolvedName = (profile.name || resolveActiveAccountUsername() || 'Player').trim() || 'Player';
-      const avatarJson = JSON.stringify({
-        ...profile.avatar,
-        name: profile.avatar?.name || resolvedName,
-      });
+      const avatarJson = JSON.stringify(
+        stripLocalSkinFromAvatar({
+          ...profile.avatar,
+          name: profile.avatar?.name || resolvedName,
+        })
+      );
       const path = `profiles/${profileId}`;
       try {
         await setDoc(
@@ -1222,10 +1225,20 @@ export function isCosmeticKeyUnlocked(
   key: string,
   wallet?: PlayerPetWallet
 ): boolean {
-  if (!isShopExclusiveCosmetic(kind, key)) return true;
   const w = wallet || getPetWallet();
   const owned = w.unlockedCosmetics || [];
   const token = `${kind}:${key}`;
+  if (kind === 'hat' && key === 'cubiomas2026') {
+    if (owned.includes(token) || owned.includes('event_cubiomas_2026')) {
+      return true;
+    }
+    try {
+      if (getMyProfile().cubiomas2026Completed) return true;
+      if (localStorage.getItem('cag_cubiomas_2026_completed') === '1') return true;
+    } catch {}
+    return false;
+  }
+  if (!isShopExclusiveCosmetic(kind, key)) return true;
   if (owned.includes(token)) return true;
   return SHOP_COSMETIC_CATALOG.some(
     (item) =>
@@ -1233,6 +1246,59 @@ export function isCosmeticKeyUnlocked(
       item.cosmeticKey === key &&
       owned.includes(item.id)
   );
+}
+
+export async function grantCubiomas2026Rewards(): Promise<{
+  ok: boolean;
+  alreadyGrantedPet: boolean;
+  alreadyGrantedHat: boolean;
+  wallet: PlayerPetWallet;
+}> {
+  const profile = getMyProfile();
+  const current = getPetWallet();
+  const currentUnlocked = current.unlockedCosmetics || [];
+  const hasHatAlready =
+    currentUnlocked.includes('hat:cubiomas2026') ||
+    currentUnlocked.includes('event_cubiomas_2026');
+  const hasPetAlready = current.ownedPets.some((p) => p.petId === 'cubiomas_spirit');
+
+  const nowIso = new Date().toISOString();
+  const nextUnlocked = Array.from(
+    new Set([...currentUnlocked, 'hat:cubiomas2026', 'event_cubiomas_2026'])
+  );
+
+  let nextOwned = [...current.ownedPets];
+  let nextEquipped = [...current.equippedPetIds];
+  if (!hasPetAlready) {
+    const newInst: OwnedPetInstance = {
+      instanceId: createInstanceId(),
+      petId: 'cubiomas_spirit',
+      acquiredAt: nowIso,
+      source: 'cubio_grant',
+      giftedBy: 'Cubio Clause',
+    };
+    nextOwned = [...nextOwned, newInst];
+    if (nextEquipped.length < MAX_EQUIPPED_PETS) {
+      nextEquipped = [...nextEquipped, newInst.instanceId];
+    }
+  }
+
+  const nextWallet: PlayerPetWallet = {
+    ...current,
+    ownedPets: nextOwned,
+    equippedPetIds: nextEquipped,
+    unlockedCosmetics: nextUnlocked,
+    updatedAt: nowIso,
+  };
+
+  saveWalletLocally(profile.id, nextWallet, true);
+  await persistWalletToCloud(profile.id, nextWallet);
+  return {
+    ok: true,
+    alreadyGrantedPet: hasPetAlready,
+    alreadyGrantedHat: hasHatAlready,
+    wallet: nextWallet,
+  };
 }
 
 export async function purchaseShopCosmetic(itemId: string): Promise<{

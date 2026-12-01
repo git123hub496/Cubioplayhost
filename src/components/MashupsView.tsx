@@ -1,9 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Home, Loader2, Radar, RotateCcw, Swords, Trophy, UserRoundSearch, Zap } from 'lucide-react';
+import { AlertTriangle, Home, Loader2, Radar, RotateCcw, Swords, Trophy, UserRoundSearch, Zap } from 'lucide-react';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { AvatarRenderer } from './AvatarRenderer';
 import { BtTag } from './OfficialTag';
 import { isBtUser } from '../services/cubioService';
+import { isValidCubeSkinDataUrl } from '../services/avatarStyle';
 import { AvatarConfig, GameMap } from '../types';
 import { PartyData, getPartyPlayerId } from '../services/partyService';
 import {
@@ -65,6 +66,14 @@ export const MashupsView: React.FC<{ avatar: AvatarConfig; onBack: () => void }>
       maxWidthClass="max-w-2xl"
     >
       <div className="space-y-4">
+        {isValidCubeSkinDataUrl(avatar.customSkinImg) && (
+          <div className="rounded-2xl backdrop-blur-2xl bg-amber-500/15 border border-amber-400/50 px-4 py-2.5 text-xs font-bold text-amber-950 dark:text-amber-100 flex items-center gap-2.5 shadow-sm">
+            <AlertTriangle className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" />
+            <span>
+              Custom cube skins are local only and will not show in Mashups multiplayer races. Your Cube Color is shown instead.
+            </span>
+          </div>
+        )}
         {(s.phase === 'idle' || s.phase === 'error') && (
           <div className={panel + ' text-center space-y-4'}>
             <div className="mx-auto w-20 h-20 rounded-3xl bg-sky-500/90 text-white flex items-center justify-center shadow-lg">
@@ -127,7 +136,7 @@ export const MashupsView: React.FC<{ avatar: AvatarConfig; onBack: () => void }>
             </div>
             <div className="flex items-center justify-center gap-5 sm:gap-8">
               <div className="space-y-1.5">
-                <AvatarRenderer avatar={avatar} size={64} />
+                <AvatarRenderer avatar={avatar} size={64} hideSkin />
                 <div className="text-sm font-black flex items-center justify-center gap-1 max-w-[10rem]">
                   <span className="truncate">{avatar.name || 'You'}</span>
                   {isBtUser(avatar.name) && <BtTag size="xs" />}
@@ -135,7 +144,7 @@ export const MashupsView: React.FC<{ avatar: AvatarConfig; onBack: () => void }>
               </div>
               <div className="text-3xl font-black text-sky-500">VS</div>
               <div className="space-y-1.5">
-                {s.opponent?.avatar ? <AvatarRenderer avatar={s.opponent.avatar} size={64} /> : null}
+                {s.opponent?.avatar ? <AvatarRenderer avatar={s.opponent.avatar} size={64} hideSkin /> : null}
                 <div className="text-sm font-black flex items-center justify-center gap-1 max-w-[10rem]">
                   <span className="truncate">{s.opponent?.name || 'Opponent'}</span>
                   {isBtUser(s.opponent?.name, s.opponent?.id) && <BtTag size="xs" />}
