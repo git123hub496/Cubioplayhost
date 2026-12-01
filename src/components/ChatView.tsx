@@ -7,16 +7,25 @@ import {
 } from '../types';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import {
+  acceptChatRoom,
   addMemberToChatRoom,
+  blockChatFromRoom,
+  BlockedChatUser,
   createChatRoom,
   deleteChatMessage,
   deleteChatRoom,
+  denyChatRoom,
   fetchDiscoverablePlayers,
+  getChatRoomStatusForUser,
+  getRoomOtherMemberName,
+  isRoomBlockedByAnyOtherMember,
   parseAvatarJsonSafe,
   removeMemberFromChatRoom,
   sendChatMessage,
+  subscribeBlockedChatUsers,
   subscribeChatMessages,
   subscribeChatRooms,
+  unblockChatUser,
 } from '../services/chatService';
 import { AvatarRenderer } from './AvatarRenderer';
 import { MapPreviewCard, ReactionBar, ShareMapModal, extractMapIds } from './ChatExtras';
@@ -36,6 +45,8 @@ import {
 import {
   Bell,
   BellOff,
+  Check,
+  Clock,
   Gamepad2,
   Loader2,
   MapPin,
@@ -44,6 +55,8 @@ import {
   Plus,
   Search,
   Send,
+  ShieldAlert,
+  ShieldBan,
   Trash2,
   UserPlus,
   Users,
@@ -115,8 +128,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
   const [showAddMember, setShowAddMember] = useState(false);
   const [addMemberName, setAddMemberName] = useState('');
 
-  // Confirm delete room
   const [confirmDeleteRoomId, setConfirmDeleteRoomId] = useState<string | null>(null);
+  const [confirmBlockRoomId, setConfirmBlockRoomId] = useState<string | null>(null);
+  const [blockedUsers, setBlockedUsers] = useState<BlockedChatUser[]>([]);
+  const [showBlockedModal, setShowBlockedModal] = useState(false);
+  const [requestBusy, setRequestBusy] = useState(false);
 
   // Quick party modal / state
   const [showQuickPartyModal, setShowQuickPartyModal] = useState(false);
@@ -165,6 +181,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
       });
     });
   }, [myId, myName]);
+
+  useEffect(() => {
+    return subscribeBlockedChatUsers(setBlockedUsers);
+  }, []);
 
   useEffect(() => {
     if (!selectedRoomId) {
@@ -256,6 +276,35 @@ export const ChatView: React.FC<ChatViewProps> = ({
     setMemberInput('');
   };
 
+  const selectedRoomStatus = useMemo(() => {
+    if (!selectedRoom) return 'accepted' as const;
+    return getChatRoomStatusForUser(selectedRoom, myId, myName);
+  }, [selectedRoom, myId, myName]);
+
+  const selectedRoomBlockedByOther = useMemo(() => {
+    if (!selectedRoom) return false;
+    return isRoomBlockedByAnyOtherMember(selectedRoom, myId, myName);
+  }, [selectedRoom, myId, myName]);
+
+  const formatChatTime = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+  };
+
+  const formatChatDateTime = (iso?: string) => {
+    if (!iso) return '';
+    const d = new Date(iso);
+    if (Number.isNaN(d.getTime())) return '';
+    return d.toLocaleString([], {
+      month: 'short',
+      day: 'numeric',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  };
+
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     if (creatingRoom) return;
@@ -269,6 +318,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
       members.push(pendingExtra);
     }
     setCreatingRoom(true);
+    setSendError(null);
     sounds.playClick();
     try {
       const room = await createChatRoom({
@@ -283,6 +333,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
       setNewRoomName('');
       setMemberInput('');
       setSelectedMembers([]);
+    } catch (err) {
+      setSendError(err instanceof Error ? err.message : 'Could not create chat.');
     } finally {
       setCreatingRoom(false);
     }
@@ -422,6 +474,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
             type="button"
             onClick={() => {
               sounds.playClick();
+              setShowBlockedModal(true);
+            }}
+            className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/20 text-xs font-black flex items-center gap-1.5 transition cursor-pointer"
+            title="Manage blocked players"
+          >
+            <ShieldBan className="w-3.5 h-3.5 text-rose-500" />
+            <span className="hidden sm:inline">Blocked ({blockedUsers.length})</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              sounds.playClick();
               togglePinnedHomescreen('chat');
             }}
             className={`px-3 py-1.5 rounded-2xl backdrop-blur-xl border text-xs font-black flex items-center gap-1.5 transition cursor-pointer ${
@@ -534,6 +598,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
               filteredRooms.map((room) => {
                 const active = room.id === selectedRoomId;
                 const roomUnread = active ? 0 : unreadByRoom[room.id] || 0;
+                const roomStatus = getChatRoomStatusForUser(room, myId, myName);
+                const sentTime = formatChatTime(room.lastMessageAt || room.createdAt);
                 return (
                   <button
                     key={room.id}
@@ -543,11 +609,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       setSelectedRoomId(room.id);
                       markChatRoomRead(room.id, room.lastMessageAt);
                       setConfirmDeleteRoomId(null);
+                      setConfirmBlockRoomId(null);
                       setShowAddMember(false);
                     }}
                     className={`w-full text-left p-3 rounded-2xl backdrop-blur-xl border transition cursor-pointer ${
                       active
                         ? 'bg-sky-500/25 border-sky-400/70 shadow-md'
+                        : roomStatus === 'pending'
+                        ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-300/60'
                         : 'bg-white/40 hover:bg-white/65 dark:bg-white/[0.06] dark:hover:bg-white/15 border-white/65 dark:border-white/15'
                     }`}
                   >
@@ -570,6 +639,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         <span className="text-xs font-black truncate">{room.name}</span>
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {roomStatus === 'pending' && (
+                          <span className="px-1.5 py-0.5 rounded-lg bg-amber-500/85 text-white text-[9px] font-black uppercase">
+                            Request
+                          </span>
+                        )}
                         {roomUnread > 0 && (
                           <span className="px-1.5 py-0.5 rounded-lg bg-sky-500 text-white text-[10px] font-black tabular-nums">
                             {roomUnread}
@@ -580,11 +654,18 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         </span>
                       </div>
                     </div>
-                    {room.lastMessageText && (
-                      <p className="text-[11px] opacity-75 truncate mt-1.5 pl-9">
-                        {room.lastMessageText}
+                    <div className="flex items-center justify-between gap-2 mt-1.5 pl-10">
+                      <p className="text-[11px] opacity-75 truncate">
+                        {roomStatus === 'pending'
+                          ? `Sent by ${room.createdByName}`
+                          : room.lastMessageText || 'No messages yet'}
                       </p>
-                    )}
+                      {sentTime && (
+                        <span className="text-[10px] opacity-60 shrink-0 tabular-nums">
+                          {sentTime}
+                        </span>
+                      )}
+                    </div>
                   </button>
                 );
               })
@@ -639,29 +720,69 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      sounds.playClick();
-                      setShowQuickPartyModal(true);
-                    }}
-                    className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-emerald-500/80 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow cursor-pointer"
-                  >
-                    <Gamepad2 className="w-3.5 h-3.5" />
-                    <span>Quick Party</span>
-                  </button>
+                  {selectedRoomStatus === 'accepted' && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setShowQuickPartyModal(true);
+                        }}
+                        className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-emerald-500/80 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow cursor-pointer"
+                      >
+                        <Gamepad2 className="w-3.5 h-3.5" />
+                        <span>Quick Party</span>
+                      </button>
 
-                  <button
-                    type="button"
-                    onClick={() => {
-                      sounds.playClick();
-                      setShowAddMember((v) => !v);
-                    }}
-                    className="p-2 rounded-xl backdrop-blur-xl bg-white/50 hover:bg-white/75 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-xs font-bold cursor-pointer"
-                    title="Add friend to chat or group"
-                  >
-                    <UserPlus className="w-3.5 h-3.5" />
-                  </button>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setShowAddMember((v) => !v);
+                        }}
+                        className="p-2 rounded-xl backdrop-blur-xl bg-white/50 hover:bg-white/75 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-xs font-bold cursor-pointer"
+                        title="Add friend to chat or group"
+                      >
+                        <UserPlus className="w-3.5 h-3.5" />
+                      </button>
+                    </>
+                  )}
+
+                  {confirmBlockRoomId === selectedRoom.id ? (
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={async () => {
+                          sounds.playErase();
+                          setConfirmBlockRoomId(null);
+                          await blockChatFromRoom(selectedRoom, myId, myName);
+                          setSelectedRoomId('');
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-black cursor-pointer"
+                      >
+                        Block {getRoomOtherMemberName(selectedRoom, myName)}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setConfirmBlockRoomId(null)}
+                        className="px-2 py-1.5 rounded-xl backdrop-blur-md bg-white/50 dark:bg-white/10 text-[11px] font-bold cursor-pointer"
+                      >
+                        Cancel
+                      </button>
+                    </div>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setConfirmBlockRoomId(selectedRoom.id);
+                      }}
+                      className="p-2 rounded-xl backdrop-blur-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-300/50 text-amber-800 dark:text-amber-200 cursor-pointer"
+                      title={`Block ${getRoomOtherMemberName(selectedRoom, myName)}`}
+                    >
+                      <ShieldBan className="w-3.5 h-3.5" />
+                    </button>
+                  )}
 
                   {confirmDeleteRoomId === selectedRoom.id ? (
                     <div className="flex items-center gap-1">
@@ -696,7 +817,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 </div>
               </div>
 
-              {showAddMember && (
+              {showAddMember && selectedRoomStatus === 'accepted' && (
                 <div className="px-4 py-2.5 border-b border-white/50 dark:border-white/15 backdrop-blur-xl bg-white/35 dark:bg-white/[0.06] flex flex-wrap items-center gap-2">
                   <input
                     type="text"
@@ -711,9 +832,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     onClick={async () => {
                       if (!addMemberName.trim()) return;
                       sounds.playClick();
-                      await addMemberToChatRoom(selectedRoom, addMemberName.trim());
-                      setAddMemberName('');
-                      setShowAddMember(false);
+                      try {
+                        await addMemberToChatRoom(selectedRoom, addMemberName.trim());
+                        setAddMemberName('');
+                        setShowAddMember(false);
+                      } catch (err) {
+                        setSendError(err instanceof Error ? err.message : 'Could not add user.');
+                      }
                     }}
                     className="px-3 py-1.5 rounded-xl bg-sky-500 hover:bg-sky-400 text-white text-xs font-black cursor-pointer"
                   >
@@ -731,6 +856,94 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 </div>
               )}
 
+              {/* Pending Chat Request Gate */}
+              {selectedRoomStatus === 'pending' ? (
+                <div className="flex-1 flex items-center justify-center p-6">
+                  <div className="w-full max-w-md rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-slate-900/55 border border-white/80 dark:border-white/20 p-6 shadow-2xl space-y-4 text-center">
+                    <div className="mx-auto w-14 h-14 rounded-2xl backdrop-blur-xl bg-white/60 dark:bg-white/10 border border-white/75 dark:border-white/20 flex items-center justify-center">
+                      <AvatarRenderer
+                        avatar={resolveUserAvatar(selectedRoom.createdByName, undefined, selectedRoom.createdById)}
+                        size={40}
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <div className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-xl backdrop-blur-md bg-amber-500/20 border border-amber-400/50 text-[10px] font-black uppercase tracking-wider">
+                        <ShieldAlert className="w-3 h-3" />
+                        <span>Incoming Chat Request</span>
+                      </div>
+                      <h3 className="text-lg font-black">
+                        {selectedRoom.createdByName} wants to chat
+                      </h3>
+                      <p className="text-xs opacity-75">
+                        {selectedRoom.isGroup
+                          ? `Invited you to group "${selectedRoom.name}".`
+                          : 'Accept to start messaging, or deny or block this player.'}
+                      </p>
+                      <p className="text-[11px] font-semibold opacity-70 inline-flex items-center justify-center gap-1 pt-1">
+                        <Clock className="w-3 h-3" />
+                        <span>Sent {formatChatDateTime(selectedRoom.createdAt)}</span>
+                      </p>
+                    </div>
+
+                    <div className="grid grid-cols-3 gap-2 pt-2">
+                      <button
+                        type="button"
+                        disabled={requestBusy}
+                        onClick={async () => {
+                          setRequestBusy(true);
+                          sounds.playClick();
+                          try {
+                            await acceptChatRoom(selectedRoom, myId, myName);
+                          } finally {
+                            setRequestBusy(false);
+                          }
+                        }}
+                        className="py-2.5 px-3 rounded-2xl backdrop-blur-xl bg-emerald-500/85 hover:bg-emerald-500 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow cursor-pointer disabled:opacity-60"
+                      >
+                        <Check className="w-3.5 h-3.5" />
+                        <span>Accept</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={requestBusy}
+                        onClick={async () => {
+                          setRequestBusy(true);
+                          sounds.playErase();
+                          try {
+                            await denyChatRoom(selectedRoom, myId, myName);
+                            setSelectedRoomId('');
+                          } finally {
+                            setRequestBusy(false);
+                          }
+                        }}
+                        className="py-2.5 px-3 rounded-2xl backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 text-xs font-black flex items-center justify-center gap-1.5 cursor-pointer disabled:opacity-60"
+                      >
+                        <X className="w-3.5 h-3.5" />
+                        <span>Deny</span>
+                      </button>
+                      <button
+                        type="button"
+                        disabled={requestBusy}
+                        onClick={async () => {
+                          setRequestBusy(true);
+                          sounds.playErase();
+                          try {
+                            await blockChatFromRoom(selectedRoom, myId, myName, selectedRoom.createdByName);
+                            setSelectedRoomId('');
+                          } finally {
+                            setRequestBusy(false);
+                          }
+                        }}
+                        className="py-2.5 px-3 rounded-2xl backdrop-blur-xl bg-rose-500/80 hover:bg-rose-500 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow cursor-pointer disabled:opacity-60"
+                      >
+                        <ShieldBan className="w-3.5 h-3.5" />
+                        <span>Block</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <>
               {/* Messages Feed */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 {messages.length === 0 ? (
@@ -744,6 +957,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       msg.senderName.trim().toLowerCase() === myName.toLowerCase();
                     const canDeleteMsg =
                       isMine || selectedRoom.createdById === myId || selectedRoom.isGroup;
+                    const msgTime = formatChatTime(msg.createdAt);
 
                     if (msg.type === 'party_invite' && msg.partyCode) {
                       const senderAv = resolveUserAvatar(msg.senderName, msg.senderAvatarJson, msg.senderId);
@@ -766,6 +980,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                   <Globe className="w-3.5 h-3.5" />
                                 )}
                                 <span>Quick Party Invite</span>
+                                {msgTime && <span className="font-semibold opacity-75 normal-case">· {msgTime}</span>}
                               </span>
                               {canDeleteMsg && (
                                 <button
@@ -843,6 +1058,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                               <span className="text-[10px] font-black opacity-85">
                                 {msg.senderName}
                               </span>
+                              {msgTime && (
+                                <span className="text-[10px] font-semibold opacity-60 tabular-nums">
+                                  {msgTime}
+                                </span>
+                              )}
                             </div>
                             {canDeleteMsg && (
                               <button
@@ -892,7 +1112,9 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 </div>
               )}
               <div className="px-4 pt-1.5 text-[10px] font-bold opacity-55">
-                Chat is cleared every night at midnight (Central Time).
+                {selectedRoomBlockedByOther
+                  ? 'You cannot message in this chat because a participant blocked it.'
+                  : 'Chat is cleared every night at midnight (Central Time).'}
               </div>
 
               {/* Message Composer */}
@@ -902,11 +1124,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
               >
                 <button
                   type="button"
+                  disabled={selectedRoomBlockedByOther}
                   onClick={() => {
                     sounds.playClick();
                     setShowShareMap(true);
                   }}
-                  className="p-2.5 rounded-2xl backdrop-blur-xl bg-emerald-500/85 hover:bg-emerald-500 text-white shadow cursor-pointer"
+                  className="p-2.5 rounded-2xl backdrop-blur-xl bg-emerald-500/85 hover:bg-emerald-500 disabled:opacity-45 text-white shadow cursor-pointer"
                   title="Share a map"
                 >
                   <MapPin className="w-4 h-4" />
@@ -914,19 +1137,26 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 <input
                   type="text"
                   value={draftMessage}
+                  disabled={selectedRoomBlockedByOther}
                   onChange={(e) => setDraftMessage(e.target.value)}
-                  placeholder={`Message ${selectedRoom.name}...`}
-                  className="flex-1 px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-white/10 border border-white/80 dark:border-white/20 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-sky-400/60"
+                  placeholder={
+                    selectedRoomBlockedByOther
+                      ? 'Messaging disabled for this chat'
+                      : `Message ${selectedRoom.name}...`
+                  }
+                  className="flex-1 px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-white/10 border border-white/80 dark:border-white/20 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-sky-400/60 disabled:opacity-50"
                 />
                 <button
                   type="submit"
-                  disabled={!draftMessage.trim() || sending}
+                  disabled={!draftMessage.trim() || sending || selectedRoomBlockedByOther}
                   className="px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-sky-500/90 hover:bg-sky-500 disabled:opacity-45 text-white text-xs font-black flex items-center gap-1.5 shadow cursor-pointer"
                 >
                   <Send className="w-3.5 h-3.5" />
                   <span className="hidden sm:inline">Send</span>
                 </button>
               </form>
+                </>
+              )}
             </>
           )}
         </section>
@@ -1170,6 +1400,58 @@ export const ChatView: React.FC<ChatViewProps> = ({
               )}
               <span>{launchingQuickParty ? 'Starting Party...' : 'Start & Post Party Invite'}</span>
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Blocked Players Modal */}
+      {showBlockedModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 backdrop-blur-xl bg-slate-950/45">
+          <div className="w-full max-w-md rounded-3xl backdrop-blur-3xl bg-white/75 dark:bg-slate-900/80 border border-white/85 dark:border-white/20 p-6 shadow-2xl space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <ShieldBan className="w-5 h-5 text-rose-500" />
+                <h2 className="text-lg font-black">Blocked Players</h2>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowBlockedModal(false)}
+                className="p-2 rounded-2xl bg-white/40 dark:bg-white/10 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            {blockedUsers.length === 0 ? (
+              <p className="text-xs opacity-75 py-4 text-center">
+                No players blocked. You can block incoming chat requests or active chats anytime.
+              </p>
+            ) : (
+              <div className="space-y-2 max-h-64 overflow-y-auto pr-1">
+                {blockedUsers.map((bu) => (
+                  <div
+                    key={`${bu.name}_${bu.id || ''}`}
+                    className="flex items-center justify-between gap-2 px-3 py-2.5 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/15"
+                  >
+                    <div className="min-w-0">
+                      <div className="text-xs font-black truncate">{bu.name}</div>
+                      <div className="text-[10px] opacity-70">
+                        Blocked {formatChatDateTime(bu.blockedAt)}
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        void unblockChatUser(bu.name, bu.id);
+                      }}
+                      className="px-3 py-1.5 rounded-xl backdrop-blur-md bg-sky-500/85 hover:bg-sky-500 text-white text-[11px] font-black cursor-pointer shrink-0"
+                    >
+                      Unblock
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
       )}

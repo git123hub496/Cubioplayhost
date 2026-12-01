@@ -56,6 +56,7 @@ export type ElementType =
   | 'crate'
   | 'gravitypipe'
   | 'trapdoor'
+  | 'blackhole'
   | string;
 
 export type TriggerEventType =
@@ -163,6 +164,8 @@ export interface LevelElement {
   pipeCollapseMs?: number;
   trapDelayMs?: number;
   trapRecloseMs?: number;
+  blackHoleRadius?: number;
+  blackHoleStrength?: number;
 }
 
 export type BuiltinThemeType =
@@ -172,7 +175,8 @@ export type BuiltinThemeType =
   | 'Underground'
   | 'Halloween'
   | 'Christmas'
-  | 'Thanksgiving';
+  | 'Thanksgiving'
+  | 'Cosmic';
 
 export type ThemeType = BuiltinThemeType | string;
 export type DifficultyType = 'Easy' | 'Normal' | 'Hard' | 'Insane';
@@ -772,6 +776,12 @@ export interface ChatRoom {
   isGroup: boolean;
   memberIds: string[];
   memberNames: string[];
+  acceptedMemberIds?: string[];
+  acceptedMemberNames?: string[];
+  deniedMemberIds?: string[];
+  deniedMemberNames?: string[];
+  blockedByIds?: string[];
+  blockedByNames?: string[];
   createdById: string;
   createdByName: string;
   createdAt: string;

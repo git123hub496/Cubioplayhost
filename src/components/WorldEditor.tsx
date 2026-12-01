@@ -47,6 +47,8 @@ const getThemeDotColor = (theme?: string): string => {
       return '#06b6d4';
     case 'Underground':
       return '#64748b';
+    case 'Cosmic':
+      return '#a855f7';
     default:
       return '#22c55e';
   }

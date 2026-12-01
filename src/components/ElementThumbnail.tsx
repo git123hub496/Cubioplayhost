@@ -759,6 +759,16 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
           <path d="M 12 15 L 12 20 M 9.5 17.5 L 12 20.5 L 14.5 17.5" fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       )}
+
+      {type === 'blackhole' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <circle cx="12" cy="12" r="9.5" fill="#1e1b4b" fillOpacity="0.55" stroke="#a855f7" strokeWidth="1.1" strokeDasharray="2.5 2" />
+          <ellipse cx="12" cy="12" rx="9" ry="3.2" transform="rotate(-18 12 12)" fill="none" stroke="#e879f9" strokeWidth="1.4" />
+          <circle cx="12" cy="12" r="4.6" fill="#030014" stroke="#e9d5ff" strokeWidth="1.3" />
+          <circle cx="15.5" cy="7" r="1" fill="#38bdf8" />
+          <circle cx="8" cy="16.5" r="0.9" fill="#c084fc" />
+        </svg>
+      )}
     </div>
   );
 };

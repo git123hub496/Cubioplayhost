@@ -1,6 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import { GameMap, KeyColor, LevelElement } from '../types';
 import {
+  drawBlackHoleElement,
   getThemePaletteAtX,
   PORTAL_CHANNEL_COLORS,
   resolveSingleThemePalette,
@@ -264,7 +265,7 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
       ) {
         return 2;
       }
-      if (t === 'spike' || t === 'sawblade' || t === 'spikeball' || t === 'boss' || t === 'bumperorb') return 3;
+      if (t === 'spike' || t === 'sawblade' || t === 'spikeball' || t === 'boss' || t === 'bumperorb' || t === 'blackhole') return 3;
       return 4;
     };
 
@@ -559,6 +560,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           ctx.beginPath();
           ctx.arc(x + w / 2, y + h / 2, Math.max(minPx * 2, Math.min(w, h) * 0.42), 0, Math.PI * 2);
           ctx.fill();
+          break;
+        }
+        case 'blackhole': {
+          drawBlackHoleElement(ctx, x, y, w, h, el.blackHoleRadius ?? 160, 0, false);
           break;
         }
         case 'checkpoint': {

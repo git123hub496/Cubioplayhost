@@ -115,6 +115,7 @@ import {
   resolveSingleThemePalette,
   drawPortalElement,
   drawGravityFlipElement,
+  drawBlackHoleElement,
   PORTAL_CHANNEL_COLORS,
 } from '../services/themeRenderer';
 import {
@@ -249,6 +250,7 @@ interface RuntimeEnemy {
   maxHp: number;
   hitFlashTimer: number;
   hasKey: boolean;
+  sourceSpawnerId?: string;
 }
 
 interface EnemyProjectile {
@@ -258,6 +260,7 @@ interface EnemyProjectile {
   vy: number;
   radius: number;
   life: number;
+  sourceEnemyId?: string;
 }
 
 export function drawCharacterAvatar(
@@ -2384,6 +2387,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       'Halloween',
       'Christmas',
       'Thanksgiving',
+      'Cosmic',
     ];
     let theme = liveMap.theme || 'Grassland';
     let activeCustomTheme =
@@ -2899,17 +2903,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         c.squishTimer = 0;
         c.walkTimer = 0;
         c.isGrounded = false;
-        c.hp = c.maxHp;
+        const clearedAtSpawn = permanentlyClearedSpawnKillers.has(`enemy:${c.id}`);
+        c.hp = clearedAtSpawn ? 0 : c.maxHp;
+        c.isSquished = clearedAtSpawn;
+        c.squishTimer = 0;
         c.hitFlashTimer = 0;
       });
     };
 
-    // Timing
+    // Timing & Anti-Spawn-Trap State
     let startTime = performance.now();
     let pauseStartedAt: number | null = null;
     let lastTime: number | null = null;
     let currentDeaths = 0;
     let gameCleared = false;
+    let timeSinceSpawnSec = 0;
+    let respawnGraceTimer = 0;
+    const spawnCampingKills = new Map<string, number>();
+    const permanentlyClearedSpawnKillers = new Set<string>();
 
     let gravityDir: 1 | -1 = 1;
     let gravityFlipCooldown = 0;
@@ -3024,8 +3035,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       kindRaw: string | undefined,
       centerX: number,
       centerY: number,
-      countRaw = 1
+      countRaw = 1,
+      sourceSpawnerId?: string
     ) => {
+      if (sourceSpawnerId && permanentlyClearedSpawnKillers.has(`spawner:${sourceSpawnerId}`)) {
+        return;
+      }
       const validKinds: RuntimeEnemy['kind'][] = [
         'chaser',
         'hopper',
@@ -3098,6 +3113,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           maxHp: baseHp,
           hitFlashTimer: 0,
           hasKey: false,
+          sourceSpawnerId,
         });
       }
 
@@ -3184,6 +3200,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const resetTriggersAndSpawnersState = () => {
       hiddenElementIds.clear();
+      permanentlyClearedSpawnKillers.forEach((key) => {
+        if (key.startsWith('spawner:')) hiddenElementIds.add(key.slice('spawner:'.length));
+        else if (key.startsWith('plugin:')) hiddenElementIds.add(key.slice('plugin:'.length));
+        else if (key.startsWith('hazard:')) hiddenElementIds.add(key.slice('hazard:'.length));
+      });
       firedTriggerIds.clear();
       activeTriggerOverlapIds.clear();
       activeTriggerBlockOverlapIds.clear();
@@ -3305,6 +3326,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       setPluginNotice(null);
       resetKeysAndDoorsState();
       reachedCheckpoints.clear();
+      spawnCampingKills.clear();
+      permanentlyClearedSpawnKillers.clear();
+      timeSinceSpawnSec = 0;
+      respawnGraceTimer = 0;
       resetDynamicPlatformsState();
       resetCratesState();
       resetSawbladesState();
@@ -3791,7 +3816,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           setCoinsCollected(coinsEarned);
         },
         hurtPlayer: () => {
-          triggerDeath('spike');
+          triggerDeath('spike', `plugin:${inst.elem.id}`);
         },
         winLevel: () => {
           const currentParty = partyRef.current;
@@ -3896,7 +3921,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const inst of pluginInstances) {
         inst.elem.x = inst.initialX;
         inst.elem.y = inst.initialY;
-        inst.visible = true;
+        inst.visible = !permanentlyClearedSpawnKillers.has(`plugin:${inst.elem.id}`);
         inst.varValue = 0;
         inst.oscPhase = 0;
         inst.touchActive = false;
@@ -3958,8 +3983,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     }
 
-    const triggerDeath = (cause: 'spike' | 'lava' | 'fall' | 'reset') => {
+    const triggerDeath = (cause: 'spike' | 'lava' | 'fall' | 'reset', killerId?: string) => {
       if (player.dead) return;
+      if (cause !== 'fall' && cause !== 'reset' && respawnGraceTimer > 0) {
+        return;
+      }
       if (cause !== 'fall' && cause !== 'reset' && shieldTimer > 0) {
         shieldTimer = 0;
         player.vy = -7 * gravityDir;
@@ -3968,6 +3996,83 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         showPluginToast('Shield Blocked Hazard!');
         return;
       }
+
+      if (killerId && cause !== 'fall' && cause !== 'reset') {
+        const pCx = player.x + player.width / 2;
+        const pCy = player.y + player.height / 2;
+        const distFromRespawn = Math.hypot(pCx - (respawnX + 15), pCy - (respawnY + 15));
+        const distFromInitial = Math.hypot(pCx - (initialSpawnX + 15), pCy - (initialSpawnY + 15));
+        const diedAtSpawn =
+          timeSinceSpawnSec <= 2.4 || distFromRespawn <= 165 || distFromInitial <= 165;
+        if (diedAtSpawn) {
+          const nextKills = (spawnCampingKills.get(killerId) || 0) + 1;
+          spawnCampingKills.set(killerId, nextKills);
+          if (nextKills >= 3) {
+            spawnCampingKills.delete(killerId);
+            permanentlyClearedSpawnKillers.add(killerId);
+            if (killerId.startsWith('enemy:')) {
+              const targetId = killerId.slice('enemy:'.length);
+              const targetEnemy = runtimeEnemies.find((en) => en.id === targetId);
+              if (targetEnemy && !targetEnemy.isSquished) {
+                targetEnemy.hp = 0;
+                targetEnemy.isSquished = true;
+                targetEnemy.squishTimer = 45;
+                targetEnemy.vx = 0;
+                targetEnemy.vy = 0;
+                spawnDeathParticles(
+                  targetEnemy.x + targetEnemy.width / 2,
+                  targetEnemy.y + targetEnemy.height / 2,
+                  '#a855f7'
+                );
+                if (targetEnemy.hasKey) {
+                  heldKeysByColor.treasure = (heldKeysByColor.treasure || 0) + 1;
+                  syncKeyHud();
+                  sounds.playKey();
+                }
+              }
+              for (let pi = enemyProjectiles.length - 1; pi >= 0; pi--) {
+                if (enemyProjectiles[pi].sourceEnemyId === targetId) {
+                  enemyProjectiles.splice(pi, 1);
+                }
+              }
+            } else if (killerId.startsWith('spawner:')) {
+              const spawnerId = killerId.slice('spawner:'.length);
+              hiddenElementIds.add(spawnerId);
+              for (const en of runtimeEnemies) {
+                if (en.sourceSpawnerId === spawnerId && !en.isSquished) {
+                  en.hp = 0;
+                  en.isSquished = true;
+                  en.squishTimer = 30;
+                  en.vx = 0;
+                  spawnDeathParticles(en.x + en.width / 2, en.y + en.height / 2, '#a855f7');
+                }
+              }
+            } else if (killerId.startsWith('plugin:')) {
+              const pluginElId = killerId.slice('plugin:'.length);
+              hiddenElementIds.add(pluginElId);
+              const pInst = pluginInstanceById.get(pluginElId);
+              if (pInst) {
+                pInst.visible = false;
+                spawnDeathParticles(
+                  pInst.elem.x + pInst.elem.width / 2,
+                  pInst.elem.y + pInst.elem.height / 2,
+                  '#a855f7'
+                );
+              }
+            } else if (killerId.startsWith('hazard:')) {
+              const hazId = killerId.slice('hazard:'.length);
+              hiddenElementIds.add(hazId);
+              const hazEl = elements.find((e) => e.id === hazId);
+              if (hazEl) {
+                spawnDeathParticles(hazEl.x + hazEl.width / 2, hazEl.y + hazEl.height / 2, '#a855f7');
+              }
+            }
+            sounds.playCheckpoint();
+            showPluginToast('Spawn camper eliminated after 3 spawn deaths!');
+          }
+        }
+      }
+
       player.dead = true;
       player.deathTimer = 35;
       currentDeaths += 1;
@@ -4825,8 +4930,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           bumperCooldownMap.clear();
           resetDynamicPlatformsState();
           resetPetsState();
+          timeSinceSpawnSec = 0;
+          respawnGraceTimer = 0.45;
+          for (let pi = enemyProjectiles.length - 1; pi >= 0; pi--) {
+            const bolt = enemyProjectiles[pi];
+            if (Math.hypot(bolt.x - (respawnX + 15), bolt.y - (respawnY + 15)) < 140) {
+              enemyProjectiles.splice(pi, 1);
+            }
+          }
         }
         return;
+      }
+
+      timeSinceSpawnSec += dt;
+      if (respawnGraceTimer > 0) {
+        respawnGraceTimer = Math.max(0, respawnGraceTimer - dt);
       }
 
       // Update Moving, Falling, and Crumble Platforms BEFORE player physics
@@ -5253,6 +5371,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 const dirSign = elem.boostDir === 'left' ? -1 : 1;
                 crate.vx = dirSign * 9.5;
               }
+            } else if (elem.type === 'blackhole') {
+              const bhCx = elem.x + elem.width / 2;
+              const bhCy = elem.y + elem.height / 2;
+              const cCx = crate.x + crate.width / 2;
+              const cCy = crate.y + crate.height / 2;
+              const dx = bhCx - cCx;
+              const dy = bhCy - cCy;
+              const dist = Math.hypot(dx, dy);
+              const pullRadius = Math.max(60, elem.blackHoleRadius ?? 160);
+              if (dist > 4 && dist <= pullRadius) {
+                const strength = Math.max(80, elem.blackHoleStrength ?? 420);
+                const falloff = 1 - dist / pullRadius;
+                const accel = (strength / 420) * 0.48 * (0.3 + 0.7 * falloff * falloff) * (dt * 60);
+                crate.vx += (dx / dist) * accel;
+                crate.vy += (dy / dist) * accel;
+              }
             }
           }
 
@@ -5409,6 +5543,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 crate.x + crate.width - 3 > lava.x + 3 &&
                 crate.y + crate.height > lava.y + 6 &&
                 crate.y < lava.y + lava.height
+              ) {
+                crateDestroyed = true;
+                break;
+              }
+            }
+          }
+          if (!crateDestroyed) {
+            for (const elem of elements) {
+              if (elem.type !== 'blackhole' || hiddenElementIds.has(elem.id)) continue;
+              const bhCx = elem.x + elem.width / 2;
+              const bhCy = elem.y + elem.height / 2;
+              const coreRadius = Math.min(elem.width, elem.height) * 0.36;
+              if (
+                Math.hypot(crate.x + crate.width / 2 - bhCx, crate.y + crate.height / 2 - bhCy) <=
+                coreRadius + 6
               ) {
                 crateDestroyed = true;
                 break;
@@ -5682,6 +5831,36 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               maxLife: 16,
               shape: 'circle',
             });
+          }
+        }
+      }
+
+      // Black Hole Gravitational Pull & Singularity Core Hazard
+      for (const elem of elements) {
+        if (elem.type !== 'blackhole' || hiddenElementIds.has(elem.id)) continue;
+        const bhCx = elem.x + elem.width / 2;
+        const bhCy = elem.y + elem.height / 2;
+        const pCx = player.x + player.width / 2;
+        const pCy = player.y + player.height / 2;
+        const dx = bhCx - pCx;
+        const dy = bhCy - pCy;
+        const dist = Math.hypot(dx, dy);
+        const coreRadius = Math.min(elem.width, elem.height) * 0.34 + 6;
+        if (dist <= coreRadius && !player.dead) {
+          triggerDeath('spike', `hazard:${elem.id}`);
+          continue;
+        }
+        const pullRadius = Math.max(60, elem.blackHoleRadius ?? 160);
+        if (dist > 4 && dist <= pullRadius && !player.dead) {
+          const strength = Math.max(80, elem.blackHoleStrength ?? 420);
+          const falloff = 1 - dist / pullRadius;
+          const accel = (strength / 420) * 0.56 * (0.32 + 0.68 * falloff * falloff) * (dt * 60);
+          const pullX = (dx / dist) * accel;
+          const pullY = (dy / dist) * accel;
+          player.vx += pullX;
+          player.vy += pullY;
+          if (pullY * gravityDir < -0.18) {
+            player.isGrounded = false;
           }
         }
       }
@@ -6864,7 +7043,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         // Spikes Hazard
-        if (elem.type === 'spike') {
+        if (elem.type === 'spike' && !hiddenElementIds.has(elem.id)) {
           // Accurate inner hitbox check
           const pad = 4;
           if (
@@ -6873,31 +7052,31 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + pad < elem.y + elem.height - pad &&
             player.y + player.height - pad > elem.y + pad
           ) {
-            triggerDeath('spike');
+            triggerDeath('spike', `hazard:${elem.id}`);
           }
         }
 
         // Lava Hazard
-        if (elem.type === 'lava') {
+        if (elem.type === 'lava' && !hiddenElementIds.has(elem.id)) {
           if (
             player.x + 3 < elem.x + elem.width - 3 &&
             player.x + player.width - 3 > elem.x + 3 &&
             player.y + player.height > elem.y + 6 &&
             player.y < elem.y + elem.height
           ) {
-            triggerDeath('lava');
+            triggerDeath('lava', `hazard:${elem.id}`);
           }
         }
 
         // Moving Sawblade Circular Hazard
-        if (elem.type === 'sawblade' && !player.dead) {
+        if (elem.type === 'sawblade' && !player.dead && !hiddenElementIds.has(elem.id)) {
           const sawCx = elem.x + elem.width / 2;
           const sawCy = elem.y + elem.height / 2;
           const sawRadius = Math.min(elem.width, elem.height) * 0.44;
           const pCx = player.x + player.width / 2;
           const pCy = player.y + player.height / 2;
           if (Math.hypot(pCx - sawCx, pCy - sawCy) < sawRadius + 10) {
-            triggerDeath('spike');
+            triggerDeath('spike', `hazard:${elem.id}`);
           }
         }
 
@@ -6947,7 +7126,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               player.y + player.height > elem.y + 4 &&
               player.y < elem.y + elem.height - 4
             ) {
-              triggerDeath('spike');
+              triggerDeath('spike', `hazard:${elem.id}`);
             }
           } else if (elem.behavior === 'spring') {
             const cHitNormal =
@@ -7051,6 +7230,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Execute Advanced Plugin Word Blocks / Live Scripts (onTick, onTouch, onJump, onNear)
       if (!player.dead && pluginInstances.length > 0) {
         for (const inst of pluginInstances) {
+          if (!inst.visible || hiddenElementIds.has(inst.elem.id)) continue;
           const prog = inst.compiled;
           if (!prog || prog.error) continue;
 
@@ -7200,7 +7380,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             elem.spawnEnemyType || 'chaser',
             elem.x + elem.width / 2,
             elem.y + elem.height / 2,
-            1
+            1,
+            elem.id
           );
         }
       }
@@ -8074,6 +8255,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 vy: Math.sin(enemy.aimAngle) * boltSpeed,
                 radius: 5,
                 life: 165,
+                sourceEnemyId: enemy.id,
               });
             }
           } else {
@@ -8152,6 +8334,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 vy: Math.sin(aim) * boltSpeed,
                 radius: 6,
                 life: 185,
+                sourceEnemyId: enemy.id,
               });
             }
           } else {
@@ -8201,6 +8384,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
           }
         }
+
+        // Black Hole gravity pull & singularity crush on enemies
+        for (const bh of elements) {
+          if (bh.type !== 'blackhole' || hiddenElementIds.has(bh.id)) continue;
+          const bhCx = bh.x + bh.width / 2;
+          const bhCy = bh.y + bh.height / 2;
+          const eCx = enemy.x + enemy.width / 2;
+          const eCy = enemy.y + enemy.height / 2;
+          const bdx = bhCx - eCx;
+          const bdy = bhCy - eCy;
+          const bdist = Math.hypot(bdx, bdy);
+          const coreRadius = Math.min(bh.width, bh.height) * 0.34 + 4;
+          if (bdist <= coreRadius && enemy.kind !== 'boss') {
+            onEnemyDefeated(enemy);
+            break;
+          }
+          const pullRadius = Math.max(60, bh.blackHoleRadius ?? 160);
+          if (bdist > 4 && bdist <= pullRadius) {
+            const strength = Math.max(80, bh.blackHoleStrength ?? 420);
+            const falloff = 1 - bdist / pullRadius;
+            const pull = (strength / 420) * 1.45 * (0.3 + 0.7 * falloff * falloff) * (dt * 60);
+            enemy.x += (bdx / bdist) * pull;
+            enemy.y += (bdy / bdist) * pull;
+          }
+        }
+        if (enemy.isSquished) continue;
 
         // Player stomp or death interaction
         if (!player.dead) {
@@ -8253,7 +8462,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 onEnemyDefeated(enemy);
               }
             } else {
-              triggerDeath('spike');
+              triggerDeath(
+                'spike',
+                enemy.sourceSpawnerId ? `spawner:${enemy.sourceSpawnerId}` : `enemy:${enemy.id}`
+              );
             }
           }
         }
@@ -8291,7 +8503,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           bolt.y - bolt.radius < player.y + player.height - 3
         ) {
           removeBolt = true;
-          triggerDeath('spike');
+          triggerDeath('spike', bolt.sourceEnemyId ? `enemy:${bolt.sourceEnemyId}` : undefined);
         }
 
         // Equipped pets can intercept plasma bolts while guarding the player
@@ -9350,6 +9562,38 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           );
         }
 
+        // Black Hole
+        if (elem.type === 'blackhole') {
+          drawBlackHoleElement(
+            ctx,
+            elem.x,
+            elem.y,
+            elem.width,
+            elem.height,
+            elem.blackHoleRadius ?? 160,
+            animSec,
+            false
+          );
+          if (Math.random() < 0.22) {
+            const ang = Math.random() * Math.PI * 2;
+            const pullR = Math.max(40, Math.min(260, (elem.blackHoleRadius ?? 160) * 0.72));
+            const sx = elem.x + elem.width / 2 + Math.cos(ang) * pullR;
+            const sy = elem.y + elem.height / 2 + Math.sin(ang) * pullR;
+            particles.push({
+              x: sx,
+              y: sy,
+              vx: -Math.cos(ang) * 2.4,
+              vy: -Math.sin(ang) * 2.4,
+              color: Math.random() > 0.45 ? '#c084fc' : '#38bdf8',
+              size: 1.8 + Math.random() * 1.6,
+              alpha: 0.85,
+              life: 0,
+              maxLife: 24,
+              shape: 'circle',
+            });
+          }
+        }
+
         // Collectible Key
         if (elem.type === 'key' && !collectedKeyIds.has(elem.id)) {
           drawKeyElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.keyColor, animSec);
@@ -10031,6 +10275,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.save();
         if (invisTimer > 0) {
           ctx.globalAlpha = 0.24 + Math.sin(animSec * 10) * 0.05;
+        } else if (respawnGraceTimer > 0) {
+          ctx.globalAlpha = 0.52 + Math.sin(animSec * 28) * 0.25;
         }
         const visSquare = Math.abs(player.width - player.height) < 0.01;
         const drawSize = visSquare ? Math.max(4, scaleVisSize) : player.width;

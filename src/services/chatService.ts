@@ -23,6 +23,113 @@ import { getChatDayStartIso, isChatTimestampExpired } from './chatReset';
 
 const LOCAL_CHAT_ROOMS_KEY = 'cag_local_chat_rooms_v1';
 const LOCAL_CHAT_MSGS_PREFIX = 'cag_local_chat_msgs_v1_';
+const LOCAL_BLOCKED_USERS_KEY = 'cag_blocked_chat_users_v1';
+const RAW_PLAYER_ID_RE = /^(g|gc|ms|ply)_[A-Za-z0-9_-]{6,}$/;
+
+export interface BlockedChatUser {
+  id?: string;
+  name: string;
+  blockedAt: string;
+}
+
+export type ChatRoomMembershipStatus = 'accepted' | 'pending' | 'denied' | 'blocked';
+
+export function getBlockedChatUsers(): BlockedChatUser[] {
+  try {
+    const raw = localStorage.getItem(LOCAL_BLOCKED_USERS_KEY);
+    if (!raw) return [];
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed)
+      ? parsed.filter((u) => u && typeof u.name === 'string' && u.name.trim())
+      : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveBlockedChatUsers(list: BlockedChatUser[]) {
+  try {
+    localStorage.setItem(LOCAL_BLOCKED_USERS_KEY, JSON.stringify(list));
+    window.dispatchEvent(new CustomEvent('cag_blocked_users_changed'));
+  } catch {}
+}
+
+export function subscribeBlockedChatUsers(
+  onChange: (users: BlockedChatUser[]) => void
+): () => void {
+  onChange(getBlockedChatUsers());
+  const handler = () => onChange(getBlockedChatUsers());
+  window.addEventListener('cag_blocked_users_changed', handler);
+  return () => window.removeEventListener('cag_blocked_users_changed', handler);
+}
+
+export function isChatUserBlocked(name?: string, id?: string): boolean {
+  const cleanName = (name || '').trim().toLowerCase();
+  const cleanId = (id || '').trim();
+  const list = getBlockedChatUsers();
+  return list.some(
+    (u) =>
+      (cleanName && u.name.trim().toLowerCase() === cleanName) ||
+      (cleanId && u.id && u.id === cleanId)
+  );
+}
+
+export async function blockChatUser(name: string, id?: string): Promise<BlockedChatUser[]> {
+  const cleanName = (name || '').trim().slice(0, 32);
+  if (!cleanName && !id) return getBlockedChatUsers();
+  const list = getBlockedChatUsers();
+  const exists = list.some(
+    (u) =>
+      (cleanName && u.name.trim().toLowerCase() === cleanName.toLowerCase()) ||
+      (id && u.id && u.id === id)
+  );
+  const next = exists
+    ? list.map((u) =>
+        (cleanName && u.name.trim().toLowerCase() === cleanName.toLowerCase()) ||
+        (id && u.id && u.id === id)
+          ? { ...u, id: u.id || id, name: cleanName || u.name }
+          : u
+      )
+    : [{ id, name: cleanName || id || 'Player', blockedAt: new Date().toISOString() }, ...list];
+  saveBlockedChatUsers(next);
+
+  try {
+    const myId = getMyCreatorId();
+    if (myId) {
+      await setDoc(
+        doc(db, 'profiles', myId),
+        { blockedChatUsersJson: JSON.stringify(next) },
+        { merge: true }
+      );
+    }
+  } catch {}
+
+  return next;
+}
+
+export async function unblockChatUser(name: string, id?: string): Promise<BlockedChatUser[]> {
+  const cleanName = (name || '').trim().toLowerCase();
+  const list = getBlockedChatUsers();
+  const next = list.filter(
+    (u) =>
+      !(cleanName && u.name.trim().toLowerCase() === cleanName) &&
+      !(id && u.id && u.id === id)
+  );
+  saveBlockedChatUsers(next);
+
+  try {
+    const myId = getMyCreatorId();
+    if (myId) {
+      await setDoc(
+        doc(db, 'profiles', myId),
+        { blockedChatUsersJson: JSON.stringify(next) },
+        { merge: true }
+      );
+    }
+  } catch {}
+
+  return next;
+}
 
 function readLocalRooms(): ChatRoom[] {
   try {
@@ -60,7 +167,6 @@ function writeLocalMessages(roomId: string, messages: ChatMessage[]) {
     );
   } catch {}
 }
-
 
 /**
  * onSnapshot that heals itself. The old code fell back to local cache on the first
@@ -187,6 +293,91 @@ export function isUserInChatRoom(
   return false;
 }
 
+export function getChatRoomStatusForUser(
+  room: ChatRoom,
+  myId: string,
+  myName: string
+): ChatRoomMembershipStatus {
+  const cleanMyId = (myId || '').trim();
+  const cleanMyName = (myName || '').trim().toLowerCase();
+
+  // Check if I blocked the sender / other participant or room is marked blocked by me
+  if (
+    (cleanMyId && Array.isArray(room.blockedByIds) && room.blockedByIds.includes(cleanMyId)) ||
+    (cleanMyName &&
+      Array.isArray(room.blockedByNames) &&
+      room.blockedByNames.some((n) => n.trim().toLowerCase() === cleanMyName))
+  ) {
+    return 'blocked';
+  }
+
+  const isCreator =
+    (cleanMyId && room.createdById === cleanMyId) ||
+    (cleanMyName && (room.createdByName || '').trim().toLowerCase() === cleanMyName);
+
+  if (!isCreator && isChatUserBlocked(room.createdByName, room.createdById)) {
+    return 'blocked';
+  }
+  if (!room.isGroup) {
+    const others = (room.memberNames || []).filter((n) => n.trim().toLowerCase() !== cleanMyName);
+    if (others.some((o) => isChatUserBlocked(o))) {
+      return 'blocked';
+    }
+  }
+
+  // Check if denied by me
+  if (
+    (cleanMyId && Array.isArray(room.deniedMemberIds) && room.deniedMemberIds.includes(cleanMyId)) ||
+    (cleanMyName &&
+      Array.isArray(room.deniedMemberNames) &&
+      room.deniedMemberNames.some((n) => n.trim().toLowerCase() === cleanMyName))
+  ) {
+    return 'denied';
+  }
+
+  if (isCreator) return 'accepted';
+
+  // If room does not track acceptedMemberNames yet (legacy chat), keep accepted
+  if (room.acceptedMemberNames === undefined && room.acceptedMemberIds === undefined) {
+    return 'accepted';
+  }
+
+  const inAcceptedIds =
+    Boolean(cleanMyId) &&
+    Array.isArray(room.acceptedMemberIds) &&
+    room.acceptedMemberIds.includes(cleanMyId);
+  const inAcceptedNames =
+    Boolean(cleanMyName) &&
+    Array.isArray(room.acceptedMemberNames) &&
+    room.acceptedMemberNames.some((n) => n.trim().toLowerCase() === cleanMyName);
+
+  return inAcceptedIds || inAcceptedNames ? 'accepted' : 'pending';
+}
+
+export function isRoomBlockedByAnyOtherMember(
+  room: ChatRoom,
+  myId: string,
+  myName: string
+): boolean {
+  const cleanMyId = (myId || '').trim();
+  const cleanMyName = (myName || '').trim().toLowerCase();
+  const blockedIds = Array.isArray(room.blockedByIds) ? room.blockedByIds : [];
+  const blockedNames = Array.isArray(room.blockedByNames) ? room.blockedByNames : [];
+  if (blockedIds.some((id) => id && id !== cleanMyId)) return true;
+  if (blockedNames.some((n) => n && n.trim().toLowerCase() !== cleanMyName)) return true;
+  return false;
+}
+
+export function getRoomOtherMemberName(room: ChatRoom, myName: string): string {
+  const cleanMyName = (myName || '').trim().toLowerCase();
+  const other = (room.memberNames || []).find((n) => n.trim().toLowerCase() !== cleanMyName);
+  if (other) return other;
+  if (room.createdByName && room.createdByName.trim().toLowerCase() !== cleanMyName) {
+    return room.createdByName;
+  }
+  return room.name || 'Player';
+}
+
 function hydrateRoom(id: string, data: Record<string, any>): ChatRoom {
   return {
     id,
@@ -194,6 +385,24 @@ function hydrateRoom(id: string, data: Record<string, any>): ChatRoom {
     isGroup: Boolean(data.isGroup),
     memberIds: Array.isArray(data.memberIds) ? data.memberIds.map(String) : [],
     memberNames: Array.isArray(data.memberNames) ? data.memberNames.map(String) : [],
+    ...(Array.isArray(data.acceptedMemberIds)
+      ? { acceptedMemberIds: data.acceptedMemberIds.map(String) }
+      : {}),
+    ...(Array.isArray(data.acceptedMemberNames)
+      ? { acceptedMemberNames: data.acceptedMemberNames.map(String) }
+      : {}),
+    ...(Array.isArray(data.deniedMemberIds)
+      ? { deniedMemberIds: data.deniedMemberIds.map(String) }
+      : {}),
+    ...(Array.isArray(data.deniedMemberNames)
+      ? { deniedMemberNames: data.deniedMemberNames.map(String) }
+      : {}),
+    ...(Array.isArray(data.blockedByIds)
+      ? { blockedByIds: data.blockedByIds.map(String) }
+      : {}),
+    ...(Array.isArray(data.blockedByNames)
+      ? { blockedByNames: data.blockedByNames.map(String) }
+      : {}),
     createdById: String(data.createdById || ''),
     createdByName: String(data.createdByName || 'Player'),
     lastMessageText: data.lastMessageText ? String(data.lastMessageText) : undefined,
@@ -263,7 +472,7 @@ export async function fetchDiscoverablePlayers(): Promise<
   const byLowerName = new Map<string, { id: string; name: string; avatar?: AvatarConfig | null }>();
   const addCandidate = (id: string, name: string, avatar?: AvatarConfig | null) => {
     const cleanName = (name || '').trim();
-    if (!cleanName) return;
+    if (!cleanName || RAW_PLAYER_ID_RE.test(cleanName)) return;
     const key = cleanName.toLowerCase();
     const existing = byLowerName.get(key);
     if (!existing) {
@@ -285,7 +494,7 @@ export async function fetchDiscoverablePlayers(): Promise<
     });
     accountsSnap.forEach((d) => {
       const data = d.data();
-      const nm = String(data.username || data.name || d.id);
+      const nm = String(data.username || data.name || '');
       addCandidate(String(data.profileId || data.creatorId || d.id), nm, parseAvatarJsonSafe(data.avatarJson, nm));
     });
   } catch (err) {
@@ -300,24 +509,34 @@ export function subscribeChatRooms(
   myName: string,
   onChange: (rooms: ChatRoom[]) => void
 ): () => void {
+  let latestList: ChatRoom[] = readLocalRooms();
   const deliverFiltered = (list: ChatRoom[]) => {
     const filtered = list
-      .filter((r) => isUserInChatRoom(r, myId, myName))
+      .filter((r) => {
+        if (!isUserInChatRoom(r, myId, myName)) return false;
+        const status = getChatRoomStatusForUser(r, myId, myName);
+        return status !== 'denied' && status !== 'blocked';
+      })
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
     onChange(filtered);
   };
 
-  deliverFiltered(readLocalRooms());
+  deliverFiltered(latestList);
 
-  // The old single query only looked at the 80 most recently active rooms of ALL players and
-  // filtered client-side, so your own rooms silently dropped out once the site got busy.
-  // Now we also ask Firestore directly for the rooms that contain you.
+  const onBlockedChanged = () => {
+    deliverFiltered(latestList);
+  };
+  window.addEventListener('cag_blocked_users_changed', onBlockedChanged);
+
   const sources = new Map<string, Map<string, ChatRoom>>();
   const publish = () => {
     const merged = new Map<string, ChatRoom>();
     sources.forEach((m) => m.forEach((room, id) => merged.set(id, room)));
     const list = Array.from(merged.values());
-    if (list.length > 0) writeLocalRooms(list);
+    if (list.length > 0) {
+      latestList = list;
+      writeLocalRooms(list);
+    }
     deliverFiltered(list.length > 0 ? list : readLocalRooms());
   };
   const collect = (key: string) => (snap: import('firebase/firestore').QuerySnapshot) => {
@@ -357,7 +576,10 @@ export function subscribeChatRooms(
     );
   }
 
-  return () => unsubs.forEach((u) => u());
+  return () => {
+    window.removeEventListener('cag_blocked_users_changed', onBlockedChanged);
+    unsubs.forEach((u) => u());
+  };
 }
 
 export async function createChatRoom(params: {
@@ -369,6 +591,13 @@ export async function createChatRoom(params: {
 }): Promise<ChatRoom> {
   const creatorId = params.creatorId || getMyCreatorId();
   const creatorName = (params.creatorName || getCurrentUsername() || 'Player').trim().slice(0, 32);
+
+  for (const m of params.memberNames) {
+    if (isChatUserBlocked(m)) {
+      throw new Error(`You have blocked ${m}. Unblock them first to start a chat.`);
+    }
+  }
+
   const memberNames = normalizeMemberNameList([creatorName, ...params.memberNames]);
   const cleanTitle = censorMapTitleForDisplay(
     params.name.trim() ||
@@ -387,9 +616,15 @@ export async function createChatRoom(params: {
     isGroup: params.isGroup || memberNames.length > 2,
     memberIds: [creatorId],
     memberNames,
+    acceptedMemberIds: [creatorId],
+    acceptedMemberNames: [creatorName],
+    deniedMemberIds: [],
+    deniedMemberNames: [],
+    blockedByIds: [],
+    blockedByNames: [],
     createdById: creatorId,
     createdByName: creatorName,
-    lastMessageText: params.isGroup ? 'Group created' : 'Chat started',
+    lastMessageText: params.isGroup ? 'Group invite sent' : 'Chat request sent',
     lastMessageAt: nowIso,
     lastMessageSenderId: creatorId,
     lastMessageSenderName: creatorName,
@@ -409,15 +644,200 @@ export async function createChatRoom(params: {
   return room;
 }
 
+export async function acceptChatRoom(
+  room: ChatRoom,
+  myId?: string,
+  myName?: string
+): Promise<ChatRoom> {
+  const cleanId = (myId || getMyCreatorId() || '').trim();
+  const cleanName = (myName || getCurrentUsername() || 'Player').trim().slice(0, 32);
+  const nextMemberIds = cleanId
+    ? Array.from(new Set([...(room.memberIds || []), cleanId]))
+    : [...(room.memberIds || [])];
+  const nextMemberNames = normalizeMemberNameList([...(room.memberNames || []), cleanName]);
+  const nextAcceptedIds = cleanId
+    ? Array.from(new Set([...(room.acceptedMemberIds || []), cleanId]))
+    : [...(room.acceptedMemberIds || [])];
+  const nextAcceptedNames = normalizeMemberNameList([
+    ...(room.acceptedMemberNames || []),
+    room.createdByName,
+    cleanName,
+  ]);
+  const nextDeniedIds = (room.deniedMemberIds || []).filter((id) => id !== cleanId);
+  const nextDeniedNames = (room.deniedMemberNames || []).filter(
+    (n) => n.trim().toLowerCase() !== cleanName.toLowerCase()
+  );
+
+  const nextUpdated = new Date().toISOString();
+  const updated: ChatRoom = {
+    ...room,
+    memberIds: nextMemberIds,
+    memberNames: nextMemberNames,
+    acceptedMemberIds: nextAcceptedIds,
+    acceptedMemberNames: nextAcceptedNames,
+    deniedMemberIds: nextDeniedIds,
+    deniedMemberNames: nextDeniedNames,
+    updatedAt: nextUpdated,
+  };
+
+  writeLocalRooms(readLocalRooms().map((r) => (r.id === room.id ? updated : r)));
+
+  try {
+    await setDoc(
+      doc(db, 'chat_rooms', room.id),
+      {
+        memberIds: nextMemberIds,
+        memberNames: nextMemberNames,
+        acceptedMemberIds: nextAcceptedIds,
+        acceptedMemberNames: nextAcceptedNames,
+        deniedMemberIds: nextDeniedIds,
+        deniedMemberNames: nextDeniedNames,
+        updatedAt: nextUpdated,
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `chat_rooms/${room.id}`);
+  }
+
+  return updated;
+}
+
+export async function denyChatRoom(
+  room: ChatRoom,
+  myId?: string,
+  myName?: string
+): Promise<void> {
+  const cleanId = (myId || getMyCreatorId() || '').trim();
+  const cleanName = (myName || getCurrentUsername() || 'Player').trim().slice(0, 32);
+  const nextDeniedIds = cleanId
+    ? Array.from(new Set([...(room.deniedMemberIds || []), cleanId]))
+    : [...(room.deniedMemberIds || [])];
+  const nextDeniedNames = normalizeMemberNameList([...(room.deniedMemberNames || []), cleanName]);
+  const nextAcceptedIds = (room.acceptedMemberIds || []).filter((id) => id !== cleanId);
+  const nextAcceptedNames = (room.acceptedMemberNames || []).filter(
+    (n) => n.trim().toLowerCase() !== cleanName.toLowerCase()
+  );
+  const nextUpdated = new Date().toISOString();
+
+  writeLocalRooms(
+    readLocalRooms().map((r) =>
+      r.id === room.id
+        ? {
+            ...r,
+            acceptedMemberIds: nextAcceptedIds,
+            acceptedMemberNames: nextAcceptedNames,
+            deniedMemberIds: nextDeniedIds,
+            deniedMemberNames: nextDeniedNames,
+            updatedAt: nextUpdated,
+          }
+        : r
+    )
+  );
+
+  try {
+    await setDoc(
+      doc(db, 'chat_rooms', room.id),
+      {
+        acceptedMemberIds: nextAcceptedIds,
+        acceptedMemberNames: nextAcceptedNames,
+        deniedMemberIds: nextDeniedIds,
+        deniedMemberNames: nextDeniedNames,
+        updatedAt: nextUpdated,
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `chat_rooms/${room.id}`);
+  }
+}
+
+export async function blockChatFromRoom(
+  room: ChatRoom,
+  myId?: string,
+  myName?: string,
+  targetNameOverride?: string
+): Promise<void> {
+  const cleanId = (myId || getMyCreatorId() || '').trim();
+  const cleanName = (myName || getCurrentUsername() || 'Player').trim().slice(0, 32);
+  const targetName = targetNameOverride || getRoomOtherMemberName(room, cleanName);
+  const targetId =
+    room.createdByName?.trim().toLowerCase() === targetName.trim().toLowerCase()
+      ? room.createdById
+      : undefined;
+
+  await blockChatUser(targetName, targetId);
+
+  const nextBlockedIds = cleanId
+    ? Array.from(new Set([...(room.blockedByIds || []), cleanId]))
+    : [...(room.blockedByIds || [])];
+  const nextBlockedNames = normalizeMemberNameList([...(room.blockedByNames || []), cleanName]);
+  const nextDeniedIds = cleanId
+    ? Array.from(new Set([...(room.deniedMemberIds || []), cleanId]))
+    : [...(room.deniedMemberIds || [])];
+  const nextDeniedNames = normalizeMemberNameList([...(room.deniedMemberNames || []), cleanName]);
+  const nextAcceptedIds = (room.acceptedMemberIds || []).filter((id) => id !== cleanId);
+  const nextAcceptedNames = (room.acceptedMemberNames || []).filter(
+    (n) => n.trim().toLowerCase() !== cleanName.toLowerCase()
+  );
+  const nextUpdated = new Date().toISOString();
+
+  writeLocalRooms(
+    readLocalRooms().map((r) =>
+      r.id === room.id
+        ? {
+            ...r,
+            acceptedMemberIds: nextAcceptedIds,
+            acceptedMemberNames: nextAcceptedNames,
+            deniedMemberIds: nextDeniedIds,
+            deniedMemberNames: nextDeniedNames,
+            blockedByIds: nextBlockedIds,
+            blockedByNames: nextBlockedNames,
+            updatedAt: nextUpdated,
+          }
+        : r
+    )
+  );
+
+  try {
+    await setDoc(
+      doc(db, 'chat_rooms', room.id),
+      {
+        acceptedMemberIds: nextAcceptedIds,
+        acceptedMemberNames: nextAcceptedNames,
+        deniedMemberIds: nextDeniedIds,
+        deniedMemberNames: nextDeniedNames,
+        blockedByIds: nextBlockedIds,
+        blockedByNames: nextBlockedNames,
+        updatedAt: nextUpdated,
+      },
+      { merge: true }
+    );
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, `chat_rooms/${room.id}`);
+  }
+}
+
 export async function addMemberToChatRoom(room: ChatRoom, newMemberName: string): Promise<ChatRoom> {
   const cleanMember = newMemberName.trim().slice(0, 32);
   if (!cleanMember) return room;
+  if (isChatUserBlocked(cleanMember)) {
+    throw new Error(`You have blocked ${cleanMember}. Unblock them first to add them.`);
+  }
   const nextNames = normalizeMemberNameList([...room.memberNames, cleanMember]);
+  const existingAcceptedNames = Array.isArray(room.acceptedMemberNames)
+    ? room.acceptedMemberNames
+    : room.memberNames.filter((n) => n.trim().toLowerCase() !== cleanMember.toLowerCase());
+  const nextDeniedNames = (room.deniedMemberNames || []).filter(
+    (n) => n.trim().toLowerCase() !== cleanMember.toLowerCase()
+  );
   const nextUpdated = new Date().toISOString();
   const updated: ChatRoom = {
     ...room,
     isGroup: room.isGroup || nextNames.length > 2,
     memberNames: nextNames,
+    acceptedMemberNames: existingAcceptedNames,
+    deniedMemberNames: nextDeniedNames,
     updatedAt: nextUpdated,
   };
 
@@ -428,6 +848,8 @@ export async function addMemberToChatRoom(room: ChatRoom, newMemberName: string)
     await updateDoc(doc(db, 'chat_rooms', room.id), {
       isGroup: updated.isGroup,
       memberNames: updated.memberNames,
+      acceptedMemberNames: existingAcceptedNames,
+      deniedMemberNames: nextDeniedNames,
       updatedAt: updated.updatedAt,
     });
   } catch (err) {

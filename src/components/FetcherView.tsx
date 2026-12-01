@@ -15,6 +15,7 @@ import { sounds } from '../services/sound';
 import {
   Blocks,
   Check,
+  Clock,
   Copy,
   Database,
   Download,
@@ -27,6 +28,10 @@ import {
   Search,
   Users,
 } from 'lucide-react';
+import {
+  cleanupDuplicateAndOrphanAccounts,
+  isRawAccountIdString,
+} from '../services/authService';
 
 interface FetcherViewProps {
   onBack: () => void;
@@ -38,6 +43,7 @@ interface AccountOwnershipSummary {
   key: string;
   name: string;
   accountIds: string[];
+  createdAt?: string;
   coins: number;
   mapsCleared: number;
   partiesWon: number;
@@ -50,6 +56,19 @@ interface AccountOwnershipSummary {
   ownedSoundTracks: Array<{ id: string; title: string }>;
   ownedPets: Array<{ petId: string; name: string; rarity: string; level: number }>;
   unlockedCosmetics: string[];
+}
+
+function formatAccountSentTime(iso?: string): string {
+  if (!iso) return 'Unknown';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return 'Unknown';
+  return d.toLocaleString([], {
+    month: 'short',
+    day: 'numeric',
+    year: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
 }
 
 export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
@@ -69,9 +88,13 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
   const [walletsData, setWalletsData] = useState<any[]>([]);
   const [fetchedAt, setFetchedAt] = useState<string>('');
 
-  const loadAll = useCallback(async () => {
+  const loadAll = useCallback(async (runCleanup = true) => {
     setLoading(true);
     try {
+      if (runCleanup) {
+        await cleanupDuplicateAndOrphanAccounts().catch(() => {});
+      }
+
       const safeFetch = async (colName: string) => {
         try {
           const snap = await getDocs(collection(db, colName));
@@ -130,16 +153,40 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
 
   const accountsSummary = useMemo<AccountOwnershipSummary[]>(() => {
     const byKey = new Map<string, AccountOwnershipSummary>();
+    const idToKey = new Map<string, string>();
 
-    const ensureOwner = (idRaw?: string, nameRaw?: string): AccountOwnershipSummary | null => {
-      const cleanName = String(nameRaw || '').trim();
+    const recordEarliestDate = (entry: AccountOwnershipSummary, candidate?: unknown) => {
+      if (typeof candidate !== 'string' || !candidate) return;
+      const ms = Date.parse(candidate);
+      if (Number.isNaN(ms)) return;
+      if (!entry.createdAt || ms < Date.parse(entry.createdAt)) {
+        entry.createdAt = candidate;
+      }
+    };
+
+    const ensureOwner = (
+      idRaw?: string,
+      nameRaw?: string,
+      createdAtCandidate?: unknown
+    ): AccountOwnershipSummary | null => {
       const cleanId = String(idRaw || '').trim();
-      if (!cleanName && !cleanId) return null;
-      const key = (cleanName || cleanId).toLowerCase();
-      let entry = byKey.get(key);
+      const rawName = String(nameRaw || '').trim();
+      const cleanName = rawName && !isRawAccountIdString(rawName) ? rawName : '';
+
+      // 1. Try existing mapping by account/profile ID first so username changes or ID-only refs unify
+      const existingKeyById = cleanId ? idToKey.get(cleanId) : undefined;
+      let entry = existingKeyById ? byKey.get(existingKeyById) : undefined;
+
+      // 2. Fallback match by normalized display name
+      const targetKey = (cleanName || cleanId).toLowerCase();
+      if (!entry && targetKey) {
+        entry = byKey.get(targetKey);
+      }
+
       if (!entry) {
+        if (!cleanName && !cleanId) return null;
         entry = {
-          key,
+          key: targetKey,
           name: cleanName || cleanId,
           accountIds: [],
           coins: 0,
@@ -155,24 +202,38 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
           ownedPets: [],
           unlockedCosmetics: [],
         };
-        byKey.set(key, entry);
+        byKey.set(targetKey, entry);
+      } else if (cleanName && isRawAccountIdString(entry.name)) {
+        entry.name = cleanName;
       }
-      if (cleanId && !entry.accountIds.includes(cleanId)) {
-        entry.accountIds.push(cleanId);
+
+      if (cleanId) {
+        if (!entry.accountIds.includes(cleanId)) {
+          entry.accountIds.push(cleanId);
+        }
+        idToKey.set(cleanId, entry.key);
       }
+      recordEarliestDate(entry, createdAtCandidate);
       return entry;
     };
 
-    accountsData.forEach((acc) => {
-      const e = ensureOwner(acc.creatorId || acc.id, acc.name || acc.id);
-      if (e && acc.id && !e.accountIds.includes(acc.id)) e.accountIds.push(acc.id);
-    });
-
+    // Process profiles first (canonical display names + profile IDs)
     profilesData.forEach((prof) => {
-      const e = ensureOwner(prof.id, prof.name);
+      const e = ensureOwner(prof.id, prof.name, prof.createdAt || prof.updatedAt);
       if (!e) return;
       e.mapsCleared = Math.max(e.mapsCleared, Number(prof.mapsCleared || 0));
       e.partiesWon = Math.max(e.partiesWon, Number(prof.partiesWon || 0));
+    });
+
+    // Process accounts (read acc.username + acc.profileId!)
+    accountsData.forEach((acc) => {
+      const pid = String(acc.profileId || acc.creatorId || acc.id || '').trim();
+      const uname = String(acc.username || acc.name || '').trim();
+      const e = ensureOwner(pid, uname, acc.createdAt || acc.updatedAt);
+      if (e) {
+        if (acc.id && !e.accountIds.includes(acc.id)) e.accountIds.push(acc.id);
+        if (acc.id) idToKey.set(String(acc.id), e.key);
+      }
     });
 
     walletsData.forEach((w) => {
@@ -180,7 +241,7 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
       try {
         walletObj = w.walletJson ? JSON.parse(w.walletJson) : w;
       } catch {}
-      const e = ensureOwner(w.id, w.username || w.id);
+      const e = ensureOwner(w.id, w.username, w.createdAt || walletObj.updatedAt || w.updatedAt);
       if (!e) return;
       e.coins = Math.max(e.coins, Number(walletObj.coins || 0));
       if (Array.isArray(walletObj.ownedPets)) {
@@ -202,7 +263,7 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
     });
 
     mapsData.forEach((m) => {
-      const author = ensureOwner(m.authorId, m.authorName);
+      const author = ensureOwner(m.authorId, m.authorName, m.createdAt);
       if (author && !author.ownedMaps.some((x) => x.id === m.id)) {
         author.ownedMaps.push({
           id: m.id,
@@ -211,7 +272,7 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
         });
       }
       if (m.worldRecordTimeMs && Number(m.worldRecordTimeMs) > 0) {
-        const wrOwner = ensureOwner(m.worldRecordHolderId, m.worldRecordHolderName);
+        const wrOwner = ensureOwner(m.worldRecordHolderId, m.worldRecordHolderName, m.worldRecordSetAt);
         if (wrOwner && !wrOwner.worldRecords.some((x) => x.id === m.id)) {
           wrOwner.worldRecords.push({
             id: m.id,
@@ -221,7 +282,11 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
         }
       }
       if (m.petWorldRecordTimeMs && Number(m.petWorldRecordTimeMs) > 0) {
-        const pwrOwner = ensureOwner(m.petWorldRecordHolderId, m.petWorldRecordHolderName);
+        const pwrOwner = ensureOwner(
+          m.petWorldRecordHolderId,
+          m.petWorldRecordHolderName,
+          m.petWorldRecordSetAt
+        );
         if (pwrOwner && !pwrOwner.petWorldRecords.some((x) => x.id === m.id)) {
           pwrOwner.petWorldRecords.push({
             id: m.id,
@@ -234,7 +299,7 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
     });
 
     worldsData.forEach((w) => {
-      const owner = ensureOwner(w.authorId, w.authorName);
+      const owner = ensureOwner(w.authorId, w.authorName, w.createdAt);
       let levelsCount = 0;
       try {
         levelsCount = Array.isArray(w.levels)
@@ -253,7 +318,7 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
     });
 
     addonsData.forEach((a) => {
-      const owner = ensureOwner(a.authorId, a.authorName);
+      const owner = ensureOwner(a.authorId, a.authorName, a.createdAt);
       if (owner && !owner.ownedAddons.some((x) => x.id === a.id)) {
         owner.ownedAddons.push({
           id: a.id,
@@ -264,7 +329,7 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
     });
 
     pluginsData.forEach((p) => {
-      const owner = ensureOwner(p.authorId, p.authorName);
+      const owner = ensureOwner(p.authorId, p.authorName, p.createdAt);
       if (owner && !owner.ownedPlugins.some((x) => x.id === p.id)) {
         owner.ownedPlugins.push({
           id: p.id,
@@ -274,7 +339,7 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
     });
 
     soundsData.forEach((s) => {
-      const owner = ensureOwner(s.authorId, s.authorName);
+      const owner = ensureOwner(s.authorId, s.authorName, s.createdAt);
       if (owner && !owner.ownedSoundTracks.some((x) => x.id === s.id)) {
         owner.ownedSoundTracks.push({
           id: s.id,
@@ -283,7 +348,22 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
       }
     });
 
-    return Array.from(byKey.values()).sort((a, b) => a.name.localeCompare(b.name));
+    // Exclude empty raw-ID ghost stubs that have no real username and own nothing
+    return Array.from(byKey.values())
+      .filter((entry) => {
+        if (!isRawAccountIdString(entry.name)) return true;
+        return (
+          entry.ownedMaps.length > 0 ||
+          entry.ownedWorlds.length > 0 ||
+          entry.ownedAddons.length > 0 ||
+          entry.ownedPlugins.length > 0 ||
+          entry.ownedSoundTracks.length > 0 ||
+          entry.ownedPets.length > 0 ||
+          entry.worldRecords.length > 0 ||
+          entry.coins > 0
+        );
+      })
+      .sort((a, b) => a.name.localeCompare(b.name));
   }, [accountsData, profilesData, walletsData, mapsData, worldsData, addonsData, pluginsData, soundsData]);
 
   const allBlocksCombined = useMemo(() => {
@@ -544,9 +624,16 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
                       setSearchQuery(acc.name);
                       setActiveTab('accounts');
                     }}
-                    className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-xs font-bold cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-xs font-bold cursor-pointer text-left"
                   >
-                    {acc.name} · {acc.ownedMaps.length} maps · {acc.ownedPets.length} pets
+                    <span>
+                      {acc.name} · {acc.ownedMaps.length} maps · {acc.ownedPets.length} pets
+                    </span>
+                    {acc.createdAt && (
+                      <span className="ml-1.5 text-[10px] opacity-70 font-semibold">
+                        · {formatAccountSentTime(acc.createdAt)}
+                      </span>
+                    )}
                   </button>
                 ))}
               </div>
@@ -618,6 +705,10 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
                     <h3 className="text-base font-black">{acc.name}</h3>
                     <p className="text-[11px] font-mono opacity-65">
                       IDs: {acc.accountIds.join(', ') || 'None'}
+                    </p>
+                    <p className="text-[11px] opacity-75 inline-flex items-center gap-1 mt-0.5">
+                      <Clock className="w-3 h-3" />
+                      <span>Sent / Created: {formatAccountSentTime(acc.createdAt)}</span>
                     </p>
                   </div>
                   <div className="text-right">

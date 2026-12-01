@@ -99,7 +99,7 @@ export function resolveSingleThemePalette(
   addonThemes: CustomTheme[] = []
 ): ResolvedThemePalette {
   const matchedAddon =
-    customTheme && (customTheme.name === theme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving'].includes(theme))
+    customTheme && (customTheme.name === theme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Cosmic'].includes(theme))
       ? customTheme
       : addonThemes.find((at) => at.name === theme);
 
@@ -255,6 +255,27 @@ export function resolveSingleThemePalette(
         particleType: 'leaves',
         particleColor: '#f97316',
       };
+    case 'Cosmic':
+      return {
+        name: 'Cosmic',
+        skyTop: '#030014',
+        skyMid: '#0f0728',
+        skyBottom: '#1e1b4b',
+        cloudColor: 'rgba(168, 85, 247, 0.14)',
+        hasClouds: false,
+        groundColor: '#130b29',
+        grassTopColor: '#7c3aed',
+        grassHighlight: '#c084fc',
+        platformColor: '#312e81',
+        platformHighlight: '#a855f7',
+        accentColor: '#c084fc',
+        celestialType: 'ringed_planet',
+        celestialColor: '#a855f7',
+        silhouetteType: 'spires',
+        silhouetteColor: 'rgba(12, 6, 36, 0.72)',
+        particleType: 'stars',
+        particleColor: '#e9d5ff',
+      };
     case 'Grassland':
     default:
       return {
@@ -352,6 +373,36 @@ function drawSceneryForPalette(
   if (alpha <= 0.01) return;
   ctx.save();
   ctx.globalAlpha = alpha;
+
+  if (pal.name === 'Cosmic') {
+    // Deep nebula glow + distant parallax starfield
+    ctx.globalAlpha = 0.22 * alpha;
+    const nebGrad = ctx.createRadialGradient(
+      canvasWidth * 0.3,
+      canvasHeight * 0.28,
+      20,
+      canvasWidth * 0.3,
+      canvasHeight * 0.28,
+      canvasWidth * 0.45
+    );
+    nebGrad.addColorStop(0, '#c084fc');
+    nebGrad.addColorStop(0.5, '#4338ca');
+    nebGrad.addColorStop(1, 'rgba(3, 0, 20, 0)');
+    ctx.fillStyle = nebGrad;
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+    ctx.fillStyle = '#f5f3ff';
+    for (let i = 0; i < 36; i++) {
+      const sx = (((parallaxX * 0.25 + i * 97) % (canvasWidth + 60)) + canvasWidth + 60) % (canvasWidth + 60) - 30;
+      const sy = 18 + ((i * 67) % Math.max(80, Math.floor(canvasHeight * 0.68)));
+      const sr = (i % 4 === 0) ? 2 : 1.1;
+      ctx.globalAlpha = (0.35 + ((i % 5) * 0.12)) * alpha;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = alpha;
+  }
 
   const cxPos = canvasWidth * 0.78;
   const cyPos = 108;
@@ -743,6 +794,93 @@ export function drawGravityFlipElement(
     ctx.closePath();
     ctx.fill();
   }
+
+  ctx.restore();
+}
+
+export function drawBlackHoleElement(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  pullRadius: number = 160,
+  timeSec: number = 0,
+  showPullRing: boolean = false
+) {
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const coreRadius = Math.max(10, Math.min(w, h) * 0.34);
+  const rimRadius = Math.max(coreRadius + 6, Math.min(w, h) * 0.56);
+
+  ctx.save();
+
+  if (showPullRing && pullRadius > rimRadius) {
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.34)';
+    ctx.lineWidth = 1.5;
+    ctx.setLineDash([6, 6]);
+    ctx.beginPath();
+    ctx.arc(cx, cy, pullRadius, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.setLineDash([]);
+  }
+
+  // Gravitational lensing outer halo
+  const haloGrad = ctx.createRadialGradient(cx, cy, coreRadius * 0.85, cx, cy, rimRadius * 1.45);
+  haloGrad.addColorStop(0, 'rgba(168, 85, 247, 0.75)');
+  haloGrad.addColorStop(0.42, 'rgba(99, 102, 241, 0.34)');
+  haloGrad.addColorStop(1, 'rgba(30, 27, 75, 0)');
+  ctx.fillStyle = haloGrad;
+  ctx.beginPath();
+  ctx.arc(cx, cy, rimRadius * 1.45, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Tilted accretion disk behind & around the singularity
+  ctx.save();
+  ctx.translate(cx, cy);
+  ctx.rotate(-0.28 + Math.sin(timeSec * 0.9) * 0.05);
+  ctx.strokeStyle = 'rgba(232, 121, 249, 0.8)';
+  ctx.lineWidth = Math.max(2, coreRadius * 0.22);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rimRadius * 1.18, rimRadius * 0.36, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(129, 140, 248, 0.75)';
+  ctx.lineWidth = Math.max(1.5, coreRadius * 0.14);
+  ctx.beginPath();
+  ctx.ellipse(0, 0, rimRadius * 0.96, rimRadius * 0.26, 0, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.restore();
+
+  // Swirling inward spiral arms
+  ctx.lineWidth = 1.6;
+  for (let arm = 0; arm < 3; arm++) {
+    const baseAngle = timeSec * 2.6 + (arm * Math.PI * 2) / 3;
+    ctx.strokeStyle = arm % 2 === 0 ? 'rgba(216, 180, 254, 0.7)' : 'rgba(56, 189, 248, 0.55)';
+    ctx.beginPath();
+    for (let s = 0; s <= 12; s++) {
+      const frac = s / 12;
+      const r = coreRadius * 1.05 + (rimRadius - coreRadius) * (1 - frac);
+      const a = baseAngle + frac * 1.6;
+      const px = cx + Math.cos(a) * r;
+      const py = cy + Math.sin(a) * r;
+      if (s === 0) ctx.moveTo(px, py);
+      else ctx.lineTo(px, py);
+    }
+    ctx.stroke();
+  }
+
+  // Photon ring & absolute black singularity core
+  ctx.fillStyle = '#020108';
+  ctx.beginPath();
+  ctx.arc(cx, cy, coreRadius, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.strokeStyle = '#e9d5ff';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.arc(cx, cy, coreRadius + 1, 0, Math.PI * 2);
+  ctx.stroke();
 
   ctx.restore();
 }

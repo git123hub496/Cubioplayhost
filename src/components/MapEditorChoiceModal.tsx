@@ -78,6 +78,7 @@ const THEME_OPTIONS: Array<{ value: ThemeType | 'Auto' | 'Custom'; label: string
   { value: 'Halloween', label: 'Halloween' },
   { value: 'Christmas', label: 'Christmas' },
   { value: 'Thanksgiving', label: 'Thanksgiving' },
+  { value: 'Cosmic', label: 'Cosmic' },
 ];
 
 const DIFFICULTY_OPTIONS: Array<DifficultyType | 'Auto'> = [
@@ -114,7 +115,7 @@ function buildExternalAiCagPrompt(
   const ideaText = userIdea.trim() || '[TYPE WHAT YOU WANT HERE]';
   const themeLine =
     theme === 'Auto'
-      ? 'Auto (choose Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, or set customTheme)'
+      ? 'Auto (choose Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, Cosmic, or set customTheme)'
       : theme === 'Custom'
       ? 'Invent a new customTheme object and set "theme" to customTheme.name'
       : theme;
@@ -139,7 +140,7 @@ OUTPUT FORMAT RULES:
     "description": "Short 1-sentence description",
     "authorName": "AI Architect",
     "difficulty": "Easy" | "Normal" | "Hard" | "Insane",
-    "theme": "Grassland" | "Volcano" | "Cyber" | "Underground" | "Halloween" | "Christmas" | "Thanksgiving" | "<customTheme.name>",
+    "theme": "Grassland" | "Volcano" | "Cyber" | "Underground" | "Halloween" | "Christmas" | "Thanksgiving" | "Cosmic" | "<customTheme.name>",
     "gameMode": "classic" | "coin_hunt" | "speed_trial" | "hardcore" | "low_gravity",
     "timeLimitSec": 60,
     "customTheme": {

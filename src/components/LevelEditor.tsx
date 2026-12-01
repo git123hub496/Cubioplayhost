@@ -148,6 +148,7 @@ import {
   getSortedThemeZones,
   drawPortalElement,
   drawGravityFlipElement,
+  drawBlackHoleElement,
   PORTAL_CHANNEL_COLORS,
 } from '../services/themeRenderer';
 import { drawAdaptiveProp, isAdaptivePropType } from '../services/propRenderer';
@@ -257,6 +258,7 @@ const ELEMENT_PALETTE: PaletteItem[] = [
   { type: 'spike', label: 'Spikes', defaultW: 96, defaultH: 32, color: '#ef4444', desc: 'Scalable sharp spikes hazard' },
   { type: 'lava', label: 'Lava Pool', defaultW: 192, defaultH: 64, color: '#f97316', desc: 'Scalable sizzling deadly magma' },
   { type: 'sawblade', label: 'Moving Sawblade', defaultW: 44, defaultH: 44, color: '#f43f5e', desc: 'Spinning circular sawblade gliding along a track' },
+  { type: 'blackhole', label: 'Black Hole', defaultW: 48, defaultH: 48, color: '#a855f7', desc: 'Gravitational singularity that pulls players, crates, and enemies toward its lethal core' },
   { type: 'chaser', label: 'Chaser Enemy', defaultW: 30, defaultH: 30, color: '#dc2626', desc: 'Patrols and chases the player on sight' },
   { type: 'hopper', label: 'Hopper Enemy', defaultW: 30, defaultH: 30, color: '#10b981', desc: 'Leaps toward you; stomp top to defeat' },
   { type: 'flyer', label: 'Flyer Drone', defaultW: 34, defaultH: 26, color: '#9333ea', desc: 'Airborne swooper; stomp top to defeat' },
@@ -312,7 +314,7 @@ const CORE_PALETTE_CATEGORIES: Array<{
   {
     id: 'cat_hazards',
     label: 'Hazards',
-    types: ['spike', 'lava', 'sawblade', 'spikeball'],
+    types: ['spike', 'lava', 'sawblade', 'spikeball', 'blackhole'],
   },
   {
     id: 'cat_enemies',
@@ -353,7 +355,7 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
     id: 'sq_hazards',
     label: 'Hazards',
     shortLabel: 'Hazards',
-    types: ['spike', 'lava', 'sawblade', 'spikeball'],
+    types: ['spike', 'lava', 'sawblade', 'spikeball', 'blackhole'],
   },
   {
     id: 'sq_enemies',
@@ -398,6 +400,70 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
     types: ['fogzone', 'lantern', 'fence', 'signpost', 'text', 'arrow'],
   },
 ];
+
+const BUILTIN_THEME_NAMES = [
+  'Grassland',
+  'Volcano',
+  'Cyber',
+  'Underground',
+  'Halloween',
+  'Christmas',
+  'Thanksgiving',
+  'Cosmic',
+] as const;
+
+const isSpawnTrappingElement = (
+  spawn: Pick<LevelElement, 'x' | 'y' | 'width' | 'height'>,
+  elem: LevelElement
+): boolean => {
+  const isLethalHazard =
+    elem.type === 'spike' ||
+    elem.type === 'lava' ||
+    elem.type === 'sawblade' ||
+    elem.type === 'spikeball' ||
+    elem.type === 'blackhole' ||
+    elem.type === 'chaser' ||
+    elem.type === 'hopper' ||
+    elem.type === 'flyer' ||
+    elem.type === 'turret' ||
+    elem.type === 'boss' ||
+    elem.behavior === 'hazard';
+  if (!isLethalHazard) return false;
+
+  const pad = 18;
+  const sLeft = spawn.x - pad;
+  const sRight = spawn.x + spawn.width + pad;
+  const sTop = spawn.y - pad;
+  const sBottom = spawn.y + spawn.height + pad;
+
+  if (elem.type === 'blackhole') {
+    const bhCx = elem.x + elem.width / 2;
+    const bhCy = elem.y + elem.height / 2;
+    const sCx = spawn.x + spawn.width / 2;
+    const sCy = spawn.y + spawn.height / 2;
+    const dangerDist = Math.min(elem.width, elem.height) * 0.5 + 48;
+    return Math.hypot(sCx - bhCx, sCy - bhCy) <= dangerDist;
+  }
+
+  return (
+    elem.x < sRight &&
+    elem.x + elem.width > sLeft &&
+    elem.y < sBottom &&
+    elem.y + elem.height > sTop
+  );
+};
+
+const findSpawnTrapIssue = (elements: LevelElement[]): string | null => {
+  const spawn = elements.find((e) => e.type === 'spawn') || {
+    x: 80,
+    y: 380,
+    width: 32,
+    height: 32,
+  };
+  const blocker = elements.find((e) => e.id !== (spawn as LevelElement).id && isSpawnTrappingElement(spawn, e));
+  if (!blocker) return null;
+  return 'Spawn trap detected! Move the hazard or enemy away from the Spawn Point before verifying or publishing.';
+};
 
 
 export const LevelEditor: React.FC<LevelEditorProps> = ({
@@ -1524,8 +1590,6 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         return '';
       }
     }
-    pushUndoSnapshot();
-    sounds.playPlace();
     const preset = combinedPalette.find((p) => p.type === type) || {
       type,
       label: 'Custom Element',
@@ -1659,7 +1723,19 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       pipeCollapseMs: type === 'gravitypipe' ? 1300 : undefined,
       trapDelayMs: type === 'trapdoor' ? 220 : undefined,
       trapRecloseMs: type === 'trapdoor' ? 2000 : undefined,
+      blackHoleRadius: type === 'blackhole' ? 160 : undefined,
+      blackHoleStrength: type === 'blackhole' ? 420 : undefined,
     };
+
+    const existingSpawn = mapRef.current.elements.find((e) => e.type === 'spawn');
+    if (existingSpawn && type !== 'spawn' && isSpawnTrappingElement(existingSpawn, newElement)) {
+      sounds.playSpikeDeath();
+      setPublishNotice('Cannot place a hazard or enemy directly on top of the Spawn Point!');
+      return '';
+    }
+
+    pushUndoSnapshot();
+    sounds.playPlace();
 
     setMap((prev) => ({
       ...prev,
@@ -3392,7 +3468,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     const theme = map.theme || 'Grassland';
     const activeCustomTheme =
       map.customTheme &&
-      (!['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving'].includes(theme) ||
+      (!(BUILTIN_THEME_NAMES as readonly string[]).includes(theme) ||
         theme === map.customTheme.name)
         ? map.customTheme
         : undefined;
@@ -3765,6 +3841,17 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           elem.y,
           elem.moveAxis || 'horizontal',
           elem.moveRange ?? 120,
+          true
+        );
+      } else if (elem.type === 'blackhole') {
+        drawBlackHoleElement(
+          ctx,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          elem.blackHoleRadius ?? 160,
+          0,
           true
         );
       } else if (elem.type === 'key') {
@@ -4516,6 +4603,13 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       return;
     }
 
+    const spawnTrapMsg = findSpawnTrapIssue(map.elements);
+    if (spawnTrapMsg) {
+      setPublishNotice(spawnTrapMsg);
+      sounds.playSpikeDeath();
+      return;
+    }
+
     setIsPublishing(true);
     setPublishNotice(null);
 
@@ -4600,6 +4694,12 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         setPublishNotice(
           `Maps with Star Coins must have exactly 3 Star Coins (currently ${starCoinCount}/3).`
         );
+        sounds.playSpikeDeath();
+        return;
+      }
+      const spawnTrapMsg = findSpawnTrapIssue(updatedMap.elements);
+      if (spawnTrapMsg) {
+        setPublishNotice(spawnTrapMsg);
         sounds.playSpikeDeath();
         return;
       }
@@ -4816,6 +4916,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     { name: 'Volcano', color: '#ef4444' },
     { name: 'Cyber', color: '#22d3ee' },
     { name: 'Underground', color: '#a8a29e' },
+    { name: 'Cosmic', color: '#a855f7' },
   ];
 
   const activeModeObj = GAME_MODE_LIST.find((m) => m.id === (map.gameMode || 'classic')) || GAME_MODE_LIST[0];
@@ -4823,7 +4924,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const selectTheme = (chosen: string) => {
     pushUndoSnapshot();
     sounds.playClick();
-    const isBuiltin = ['Grassland', 'Thanksgiving', 'Christmas', 'Halloween', 'Volcano', 'Cyber', 'Underground'].includes(chosen);
+    const isBuiltin = (BUILTIN_THEME_NAMES as readonly string[]).includes(chosen);
     if (isBuiltin) {
       setMap((prev) => ({ ...prev, theme: chosen as ThemeType, customTheme: undefined }));
       emitMetaPatch({ theme: chosen as ThemeType, customTheme: undefined });
@@ -4883,7 +4984,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         if (z.id !== zoneId) return z;
         const updated = { ...z, ...partial };
         if (partial.theme) {
-          const isBuiltin = ['Grassland', 'Thanksgiving', 'Christmas', 'Halloween', 'Volcano', 'Cyber', 'Underground'].includes(partial.theme);
+          const isBuiltin = (BUILTIN_THEME_NAMES as readonly string[]).includes(partial.theme);
           if (isBuiltin) {
             updated.customTheme = undefined;
           } else {
@@ -5139,6 +5240,12 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   setPublishNotice(
                     `Maps with Star Coins must have exactly 3 Star Coins (currently ${starCoinCount}/3).`
                   );
+                  return;
+                }
+                const spawnTrapMsg = findSpawnTrapIssue(map.elements);
+                if (spawnTrapMsg) {
+                  sounds.playSpikeDeath();
+                  setPublishNotice(spawnTrapMsg);
                   return;
                 }
                 sounds.playClick();
@@ -7405,6 +7512,58 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     </div>
                   )}
 
+                  {/* Black Hole Gravity Controls */}
+                  {selectedElement.type === 'blackhole' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-purple-400/35 rounded-xl p-3 flex flex-col gap-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-purple-200 font-bold uppercase tracking-wide">
+                          Black Hole Gravity
+                        </span>
+                        <span className="text-[10px] font-mono text-purple-300">Singularity</span>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">Pull Radius</span>
+                          <span className="font-mono text-purple-300 font-bold">
+                            {Math.round(selectedElement.blackHoleRadius ?? 160)}px
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={80}
+                          max={380}
+                          step={10}
+                          value={selectedElement.blackHoleRadius ?? 160}
+                          onChange={(e) => updateSelected({ blackHoleRadius: Number(e.target.value) })}
+                          className="w-full accent-purple-400 cursor-pointer"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">Pull Strength</span>
+                          <span className="font-mono text-cyan-300 font-bold">
+                            {Math.round(selectedElement.blackHoleStrength ?? 420)}
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={140}
+                          max={900}
+                          step={20}
+                          value={selectedElement.blackHoleStrength ?? 420}
+                          onChange={(e) => updateSelected({ blackHoleStrength: Number(e.target.value) })}
+                          className="w-full accent-cyan-400 cursor-pointer"
+                        />
+                      </div>
+
+                      <div className="text-[10px] text-purple-200/80 text-center leading-relaxed">
+                        Pulls players, pushable crates, and enemies toward the event horizon. Touching the dark core is fatal.
+                      </div>
+                    </div>
+                  )}
+
                   {/* Falling Platform & Crumble Tile Properties */}
                   {(selectedElement.type === 'fallingplatform' || selectedElement.type === 'crumble') && (
                     <div className="backdrop-blur-md bg-white/5 border border-amber-400/30 rounded-xl p-3 flex flex-col gap-3">
@@ -8744,7 +8903,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   value={map.theme}
                   onChange={(e) => {
                     const chosen = e.target.value;
-                    const isBuiltin = ['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving'].includes(chosen);
+                    const isBuiltin = (BUILTIN_THEME_NAMES as readonly string[]).includes(chosen);
                     if (isBuiltin) {
                       setMap((prev) => ({ ...prev, theme: chosen as ThemeType, customTheme: undefined }));
                       emitMetaPatch({ theme: chosen as ThemeType, customTheme: undefined });
@@ -8769,8 +8928,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   <option value="Underground">Underground (Cavern Rocks)</option>
                   <option value="Halloween">Halloween (Spooky Midnight & Harvest Moon)</option>
                   <option value="Christmas">Christmas (Snowy Winter & Pine Forest)</option>
+                  <option value="Cosmic">Cosmic (Nebula Sky & Twinkling Stars)</option>
                   {map.customTheme &&
-                    !['Grassland', 'Thanksgiving', 'Christmas', 'Halloween', 'Volcano', 'Cyber', 'Underground'].includes(map.customTheme.name) && (
+                    !(BUILTIN_THEME_NAMES as readonly string[]).includes(map.customTheme.name) && (
                       <option value={map.customTheme.name}>
                         {map.customTheme.name} (Custom Theme)
                       </option>
@@ -11117,6 +11277,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   <option value="Halloween" className="bg-slate-900">Halloween</option>
                   <option value="Christmas" className="bg-slate-900">Christmas</option>
                   <option value="Thanksgiving" className="bg-slate-900">Thanksgiving</option>
+                  <option value="Cosmic" className="bg-slate-900">Cosmic</option>
                   <option value="Custom" className="bg-slate-900">New Custom</option>
                 </select>
               </div>

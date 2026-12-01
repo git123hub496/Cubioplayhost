@@ -1,8 +1,14 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { MapPin, MessageSquare, Send, Users } from 'lucide-react';
+import { Check, Clock, MapPin, MessageSquare, Send, ShieldAlert, ShieldBan, Users, X } from 'lucide-react';
 import { AvatarConfig, ChatMessage, ChatRoom } from '../types';
 import {
+  acceptChatRoom,
+  blockChatFromRoom,
+  denyChatRoom,
   fetchDiscoverablePlayers,
+  getChatRoomStatusForUser,
+  getRoomOtherMemberName,
+  isRoomBlockedByAnyOtherMember,
   parseAvatarJsonSafe,
   sendChatMessage,
   subscribeChatMessages,
@@ -38,6 +44,7 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
   const [sending, setSending] = useState(false);
   const [sendError, setSendError] = useState<string | null>(null);
   const [showShareMap, setShowShareMap] = useState(false);
+  const [requestBusy, setRequestBusy] = useState(false);
   const [discoverableUsers, setDiscoverableUsers] = useState<
     Array<{ id: string; name: string; avatar?: AvatarConfig | null }>
   >([]);
@@ -104,6 +111,16 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
     () => rooms.find((r) => r.id === selectedRoomId) || null,
     [rooms, selectedRoomId]
   );
+
+  const selectedRoomStatus = useMemo(() => {
+    if (!selectedRoom) return 'accepted' as const;
+    return getChatRoomStatusForUser(selectedRoom, myId, myName);
+  }, [selectedRoom, myId, myName]);
+
+  const selectedRoomBlockedByOther = useMemo(() => {
+    if (!selectedRoom) return false;
+    return isRoomBlockedByAnyOtherMember(selectedRoom, myId, myName);
+  }, [selectedRoom, myId, myName]);
 
   const userAvatarLookup = useMemo(() => {
     const map = new Map<string, AvatarConfig>();
@@ -179,6 +196,22 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
     }
   };
 
+  const formatDateTime = (iso?: string) => {
+    if (!iso) return '';
+    try {
+      const d = new Date(iso);
+      if (Number.isNaN(d.getTime())) return '';
+      return d.toLocaleString([], {
+        month: 'short',
+        day: 'numeric',
+        hour: '2-digit',
+        minute: '2-digit',
+      });
+    } catch {
+      return '';
+    }
+  };
+
   return (
     <aside
       onClick={(e) => e.stopPropagation()}
@@ -198,10 +231,24 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
           </div>
         </div>
         {selectedRoom && (
-          <span className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-white/10 border border-white/15 text-[10px] font-bold text-slate-200 flex items-center gap-1 shrink-0 max-w-[140px] truncate">
-            <Users className="w-3 h-3 text-sky-300 shrink-0" />
-            <span className="truncate">{selectedRoom.name}</span>
-          </span>
+          <div className="flex items-center gap-1.5 shrink-0">
+            <span className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-white/10 border border-white/15 text-[10px] font-bold text-slate-200 flex items-center gap-1 max-w-[120px] truncate">
+              <Users className="w-3 h-3 text-sky-300 shrink-0" />
+              <span className="truncate">{selectedRoom.name}</span>
+            </span>
+            <button
+              type="button"
+              onClick={async () => {
+                sounds.playErase();
+                await blockChatFromRoom(selectedRoom, myId, myName);
+                setSelectedRoomId('');
+              }}
+              className="p-1.5 rounded-xl backdrop-blur-md bg-rose-500/25 hover:bg-rose-500/45 border border-rose-300/40 text-rose-200 cursor-pointer"
+              title={`Block ${getRoomOtherMemberName(selectedRoom, myName)}`}
+            >
+              <ShieldBan className="w-3 h-3" />
+            </button>
+          </div>
         )}
       </div>
 
@@ -211,6 +258,7 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
           {rooms.map((room) => {
             const active = room.id === selectedRoomId;
             const unread = unreadByRoom[room.id] || 0;
+            const roomStatus = getChatRoomStatusForUser(room, myId, myName);
             return (
               <button
                 key={room.id}
@@ -222,10 +270,17 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
                 className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer backdrop-blur-md ${
                   active
                     ? 'bg-sky-500/35 border-sky-300/60 text-white shadow-sm'
+                    : roomStatus === 'pending'
+                    ? 'bg-amber-500/25 border-amber-300/50 text-amber-100'
                     : 'bg-white/[0.08] hover:bg-white/15 border-white/15 text-slate-200'
                 }`}
               >
                 <span className="max-w-[110px] truncate">{room.name}</span>
+                {roomStatus === 'pending' && (
+                  <span className="px-1 py-0.5 rounded bg-amber-400 text-slate-950 text-[8px] font-black uppercase">
+                    Req
+                  </span>
+                )}
                 {unread > 0 && (
                   <span className="px-1.5 py-0.5 rounded-md bg-sky-400 text-slate-950 text-[9px] font-black tabular-nums">
                     {unread}
@@ -245,6 +300,77 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
             <div className="text-xs font-bold text-white">No chats yet</div>
             <div className="text-[11px] text-slate-300">
               Start a conversation from Chat on the main screen to text while playing.
+            </div>
+          </div>
+        ) : selectedRoom && selectedRoomStatus === 'pending' ? (
+          <div className="h-full min-h-[180px] flex flex-col items-center justify-center text-center px-3 gap-3">
+            <div className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-500/25 border border-amber-300/40 text-[10px] font-black uppercase text-amber-200">
+              <ShieldAlert className="w-3 h-3" />
+              <span>Chat Request</span>
+            </div>
+            <div>
+              <div className="text-xs font-black text-white">
+                {selectedRoom.createdByName} wants to chat
+              </div>
+              <div className="text-[10px] text-slate-300 inline-flex items-center gap-1 mt-1">
+                <Clock className="w-3 h-3" />
+                <span>Sent {formatDateTime(selectedRoom.createdAt)}</span>
+              </div>
+            </div>
+            <div className="flex items-center gap-1.5">
+              <button
+                type="button"
+                disabled={requestBusy}
+                onClick={async () => {
+                  setRequestBusy(true);
+                  sounds.playClick();
+                  try {
+                    await acceptChatRoom(selectedRoom, myId, myName);
+                  } finally {
+                    setRequestBusy(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+              >
+                <Check className="w-3 h-3" />
+                <span>Accept</span>
+              </button>
+              <button
+                type="button"
+                disabled={requestBusy}
+                onClick={async () => {
+                  setRequestBusy(true);
+                  sounds.playErase();
+                  try {
+                    await denyChatRoom(selectedRoom, myId, myName);
+                    setSelectedRoomId('');
+                  } finally {
+                    setRequestBusy(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-xl backdrop-blur-md bg-white/15 hover:bg-white/25 border border-white/25 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+              >
+                <X className="w-3 h-3" />
+                <span>Deny</span>
+              </button>
+              <button
+                type="button"
+                disabled={requestBusy}
+                onClick={async () => {
+                  setRequestBusy(true);
+                  sounds.playErase();
+                  try {
+                    await blockChatFromRoom(selectedRoom, myId, myName, selectedRoom.createdByName);
+                    setSelectedRoomId('');
+                  } finally {
+                    setRequestBusy(false);
+                  }
+                }}
+                className="px-3 py-1.5 rounded-xl bg-rose-500/85 hover:bg-rose-500 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+              >
+                <ShieldBan className="w-3 h-3" />
+                <span>Block</span>
+              </button>
             </div>
           </div>
         ) : messages.length === 0 ? (
@@ -329,7 +455,7 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
       >
         <button
           type="button"
-          disabled={!selectedRoom}
+          disabled={!selectedRoom || selectedRoomStatus !== 'accepted' || selectedRoomBlockedByOther}
           onClick={() => {
             sounds.playClick();
             setShowShareMap(true);
@@ -343,13 +469,21 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
           type="text"
           value={draftReply}
           onChange={(e) => setDraftReply(e.target.value)}
-          disabled={!selectedRoom || sending}
-          placeholder={selectedRoom ? `Reply in ${selectedRoom.name}...` : 'Select a chat to reply'}
+          disabled={!selectedRoom || sending || selectedRoomStatus !== 'accepted' || selectedRoomBlockedByOther}
+          placeholder={
+            !selectedRoom
+              ? 'Select a chat to reply'
+              : selectedRoomStatus === 'pending'
+              ? 'Accept request to reply'
+              : selectedRoomBlockedByOther
+              ? 'Messaging disabled'
+              : `Reply in ${selectedRoom.name}...`
+          }
           className="flex-1 min-w-0 px-3 py-2 rounded-2xl backdrop-blur-md bg-white/10 border border-white/25 text-xs text-white placeholder-slate-300/75 focus:outline-none focus:border-sky-300/70 disabled:opacity-50"
         />
         <button
           type="submit"
-          disabled={!selectedRoom || !draftReply.trim() || sending}
+          disabled={!selectedRoom || !draftReply.trim() || sending || selectedRoomStatus !== 'accepted' || selectedRoomBlockedByOther}
           className="px-3.5 py-2 rounded-2xl backdrop-blur-md bg-sky-500/80 hover:bg-sky-400/90 border border-sky-300/50 text-white text-xs font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
         >
           <Send className="w-3.5 h-3.5" />

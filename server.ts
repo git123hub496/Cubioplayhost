@@ -40,6 +40,7 @@ const VALID_THEMES = [
   'Halloween',
   'Christmas',
   'Thanksgiving',
+  'Cosmic',
 ] as const;
 
 const VALID_DIFFICULTIES = ['Easy', 'Normal', 'Hard', 'Insane'] as const;
@@ -66,6 +67,7 @@ const STANDARD_ELEMENT_TYPES = [
   'spike',
   'lava',
   'sawblade',
+  'blackhole',
   'chaser',
   'hopper',
   'flyer',
@@ -188,6 +190,9 @@ const TYPE_ALIASES: Record<string, string> = {
   moving_sawblade: 'sawblade',
   moving_saw: 'sawblade',
   blade: 'sawblade',
+  black_hole: 'blackhole',
+  singularity: 'blackhole',
+  gravity_well: 'blackhole',
   roller: 'spikeball',
   bounce: 'spring',
   jump_pad: 'spring',
@@ -339,6 +344,8 @@ interface GeneratedElementRaw {
   pipeCollapseMs?: number;
   trapDelayMs?: number;
   trapRecloseMs?: number;
+  blackHoleRadius?: number;
+  blackHoleStrength?: number;
 }
 
 type AiProviderId = 'gameai' | 'groq' | 'chatgpt';
@@ -1271,6 +1278,7 @@ You are NOT restricted to 5 sections, any fixed element count, or left-to-right 
   - "scaleblock" (32x32, scaleMode: "grow" | "shrink" | "reset"): Changes player size! Great paired with "gravitypipe" (big players crack pipes!) or tight tunnels (shrunk players squeeze through!).
   - "invisibilitytoken" (28x28, invisDurationSec: 3..10): Makes the player invisible to enemies temporarily!
   - "sawblade" (44x44): Spinning moving sawblade hazard (moveAxis, moveRange, moveSpeed).
+  - "blackhole" (48x48, blackHoleRadius: 120..300, blackHoleStrength: 240..700): Gravitational singularity hazard that pulls nearby players, enemies, and crates radially toward its lethal core!
   - "key" (26x26, keyColor: "gold" | "red" | "blue" | "green" | "purple") & "lockeddoor" (36x64, keyColor): Matching key/door puzzle pairs (ensure key is reachable before door!).
   - "portal" (36x56, portalChannel: "A" | "B" | "C" | "D"): Warps the player to another "portal" sharing the SAME portalChannel! ALWAYS place portals in pairs (2 portals per channel) with safe ground at both ends!
   - "gravityflip" (36x36, flipDirection: "toggle" | "up" | "down"): Flips player gravity! Whenever you place an upside-down gravity section, place overhead ceiling terrain above it and another "gravityflip" to return.
@@ -1290,9 +1298,9 @@ You are NOT restricted to 5 sections, any fixed element count, or left-to-right 
     : requestedTheme === 'Custom'
     ? 'MUST invent a brand-new original custom theme in "customTheme" (and set "theme" to customTheme.name)'
     : requestedTheme === 'Auto' && allowCustomTheme
-    ? 'Auto (you may invent an original custom theme in "customTheme" matching the prompt — e.g. Neon Space, Deep Ocean, Sakura Garden, Candy Sky — and set "theme" to customTheme.name, OR use a classic theme: Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving)'
+    ? 'Auto (you may invent an original custom theme in "customTheme" matching the prompt — e.g. Neon Space, Deep Ocean, Sakura Garden, Candy Sky — and set "theme" to customTheme.name, OR use a classic theme: Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, Cosmic)'
     : requestedTheme === 'Auto'
-    ? 'Auto (choose the best matching theme among Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving)'
+    ? 'Auto (choose the best matching theme among Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, Cosmic)'
     : `MUST BE "${requestedTheme}"`
 }
 - Requested Difficulty: ${requestedDifficulty === 'Auto' ? 'Auto (Easy, Normal, Hard, or Insane)' : `MUST BE "${requestedDifficulty}"`}
@@ -2099,6 +2107,9 @@ function sanitizeGeneratedMap(
     } else if (resolvedType === 'invisibilitytoken') {
       width = 28;
       height = 28;
+    } else if (resolvedType === 'blackhole') {
+      width = clamp(width || 48, 36, 96);
+      height = clamp(height || 48, 36, 96);
     } else if (customAddonMeta) {
       width = customAddonMeta.defaultW || 40;
       height = customAddonMeta.defaultH || 40;
@@ -2226,6 +2237,10 @@ function sanitizeGeneratedMap(
     }
     if (resolvedType === 'invisibilitytoken') {
       elem.invisDurationSec = clamp(Math.round(Number(item.invisDurationSec ?? 5)), 2, 15);
+    }
+    if (resolvedType === 'blackhole') {
+      elem.blackHoleRadius = clamp(Math.round(Number(item.blackHoleRadius ?? 160)), 80, 380);
+      elem.blackHoleStrength = clamp(Math.round(Number(item.blackHoleStrength ?? 420)), 140, 900);
     }
     if (
       resolvedType === 'tree' ||
@@ -2493,6 +2508,7 @@ function sanitizeGeneratedMap(
       e.type === 'spike' ||
       e.type === 'lava' ||
       e.type === 'sawblade' ||
+      e.type === 'blackhole' ||
       e.type === 'chaser' ||
       e.type === 'hopper' ||
       e.type === 'flyer' ||
@@ -2873,11 +2889,11 @@ async function requestLevelFromProvider(
     const jsonContract = `\n\nReturn a single JSON object with keys:
 - "title" (string, max 50 chars, no emojis)
 - "description" (string, no emojis)
-- "theme" (string: Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, or customTheme.name)
+- "theme" (string: Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, Cosmic, or customTheme.name)
 - "difficulty" (Easy | Normal | Hard | Insane)
 - "gameMode" (classic | coin_hunt | speed_trial | hardcore | low_gravity)
 - optional "timeLimitSec" (number 30..90 if speed_trial)
-- "elements" (flexible array of level objects — any size, forward/backwards/vertical/branching/portal layouts allowed; each with { optional id (keep existing id when preserving an element), type, x, y, width, height, plus optional spikeDir, moving, moveAxis, moveRange, moveSpeed, fallDelayMs, respawnDelayMs, portalChannel, flipDirection, keyColor, boostDir, text, color, rotation, chaseSpeed, patrolRange, detectionRange, fireIntervalMs, beatColor, switchColor, bridgeDefaultOpen, windDir, windRange, windStrength, scaleMode, invisDurationSec, chestCoins, bossHp, hasKey, starIndex, fogIntensity, fogLightRadius, fogColor, crateRespawn, crateColor, pipeEnemyLimit, pipeCollapseMs, trapDelayMs, trapRecloseMs }; each type MUST be one of: ${allowedTypeEnum.join(', ')})
+- "elements" (flexible array of level objects — any size, forward/backwards/vertical/branching/portal layouts allowed; each with { optional id (keep existing id when preserving an element), type, x, y, width, height, plus optional spikeDir, moving, moveAxis, moveRange, moveSpeed, fallDelayMs, respawnDelayMs, portalChannel, flipDirection, keyColor, boostDir, text, color, rotation, chaseSpeed, patrolRange, detectionRange, fireIntervalMs, beatColor, switchColor, bridgeDefaultOpen, windDir, windRange, windStrength, scaleMode, invisDurationSec, chestCoins, bossHp, hasKey, starIndex, fogIntensity, fogLightRadius, fogColor, crateRespawn, crateColor, pipeEnemyLimit, pipeCollapseMs, trapDelayMs, trapRecloseMs, blackHoleRadius, blackHoleStrength }; each type MUST be one of: ${allowedTypeEnum.join(', ')})
 ${allowCustomProps ? '- "customObjects" (array of 3-6 objects with { id, name, desc, behavior, width, height, svgCode })' : ''}
 ${allowCustomTheme ? '- "customTheme" ({ name, description, skyTop, skyMid, skyBottom, groundColor, grassTopColor, grassHighlight, platformColor, platformHighlight, accentColor, celestialType, celestialColor, silhouetteType, silhouetteColor, particleType, particleColor }) and "customColors" ([{ name, hex }])' : ''}`;
 
@@ -2902,7 +2918,7 @@ ${allowCustomTheme ? '- "customTheme" ({ name, description, skyTop, skyMid, skyB
     theme: {
       type: Type.STRING,
       description:
-        'One of: Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, or customTheme name.',
+        'One of: Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, Cosmic, or customTheme name.',
     },
     difficulty: {
       type: Type.STRING,
@@ -2968,6 +2984,8 @@ ${allowCustomTheme ? '- "customTheme" ({ name, description, skyTop, skyMid, skyB
           pipeCollapseMs: { type: Type.NUMBER },
           trapDelayMs: { type: Type.NUMBER },
           trapRecloseMs: { type: Type.NUMBER },
+          blackHoleRadius: { type: Type.NUMBER },
+          blackHoleStrength: { type: Type.NUMBER },
         },
         required: ['type', 'x', 'y', 'width', 'height'],
       },

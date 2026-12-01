@@ -1,6 +1,7 @@
 import { ChatRoom } from '../types';
 import {
   fetchUnreadCountForRoom,
+  getChatRoomStatusForUser,
   subscribeChatRooms,
 } from './chatService';
 import { sounds } from './sound';
@@ -240,6 +241,13 @@ export function startGlobalChatMonitor(myId: string, myName: string): () => void
     const incomingAlerts: IncomingChatAlert[] = [];
 
     for (const room of rooms) {
+      const membershipStatus = getChatRoomStatusForUser(room, myId, myName);
+      if (membershipStatus === 'denied' || membershipStatus === 'blocked') {
+        nextByRoom[room.id] = 0;
+        knownRoomLastMsgAt.set(room.id, room.lastMessageAt || '');
+        continue;
+      }
+
       const prevAt = knownRoomLastMsgAt.get(room.id) || '';
       const latestAt = room.lastMessageAt || '';
       const seenAt = lastSeenMap[room.id] || '';
@@ -270,20 +278,20 @@ export function startGlobalChatMonitor(myId: string, myName: string): () => void
         !fromMe;
 
       if (isBrandNewSinceBaseline) {
-        const isJustRoomCreation =
-          (!room.lastMessageSenderId &&
-            (room.lastMessageText === 'Group created' ||
-              room.lastMessageText === 'Chat started'));
-        if (!isJustRoomCreation) {
-          incomingAlerts.push({
-            id: `alert_${room.id}_${latestAt}`,
-            roomId: room.id,
-            roomName: room.name || 'Chat',
-            senderName: room.lastMessageSenderName || 'New Message',
-            text: room.lastMessageText || 'Sent a message',
-            createdAt: latestAt,
-          });
-        }
+        incomingAlerts.push({
+          id: `alert_${room.id}_${latestAt}`,
+          roomId: room.id,
+          roomName: room.name || 'Chat',
+          senderName:
+            membershipStatus === 'pending'
+              ? `${room.createdByName || room.lastMessageSenderName || 'Player'} (Request)`
+              : room.lastMessageSenderName || 'New Message',
+          text:
+            membershipStatus === 'pending'
+              ? 'Sent you a chat request'
+              : room.lastMessageText || 'Sent a message',
+          createdAt: latestAt,
+        });
       }
 
       knownRoomLastMsgAt.set(room.id, latestAt);

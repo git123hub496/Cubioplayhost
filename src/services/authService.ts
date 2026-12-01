@@ -1,4 +1,4 @@
-import { collection, doc, getDoc, getDocs, query, setDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, where } from 'firebase/firestore';
 import {
   GoogleAuthProvider,
   OAuthProvider,
@@ -17,6 +17,7 @@ export type AuthProgressCallback = (percent: number, label: string) => void;
 
 export interface AccountRecord {
   username: string;
+  usernameLower?: string;
   passwordHash: string;
   profileId: string;
   email?: string;
@@ -70,29 +71,32 @@ export async function resolveAccountRecord(
 ): Promise<{ id: string; data: AccountRecord } | null> {
   const trimmed = usernameInput.trim();
   if (!trimmed) return null;
+  const trimmedLower = trimmed.toLowerCase();
   const userDocId = normalizeAccountId(trimmed);
 
-  const [normSnap, rawSnap] = await Promise.all([
-    getDoc(doc(db, 'accounts', userDocId)).catch(() => null),
-    trimmed !== userDocId ? getDoc(doc(db, 'accounts', trimmed)).catch(() => null) : Promise.resolve(null),
-  ]);
-
-  if (normSnap && normSnap.exists()) {
-    return { id: normSnap.id, data: normSnap.data() as AccountRecord };
-  }
-  if (rawSnap && rawSnap.exists()) {
-    return { id: rawSnap.id, data: rawSnap.data() as AccountRecord };
-  }
-
-  // Fallback query by exact username or lowercase profile name
-  const [accQuerySnap, profQuerySnap] = await Promise.all([
+  // Primary lookup by canonical usernameLower / username / profile nameLower
+  const [lowerQuerySnap, exactQuerySnap, profQuerySnap] = await Promise.all([
+    getDocs(query(collection(db, 'accounts'), where('usernameLower', '==', trimmedLower))).catch(() => null),
     getDocs(query(collection(db, 'accounts'), where('username', '==', trimmed))).catch(() => null),
-    getDocs(query(collection(db, 'profiles'), where('nameLower', '==', trimmed.toLowerCase()))).catch(() => null),
+    getDocs(query(collection(db, 'profiles'), where('nameLower', '==', trimmedLower))).catch(() => null),
   ]);
 
-  if (accQuerySnap && !accQuerySnap.empty) {
-    const first = accQuerySnap.docs[0];
-    return { id: first.id, data: first.data() as AccountRecord };
+  if (lowerQuerySnap && !lowerQuerySnap.empty) {
+    const preferred =
+      lowerQuerySnap.docs.find((d) => {
+        const dt = d.data() as AccountRecord;
+        return dt.profileId && d.id === dt.profileId;
+      }) || lowerQuerySnap.docs[0];
+    return { id: preferred.id, data: preferred.data() as AccountRecord };
+  }
+
+  if (exactQuerySnap && !exactQuerySnap.empty) {
+    const preferred =
+      exactQuerySnap.docs.find((d) => {
+        const dt = d.data() as AccountRecord;
+        return dt.profileId && d.id === dt.profileId;
+      }) || exactQuerySnap.docs[0];
+    return { id: preferred.id, data: preferred.data() as AccountRecord };
   }
 
   if (profQuerySnap && !profQuerySnap.empty) {
@@ -104,6 +108,19 @@ export async function resolveAccountRecord(
         return { id: pidSnap.id, data: pidSnap.data() as AccountRecord };
       }
     }
+  }
+
+  // Legacy doc-id fallback
+  const [normSnap, rawSnap] = await Promise.all([
+    getDoc(doc(db, 'accounts', userDocId)).catch(() => null),
+    trimmed !== userDocId ? getDoc(doc(db, 'accounts', trimmed)).catch(() => null) : Promise.resolve(null),
+  ]);
+
+  if (normSnap && normSnap.exists()) {
+    return { id: normSnap.id, data: normSnap.data() as AccountRecord };
+  }
+  if (rawSnap && rawSnap.exists()) {
+    return { id: rawSnap.id, data: rawSnap.data() as AccountRecord };
   }
 
   return null;
@@ -225,6 +242,7 @@ export async function setAccountPassword(
 
     const accountData: Partial<AccountRecord> = {
       username,
+      usernameLower: username.toLowerCase(),
       passwordHash,
       profileId,
       updatedAt: now,
@@ -242,12 +260,7 @@ export async function setAccountPassword(
     try {
       const existingSnap = await getDoc(doc(db, 'accounts', profileId)).catch(() => null);
       const createdAt = existingSnap?.exists() ? existingSnap.data().createdAt || now : now;
-      await Promise.all([
-        setDoc(doc(db, 'accounts', profileId), { ...accountData, createdAt }, { merge: true }),
-        userDocId !== profileId
-          ? setDoc(doc(db, 'accounts', userDocId), { ...accountData, createdAt }, { merge: true })
-          : Promise.resolve(),
-      ]);
+      await setDoc(doc(db, 'accounts', profileId), { ...accountData, createdAt }, { merge: true });
     } catch (firestoreErr) {
       console.warn('Firestore password sync notice:', firestoreErr);
     }
@@ -420,11 +433,11 @@ export async function createAccountWithPassword(
 
   try {
     onProgress?.(20, 'Checking username availability...');
-    const [existingSnap, passwordHash] = await Promise.all([
-      getDoc(doc(db, 'accounts', userDocId)),
+    const [existingAccount, passwordHash] = await Promise.all([
+      resolveAccountRecord(trimmedUser),
       hashPassword(passwordInput),
     ]);
-    if (existingSnap.exists()) {
+    if (existingAccount) {
       return { success: false, error: 'Username is already taken. Please choose another or log in.' };
     }
 
@@ -459,6 +472,7 @@ export async function createAccountWithPassword(
 
     const accountData: AccountRecord & { avatarJson: string } = {
       username: trimmedUser,
+      usernameLower: trimmedUser.toLowerCase(),
       passwordHash,
       profileId: newProfileId,
       avatarJson,
@@ -467,7 +481,6 @@ export async function createAccountWithPassword(
     };
 
     await Promise.all([
-      setDoc(doc(db, 'accounts', userDocId), accountData),
       setDoc(doc(db, 'accounts', newProfileId), accountData),
       setDoc(doc(db, 'profiles', newProfileId), {
         id: newProfileId,
@@ -480,6 +493,7 @@ export async function createAccountWithPassword(
         partiesPlayed: 0,
         partiesWon: 0,
         addonsCreated: 0,
+        createdAt: now,
         updatedAt: now,
       }),
     ]);
@@ -520,17 +534,9 @@ export async function createAccountWithPassword(
 export async function checkUsernameExists(username: string): Promise<boolean> {
   const trimmed = username.trim();
   if (!trimmed) return false;
-  const userDocId = normalizeAccountId(trimmed);
-
   try {
-    const snap = await getDoc(doc(db, 'accounts', userDocId));
-    if (snap.exists()) return true;
-
-    // Check direct case or profile name match
-    const rawSnap = await getDoc(doc(db, 'accounts', trimmed));
-    if (rawSnap.exists()) return true;
-
-    return false;
+    const resolved = await resolveAccountRecord(trimmed);
+    return Boolean(resolved);
   } catch {
     return false;
   }
@@ -583,6 +589,7 @@ export async function changeUsernameAndSyncAllMaps(
     const existingData = oldAccountSnap.exists() ? (oldAccountSnap.data() as Partial<AccountRecord>) : {};
     const accountData: Partial<AccountRecord> & { avatarJson: string } = {
       username: trimmedNew,
+      usernameLower: trimmedNew.toLowerCase(),
       passwordHash,
       profileId,
       ...(existingData.email ? { email: existingData.email } : {}),
@@ -593,7 +600,14 @@ export async function changeUsernameAndSyncAllMaps(
     };
 
     await setDoc(doc(db, 'accounts', profileId), accountData, { merge: true });
-    await setDoc(doc(db, 'accounts', newUserDocId), accountData, { merge: true });
+    // Remove legacy underscore alias doc for the old username if present
+    const oldUserDocId = normalizeAccountId(oldUsername);
+    if (oldUserDocId && oldUserDocId !== profileId) {
+      deleteDoc(doc(db, 'accounts', oldUserDocId)).catch(() => {});
+    }
+    if (newUserDocId && newUserDocId !== profileId) {
+      deleteDoc(doc(db, 'accounts', newUserDocId)).catch(() => {});
+    }
 
     // 3. Update local profile & session
     const updatedProfile: PlayerProfile = {
@@ -914,6 +928,7 @@ export async function verifyAndLinkAccountEmail(
 
     const patch: Partial<AccountRecord> = {
       username: existing.username || username,
+      usernameLower: (existing.username || username).toLowerCase(),
       profileId,
       passwordHash: existing.passwordHash || localHash,
       email: trimmedEmail,
@@ -922,12 +937,8 @@ export async function verifyAndLinkAccountEmail(
       updatedAt: now,
     };
 
-    await Promise.all([
-      setDoc(doc(db, 'accounts', profileId), patch, { merge: true }),
-      userDocId !== profileId
-        ? setDoc(doc(db, 'accounts', userDocId), patch, { merge: true })
-        : Promise.resolve(),
-    ]);
+    await setDoc(doc(db, 'accounts', profileId), patch, { merge: true });
+    void userDocId;
 
     localStorage.setItem('cag_account_email', trimmedEmail);
     window.dispatchEvent(new CustomEvent('cag_auth_changed'));
@@ -970,22 +981,12 @@ export async function resetAccountPasswordWithEmailCode(
   try {
     const passwordHash = await hashPassword(newPassword);
     const now = new Date().toISOString();
-    const userDocId = normalizeAccountId(data.username);
 
-    await Promise.all([
-      setDoc(
-        doc(db, 'accounts', data.profileId),
-        { passwordHash, updatedAt: now },
-        { merge: true }
-      ),
-      userDocId !== data.profileId
-        ? setDoc(
-            doc(db, 'accounts', userDocId),
-            { passwordHash, updatedAt: now },
-            { merge: true }
-          )
-        : Promise.resolve(),
-    ]);
+    await setDoc(
+      doc(db, 'accounts', data.profileId),
+      { passwordHash, updatedAt: now },
+      { merge: true }
+    );
 
     const currentProfile = getMyProfile();
     if (currentProfile.id === data.profileId) {
@@ -1187,14 +1188,8 @@ export async function resetAccountPasswordViaEmailLink(
   try {
     const passwordHash = await hashPassword(newPassword);
     const now = new Date().toISOString();
-    const userDocId = normalizeAccountId(data.username);
 
-    await Promise.all([
-      setDoc(doc(db, 'accounts', data.profileId), { passwordHash, updatedAt: now }, { merge: true }),
-      userDocId !== data.profileId
-        ? setDoc(doc(db, 'accounts', userDocId), { passwordHash, updatedAt: now }, { merge: true })
-        : Promise.resolve(),
-    ]);
+    await setDoc(doc(db, 'accounts', data.profileId), { passwordHash, updatedAt: now }, { merge: true });
 
     const currentProfile = getMyProfile();
     if (currentProfile.id === data.profileId) {
@@ -1290,6 +1285,7 @@ export async function completePendingFirebaseEmailLink(): Promise<{
 
       const patch: Partial<AccountRecord> = {
         username: existing.username || username,
+        usernameLower: (existing.username || username).toLowerCase(),
         profileId,
         passwordHash: existing.passwordHash || localHash,
         email,
@@ -1297,12 +1293,8 @@ export async function completePendingFirebaseEmailLink(): Promise<{
         createdAt: existing.createdAt || now,
         updatedAt: now,
       };
-      await Promise.all([
-        setDoc(doc(db, 'accounts', profileId), patch, { merge: true }),
-        userDocId !== profileId
-          ? setDoc(doc(db, 'accounts', userDocId), patch, { merge: true })
-          : Promise.resolve(),
-      ]);
+      await setDoc(doc(db, 'accounts', profileId), patch, { merge: true });
+      void userDocId;
       localStorage.setItem('cag_account_email', email);
       try {
         sessionStorage.setItem(
@@ -1514,6 +1506,7 @@ async function signInWithFederatedProvider(
       try {
         const accountData: AccountRecord & { avatarJson: string } = {
           username: loadedProfile.name,
+          usernameLower: loadedProfile.name.toLowerCase(),
           passwordHash: '',
           profileId,
           email: user.email || '',
@@ -1534,6 +1527,7 @@ async function signInWithFederatedProvider(
             partiesPlayed: 0,
             partiesWon: 0,
             addonsCreated: 0,
+            createdAt: now,
             updatedAt: now,
           }),
           setDoc(doc(db, 'accounts', profileId), accountData, { merge: true }),
@@ -1547,6 +1541,7 @@ async function signInWithFederatedProvider(
           doc(db, 'accounts', profileId),
           {
             username: loadedProfile.name,
+            usernameLower: loadedProfile.name.toLowerCase(),
             profileId,
             email: user.email || '',
             provider: providerKey,
@@ -1665,6 +1660,155 @@ export async function signInWithMicrosoftAccount(
   const provider = new OAuthProvider('microsoft.com');
   provider.setCustomParameters({ prompt: 'select_account' });
   return signInWithFederatedProvider('microsoft', 'Microsoft', 'ms', provider, onProgress);
+}
+
+const RAW_ACCOUNT_ID_REGEX = /^(g|gc|ms|ply)_[A-Za-z0-9_-]{6,}$/;
+
+export function isRawAccountIdString(value: string): boolean {
+  return RAW_ACCOUNT_ID_REGEX.test(value.trim());
+}
+
+/**
+ * Removes redundant legacy underscore alias docs in `accounts` (e.g. `gregory_el_goof`,
+ * `josh_rarey`) after merging any credentials/fields into their canonical `accounts/${profileId}`
+ * doc, and deletes empty orphan `accounts` / `profiles` docs that only have raw IDs with no content.
+ */
+export async function cleanupDuplicateAndOrphanAccounts(): Promise<{
+  mergedCount: number;
+  deletedCount: number;
+}> {
+  let mergedCount = 0;
+  let deletedCount = 0;
+
+  try {
+    const [accountsSnap, profilesSnap, mapsSnap, worldsSnap, addonsSnap, pluginsSnap, soundsSnap, walletsSnap] =
+      await Promise.all([
+        getDocs(collection(db, 'accounts')),
+        getDocs(collection(db, 'profiles')),
+        getDocs(collection(db, 'maps')),
+        getDocs(collection(db, 'worlds')),
+        getDocs(collection(db, 'addons')),
+        getDocs(collection(db, 'plugins')),
+        getDocs(collection(db, 'sound_tracks')),
+        getDocs(collection(db, 'pet_wallets')),
+      ]);
+
+    const activeOwnerIds = new Set<string>();
+    const profileMap = new Map<string, Record<string, any>>();
+    profilesSnap.forEach((d) => {
+      const data = d.data() || {};
+      profileMap.set(d.id, data);
+      if (data.name && !isRawAccountIdString(String(data.name))) {
+        activeOwnerIds.add(d.id);
+      }
+      if (Number(data.mapsCleared || 0) > 0 || Number(data.mapsCreated || 0) > 0 || Number(data.partiesWon || 0) > 0) {
+        activeOwnerIds.add(d.id);
+      }
+    });
+
+    mapsSnap.forEach((d) => {
+      const data = d.data();
+      if (data?.authorId) activeOwnerIds.add(String(data.authorId));
+      if (data?.worldRecordHolderId) activeOwnerIds.add(String(data.worldRecordHolderId));
+      if (data?.petWorldRecordHolderId) activeOwnerIds.add(String(data.petWorldRecordHolderId));
+    });
+    worldsSnap.forEach((d) => {
+      if (d.data()?.authorId) activeOwnerIds.add(String(d.data().authorId));
+    });
+    addonsSnap.forEach((d) => {
+      if (d.data()?.authorId) activeOwnerIds.add(String(d.data().authorId));
+    });
+    pluginsSnap.forEach((d) => {
+      if (d.data()?.authorId) activeOwnerIds.add(String(d.data().authorId));
+    });
+    soundsSnap.forEach((d) => {
+      if (d.data()?.authorId) activeOwnerIds.add(String(d.data().authorId));
+    });
+    walletsSnap.forEach((d) => {
+      const data = d.data() || {};
+      let w: any = data;
+      try {
+        if (data.walletJson) w = JSON.parse(data.walletJson);
+      } catch {}
+      if ((Array.isArray(w.ownedPets) && w.ownedPets.length > 0) || Number(w.coins || 0) > 0) {
+        activeOwnerIds.add(d.id);
+      }
+    });
+
+    const accountsById = new Map<string, Record<string, any>>();
+    accountsSnap.forEach((d) => {
+      accountsById.set(d.id, d.data() || {});
+    });
+
+    const toDeleteIds = new Set<string>();
+
+    for (const [docId, data] of accountsById.entries()) {
+      const pid = String(data.profileId || '').trim();
+      const uname = String(data.username || data.name || '').trim();
+
+      // Case 1: Redundant underscore/alias doc pointing to a canonical profileId doc
+      if (pid && docId !== pid) {
+        const canonical = accountsById.get(pid) || {};
+        const mergedUsername = String(canonical.username || uname || '').trim();
+        const mergedCreatedAt = [canonical.createdAt, data.createdAt]
+          .filter((v): v is string => typeof v === 'string' && v.length > 0)
+          .sort()[0] || new Date().toISOString();
+
+        const mergedDoc: Record<string, any> = {
+          ...data,
+          ...canonical,
+          profileId: pid,
+          username: mergedUsername || pid,
+          usernameLower: (mergedUsername || pid).toLowerCase(),
+          passwordHash: canonical.passwordHash || data.passwordHash || '',
+          email: canonical.email || data.email || '',
+          emailVerified: Boolean(canonical.emailVerified || data.emailVerified),
+          ownedMapIds: Array.from(
+            new Set([
+              ...(Array.isArray(data.ownedMapIds) ? data.ownedMapIds : []),
+              ...(Array.isArray(canonical.ownedMapIds) ? canonical.ownedMapIds : []),
+            ])
+          ),
+          createdAt: mergedCreatedAt,
+          updatedAt: canonical.updatedAt || data.updatedAt || new Date().toISOString(),
+        };
+
+        await setDoc(doc(db, 'accounts', pid), mergedDoc, { merge: true }).catch(() => {});
+        accountsById.set(pid, mergedDoc);
+        mergedCount += 1;
+        toDeleteIds.add(docId);
+        continue;
+      }
+
+      // Case 2: Empty orphan / raw-ID stub account with no real username, no password/email, and no owned items
+      const hasRealName = Boolean(uname) && !isRawAccountIdString(uname);
+      const hasProfile = Boolean(profileMap.get(docId)?.name) && !isRawAccountIdString(String(profileMap.get(docId)?.name));
+      const hasCredentials = Boolean(data.passwordHash || data.email);
+      const ownsAnything = activeOwnerIds.has(docId) || (pid ? activeOwnerIds.has(pid) : false);
+
+      if (!hasRealName && !hasProfile && !hasCredentials && !ownsAnything) {
+        toDeleteIds.add(docId);
+      }
+    }
+
+    // Delete redundant & empty stub docs in chunks
+    const idsList = Array.from(toDeleteIds);
+    for (let i = 0; i < idsList.length; i += 20) {
+      const batch = idsList.slice(i, i + 20);
+      await Promise.all(
+        batch.map(async (id) => {
+          try {
+            await deleteDoc(doc(db, 'accounts', id));
+            deletedCount += 1;
+          } catch {}
+        })
+      );
+    }
+  } catch (err) {
+    console.warn('Account cleanup notice:', err);
+  }
+
+  return { mergedCount, deletedCount };
 }
 
 

@@ -67,6 +67,15 @@ export const BUILTIN_BLOCKS_CATALOG: CatalogBlockEntry[] = [
   { type: 'lava', label: 'Lava Pool', category: 'Hazards', description: 'Custom-colored boiling magma hazard', baseline: true },
   { type: 'sawblade', label: 'Moving Sawblade', category: 'Hazards', description: 'Spinning circular sawblade on a track', baseline: true },
   { type: 'spikeball', label: 'Saw Spikeball', category: 'Hazards', description: 'Rolling saw hazard', baseline: true },
+  {
+    type: 'blackhole',
+    label: 'Black Hole',
+    category: 'Hazards',
+    description: 'Gravitational singularity that pulls nearby players, enemies, and crates into its core',
+    details:
+      'Creates a warping Cosmic event horizon with customizable Pull Radius and Pull Strength. Anything wandering near is dragged inward toward the lethal singularity core.',
+    whereToFind: 'Level Editor -> Hazards',
+  },
   { type: 'chaser', label: 'Chaser Enemy', category: 'Enemies', description: 'Patrols and chases on sight', baseline: true },
   { type: 'hopper', label: 'Hopper Enemy', category: 'Enemies', description: 'Leaps toward the player', baseline: true },
   { type: 'flyer', label: 'Flyer Drone', category: 'Enemies', description: 'Airborne swooping drone', baseline: true },
@@ -209,6 +218,16 @@ export const PLATFORM_FEATURES_CATALOG: PlatformFeatureEntry[] = [
     whereToFind: '/terms',
     iconKey: 'shield',
     baseline: true,
+  },
+  {
+    id: 'cosmic_theme',
+    label: 'Cosmic Theme & Black Holes',
+    category: 'Themes',
+    description: 'Deep nebula skybox, twinkling parallax starfields, and gravitational Black Hole hazards',
+    details:
+      'Switch any level or theme zone to the new Cosmic theme for deep-space nebula gradients and starry atmosphere, and drop Black Holes that warp trajectories.',
+    whereToFind: 'Level Editor -> Settings / Theme',
+    iconKey: 'sparkles',
   },
 ];
 
