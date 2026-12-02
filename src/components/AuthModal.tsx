@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Lock,
   Key,
@@ -12,7 +12,14 @@ import {
   ArrowLeft,
   CheckCircle2,
   Send,
+  QrCode,
+  Camera,
+  Upload,
+  X,
+  RefreshCw,
 } from 'lucide-react';
+import QRCode from 'qrcode';
+import jsQR from 'jsqr';
 import {
   setAccountPassword,
   loginWithAccount,
@@ -32,6 +39,10 @@ import {
   resetAccountPasswordViaEmailLink,
   consumePendingEmailLinkError,
   consumePendingEmailLinkNotice,
+  createQrLoginTicket,
+  loginWithQrToken,
+  validateNewUsername,
+  MAX_USERNAME_LENGTH,
   EmailStatusResult,
 } from '../services/authService';
 import { sounds } from '../services/sound';
@@ -83,6 +94,19 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [resetConfirmPassword, setResetConfirmPassword] = useState('');
   const [showFirebaseLinkReset, setShowFirebaseLinkReset] = useState(false);
   const [firebaseResetEmail, setFirebaseResetEmail] = useState('');
+
+  // QR code login & scanner state
+  const [qrScannerOpen, setQrScannerOpen] = useState(false);
+  const [qrScannerError, setQrScannerError] = useState<string | null>(null);
+  const [secureQrUrl, setSecureQrUrl] = useState<string | null>(null);
+  const [secureQrExpiresAt, setSecureQrExpiresAt] = useState<number | null>(null);
+  const [secureQrLoading, setSecureQrLoading] = useState(false);
+
+  const qrVideoRef = useRef<HTMLVideoElement | null>(null);
+  const qrCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const qrStreamRef = useRef<MediaStream | null>(null);
+  const qrHandledRef = useRef(false);
+  const qrFileInputRef = useRef<HTMLInputElement | null>(null);
 
   const handleProgress = (pct: number, label: string) => {
     setProgressPercent(pct);
@@ -383,8 +407,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     setErrorMessage(null);
     setSuccessMessage(null);
 
-    if (username.trim().length < 2) {
-      setErrorMessage('Username must be at least 2 characters.');
+    const usernameErr = validateNewUsername(username);
+    if (usernameErr) {
+      setErrorMessage(usernameErr);
       return;
     }
     if (password.length < 4) {
@@ -585,6 +610,213 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         onAuthenticated?.(res.profile?.avatar);
         onClose?.();
       }, 320);
+    }
+  };
+
+  const stopQrCamera = () => {
+    if (qrStreamRef.current) {
+      qrStreamRef.current.getTracks().forEach((track) => {
+        try {
+          track.stop();
+        } catch {}
+      });
+      qrStreamRef.current = null;
+    }
+    if (qrVideoRef.current) {
+      try {
+        qrVideoRef.current.srcObject = null;
+      } catch {}
+    }
+  };
+
+  const processScannedQrText = async (rawText: string) => {
+    if (qrHandledRef.current) return;
+    qrHandledRef.current = true;
+    stopQrCamera();
+    setQrScannerOpen(false);
+    setQrScannerError(null);
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    setIsSubmitting(true);
+    setProgressPercent(12);
+    setProgressLabel('Verifying scanned QR code...');
+    sounds.playClick();
+
+    const res = await loginWithQrToken(rawText, handleProgress);
+    if (!res.success) {
+      setIsSubmitting(false);
+      setProgressPercent(0);
+      qrHandledRef.current = false;
+      setErrorMessage(res.error || 'Could not log in with QR code.');
+      return;
+    }
+
+    setProgressPercent(100);
+    setProgressLabel('Signed in with QR code!');
+    setSuccessMessage(`Signed in as ${res.profile?.name || 'Player'}.`);
+    setTimeout(() => {
+      setIsSubmitting(false);
+      onAuthenticated?.(res.profile?.avatar);
+      onClose?.();
+    }, 320);
+  };
+
+  useEffect(() => {
+    if (!qrScannerOpen || mode !== 'login') {
+      stopQrCamera();
+      return;
+    }
+
+    let cancelled = false;
+    let intervalId: number | null = null;
+    qrHandledRef.current = false;
+    setQrScannerError(null);
+
+    const startCamera = async () => {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
+        setQrScannerError('Camera access is not available here. Upload a QR code image below instead.');
+        return;
+      }
+
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({
+          video: { facingMode: { ideal: 'environment' } },
+          audio: false,
+        });
+        if (cancelled) {
+          stream.getTracks().forEach((t) => t.stop());
+          return;
+        }
+        qrStreamRef.current = stream;
+        if (qrVideoRef.current) {
+          qrVideoRef.current.srcObject = stream;
+          await qrVideoRef.current.play().catch(() => {});
+        }
+
+        const BarcodeDetCtor = (window as unknown as {
+          BarcodeDetector?: new (opts?: { formats?: string[] }) => {
+            detect: (src: CanvasImageSource) => Promise<Array<{ rawValue?: string }>>;
+          };
+        }).BarcodeDetector;
+        const detector = BarcodeDetCtor ? new BarcodeDetCtor({ formats: ['qr_code'] }) : null;
+
+        intervalId = window.setInterval(async () => {
+          if (cancelled || qrHandledRef.current) return;
+          const video = qrVideoRef.current;
+          const canvas = qrCanvasRef.current;
+          if (!video || !canvas || video.readyState < 2 || video.videoWidth <= 0 || video.videoHeight <= 0) {
+            return;
+          }
+
+          canvas.width = video.videoWidth;
+          canvas.height = video.videoHeight;
+          const ctx = canvas.getContext('2d', { willReadFrequently: true });
+          if (!ctx) return;
+          ctx.drawImage(video, 0, 0, canvas.width, canvas.height);
+
+          try {
+            const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+            const code = jsQR(imgData.data, canvas.width, canvas.height, {
+              inversionAttempts: 'dontInvert',
+            });
+            if (code?.data) {
+              void processScannedQrText(code.data);
+              return;
+            }
+          } catch {}
+
+          if (detector) {
+            try {
+              const hits = await detector.detect(canvas);
+              const val = hits?.[0]?.rawValue;
+              if (val) {
+                void processScannedQrText(val);
+              }
+            } catch {}
+          }
+        }, 160);
+      } catch {
+        if (!cancelled) {
+          setQrScannerError('Camera permission denied or unavailable. Upload a QR code image below instead.');
+        }
+      }
+    };
+
+    void startCamera();
+
+    return () => {
+      cancelled = true;
+      if (intervalId !== null) window.clearInterval(intervalId);
+      stopQrCamera();
+    };
+  }, [qrScannerOpen, mode]);
+
+  const handleQrImageUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file) return;
+
+    setQrScannerError(null);
+    setErrorMessage(null);
+
+    try {
+      const dataUrl = await new Promise<string>((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onload = () => resolve(String(reader.result || ''));
+        reader.onerror = () => reject(new Error('Failed to read image file.'));
+        reader.readAsDataURL(file);
+      });
+
+      const img = await new Promise<HTMLImageElement>((resolve, reject) => {
+        const el = new Image();
+        el.onload = () => resolve(el);
+        el.onerror = () => reject(new Error('Invalid QR image.'));
+        el.src = dataUrl;
+      });
+
+      const canvas = document.createElement('canvas');
+      canvas.width = img.naturalWidth || img.width;
+      canvas.height = img.naturalHeight || img.height;
+      const ctx = canvas.getContext('2d', { willReadFrequently: true });
+      if (!ctx) {
+        setQrScannerError('Could not inspect uploaded image.');
+        return;
+      }
+      ctx.drawImage(img, 0, 0);
+      const imgData = ctx.getImageData(0, 0, canvas.width, canvas.height);
+      const decoded = jsQR(imgData.data, canvas.width, canvas.height, {
+        inversionAttempts: 'attemptBoth',
+      });
+
+      if (!decoded?.data) {
+        setQrScannerError('No QR code found in that image. Make sure the full QR code is visible.');
+        return;
+      }
+
+      qrHandledRef.current = false;
+      await processScannedQrText(decoded.data);
+    } catch (err) {
+      setQrScannerError(err instanceof Error ? err.message : 'Failed to decode QR image.');
+    }
+  };
+
+  const handleGenerateSecureQr = async () => {
+    sounds.playClick();
+    setSecureQrLoading(true);
+    setErrorMessage(null);
+    try {
+      const ticket = await createQrLoginTicket();
+      const dataUrl = await QRCode.toDataURL(ticket.qrPayload, {
+        width: 220,
+        margin: 2,
+        color: { dark: '#0f172a', light: '#ffffff' },
+      });
+      setSecureQrUrl(dataUrl);
+      setSecureQrExpiresAt(ticket.expiresAtMs);
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : 'Could not create QR code.');
+    } finally {
+      setSecureQrLoading(false);
     }
   };
 
@@ -916,6 +1148,75 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </button>
               )}
             </form>
+
+            {/* Device Login QR Generator Card */}
+            <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/50 dark:bg-white/[0.06] border border-white/80 dark:border-white/15 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <QrCode className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0" />
+                  <span className="text-xs font-black text-slate-900 dark:text-white">
+                    Device Login QR Code
+                  </span>
+                </div>
+                {secureQrUrl && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setSecureQrUrl(null);
+                      setSecureQrExpiresAt(null);
+                    }}
+                    className="text-[11px] font-bold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                  >
+                    Hide
+                  </button>
+                )}
+              </div>
+
+              {secureQrUrl ? (
+                <div className="flex flex-col items-center gap-2.5 p-3 rounded-2xl backdrop-blur-xl bg-white/75 dark:bg-white/10 border border-white/85 dark:border-white/20">
+                  <img
+                    src={secureQrUrl}
+                    alt="Device Login QR Code"
+                    className="w-44 h-44 rounded-xl shadow bg-white p-1.5"
+                  />
+                  <div className="text-[11px] text-center text-slate-600 dark:text-slate-300 font-semibold">
+                    Single-use code valid for 5 minutes
+                    {secureQrExpiresAt
+                      ? ` (until ${new Date(secureQrExpiresAt).toLocaleTimeString([], {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })})`
+                      : ''}
+                    . Scan from the Log In screen on another device.
+                  </div>
+                  <button
+                    type="button"
+                    disabled={secureQrLoading}
+                    onClick={handleGenerateSecureQr}
+                    className="w-full py-2 px-3 rounded-xl backdrop-blur-xl bg-white/75 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-white/85 dark:border-white/20 text-indigo-700 dark:text-indigo-200 text-xs font-bold transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
+                  >
+                    <RefreshCw className={`w-3.5 h-3.5 ${secureQrLoading ? 'animate-spin' : ''}`} />
+                    <span>{secureQrLoading ? 'Generating...' : 'Refresh QR Code'}</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="space-y-2">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Generate a temporary one-time QR code to sign in to this account on another device.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={secureQrLoading}
+                    onClick={handleGenerateSecureQr}
+                    className="w-full py-2.5 px-3 rounded-2xl backdrop-blur-xl bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-indigo-700 dark:text-indigo-200 text-xs font-bold transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    <QrCode className="w-3.5 h-3.5" />
+                    <span>{secureQrLoading ? 'Generating QR Code...' : 'Generate Login QR Code'}</span>
+                  </button>
+                </div>
+              )}
+            </div>
           </div>
         )}
 
@@ -1051,6 +1352,83 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     : 'Log In'}
               </span>
             </button>
+
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => {
+                sounds.playClick();
+                setErrorMessage(null);
+                setSuccessMessage(null);
+                setQrScannerError(null);
+                setQrScannerOpen((prev) => !prev);
+              }}
+              className="w-full py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-white/65 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              <QrCode className="w-4 h-4 text-indigo-600 dark:text-indigo-300" />
+              <span>{qrScannerOpen ? 'Close QR Scanner' : 'Scan QR Code to Log In'}</span>
+            </button>
+
+            {qrScannerOpen && (
+              <div className="p-4 rounded-2xl backdrop-blur-2xl bg-white/60 dark:bg-slate-900/55 border border-white/85 dark:border-white/20 shadow-lg space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-black text-slate-900 dark:text-white">
+                    <Camera className="w-4 h-4 text-indigo-600 dark:text-indigo-300" />
+                    <span>Scan Device Login QR Code</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setQrScannerOpen(false);
+                    }}
+                    className="p-1 rounded-xl backdrop-blur-md bg-white/70 dark:bg-white/10 border border-white/80 dark:border-white/15 text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                    aria-label="Close QR scanner"
+                  >
+                    <X className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                {qrScannerError && (
+                  <div className="p-2.5 rounded-xl backdrop-blur-xl bg-amber-500/15 border border-amber-400/40 text-amber-900 dark:text-amber-200 text-[11px] font-semibold">
+                    {qrScannerError}
+                  </div>
+                )}
+
+                <div className="relative w-full aspect-video rounded-2xl overflow-hidden backdrop-blur-xl bg-slate-950/75 border border-white/70 dark:border-white/20 flex items-center justify-center">
+                  <video
+                    ref={qrVideoRef}
+                    playsInline
+                    muted
+                    autoPlay
+                    className="w-full h-full object-cover"
+                  />
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center">
+                    <div className="w-36 h-36 rounded-2xl border-2 border-indigo-400/85 shadow-[0_0_0_9999px_rgba(15,23,42,0.28)]" />
+                  </div>
+                  <canvas ref={qrCanvasRef} className="hidden" />
+                </div>
+
+                <input
+                  ref={qrFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleQrImageUpload}
+                  className="hidden"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    qrFileInputRef.current?.click();
+                  }}
+                  className="w-full py-2 px-3 rounded-xl backdrop-blur-xl bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-800 dark:text-slate-100 text-xs font-bold transition cursor-pointer flex items-center justify-center gap-2"
+                >
+                  <Upload className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
+                  <span>Upload QR Code Image</span>
+                </button>
+              </div>
+            )}
 
             {googleButtonBlock}
 
@@ -1253,7 +1631,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     type="text"
                     value={username}
                     onChange={(e) => setUsername(e.target.value)}
-                    placeholder="Username (2-32 characters)"
+                    maxLength={MAX_USERNAME_LENGTH}
+                    placeholder="Username (2-14 characters)"
                     required
                     className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition pl-9"
                   />

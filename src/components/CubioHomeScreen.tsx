@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
+import { createPortal } from 'react-dom';
 import {
   Play,
   Hammer,
@@ -82,6 +83,8 @@ import {
 } from '../services/pinService';
 import { subscribeChatUnreadState } from '../services/chatNotificationService';
 import { hasCompletedCubiomas2026 } from '../services/cubiomasService';
+import { getCubiofestStatus } from '../services/cubiofestService';
+import { CubiofestModal } from './CubiofestModal';
 import { sounds } from '../services/sound';
 
 interface CubioHomeScreenProps {
@@ -108,6 +111,7 @@ interface CubioHomeScreenProps {
   onOpenChat?: () => void;
   onOpenMashups?: () => void;
   onOpenCubiomas?: () => void;
+  onOpenFeedback?: () => void;
   activePartyCode?: string | null;
 }
 
@@ -135,6 +139,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenChat,
   onOpenMashups,
   onOpenCubiomas,
+  onOpenFeedback,
   activePartyCode,
 }) => {
   const theme = useAppTheme();
@@ -167,6 +172,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const [showPartyPicker, setShowPartyPicker] = useState(false);
   const [showAddonHub, setShowAddonHub] = useState(false);
   const [showPinPicker, setShowPinPicker] = useState(false);
+  const [showCubiofest, setShowCubiofest] = useState(false);
+  const [cubiofestStatus, setCubiofestStatus] = useState(() => getCubiofestStatus());
   const [chatUnreadCount, setChatUnreadCount] = useState(0);
   const [isOnline, setIsOnline] = useState<boolean>(() => isOnlineNow());
   const [pendingPublishIds, setPendingPublishIds] = useState<string[]>(() =>
@@ -179,8 +186,13 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
   useEffect(() => {
     const syncEvent = () => setCubiomasCompleted(hasCompletedCubiomas2026());
+    const syncFest = () => setCubiofestStatus(getCubiofestStatus());
     window.addEventListener('cag_cubiomas_update', syncEvent);
-    return () => window.removeEventListener('cag_cubiomas_update', syncEvent);
+    window.addEventListener('cag_cubiofest_update', syncFest);
+    return () => {
+      window.removeEventListener('cag_cubiomas_update', syncEvent);
+      window.removeEventListener('cag_cubiofest_update', syncFest);
+    };
   }, []);
 
   const handleTriggerCubiomasEvent = useCallback(() => {
@@ -559,12 +571,24 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         setShowSettingsModal(true);
       },
     },
+    {
+      id: 'feedback',
+      title: 'Feedback',
+      subtitle: 'Send ideas to Cubio',
+      icon: MessageSquare,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        onOpenFeedback?.();
+      },
+    },
   ];
 
   return (
     <div
       className={`relative min-h-screen w-full overflow-y-auto bg-[#ffc285] dark:bg-[#291002] text-[#291002] dark:text-[#fff4e6] transition-all duration-250 ease-in-out ${
-        isZoomingOutToCubiomas ? 'scale-90 opacity-0' : 'scale-100 opacity-100'
+        isZoomingOutToCubiomas ? 'scale-90 opacity-0' : 'opacity-100'
       }`}
     >
       <GlobalSeasonalBackdrop withParticles={false} />
@@ -759,7 +783,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     )}
                   </div>
                   <p className="text-xs opacity-80 truncate mt-0.5">
-                    Talk to Cubio Clause, deliver 5 presents to winter cottages, and unlock an exclusive Pet, Hat &amp; Profile Avatar Tag.
+                    Explore 9 winter houses, complete 3 village missions with Cubio Clause, and unlock an exclusive Pet, Hat &amp; Profile Avatar Tag.
                   </p>
                 </div>
               </div>
@@ -767,6 +791,55 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               <span className="px-4 py-2 rounded-xl backdrop-blur-xl bg-rose-500/80 hover:bg-rose-500 border border-white/60 text-white text-xs font-black flex items-center gap-1.5 shadow-sm shrink-0 self-start sm:self-center">
                 <Sparkles className="w-3.5 h-3.5" />
                 <span>Open Event</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </span>
+            </button>
+
+            {/* 12 Days of Cubiofest Banner Card */}
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                setShowCubiofest(true);
+              }}
+              className="mt-3 w-full p-3.5 sm:p-4 rounded-2xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/10 dark:hover:bg-white/15 border border-white/65 dark:border-white/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left shadow-md transition cursor-pointer"
+            >
+              <div className="flex items-center gap-3.5 min-w-0">
+                <div className="w-11 h-11 rounded-2xl backdrop-blur-xl bg-rose-500/25 border border-rose-300/60 flex items-center justify-center shrink-0 shadow-sm">
+                  <Gift className="w-5 h-5 text-rose-700 dark:text-rose-200" />
+                </div>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xl backdrop-blur-md bg-rose-500/20 border border-rose-300/50 text-[10px] font-black uppercase tracking-wider text-rose-900 dark:text-rose-100">
+                      <Gift className="w-3 h-3" />
+                      <span>Dec 14 - Dec 25</span>
+                    </span>
+                    <span className="text-sm sm:text-base font-black tracking-tight">
+                      12 Days of Cubiofest
+                    </span>
+                    {cubiofestStatus.unclaimedUnlockedCount > 0 ? (
+                      <span className="px-2 py-0.5 rounded-xl backdrop-blur-md bg-emerald-500/25 border border-emerald-300/50 text-[10px] font-black text-emerald-900 dark:text-emerald-200">
+                        {cubiofestStatus.unclaimedUnlockedCount} Ready to Open
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-xl backdrop-blur-md bg-white/40 dark:bg-white/15 border border-white/50 text-[10px] font-bold">
+                        {cubiofestStatus.isActiveWindow
+                          ? `Day ${cubiofestStatus.currentEventDay} of 12`
+                          : cubiofestStatus.isPostChristmas
+                          ? `${cubiofestStatus.claimedDays.length}/12 Claimed`
+                          : `Starts in ${cubiofestStatus.daysUntilStart}d`}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-xs opacity-80 truncate mt-0.5">
+                    Unwrap 12 daily holiday presents starting 12 days before Christmas for coins, festive trails, crowns, and pets.
+                  </p>
+                </div>
+              </div>
+
+              <span className="px-4 py-2 rounded-xl backdrop-blur-xl bg-white/55 hover:bg-white/75 dark:bg-white/15 dark:hover:bg-white/25 border border-white/65 dark:border-white/30 text-xs font-black flex items-center gap-1.5 shadow-sm shrink-0 self-start sm:self-center">
+                <Gift className="w-3.5 h-3.5" />
+                <span>Open Presents</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </span>
             </button>
@@ -1192,11 +1265,13 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         </section>
       </main>
 
-      {showPinPicker && (
-        <div
-          className="fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-xl bg-[#1a0901]/65"
-          onClick={() => setShowPinPicker(false)}
-        >
+      {createPortal(
+        <>
+          {showPinPicker && (
+            <div
+              className="fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-xl bg-[#1a0901]/65"
+              onClick={() => setShowPinPicker(false)}
+            >
           <div
             className="w-full max-w-xl rounded-3xl backdrop-blur-3xl bg-[#ffd9b3]/95 dark:bg-[#291002]/95 border border-[#ffaa55]/70 dark:border-[#9e4708]/60 p-6 shadow-xl space-y-4"
             onClick={(e) => e.stopPropagation()}
@@ -1438,6 +1513,11 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           }
           onClose={() => setShowPartyPicker(false)}
         />
+      )}
+
+          {showCubiofest && <CubiofestModal onClose={() => setShowCubiofest(false)} />}
+        </>,
+        document.body
       )}
 
       {false && onPlayRandom && null}

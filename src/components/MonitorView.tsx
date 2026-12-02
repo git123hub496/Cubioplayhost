@@ -3,8 +3,11 @@ import { collection, getDocs, limit, query } from 'firebase/firestore';
 import {
   Activity,
   AlertTriangle,
+  Check,
+  Copy,
   Database,
   Loader2,
+  MessageSquare,
   RefreshCw,
   Repeat,
   Save,
@@ -17,6 +20,12 @@ import { db } from '../firebase';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { BtTag, OfficialTag } from './OfficialTag';
 import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
+import {
+  FeedbackEntry,
+  deleteAllFeedback,
+  deleteFeedbackItem,
+  listAllFeedback,
+} from '../services/feedbackService';
 import {
   DeviceRecord,
   DeviceWarning,
@@ -37,7 +46,7 @@ import {
   sendWarning,
 } from '../services/adminService';
 
-type Tab = 'storage' | 'accounts' | 'data' | 'transfer' | 'warnings';
+type Tab = 'storage' | 'accounts' | 'data' | 'transfer' | 'warnings' | 'feedback';
 
 const card =
   'rounded-3xl backdrop-blur-2xl bg-white/50 dark:bg-white/10 border border-white/75 dark:border-white/15 p-4 sm:p-5 shadow-lg';
@@ -76,6 +85,7 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     { id: 'data', label: 'Browse & Edit', icon: <Database className="w-4 h-4" /> },
     { id: 'transfer', label: 'Transfer', icon: <Repeat className="w-4 h-4" /> },
     { id: 'warnings', label: 'Warnings', icon: <AlertTriangle className="w-4 h-4" /> },
+    { id: 'feedback', label: 'Feedback', icon: <MessageSquare className="w-4 h-4" /> },
   ];
 
   return (
@@ -121,6 +131,7 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         {tab === 'data' && <DataTab initialTarget={browseTarget} />}
         {tab === 'transfer' && <TransferTab />}
         {tab === 'warnings' && <WarningsTab initialUsername={warnUsername} />}
+        {tab === 'feedback' && <FeedbackTab />}
       </div>
     </FullScreenGlassShell>
   );
@@ -785,3 +796,266 @@ const WarningsTab: React.FC<{ initialUsername?: string }> = ({ initialUsername }
     </div>
   );
 };
+
+/* ------------------------------------------------------------------ feedback */
+
+function formatFeedbackBlock(item: FeedbackEntry): string {
+  const when = item.createdAt ? new Date(item.createdAt).toLocaleString() : 'Unknown time';
+  const subj = item.subject ? ` | Title: ${item.subject}` : '';
+  return `[${item.category}] From: ${item.senderName} | Date: ${when}${subj}\n${item.message}`;
+}
+
+async function copyTextWithFallback(text: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+      return true;
+    }
+  } catch {}
+  try {
+    const ta = document.createElement('textarea');
+    ta.value = text;
+    ta.style.position = 'fixed';
+    ta.style.left = '-9999px';
+    document.body.appendChild(ta);
+    ta.focus();
+    ta.select();
+    const ok = document.execCommand('copy');
+    document.body.removeChild(ta);
+    return ok;
+  } catch {
+    return false;
+  }
+}
+
+const FeedbackTab: React.FC = () => {
+  const [items, setItems] = useState<FeedbackEntry[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [copiedAll, setCopiedAll] = useState(false);
+  const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [confirmDeleteAll, setConfirmDeleteAll] = useState(false);
+  const [deletingAll, setDeletingAll] = useState(false);
+  const [statusMsg, setStatusMsg] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await listAllFeedback();
+      setItems(list);
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void load();
+  }, [load]);
+
+  const filtered = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return items;
+    return items.filter(
+      (f) =>
+        f.senderName.toLowerCase().includes(q) ||
+        f.category.toLowerCase().includes(q) ||
+        (f.subject || '').toLowerCase().includes(q) ||
+        f.message.toLowerCase().includes(q)
+    );
+  }, [items, search]);
+
+  const handleCopyAll = async () => {
+    const source = filtered.length > 0 ? filtered : items;
+    if (source.length === 0) return;
+    const text = source.map(formatFeedbackBlock).join('\n\n----------------------------------------\n\n');
+    const ok = await copyTextWithFallback(text);
+    if (ok) {
+      setCopiedAll(true);
+      setStatusMsg(`Copied ${source.length} feedback item(s) to clipboard.`);
+      setTimeout(() => setCopiedAll(false), 2400);
+    } else {
+      setStatusMsg('Clipboard blocked by browser. Copy individual items or select text directly.');
+    }
+  };
+
+  const handleCopyOne = async (item: FeedbackEntry) => {
+    const ok = await copyTextWithFallback(formatFeedbackBlock(item));
+    if (ok) {
+      setCopiedId(item.id);
+      setTimeout(() => setCopiedId((prev) => (prev === item.id ? null : prev)), 2000);
+    }
+  };
+
+  const handleDeleteOne = async (id: string) => {
+    await deleteFeedbackItem(id);
+    setItems((prev) => prev.filter((item) => item.id !== id));
+    setStatusMsg('Deleted feedback item.');
+  };
+
+  const handleDeleteAll = async () => {
+    const targetIds = filtered.map((f) => f.id);
+    if (targetIds.length === 0) return;
+    setDeletingAll(true);
+    try {
+      await deleteAllFeedback(targetIds);
+      const removedSet = new Set(targetIds);
+      setItems((prev) => prev.filter((item) => !removedSet.has(item.id)));
+      setConfirmDeleteAll(false);
+      setStatusMsg(`Deleted ${targetIds.length} feedback item(s).`);
+    } finally {
+      setDeletingAll(false);
+    }
+  };
+
+  return (
+    <div className={card + ' space-y-3'}>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div>
+          <div className="text-sm font-black">Player Feedback ({items.length})</div>
+          <div className="text-[11px] font-semibold opacity-70">
+            Submitted from /feedback
+          </div>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleCopyAll}
+            disabled={filtered.length === 0}
+            className={`${btn} bg-emerald-500/90 hover:bg-emerald-400`}
+          >
+            {copiedAll ? <Check className="w-4 h-4" /> : <Copy className="w-4 h-4" />}
+            <span>{copiedAll ? 'Copied All' : `Copy All (${filtered.length})`}</span>
+          </button>
+
+          {!confirmDeleteAll ? (
+            <button
+              type="button"
+              onClick={() => setConfirmDeleteAll(true)}
+              disabled={filtered.length === 0 || deletingAll}
+              className={`${btn} bg-rose-500/90 hover:bg-rose-400`}
+            >
+              <Trash2 className="w-4 h-4" />
+              <span>Delete All</span>
+            </button>
+          ) : (
+            <div className="inline-flex items-center gap-1.5 p-1 rounded-2xl backdrop-blur-xl bg-rose-500/20 border border-rose-300/60">
+              <button
+                type="button"
+                onClick={handleDeleteAll}
+                disabled={deletingAll}
+                className="px-3 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-xs font-black cursor-pointer inline-flex items-center gap-1"
+              >
+                {deletingAll && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Confirm Delete ({filtered.length})</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setConfirmDeleteAll(false)}
+                disabled={deletingAll}
+                className="px-3 py-1.5 rounded-xl backdrop-blur-md bg-white/55 dark:bg-white/10 text-xs font-black cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
+          )}
+
+          <button
+            type="button"
+            onClick={load}
+            disabled={loading}
+            className={`${btn} bg-sky-500/90 hover:bg-sky-400`}
+          >
+            {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+            <span>Refresh</span>
+          </button>
+        </div>
+      </div>
+
+      <div className="relative">
+        <Search className="w-4 h-4 absolute left-3 top-2.5 opacity-55" />
+        <input
+          value={search}
+          onChange={(e) => setSearch(e.target.value)}
+          placeholder="Search feedback by player, category, or message..."
+          className={input + ' pl-9'}
+        />
+      </div>
+
+      {statusMsg && (
+        <div className="text-xs font-black text-emerald-700 dark:text-emerald-300">
+          {statusMsg}
+        </div>
+      )}
+
+      <div className="max-h-[56vh] overflow-y-auto space-y-2.5 pr-1">
+        {loading && <Loader2 className="w-5 h-5 animate-spin mx-auto my-6" />}
+
+        {!loading &&
+          filtered.map((item) => (
+            <div
+              key={item.id}
+              className="rounded-2xl backdrop-blur-xl bg-white/45 dark:bg-white/5 border border-white/70 dark:border-white/15 p-3.5 space-y-2"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 min-w-0">
+                  <span className="px-2 py-0.5 rounded-xl backdrop-blur-md bg-sky-500/20 border border-sky-300/50 text-[10px] font-black uppercase tracking-wider">
+                    {item.category}
+                  </span>
+                  <span className="text-xs font-black truncate">{item.senderName}</span>
+                  {isOfficialCubioUser(item.senderName, item.senderId) && <OfficialTag size="xs" />}
+                  {isBtUser(item.senderName, item.senderId) && <BtTag size="xs" />}
+                  <span className="text-[11px] opacity-65">
+                    {item.createdAt ? new Date(item.createdAt).toLocaleString() : ''}
+                  </span>
+                </div>
+
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() => void handleCopyOne(item)}
+                    className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-white/60 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/20 text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    {copiedId === item.id ? (
+                      <>
+                        <Check className="w-3 h-3 text-emerald-600 dark:text-emerald-300" />
+                        <span>Copied</span>
+                      </>
+                    ) : (
+                      <>
+                        <Copy className="w-3 h-3" />
+                        <span>Copy</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleDeleteOne(item.id)}
+                    className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-rose-500/80 hover:bg-rose-500 text-white text-[11px] font-black inline-flex items-center gap-1 cursor-pointer"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    <span>Delete</span>
+                  </button>
+                </div>
+              </div>
+
+              {item.subject && (
+                <div className="text-xs font-black">{item.subject}</div>
+              )}
+
+              <div className="text-xs font-semibold whitespace-pre-wrap break-words opacity-90 select-text">
+                {item.message}
+              </div>
+            </div>
+          ))}
+
+        {!loading && filtered.length === 0 && (
+          <div className="text-xs font-bold opacity-65 py-4 text-center">
+            No feedback submissions yet.
+          </div>
+        )}
+      </div>
+    </div>
+  );
+};
+

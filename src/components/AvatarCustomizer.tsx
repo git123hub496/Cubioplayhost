@@ -39,6 +39,7 @@ import {
   subscribePetWallet,
 } from '../services/petService';
 import { SHOP_COSMETIC_CATALOG } from '../services/cosmeticShopService';
+import { MAX_USERNAME_LENGTH } from '../services/authService';
 
 interface AvatarCustomizerProps {
   avatar: AvatarConfig;
@@ -210,6 +211,7 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
   const [addonColors, setAddonColors] = useState(() => getAllActiveAddonColors());
   const [wallet, setWallet] = useState(() => getPetWallet());
   const [skinUploadError, setSkinUploadError] = useState<string | null>(null);
+  const [nameError, setNameError] = useState<string | null>(null);
   const [isProcessingSkin, setIsProcessingSkin] = useState(false);
   const skinFileInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -382,12 +384,25 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
             </label>
             <input
               type="text"
-              maxLength={24}
+              maxLength={MAX_USERNAME_LENGTH}
               value={avatar.name}
-              onChange={(e) => update({ name: e.target.value })}
-              placeholder="White Square"
+              onChange={(e) => {
+                const nextVal = e.target.value.slice(0, MAX_USERNAME_LENGTH);
+                if (nextVal.toLowerCase().includes('cubio')) {
+                  setNameError('Usernames cannot contain "Cubio" so accounts do not look official.');
+                  return;
+                }
+                setNameError(null);
+                update({ name: nextVal });
+              }}
+              placeholder="Player Name (max 14 chars)"
               className="w-full backdrop-blur-md bg-white/75 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 rounded-2xl px-4 py-2.5 text-sm text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-indigo-500 transition shadow-sm"
             />
+            {nameError && (
+              <div className="mt-1.5 px-3 py-1.5 rounded-xl backdrop-blur-xl bg-rose-500/15 border border-rose-400/40 text-rose-700 dark:text-rose-200 text-[11px] font-semibold">
+                {nameError}
+              </div>
+            )}
           </div>
         </div>
 

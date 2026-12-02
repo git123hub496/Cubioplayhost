@@ -72,6 +72,12 @@ import { AvatarRenderer } from './AvatarRenderer';
 import { BtTag, OfficialTag } from './OfficialTag';
 import { ProfileModal } from './ProfileModal';
 import {
+  isBuiltInChristmasEligible,
+  drawBrittleIceCrumble,
+  drawSantaHatOverlay,
+  drawChristmasVariantElement,
+} from '../services/christmasElementRenderer';
+import {
   Play,
   CheckCircle2,
   Upload,
@@ -3542,8 +3548,50 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       if (elem.type === 'fogzone') continue;
       const isSelected = elem.id === selectedElemId;
 
+      let handledByChristmasVariant = false;
+      if (
+        elem.christmasVariant &&
+        isBuiltInChristmasEligible(elem) &&
+        elem.type !== 'chaser' &&
+        elem.type !== 'hopper' &&
+        elem.type !== 'flyer' &&
+        elem.type !== 'turret' &&
+        elem.type !== 'spikeball' &&
+        elem.type !== 'boss'
+      ) {
+        if (elem.type === 'movingplatform' || (elem.type === 'platform' && Boolean(elem.moving))) {
+          const range = elem.moveRange || 120;
+          const axis = elem.moveAxis || 'horizontal';
+          const cx = elem.x + elem.width / 2;
+          const cy = elem.y + elem.height / 2;
+          ctx.save();
+          ctx.strokeStyle = 'rgba(248, 113, 113, 0.55)';
+          ctx.lineWidth = 2;
+          ctx.setLineDash([6, 5]);
+          ctx.beginPath();
+          if (axis === 'vertical') {
+            ctx.moveTo(cx, cy - range);
+            ctx.lineTo(cx, cy + range);
+          } else {
+            ctx.moveTo(cx - range, cy);
+            ctx.lineTo(cx + range, cy);
+          }
+          ctx.stroke();
+          ctx.restore();
+        }
+        handledByChristmasVariant = drawChristmasVariantElement(ctx, elem, {
+          animSec: 0,
+          isMovingPlat: elem.type === 'movingplatform' || Boolean(elem.moving),
+          isSolid: elem.type === 'bridgeblock' ? !elem.bridgeDefaultOpen : isBeatBlockSolid(elem.beatColor, 0),
+          totalCoins: editorTotalCoins,
+          collectedCoins: 0,
+        });
+      }
+
       // Draw each element type cleanly with blended multi-theme awareness
-      if (elem.type === 'grass' || elem.type === 'ground') {
+      if (handledByChristmasVariant) {
+        // Rendered with festive Christmas built-in variant
+      } else if (elem.type === 'grass' || elem.type === 'ground') {
         ctx.fillStyle = getBlendedHorizontalFill(
           ctx,
           elem.x,
@@ -3690,24 +3738,28 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         ctx.lineTo(cx + 6, cy - 2);
         ctx.stroke();
       } else if (elem.type === 'crumble') {
-        ctx.fillStyle = '#78716c';
-        ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
-        ctx.fillStyle = '#a8a29e';
-        ctx.fillRect(elem.x, elem.y, elem.width, 5);
-        ctx.strokeStyle = '#1c1917';
-        ctx.lineWidth = 1.6;
-        ctx.beginPath();
-        const cx = elem.x + elem.width * 0.45;
-        const cy = elem.y + elem.height * 0.5;
-        ctx.moveTo(cx, elem.y + 2);
-        ctx.lineTo(cx - 5, cy - 2);
-        ctx.lineTo(cx + 4, cy + 4);
-        ctx.lineTo(cx - 2, elem.y + elem.height - 2);
-        ctx.moveTo(cx - 5, cy - 2);
-        ctx.lineTo(elem.x + 8, cy + 3);
-        ctx.moveTo(cx + 4, cy + 4);
-        ctx.lineTo(elem.x + elem.width - 10, cy - 3);
-        ctx.stroke();
+        if (elem.crumbleSkin === 'brittle_ice') {
+          drawBrittleIceCrumble(ctx, elem.x, elem.y, elem.width, elem.height, 0, 0, false, false, 0, false);
+        } else {
+          ctx.fillStyle = '#78716c';
+          ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+          ctx.fillStyle = '#a8a29e';
+          ctx.fillRect(elem.x, elem.y, elem.width, 5);
+          ctx.strokeStyle = '#1c1917';
+          ctx.lineWidth = 1.6;
+          ctx.beginPath();
+          const cx = elem.x + elem.width * 0.45;
+          const cy = elem.y + elem.height * 0.5;
+          ctx.moveTo(cx, elem.y + 2);
+          ctx.lineTo(cx - 5, cy - 2);
+          ctx.lineTo(cx + 4, cy + 4);
+          ctx.lineTo(cx - 2, elem.y + elem.height - 2);
+          ctx.moveTo(cx - 5, cy - 2);
+          ctx.lineTo(elem.x + 8, cy + 3);
+          ctx.moveTo(cx + 4, cy + 4);
+          ctx.lineTo(elem.x + elem.width - 10, cy - 3);
+          ctx.stroke();
+        }
       } else if (elem.type === 'gravitypipe') {
         const collarW = Math.min(12, elem.width * 0.14);
         const midX = elem.x + elem.width / 2;
@@ -4027,6 +4079,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         ctx.stroke();
       } else if (elem.type === 'snowman') {
         drawSnowman(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
       } else if (elem.type === 'present') {
         drawChristmasPresent(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
       } else if (elem.type === 'christmastree') {
@@ -4035,34 +4088,46 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         drawCandyCane(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.height);
       } else if (elem.type === 'pumpkin') {
         drawPumpkin(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
       } else if (elem.type === 'jackolantern') {
         drawJackOLantern(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, 0);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
       } else if (elem.type === 'turkey') {
         drawTurkey(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
       } else if (elem.type === 'cornucopia') {
         drawCornucopia(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
       } else if (elem.type === 'pumpkinpie') {
         drawPumpkinPie(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
       } else if (elem.type === 'haybale') {
         drawHayBale(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
       } else if (elem.type === 'chaser') {
         drawChaserEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 'right', false, false, 1, 0);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
       } else if (elem.type === 'hopper') {
         drawHopperEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 'left', false, false, 1, 0);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
       } else if (elem.type === 'flyer') {
         drawFlyerEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 'left', false, false, 1, 0);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
       } else if (elem.type === 'turret') {
         drawTurretEnemy(ctx, elem.x, elem.y, elem.width, elem.height, -0.35, false, false, 1);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
       } else if (elem.type === 'spikeball') {
         drawSpikeballEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 0);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
       } else if (elem.type === 'boss') {
         const bhp = elem.bossHp ?? 120;
         drawBossEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 0, bhp, bhp, -1, Boolean(elem.hasKey));
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
       } else if (elem.type === 'text') {
 
         ctx.save();
@@ -6449,6 +6514,45 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     />
                   </div>
 
+                  {/* Built-in Item Theme (Standard vs Christmas) */}
+                  {isBuiltInChristmasEligible(selectedElement) && (
+                    <div className="backdrop-blur-md bg-white/[0.06] border border-white/15 rounded-xl p-2.5 space-y-1.5">
+                      <label className="text-[11px] font-bold text-neutral-300 uppercase tracking-wider block">
+                        Item Theme
+                      </label>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            updateSelected({ christmasVariant: false });
+                          }}
+                          className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer backdrop-blur-md border ${
+                            !selectedElement.christmasVariant
+                              ? 'bg-white/20 border-white/40 text-white'
+                              : 'bg-white/[0.04] border-white/10 text-neutral-300 hover:bg-white/10'
+                          }`}
+                        >
+                          Standard
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            updateSelected({ christmasVariant: true });
+                          }}
+                          className={`py-1.5 px-2 rounded-lg text-[11px] font-bold transition cursor-pointer backdrop-blur-md border ${
+                            selectedElement.christmasVariant
+                              ? 'bg-[#dc2626]/40 border-[#22c55e]/70 text-white'
+                              : 'bg-white/[0.04] border-white/10 text-neutral-300 hover:bg-white/10'
+                          }`}
+                        >
+                          Christmas
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
                   {/* Spike Orientation Toggle */}
                   {selectedElement.type === 'spike' && (
                     <div>
@@ -7616,6 +7720,49 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                           className="w-full accent-amber-400 cursor-pointer"
                         />
                       </div>
+
+                      {selectedElement.type === 'crumble' && (
+                        <div>
+                          <div className="flex items-center justify-between text-xs mb-1.5">
+                            <span className="text-neutral-300">Crumble Skin</span>
+                            <span className="font-mono text-[#7dd3fc] font-bold">
+                              {selectedElement.crumbleSkin === 'brittle_ice' ? 'Brittle Ice' : 'Classic'}
+                            </span>
+                          </div>
+                          <div className="grid grid-cols-2 gap-1.5">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ crumbleSkin: 'classic' });
+                              }}
+                              className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                                selectedElement.crumbleSkin !== 'brittle_ice'
+                                  ? 'bg-white/20 border-white/40 text-white'
+                                  : 'bg-white/[0.04] border-white/10 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              <span className="w-2.5 h-2.5 rounded-sm bg-[#78716c] border border-white/30" />
+                              <span>Classic</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ crumbleSkin: 'brittle_ice' });
+                              }}
+                              className={`py-1.5 px-2 rounded-lg text-[11px] font-bold border transition cursor-pointer flex items-center justify-center gap-1.5 ${
+                                selectedElement.crumbleSkin === 'brittle_ice'
+                                  ? 'bg-[#0284c7]/45 border-[#38bdf8] text-[#e0f2fe]'
+                                  : 'bg-white/[0.04] border-white/10 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              <span className="w-2.5 h-2.5 rounded-sm bg-[#7dd3fc] border border-white/60" />
+                              <span>Brittle Ice</span>
+                            </button>
+                          </div>
+                        </div>
+                      )}
 
                       <div className="text-[10px] text-amber-200/85 text-center leading-relaxed">
                         {selectedElement.type === 'fallingplatform'

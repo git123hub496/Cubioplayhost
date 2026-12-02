@@ -937,6 +937,39 @@
         "updatedAt": { "type": "string" }
       },
       "required": ["ownerId", "ownerName", "standIndex", "listingsJson", "updatedAt"]
+    },
+    "Feedback": {
+      "title": "Feedback",
+      "description": "Player feedback messages submitted via /feedback for Cubio in /monitor",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "maxLength": 64 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "maxLength": 32 },
+        "subject": { "type": "string", "maxLength": 140 },
+        "message": { "type": "string", "maxLength": 2000 },
+        "createdAt": { "type": "string" }
+      },
+      "required": ["id", "senderName", "category", "message", "createdAt"]
+    },
+    "SurvivalMod": {
+      "title": "SurvivalMod",
+      "description": "Community-created 2D Survival mod containing custom items, recipes, mobs, and gameplay modifiers",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 300 },
+        "version": { "type": "string", "maxLength": 24 },
+        "authorName": { "type": "string", "maxLength": 64 },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "payloadJson": { "type": "string", "maxLength": 120000 },
+        "installs": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "name", "authorName", "authorId", "payloadJson", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -1047,6 +1080,18 @@
         "$ref": "#/entities/ChatSweepMeta"
       },
       "description": "Midnight chat reset sweep state markers"
+    },
+    "/feedback/{feedbackId}": {
+      "schema": {
+        "$ref": "#/entities/Feedback"
+      },
+      "description": "Player feedback submissions sent from /feedback to Cubio in /monitor"
+    },
+    "/survival_mods/{modId}": {
+      "schema": {
+        "$ref": "#/entities/SurvivalMod"
+      },
+      "description": "Community-shared mods for 2D Survival"
     }
   }
 }

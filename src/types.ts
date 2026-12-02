@@ -166,6 +166,8 @@ export interface LevelElement {
   trapRecloseMs?: number;
   blackHoleRadius?: number;
   blackHoleStrength?: number;
+  christmasVariant?: boolean;
+  crumbleSkin?: 'classic' | 'brittle_ice';
 }
 
 export type BuiltinThemeType =
@@ -450,7 +452,8 @@ export type AppView =
   | 'mashups'
   | 'embed'
   | 'market'
-  | 'cubiomas';
+  | 'cubiomas'
+  | 'feedback';
 
 export type LeaderboardCategory =
   | 'worldRecords'

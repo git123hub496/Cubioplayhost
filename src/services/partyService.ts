@@ -209,6 +209,7 @@ let lastRoleUsed: PartyDeviceRole = 'laptop_independent';
 
 let activeParty: PartyData | null = null;
 const livePeerPositions: Record<string, PlayerPosition> = {};
+const lastLivePosRecvAt: Record<string, number> = {};
 const liveControllerInputs = new Map<string, ControllerInputState>();
 
 // WebRTC Peer-to-Peer mesh state (DataChannels for online + Audio voice tracks for both wifi & online)
@@ -235,6 +236,7 @@ let cloudRoomMode = false;
 let cloudRoomUnsub: (() => void) | null = null;
 let cloudSignalUnsub: (() => void) | null = null;
 let cloudInputsUnsub: (() => void) | null = null;
+let cloudPositionsUnsub: (() => void) | null = null;
 const processedSignalIds = new Set<string>();
 
 type PartyListener = (party: PartyData | null) => void;
@@ -371,6 +373,12 @@ function cleanupCloudRoomSubscriptions() {
     } catch {}
     cloudInputsUnsub = null;
   }
+  if (cloudPositionsUnsub) {
+    try {
+      cloudPositionsUnsub();
+    } catch {}
+    cloudPositionsUnsub = null;
+  }
   processedSignalIds.clear();
 }
 
@@ -474,6 +482,7 @@ function bindDataChannels(peerId: string, entry: RtcPeerEntry, channel: RTCDataC
           const targetId = msg.playerId ? String(msg.playerId) : peerId;
           const pos = msg.pos as PlayerPosition;
           livePeerPositions[targetId] = pos;
+          lastLivePosRecvAt[targetId] = performance.now();
           for (const cb of peerPosListeners) {
             cb(targetId, pos);
           }
@@ -887,6 +896,7 @@ function notifyPartyListeners(nextParty: PartyData | null) {
       for (const existingId of Object.keys(livePeerPositions)) {
         if (!activeIds.has(existingId)) {
           delete livePeerPositions[existingId];
+          delete lastLivePosRecvAt[existingId];
         }
       }
       for (const existingInputId of Array.from(liveControllerInputs.keys())) {
@@ -896,7 +906,13 @@ function notifyPartyListeners(nextParty: PartyData | null) {
       }
       for (const p of Object.values(nextParty.players)) {
         if (p.pos) {
-          livePeerPositions[p.id] = p.pos;
+          const existing = livePeerPositions[p.id];
+          const hasRecentLive =
+            Boolean(lastLivePosRecvAt[p.id]) &&
+            performance.now() - lastLivePosRecvAt[p.id] < 10_000;
+          if (!existing || (!hasRecentLive && (p.pos.updatedAt || 0) >= (existing.updatedAt || 0))) {
+            livePeerPositions[p.id] = p.pos;
+          }
         }
       }
     }
@@ -1134,10 +1150,12 @@ function ensureSocket(): Promise<WebSocket> {
       }
 
       if (msg.type === 'peer_pos' && msg.playerId && msg.pos) {
+        const pid = String(msg.playerId);
         const pos = msg.pos as PlayerPosition;
-        livePeerPositions[String(msg.playerId)] = pos;
+        livePeerPositions[pid] = pos;
+        lastLivePosRecvAt[pid] = performance.now();
         for (const cb of peerPosListeners) {
-          cb(String(msg.playerId), pos);
+          cb(pid, pos);
         }
         return;
       }
@@ -1270,6 +1288,38 @@ async function attachCloudRoomListeners(cleanCode: string, ignoreInitialMissing 
       }
     }
     if (changed) notifyControllerInputListeners();
+  });
+
+  cloudPositionsUnsub = onSnapshot(collection(db, 'wifi_rooms', cleanCode, 'positions'), (snap) => {
+    for (const ch of snap.docChanges()) {
+      const pid = ch.doc.id;
+      if (pid === myId) continue;
+      if (ch.type === 'removed') {
+        delete livePeerPositions[pid];
+        delete lastLivePosRecvAt[pid];
+        continue;
+      }
+      const data = ch.doc.data();
+      if (!data) continue;
+      const pos: PlayerPosition = {
+        x: Number(data.x || 0),
+        y: Number(data.y || 0),
+        vx: Number(data.vx || 0),
+        vy: Number(data.vy || 0),
+        faceRight: Boolean(data.faceRight),
+        isDead: Boolean(data.isDead),
+        ...(data.isInvisible ? { isInvisible: true } : {}),
+        ...(typeof data.scale === 'number' && Number.isFinite(data.scale) ? { scale: data.scale } : {}),
+        finished: Boolean(data.finished),
+        ...(typeof data.finishTime === 'number' ? { finishTime: data.finishTime } : {}),
+        updatedAt: Number(data.updatedAt || Date.now()),
+      };
+      livePeerPositions[pid] = pos;
+      lastLivePosRecvAt[pid] = performance.now();
+      for (const cb of peerPosListeners) {
+        cb(pid, pos);
+      }
+    }
   });
 }
 
@@ -1937,6 +1987,7 @@ export async function setRoomVoiceMuted(partyCode: string, muted: boolean): Prom
 }
 
 let lastWsFallbackPosAt = 0;
+let lastCloudPosWriteAt = 0;
 
 export function updatePlayerPosition(
   partyCode: string,
@@ -1950,6 +2001,7 @@ export function updatePlayerPosition(
   const subjectId = targetPlayerId || getPartyPlayerId();
   if (targetPlayerId) {
     livePeerPositions[targetPlayerId] = pos;
+    lastLivePosRecvAt[targetPlayerId] = performance.now();
   }
 
   let allPeersReachedDirect = false;
@@ -1971,8 +2023,8 @@ export function updatePlayerPosition(
   }
 
   const now = performance.now();
-  if (!allPeersReachedDirect || now - lastWsFallbackPosAt > 400) {
-    if (ws && ws.readyState === WebSocket.OPEN) {
+  if (ws && ws.readyState === WebSocket.OPEN) {
+    if (!allPeersReachedDirect || now - lastWsFallbackPosAt > 120) {
       lastWsFallbackPosAt = now;
       ws.send(
         JSON.stringify({
@@ -1984,6 +2036,29 @@ export function updatePlayerPosition(
         })
       );
     }
+  } else if (cloudRoomMode && !allPeersReachedDirect && now - lastCloudPosWriteAt > 95) {
+    lastCloudPosWriteAt = now;
+    void (async () => {
+      try {
+        const [{ db }, { doc, setDoc }] = await Promise.all([
+          import('../firebase'),
+          import('firebase/firestore'),
+        ]);
+        await setDoc(doc(db, 'wifi_rooms', cleanCode, 'positions', subjectId), {
+          x: pos.x,
+          y: pos.y,
+          vx: pos.vx,
+          vy: pos.vy,
+          faceRight: pos.faceRight,
+          isDead: pos.isDead,
+          ...(pos.isInvisible ? { isInvisible: true } : {}),
+          ...(typeof pos.scale === 'number' ? { scale: pos.scale } : {}),
+          finished: pos.finished,
+          ...(typeof pos.finishTime === 'number' ? { finishTime: pos.finishTime } : {}),
+          updatedAt: pos.updatedAt || Date.now(),
+        });
+      } catch {}
+    })();
   }
 }
 

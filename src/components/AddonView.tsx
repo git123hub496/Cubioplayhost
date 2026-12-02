@@ -12,6 +12,7 @@ import {
   CheckCircle2,
   Sliders,
   User,
+  PenTool,
 } from 'lucide-react';
 import {
   PublishedAddon,
@@ -36,6 +37,7 @@ import {
 } from '../services/addonService';
 import { ElementThumbnail } from './ElementThumbnail';
 import { ThemeEditorModal } from './ThemeEditorModal';
+import { SvgMakerModal } from './SvgMakerModal';
 import { ProfileModal } from './ProfileModal';
 import { BtTag, OfficialTag } from './OfficialTag';
 import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
@@ -73,6 +75,7 @@ export const AddonView: React.FC<AddonViewProps> = ({
   const [isStudioMode, setIsStudioMode] = useState(initialStudioMode);
   const [activeTab, setActiveTab] = useState<'browse' | 'installed'>('browse');
   const [selectedProfile, setSelectedProfile] = useState<{ id: string; name?: string } | null>(null);
+  const [svgMakerTarget, setSvgMakerTarget] = useState<'elem' | 'hat' | null>(null);
   const appTheme = useAppTheme();
 
   useEffect(() => {
@@ -590,6 +593,17 @@ export const AddonView: React.FC<AddonViewProps> = ({
                           <ImageIcon className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
                           <span>{elemImg ? 'Replace Image' : 'Upload PNG/SVG'}</span>
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            setSvgMakerTarget('elem');
+                          }}
+                          className="px-3.5 py-2 rounded-xl backdrop-blur-md bg-[#0284c7]/20 hover:bg-[#0284c7]/35 border border-[#38bdf8]/45 text-xs font-bold text-slate-900 dark:text-white transition cursor-pointer flex items-center gap-1.5 shadow-sm"
+                        >
+                          <PenTool className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#7dd3fc]" />
+                          <span>SVG Maker</span>
+                        </button>
                         {elemImg && (
                           <div className="flex items-center gap-2">
                             <img
@@ -695,6 +709,17 @@ export const AddonView: React.FC<AddonViewProps> = ({
                         >
                           <ImageIcon className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300" />
                           <span>{hatImg ? 'Replace Hat Image' : 'Upload Hat Image'}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            setSvgMakerTarget('hat');
+                          }}
+                          className="px-3.5 py-2 rounded-xl backdrop-blur-md bg-[#0284c7]/20 hover:bg-[#0284c7]/35 border border-[#38bdf8]/45 text-xs font-bold text-slate-900 dark:text-white transition cursor-pointer flex items-center gap-1.5 shadow-sm"
+                        >
+                          <PenTool className="w-3.5 h-3.5 text-[#0284c7] dark:text-[#7dd3fc]" />
+                          <span>SVG Maker</span>
                         </button>
                         {hatImg && (
                           <div className="flex items-center gap-2">
@@ -1211,6 +1236,16 @@ export const AddonView: React.FC<AddonViewProps> = ({
                 }
               : undefined
           }
+        />
+      )}
+      {svgMakerTarget && (
+        <SvgMakerModal
+          targetLabel={svgMakerTarget === 'elem' ? 'Custom Map Block' : 'Custom Avatar Hat'}
+          onApplySvgDataUrl={(url) => {
+            if (svgMakerTarget === 'elem') setElemImg(url);
+            else setHatImg(url);
+          }}
+          onClose={() => setSvgMakerTarget(null)}
         />
       )}
     </div>

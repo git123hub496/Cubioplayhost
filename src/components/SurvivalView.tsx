@@ -30,6 +30,7 @@ import {
   Swords,
   Backpack,
   AlertTriangle,
+  Boxes,
 } from 'lucide-react';
 import { AvatarConfig } from '../types';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
@@ -37,6 +38,18 @@ import { GlobalSeasonalBackdrop } from '../services/appTheme';
 import { isValidCubeSkinDataUrl } from '../services/avatarStyle';
 import { drawCharacterAvatar } from './GameCanvas';
 import { SurvivalItemIcon } from './SurvivalItemIcon';
+import { SurvivalModModal } from './SurvivalModModal';
+import {
+  findSurvivalCookerRecipe,
+  getActiveSurvivalModModifiers,
+  getAllSurvivalCookerRecipes,
+  getAllSurvivalCrafterRecipes,
+  getCustomMobMoveProfile,
+  getCustomSurvivalMobById,
+  getModItemCustomSvg,
+  resolveSurvivalItemDef,
+  subscribeSurvivalMods,
+} from '../services/survivalModService';
 import { addCoinsToWallet } from '../services/petService';
 import { getMyCreatorId } from '../services/mapStorage';
 import { sounds } from '../services/sound';
@@ -50,14 +63,11 @@ import {
   BIOME_LABELS,
   BLOCK_SIZE,
   CHUNK_WIDTH,
-  COOKER_RECIPES,
-  CRAFTER_RECIPES,
   DAY_CYCLE_SECONDS,
   DEFAULT_SURVIVAL_RULES,
   HOTBAR_SLOT_COUNT,
   MOB_KIND_PROFILES,
   SEA_LEVEL,
-  SURVIVAL_ITEMS,
   SURVIVAL_RULE_INFO,
   SurvivalAnimal,
   SurvivalBiomeId,
@@ -83,7 +93,6 @@ import {
   generateSurvivalChunk,
   getBiomeForWorldX,
   getBlendedSkyColor,
-  getCookerRecipe,
   getDepthDarkness,
   getMobDefeatReward,
   getStorageItemCounts,
@@ -143,6 +152,18 @@ function getSurvivalPlayerId(): string {
   }
 }
 
+const modBlockSvgImgCache = new Map<string, HTMLImageElement>();
+
+function getCachedModSvgImg(url: string): HTMLImageElement | null {
+  let img = modBlockSvgImgCache.get(url);
+  if (!img && typeof Image !== 'undefined') {
+    img = new Image();
+    img.src = url;
+    modBlockSvgImgCache.set(url, img);
+  }
+  return img && img.complete && img.naturalWidth > 0 ? img : null;
+}
+
 // Draw a sharp non-rounded square cube matching CubioWorkshop's beveled block style
 function drawStyledBlock(
   ctx: CanvasRenderingContext2D,
@@ -187,10 +208,49 @@ function drawStyledBlock(
     return;
   }
 
-  const def = SURVIVAL_ITEMS[block];
-  if (!def) return;
+  const def = resolveSurvivalItemDef(block);
+  if (!def) {
+    ctx.save();
+    ctx.fillStyle = '#64748b';
+    ctx.fillRect(sx, sy, size, size);
+    ctx.strokeStyle = 'rgba(255,255,255,0.35)';
+    ctx.strokeRect(sx + 0.5, sy + 0.5, size - 1, size - 1);
+    ctx.restore();
+    return;
+  }
 
   ctx.save();
+
+  if ((block as string).startsWith('mod_')) {
+    const customSvgUrl = getModItemCustomSvg(block);
+    const customImg = customSvgUrl ? getCachedModSvgImg(customSvgUrl) : null;
+    if (customImg) {
+      ctx.drawImage(customImg, sx, sy, size, size);
+    } else {
+      const grad = ctx.createLinearGradient(sx, sy, sx, sy + size);
+      grad.addColorStop(0, def.color || '#38bdf8');
+      grad.addColorStop(1, def.accentColor || '#0369a1');
+      ctx.fillStyle = grad;
+      ctx.fillRect(sx, sy, size, size);
+      ctx.fillStyle = 'rgba(255,255,255,0.24)';
+      ctx.fillRect(sx + 1, sy + 1, size - 2, size * 0.18);
+      ctx.strokeStyle = 'rgba(255,255,255,0.34)';
+      ctx.lineWidth = 1;
+      ctx.strokeRect(sx + 0.5, sy + 0.5, size - 1, size - 1);
+    }
+    if (crackProgress > 0.02) {
+      ctx.fillStyle = `rgba(15,23,42,${Math.min(0.55, crackProgress * 0.5)})`;
+      ctx.fillRect(sx, sy, size, size);
+      ctx.strokeStyle = 'rgba(255,255,255,0.92)';
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.moveTo(sx + size * 0.2, sy + size * 0.2);
+      ctx.lineTo(sx + size * (0.2 + crackProgress * 0.6), sy + size * (0.2 + crackProgress * 0.55));
+      ctx.stroke();
+    }
+    ctx.restore();
+    return;
+  }
 
   if (block === 'bed') {
     ctx.fillStyle = '#78350f';
@@ -706,12 +766,14 @@ function drawStyledMobCube(
   sy: number,
   timeSec = 0
 ) {
-  const profile = MOB_KIND_PROFILES[mob.kind] || MOB_KIND_PROFILES.stalker;
+  const customMob = getCustomSurvivalMobById(mob.kind as string);
+  const customProfile = customMob ? getCustomMobMoveProfile(mob.kind as string) : null;
+  const profile = MOB_KIND_PROFILES[mob.kind] || customProfile || MOB_KIND_PROFILES.stalker;
   const w = profile.width;
   const h = profile.height;
   ctx.save();
 
-  const palette: Record<SurvivalMob['kind'], [string, string, string]> = {
+  const palette: Record<string, [string, string, string]> = {
     stalker: ['#9333ea', '#581c87', '#fde047'],
     wraith: ['#f59e0b', '#92400e', '#fef08a'],
     frost_brute: ['#0284c7', '#1e3a8a', '#bae6fd'],
@@ -726,7 +788,9 @@ function drawStyledMobCube(
     ice_elemental: ['#38bdf8', '#0369a1', '#e0f2fe'],
     abyss_reaper: ['#1e1b4b', '#090d16', '#f43f5e'],
   };
-  const [cTop, cBot, eyeCol] = palette[mob.kind] || palette.stalker;
+  const [cTop, cBot, eyeCol] = customMob
+    ? [customMob.colorTop || '#14b8a6', customMob.colorBottom || '#0f766e', customMob.eyeColor || '#fef08a']
+    : palette[mob.kind] || palette.stalker;
   const isFlashing = Boolean(mob.hitFlashUntil && Date.now() < mob.hitFlashUntil);
   const hoverOff = profile.flying ? Math.sin(timeSec * 5 + mob.x * 0.04) * 3.5 : 0;
   const drawY = sy + hoverOff;
@@ -952,8 +1016,14 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
   const [activeStation, setActiveStation] = useState<
     'none' | 'crafter' | 'cooker' | 'bag' | 'pause' | 'rules'
   >('none');
+  const [showModsModal, setShowModsModal] = useState(false);
+  const [modsVersion, setModsVersion] = useState(0);
   const [nearPlacedCrafter, setNearPlacedCrafter] = useState(false);
   const [cooker, setCooker] = useState<CookerState>(INITIAL_COOKER);
+
+  useEffect(() => {
+    return subscribeSurvivalMods(() => setModsVersion((v) => v + 1));
+  }, []);
 
   // Chat (opened via Esc -> Open Chat, or shortcut T)
   const [chatOpen, setChatOpen] = useState(false);
@@ -1157,7 +1227,24 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
       setRules(rulesRef.current);
       worldTimeRef.current = srv.worldTimeSec ?? 120;
 
-      const loadedStorage = loadSurvivalInventory(srv.id, avatar.name || 'Survivor');
+      let loadedStorage = loadSurvivalInventory(srv.id, avatar.name || 'Survivor');
+      try {
+        const modMods = getActiveSurvivalModModifiers();
+        if (modMods.starterItems.length > 0) {
+          const starterFlag = `cag_survival_mod_starter_${srv.id}`;
+          if (!localStorage.getItem(starterFlag)) {
+            for (const st of modMods.starterItems) {
+              loadedStorage = addItemToStorage(
+                loadedStorage,
+                st.item as SurvivalItemId,
+                Math.max(1, st.count || 1)
+              );
+            }
+            localStorage.setItem(starterFlag, '1');
+            saveSurvivalInventory(srv.id, avatar.name || 'Survivor', loadedStorage);
+          }
+        }
+      } catch {}
       storageRef.current = loadedStorage;
       setStorage(loadedStorage);
 
@@ -1179,7 +1266,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
         }
         const b = chunk.blocks[lx]?.[wy] || 'air';
         if (b === 'air' || b === 'door_open' || b === 'water') return false;
-        return SURVIVAL_ITEMS[b]?.isSolid !== false;
+        return resolveSurvivalItemDef(b)?.isSolid !== false;
       };
 
       while (
@@ -1632,7 +1719,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
     if (!activeServer) return;
     const timer = window.setInterval(() => {
       setCooker((prev) => {
-        const recipe = getCookerRecipe(prev.inputItem);
+        const recipe = findSurvivalCookerRecipe(prev.inputItem);
         const canOutput =
           recipe && (!prev.outputItem || prev.outputItem === recipe.output);
 
@@ -1645,7 +1732,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
 
         const next = { ...prev };
         if (next.fuelRemainingSec <= 0 && next.fuelItem && next.fuelCount > 0) {
-          const fuelVal = SURVIVAL_ITEMS[next.fuelItem]?.fuelSeconds || 0;
+          const fuelVal = resolveSurvivalItemDef(next.fuelItem)?.fuelSeconds || 0;
           if (fuelVal > 0) {
             next.fuelRemainingSec = fuelVal;
             next.fuelTotalSec = fuelVal;
@@ -1684,7 +1771,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
 
   const eatFoodItem = useCallback(
     (itemId: SurvivalItemId): boolean => {
-      const def = SURVIVAL_ITEMS[itemId];
+      const def = resolveSurvivalItemDef(itemId);
       if (!def || (!def.healAmount && !def.foodAmount)) return false;
       if (playerStateRef.current.hp >= 100 && foodRef.current >= 100) return false;
       if (!consumeItem(itemId, 1)) return false;
@@ -1707,7 +1794,11 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
     p.attackCooldownUntil = now + 260;
 
     const held = storageRef.current.hotbar[selectedSlotRef.current]?.item;
-    const dmg = (held && SURVIVAL_ITEMS[held]?.attackDamage) || 8;
+    const modMods = getActiveSurvivalModModifiers();
+    const dmg = Math.max(
+      1,
+      Math.round(((held && resolveSurvivalItemDef(held)?.attackDamage) || 8) * modMods.damageMult)
+    );
     const px = p.x + p.w / 2;
     const py = p.y + p.h / 2;
 
@@ -1745,7 +1836,15 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
         mob.vx = mx >= px ? 4.8 : -4.8;
         mob.vy = -4.5;
         if (nextHp <= 0) {
-          const reward = getMobDefeatReward(mob.kind);
+          const customMob = getCustomSurvivalMobById(mob.kind as string);
+          const reward = customMob
+            ? {
+                coins: 8,
+                items: customMob.dropItem
+                  ? [{ item: customMob.dropItem, count: Math.max(1, customMob.dropCount || 1) }]
+                  : [],
+              }
+            : getMobDefeatReward(mob.kind);
           if (reward.coins > 0) addCoinsToWallet(reward.coins);
           for (const drop of reward.items) {
             addItem(drop.item as SurvivalItemId, drop.count);
@@ -1846,8 +1945,9 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
         e.preventDefault();
         const held = storageRef.current.hotbar[selectedSlotRef.current]?.item;
         const counts = getStorageItemCounts(storageRef.current);
+        const heldDef = held ? resolveSurvivalItemDef(held) : null;
         const healId: SurvivalItemId | null =
-          held && (SURVIVAL_ITEMS[held]?.healAmount || SURVIVAL_ITEMS[held]?.foodAmount)
+          held && (heldDef?.healAmount || heldDef?.foodAmount)
             ? held
             : (counts.cooked_roast || 0) > 0
             ? 'cooked_roast'
@@ -1912,7 +2012,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
     const isSolidTile = (wx: number, wy: number) => {
       const b = getBlockAt(wx, wy);
       if (b === 'air' || b === 'door_open' || b === 'water') return false;
-      return SURVIVAL_ITEMS[b]?.isSolid !== false;
+      return resolveSurvivalItemDef(b)?.isSolid !== false;
     };
 
     const isTouchingBlock = (
@@ -2019,6 +2119,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
         p.vx *= inWater ? 0.8 : 0.72;
       }
 
+      const activeMods = getActiveSurvivalModModifiers();
       if (onLadder) {
         if (jump) {
           p.vy = -210;
@@ -2041,7 +2142,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
           p.onGround = false;
           sounds.playJump();
         }
-        p.vy = Math.min(720, p.vy + 1350 * dt);
+        p.vy = Math.min(720, p.vy + 1350 * activeMods.gravityMult * dt);
       }
 
       // Horizontal collision
@@ -2160,12 +2261,15 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
           miningRef.current.progress = 0;
         } else {
           const def =
-            targetBlock === 'door_open' ? SURVIVAL_ITEMS.door : SURVIVAL_ITEMS[targetBlock];
+            targetBlock === 'door_open'
+              ? resolveSurvivalItemDef('door')
+              : resolveSurvivalItemDef(targetBlock);
           const held = storageRef.current.hotbar[selectedSlotRef.current]?.item;
-          const pickPower = (held && SURVIVAL_ITEMS[held]?.pickaxePower) || 1;
+          const pickPower = (held && resolveSurvivalItemDef(held)?.pickaxePower) || 1;
           const fastMult = rulesRef.current.fastmine ? 4 : 1;
           const hardness = def?.hardness || 0.8;
-          miningRef.current.progress += (dt * pickPower * fastMult) / hardness;
+          miningRef.current.progress +=
+            (dt * pickPower * fastMult * activeMods.miningSpeedMult) / hardness;
 
           if (miningRef.current.progress >= 1) {
             setBlockAt(bx, by, 'air');
@@ -2390,10 +2494,10 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
         if (
           (isNight || playerUnderground) &&
           rulesRef.current.nightmobs &&
-          now - lastMobSpawnCheck > 3200
+          now - lastMobSpawnCheck > Math.max(750, Math.round(3200 / activeMods.mobSpawnRateMult))
         ) {
           lastMobSpawnCheck = now;
-          if (mobsRef.current.length < 5) {
+          if (mobsRef.current.length < Math.min(12, Math.round(5 * activeMods.mobSpawnRateMult))) {
             const side = Math.random() < 0.5 ? -1 : 1;
             const spawnWx = pTileX + side * (9 + Math.floor(Math.random() * 6));
             const spawnChunk = chunksRef.current.get(Math.floor(spawnWx / CHUNK_WIDTH));
@@ -2419,7 +2523,18 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
 
               if (validSpawn) {
                 const depthBelow = Math.max(0, Math.round(spawnY / BLOCK_SIZE) - sy);
-                const cfg = pickMobForSpawn(biome, playerUnderground, depthBelow);
+                const useCustomMob =
+                  activeMods.customMobs.length > 0 && Math.random() < 0.45
+                    ? activeMods.customMobs[Math.floor(Math.random() * activeMods.customMobs.length)]
+                    : null;
+                const cfg = useCustomMob
+                  ? {
+                      kind: useCustomMob.id as SurvivalMob['kind'],
+                      name: useCustomMob.name,
+                      hp: useCustomMob.hp || 60,
+                      dmg: useCustomMob.damage || 12,
+                    }
+                  : pickMobForSpawn(biome, playerUnderground, depthBelow);
                 mobsRef.current.push({
                   id: `mob_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
                   kind: cfg.kind,
@@ -2456,7 +2571,10 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
           if (!mobChunk || mobChunk.paused) {
             continue;
           }
-          const profile = MOB_KIND_PROFILES[mob.kind] || MOB_KIND_PROFILES.stalker;
+          const profile =
+            MOB_KIND_PROFILES[mob.kind] ||
+            getCustomMobMoveProfile(mob.kind as string) ||
+            MOB_KIND_PROFILES.stalker;
           const dx = p.x - mob.x;
           const dy = p.y - mob.y;
           mob.faceRight = dx >= 0;
@@ -2626,7 +2744,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
             const lightR =
               b === 'door_open' || b === 'water'
                 ? undefined
-                : SURVIVAL_ITEMS[b]?.lightRadius;
+                : resolveSurvivalItemDef(b)?.lightRadius;
             if (lightR) {
               torchSources.push({
                 sx: sx + BLOCK_SIZE / 2,
@@ -2705,14 +2823,16 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
           }
           // Soft held-torch glow ONLY if player actively holds a light item
           const heldItem = storageRef.current.hotbar[selectedSlotRef.current]?.item;
+          const heldLight = resolveSurvivalItemDef(heldItem)?.lightRadius;
           if (
             heldItem === 'torch' ||
             heldItem === 'campfire' ||
-            heldItem === 'crystal_lamp'
+            heldItem === 'crystal_lamp' ||
+            (heldLight && heldLight > 0)
           ) {
             const hsx = p.x + p.w / 2 - camX;
             const hsy = p.y + p.h / 2 - camY;
-            const hr = heldItem === 'crystal_lamp' ? 120 : 95;
+            const hr = heldItem === 'crystal_lamp' ? 120 : heldLight ? heldLight * 24 : 95;
             const hg = dCtx.createRadialGradient(hsx, hsy, 4, hsx, hsy, hr);
             hg.addColorStop(0, 'rgba(0,0,0,0.95)');
             hg.addColorStop(0.45, 'rgba(0,0,0,0.45)');
@@ -2869,7 +2989,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
         }
 
         const held = selectedItemId;
-        const def = held ? SURVIVAL_ITEMS[held] : null;
+        const def = held ? resolveSurvivalItemDef(held) : null;
         if (def && (def.healAmount || def.foodAmount) && !def.placeableBlock) {
           if (held) eatFoodItem(held);
           return;
@@ -2963,7 +3083,11 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
       const px = p.x + p.w / 2;
       const py = p.y + p.h / 2;
       const held = storageRef.current.hotbar[selectedSlotRef.current]?.item;
-      const dmg = (held && SURVIVAL_ITEMS[held]?.attackDamage) || 8;
+      const modMods = getActiveSurvivalModModifiers();
+      const dmg = Math.max(
+        1,
+        Math.round(((held && resolveSurvivalItemDef(held)?.attackDamage) || 8) * modMods.damageMult)
+      );
       for (const mob of mobsRef.current) {
         if (
           worldPxX >= mob.x - 10 &&
@@ -3132,7 +3256,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
   };
 
   const handleCraft = (recipeId: string) => {
-    const recipe = CRAFTER_RECIPES.find((r) => r.id === recipeId);
+    const recipe = getAllSurvivalCrafterRecipes().find((r) => r.id === recipeId);
     if (!recipe) return;
     const counts = getStorageItemCounts(storageRef.current);
     if (
@@ -3142,8 +3266,9 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
     ) {
       return;
     }
+    const countMap = counts as Record<string, number>;
     for (const ing of recipe.ingredients) {
-      if ((counts[ing.item] || 0) < ing.count) return;
+      if ((countMap[ing.item] || 0) < ing.count) return;
     }
     updateStorage((prev) => {
       let next = prev;
@@ -3157,24 +3282,46 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
     sounds.playCoin();
   };
 
+  const modsModalNode = showModsModal ? (
+    <SurvivalModModal
+      avatar={avatar}
+      onClose={() => setShowModsModal(false)}
+      onModsChanged={() => setModsVersion((v) => v + 1)}
+    />
+  ) : null;
+
   // ---------------- SERVER LOBBY VIEW (WHEN NO ACTIVE SERVER) ----------------
   if (!activeServer) {
     return (
-      <FullScreenGlassShell
-        title="2D Survival Servers"
-        subtitle="Dynamic Biome Chunks, Crafting, Cooking & Cloud Multiplayer"
-        onBack={onBack}
-        headerRight={
-          <button
-            type="button"
-            onClick={refreshServers}
-            className="px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-white/30 hover:bg-white/45 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 text-xs font-black flex items-center gap-1.5 transition cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${loadingServers ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </button>
-        }
-      >
+      <>
+        <FullScreenGlassShell
+          title="2D Survival Servers"
+          subtitle="Dynamic Biome Chunks, Crafting, Cooking & Cloud Multiplayer"
+          onBack={onBack}
+          headerRight={
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setShowModsModal(true);
+                }}
+                className="px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-white/30 hover:bg-white/45 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 text-xs font-black flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <Boxes className="w-3.5 h-3.5" />
+                <span>Mods</span>
+              </button>
+              <button
+                type="button"
+                onClick={refreshServers}
+                className="px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-white/30 hover:bg-white/45 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 text-xs font-black flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <RefreshCw className={`w-3.5 h-3.5 ${loadingServers ? 'animate-spin' : ''}`} />
+                <span>Refresh</span>
+              </button>
+            </div>
+          }
+        >
         <div className="max-w-5xl mx-auto space-y-6 pb-10">
           {hubNotice && (
             <div className="rounded-2xl backdrop-blur-xl bg-rose-500/20 border border-rose-300/60 px-4 py-3 text-sm font-bold text-rose-900 dark:text-rose-100">
@@ -3329,11 +3476,13 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
           </div>
         </div>
       </FullScreenGlassShell>
+      {modsModalNode}
+    </>
     );
   }
 
   // ---------------- LIVE 2D SURVIVAL CANVAS + MINIMAL BLURRED GLASS HUD ----------------
-  const cookerRecipe = getCookerRecipe(cooker.inputItem);
+  const cookerRecipe = findSurvivalCookerRecipe(cooker.inputItem);
   const cookPct =
     cookerRecipe && cooker.cookProgressSec > 0
       ? Math.min(100, Math.round((cooker.cookProgressSec / cookerRecipe.cookSeconds) * 100))
@@ -3511,7 +3660,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
           {Array.from({ length: HOTBAR_SLOT_COUNT }).map((_, idx) => {
             const slot = storage.hotbar[idx] || null;
             const itemId = slot?.item || null;
-            const def = itemId ? SURVIVAL_ITEMS[itemId] : null;
+            const def = itemId ? resolveSurvivalItemDef(itemId) : null;
             const qty = slot?.count || 0;
             const isSelected = idx === selectedSlot;
             const ref: SurvivalSlotRef = { zone: 'hotbar', index: idx };
@@ -3554,7 +3703,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
         </div>
 
         <div className="px-3 py-0.5 rounded-2xl backdrop-blur-xl bg-slate-950/40 border border-white/20 text-white text-[10px] font-bold pointer-events-none">
-          {selectedItemId ? `${SURVIVAL_ITEMS[selectedItemId].name} · ` : ''}
+          {selectedItemId ? `${resolveSurvivalItemDef(selectedItemId)?.name || selectedItemId} · ` : ''}
           {touchControlsEnabled ? `Tap Mode: ${touchActionMode === 'mine' ? 'Mine' : 'Place'}` : 'E Crafter · Q Bag · Esc Menu & Chat'}
         </div>
       </div>
@@ -3707,7 +3856,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
                   e.preventDefault();
                   setTouchActionMode('place');
                   const held = selectedItemId;
-                  const def = held ? SURVIVAL_ITEMS[held] : null;
+                  const def = held ? resolveSurvivalItemDef(held) : null;
                   if (def && (def.healAmount || def.foodAmount) && !def.placeableBlock && held) {
                     eatFoodItem(held);
                     return;
@@ -3821,6 +3970,15 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
 
               <button
                 type="button"
+                onClick={() => setShowModsModal(true)}
+                className="w-full py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-white/55 hover:bg-white/75 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/20 text-sm font-black flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <Boxes className="w-4 h-4 text-sky-600 dark:text-sky-300" />
+                <span>Survival Mods</span>
+              </button>
+
+              <button
+                type="button"
                 onClick={() => {
                   setCopiedCode(true);
                   navigator.clipboard?.writeText(activeServer.code).catch(() => {});
@@ -3855,7 +4013,9 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
       )}
 
       {/* CRAFTER MODAL (E key or click Crafter block) - Scrollable list */}
-      {activeStation === 'crafter' && (
+      {activeStation === 'crafter' && (() => {
+        const crafterList = getAllSurvivalCrafterRecipes();
+        return (
         <div className="fixed inset-0 z-30 flex items-center justify-center p-4 backdrop-blur-xl bg-slate-950/35">
           <div className="w-full max-w-2xl max-h-[85vh] flex flex-col rounded-3xl backdrop-blur-3xl bg-white/65 dark:bg-slate-900/70 border border-white/80 dark:border-white/20 p-6 shadow-2xl text-slate-900 dark:text-white space-y-4 overflow-hidden">
             <div className="flex items-center justify-between shrink-0">
@@ -3865,7 +4025,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
                 </div>
                 <div>
                   <h2 className="text-lg font-black">
-                    Crafter ({CRAFTER_RECIPES.length} Recipes)
+                    Crafter ({crafterList.length} Recipes)
                   </h2>
                   <p className="text-xs opacity-75">
                     {nearPlacedCrafter
@@ -3884,14 +4044,15 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
             </div>
 
             <div className="flex-1 overflow-y-auto pr-1.5 grid grid-cols-1 sm:grid-cols-2 gap-3 content-start">
-              {CRAFTER_RECIPES.map((rcp) => {
-                const outDef = SURVIVAL_ITEMS[rcp.output];
+              {crafterList.map((rcp) => {
+                const outDef = resolveSurvivalItemDef(rcp.output);
                 const stationOk =
                   !rcp.requiresCrafterBlock ||
                   nearPlacedCrafter ||
                   (itemCounts.crafter || 0) > 0;
+                const countMap = itemCounts as Record<string, number>;
                 const hasIngs = rcp.ingredients.every(
-                  (ing) => (itemCounts[ing.item] || 0) >= ing.count
+                  (ing) => (countMap[ing.item] || 0) >= ing.count
                 );
                 const canCraft = stationOk && hasIngs;
 
@@ -3904,13 +4065,13 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
                       <SurvivalItemIcon itemId={rcp.output} size={32} className="shrink-0" />
                       <div className="min-w-0">
                         <p className="text-sm font-black truncate">
-                          {outDef.name} x{rcp.count}
+                          {outDef?.name || rcp.output} x{rcp.count}
                         </p>
                         <p className="text-[11px] opacity-75">
                           {rcp.ingredients
                             .map(
                               (ing) =>
-                                `${SURVIVAL_ITEMS[ing.item].name} ${itemCounts[ing.item] || 0}/${ing.count}`
+                                `${resolveSurvivalItemDef(ing.item)?.name || ing.item} ${countMap[ing.item] || 0}/${ing.count}`
                             )
                             .join(' + ')}
                         </p>
@@ -3931,7 +4092,8 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* COOKER MODAL (click placed Cooker block) */}
       {activeStation === 'cooker' && (
@@ -3965,7 +4127,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
                   <>
                     <SurvivalItemIcon itemId={cooker.inputItem} size={30} />
                     <p className="text-xs font-black">
-                      {SURVIVAL_ITEMS[cooker.inputItem].name} x{cooker.inputCount}
+                      {resolveSurvivalItemDef(cooker.inputItem)?.name || cooker.inputItem} x{cooker.inputCount}
                     </p>
                     <button
                       type="button"
@@ -4007,7 +4169,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
                 <p className="text-[11px] font-semibold opacity-75">
                   Fuel:{' '}
                   {cooker.fuelItem
-                    ? `${SURVIVAL_ITEMS[cooker.fuelItem].name} x${cooker.fuelCount}`
+                    ? `${resolveSurvivalItemDef(cooker.fuelItem)?.name || cooker.fuelItem} x${cooker.fuelCount}`
                     : `${cooker.fuelRemainingSec.toFixed(0)}s`}
                 </p>
               </div>
@@ -4018,7 +4180,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
                   <>
                     <SurvivalItemIcon itemId={cooker.outputItem} size={30} />
                     <p className="text-xs font-black">
-                      {SURVIVAL_ITEMS[cooker.outputItem].name} x{cooker.outputCount}
+                      {resolveSurvivalItemDef(cooker.outputItem)?.name || cooker.outputItem} x{cooker.outputCount}
                     </p>
                     <button
                       type="button"
@@ -4045,11 +4207,11 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
                 Load Ingredients
               </p>
               <div className="flex flex-wrap gap-2">
-                {COOKER_RECIPES.map((r) => {
-                  const qty = itemCounts[r.input] || 0;
+                {getAllSurvivalCookerRecipes().map((r) => {
+                  const qty = (itemCounts as Record<string, number>)[r.input] || 0;
                   return (
                     <button
-                      key={r.input}
+                      key={`${r.input}_${r.output}`}
                       type="button"
                       disabled={
                         qty <= 0 ||
@@ -4068,7 +4230,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
                     >
                       <SurvivalItemIcon itemId={r.input} size={18} />
                       <span>
-                        +1 {SURVIVAL_ITEMS[r.input].name} ({qty})
+                        +1 {resolveSurvivalItemDef(r.input)?.name || r.input} ({qty})
                       </span>
                     </button>
                   );
@@ -4105,7 +4267,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
                       >
                         <SurvivalItemIcon itemId={fuelId} size={18} />
                         <span>
-                          +1 {SURVIVAL_ITEMS[fuelId].name} ({qty})
+                          +1 {resolveSurvivalItemDef(fuelId)?.name || fuelId} ({qty})
                         </span>
                       </button>
                     );
@@ -4149,7 +4311,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
                 {Array.from({ length: BAG_SLOT_COUNT }).map((_, idx) => {
                   const slot = storage.bag[idx] || null;
                   const itemId = slot?.item || null;
-                  const def = itemId ? SURVIVAL_ITEMS[itemId] : null;
+                  const def = itemId ? resolveSurvivalItemDef(itemId) : null;
                   const ref: SurvivalSlotRef = { zone: 'bag', index: idx };
                   const isDragTarget =
                     dragOverTarget?.zone === 'bag' && dragOverTarget.index === idx;
@@ -4202,7 +4364,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
                 {Array.from({ length: HOTBAR_SLOT_COUNT }).map((_, idx) => {
                   const slot = storage.hotbar[idx] || null;
                   const itemId = slot?.item || null;
-                  const def = itemId ? SURVIVAL_ITEMS[itemId] : null;
+                  const def = itemId ? resolveSurvivalItemDef(itemId) : null;
                   const ref: SurvivalSlotRef = { zone: 'hotbar', index: idx };
                   const isDragTarget =
                     dragOverTarget?.zone === 'hotbar' && dragOverTarget.index === idx;
@@ -4315,6 +4477,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
           </div>
         </div>
       )}
+      {modsModalNode}
     </div>
   );
 };

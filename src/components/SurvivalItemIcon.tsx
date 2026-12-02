@@ -1,5 +1,6 @@
 import React from 'react';
 import { SURVIVAL_ITEMS, SurvivalItemId } from '../services/survivalService';
+import { getModItemCustomSvg, resolveSurvivalItemDef } from '../services/survivalModService';
 
 interface SurvivalItemIconProps {
   itemId: SurvivalItemId;
@@ -12,7 +13,18 @@ export const SurvivalItemIcon: React.FC<SurvivalItemIconProps> = ({
   size = 26,
   className = '',
 }) => {
-  const def = SURVIVAL_ITEMS[itemId];
+  const customSvg = getModItemCustomSvg(itemId);
+  if (customSvg) {
+    return (
+      <img
+        src={customSvg}
+        alt={itemId}
+        style={{ width: size, height: size }}
+        className={`object-contain ${className}`}
+      />
+    );
+  }
+  const def = SURVIVAL_ITEMS[itemId] || resolveSurvivalItemDef(itemId);
 
   // Tools: Pickaxes
   if (

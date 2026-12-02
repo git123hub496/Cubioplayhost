@@ -64,6 +64,11 @@ import { drawTurkey, drawCornucopia, drawPumpkinPie, drawHayBale } from '../serv
 import { drawAdaptiveProp, isAdaptivePropType } from '../services/propRenderer';
 import { drawChaserEnemy } from '../services/chaserRenderer';
 import {
+  drawBrittleIceCrumble,
+  drawSantaHatOverlay,
+  drawChristmasVariantElement,
+} from '../services/christmasElementRenderer';
+import {
   drawHopperEnemy,
   drawFlyerEnemy,
   drawTurretEnemy,
@@ -1827,21 +1832,39 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       peerRenderMapRef.current = {};
       return;
     }
-    const seeded: Record<string, PlayerPosition> = { ...getLivePeerPositions() };
+    const merged: Record<string, PlayerPosition> = {};
+    for (const [pid, pos] of Object.entries(peerPositionsRef.current)) {
+      if (pid !== myId && pos) merged[pid] = pos;
+    }
+    for (const [pid, pos] of Object.entries(getLivePeerPositions())) {
+      if (pid !== myId && pos) {
+        const cur = merged[pid];
+        if (!cur || (pos.updatedAt || 0) >= (cur.updatedAt || 0)) {
+          merged[pid] = pos;
+        }
+      }
+    }
     if (party.players) {
       for (const p of Object.values(party.players)) {
         if (p.id !== myId && p.pos) {
-          seeded[p.id] = p.pos;
+          if (!merged[p.id]) {
+            merged[p.id] = p.pos;
+          }
           if (typeof p.pos.scale === 'number') peerScaleRef.current[p.id] = p.pos.scale;
         }
       }
     }
-    peerPositionsRef.current = seeded;
+    peerPositionsRef.current = merged;
 
     const activeIds = new Set(Object.keys(party.players || {}));
     for (const existingId of Object.keys(peerRenderMapRef.current)) {
       if (!activeIds.has(existingId)) {
         delete peerRenderMapRef.current[existingId];
+      }
+    }
+    for (const existingId of Object.keys(peerPositionsRef.current)) {
+      if (!activeIds.has(existingId)) {
+        delete peerPositionsRef.current[existingId];
       }
     }
 
@@ -5123,6 +5146,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         if (dp.elem.type === 'crumble') {
+          const isBrittleIce = dp.elem.crumbleSkin === 'brittle_ice';
           if (dp.collapseState === 'shaking') {
             dp.stateTimerMs -= dtMsPlat;
             dp.shakeOffsetX = (Math.random() - 0.5) * 5;
@@ -5133,8 +5157,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 y: dp.elem.y + dp.elem.height,
                 vx: (Math.random() - 0.5) * 1.2,
                 vy: 1 + Math.random() * 1.5,
-                color: '#a8a29e',
-                size: 2.5,
+                color: isBrittleIce ? '#7dd3fc' : '#a8a29e',
+                size: isBrittleIce ? 3 : 2.5,
                 alpha: 0.85,
                 life: 0,
                 maxLife: 16,
@@ -5145,13 +5169,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               dp.opacity = 0;
               dp.stateTimerMs = dp.elem.respawnDelayMs ?? 3000;
               sounds.playCrumble();
-              const dustColors = ['#a8a29e', '#78716c', '#d6d3d1', '#57534e'];
-              for (let i = 0; i < 16; i++) {
+              const dustColors = isBrittleIce
+                ? ['#e0f2fe', '#7dd3fc', '#38bdf8', '#ffffff']
+                : ['#a8a29e', '#78716c', '#d6d3d1', '#57534e'];
+              for (let i = 0; i < (isBrittleIce ? 20 : 16); i++) {
                 particles.push({
                   x: dp.elem.x + Math.random() * dp.elem.width,
                   y: dp.elem.y + Math.random() * dp.elem.height,
-                  vx: (Math.random() - 0.5) * 4.5,
-                  vy: -1.5 + Math.random() * 4.5,
+                  vx: (Math.random() - 0.5) * 5,
+                  vy: -2 + Math.random() * 4.5,
                   color: dustColors[i % dustColors.length],
                   size: 3 + Math.random() * 3.5,
                   alpha: 1,
@@ -9120,6 +9146,43 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Triggers, Fog Zones (composited later), and Crates (rendered from runtimeCrates)
         if (elem.type === 'trigger' || elem.type === 'fogzone' || elem.type === 'crate') continue;
         if (!isElemInViewport(elem)) continue;
+        if (elem.christmasVariant && !elem.pluginId && !elem.customImg) {
+          if (elem.type === 'coin' && collectedCoins.has(elem.id)) continue;
+          if (elem.type === 'starcoin' && collectedStarCoins.has(elem.id)) continue;
+          if (elem.type === 'key' && collectedKeyIds.has(elem.id)) continue;
+          if (elem.type === 'invisibilitytoken' && collectedInvisTokens.has(elem.id)) continue;
+          if (elem.type === 'lockeddoor' && unlockedDoorIds.has(elem.id) && !doorUnlockAnim.has(elem.id)) continue;
+          const dpC = dynamicPlatformById.get(elem.id);
+          if (
+            drawChristmasVariantElement(ctx, elem, {
+              animSec,
+              collapseState: dpC?.collapseState,
+              shakeOffsetX: dpC?.shakeOffsetX,
+              shakeOffsetY: dpC?.shakeOffsetY,
+              opacity: dpC?.opacity,
+              initialX: dpC?.initialX,
+              initialY: dpC?.initialY,
+              isMovingPlat: elem.type === 'movingplatform' || Boolean(elem.moving),
+              isSolid:
+                elem.type === 'beatblock'
+                  ? isBeatBlockSolid(elem.beatColor, beatSec)
+                  : elem.type === 'bridgeblock'
+                  ? isBridgeBlockSolid(elem)
+                  : true,
+              isReached: reachedCheckpoints.has(elem.id),
+              isCollected:
+                collectedCoins.has(elem.id) ||
+                collectedStarCoins.has(elem.id) ||
+                collectedKeyIds.has(elem.id) ||
+                collectedInvisTokens.has(elem.id),
+              isOpened: openedChestIds.has(elem.id),
+              totalCoins: coinCount,
+              collectedCoins: collectedCoins.size,
+            })
+          ) {
+            continue;
+          }
+        }
         // Ground & Grass (smoothly blended across multi-theme fade zones, fast-pathed when single theme)
         if (elem.type === 'ground' || elem.type === 'grass') {
           ctx.fillStyle = singleThemePal
@@ -9363,7 +9426,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Crumble Tile
         if (elem.type === 'crumble') {
           const dpState = dynamicPlatformById.get(elem.id);
-          if (dpState && dpState.collapseState === 'broken') {
+          if (elem.crumbleSkin === 'brittle_ice') {
+            drawBrittleIceCrumble(
+              ctx,
+              dpState?.collapseState === 'broken' ? dpState.initialX : elem.x,
+              dpState?.collapseState === 'broken' ? dpState.initialY : elem.y,
+              elem.width,
+              elem.height,
+              dpState?.shakeOffsetX || 0,
+              dpState?.shakeOffsetY || 0,
+              dpState?.collapseState === 'shaking',
+              dpState?.collapseState === 'broken',
+              animSec,
+              Boolean(elem.christmasVariant)
+            );
+          } else if (dpState && dpState.collapseState === 'broken') {
             ctx.save();
             ctx.strokeStyle = 'rgba(214, 211, 209, 0.25)';
             ctx.lineWidth = 1.5;
@@ -10100,8 +10177,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (!isElemInViewport(elem)) continue;
         if (elem.type === 'pumpkin') {
           drawPumpkin(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         } else if (elem.type === 'jackolantern') {
           drawJackOLantern(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
+          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         }
       }
 
@@ -10110,6 +10189,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (!isElemInViewport(elem)) continue;
         if (elem.type === 'snowman') {
           drawSnowman(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         } else if (elem.type === 'christmastree') {
           drawChristmasTree(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width * 1.25);
         } else if (elem.type === 'candycane') {
@@ -10120,14 +10200,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           drawChristmasPresent(ctx, elem.x + elem.width / 2, py, elem.width);
         } else if (elem.type === 'turkey') {
           drawTurkey(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         } else if (elem.type === 'cornucopia') {
           drawCornucopia(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         } else if (elem.type === 'haybale') {
           drawHayBale(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         } else if (elem.type === 'pumpkinpie' && !collectedCoins.has(elem.id)) {
           const piePhase = (performance.now() * 0.003) % (Math.PI * 2);
           const py = elem.y + elem.height + Math.sin(piePhase) * 2;
           drawPumpkinPie(ctx, elem.x + elem.width / 2, py, elem.width);
+          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, py - elem.height, elem.width);
         }
       }
 
@@ -10227,6 +10311,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             enemy.facing === 'right' ? 1 : -1,
             enemy.hasKey
           );
+        }
+
+        const enemySourceElem = elements.find((e) => e.id === enemy.id);
+        if (enemySourceElem?.christmasVariant && !enemy.isSquished) {
+          drawSantaHatOverlay(ctx, enemy.x + enemy.width / 2, enemy.y, enemy.width);
         }
 
         if (enemy.hitFlashTimer > 0) {
@@ -10664,21 +10753,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           continue;
         }
         const respawnAlpha = crate.fadeInTimer > 0 ? 1 - crate.fadeInTimer / 0.35 : 0;
-        drawPushableCrate(
-          ctx,
-          crate.x,
-          crate.y,
-          crate.width,
-          crate.height,
-          crate.elem.crateColor,
-          respawnAlpha > 0 ? 0.35 + respawnAlpha * 0.65 : 0
-        );
+        if (crate.elem.christmasVariant) {
+          drawChristmasVariantElement(
+            ctx,
+            { ...crate.elem, x: crate.x, y: crate.y, width: crate.width, height: crate.height },
+            { animSec }
+          );
+        } else {
+          drawPushableCrate(
+            ctx,
+            crate.x,
+            crate.y,
+            crate.width,
+            crate.height,
+            crate.elem.crateColor,
+            respawnAlpha > 0 ? 0.35 + respawnAlpha * 0.65 : 0
+          );
+        }
       }
 
       // 7. Render Translucent Water / Swim Zones over submerged entities
       for (const elem of elements) {
         if (elem.type === 'water' && isElemInViewport(elem)) {
-          drawWaterZone(ctx, elem.x, elem.y, elem.width, elem.height, animSec, elem.color);
+          if (elem.christmasVariant) {
+            drawChristmasVariantElement(ctx, elem, { animSec });
+          } else {
+            drawWaterZone(ctx, elem.x, elem.y, elem.width, elem.height, animSec, elem.color);
+          }
         }
       }
 

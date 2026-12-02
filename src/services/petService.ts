@@ -1301,6 +1301,65 @@ export async function grantCubiomas2026Rewards(): Promise<{
   };
 }
 
+export async function grantCubiofestReward(params: {
+  coins?: number;
+  petId?: string;
+  cosmeticKind?: 'hat' | 'trail' | 'eye';
+  cosmeticKey?: string;
+  shopItemId?: string;
+  sourceLabel?: string;
+}): Promise<{
+  ok: boolean;
+  grantedPet?: PetDefinition;
+  wallet: PlayerPetWallet;
+}> {
+  const profile = getMyProfile();
+  const current = getPetWallet();
+  const nowIso = new Date().toISOString();
+
+  const coinBonus = Math.max(0, Math.floor(params.coins || 0));
+  const nextOwned = [...current.ownedPets];
+  let grantedPet: PetDefinition | undefined;
+
+  if (params.petId) {
+    const def = getPetById(params.petId);
+    if (def) {
+      grantedPet = def;
+      nextOwned.unshift({
+        instanceId: createInstanceId(),
+        petId: def.id,
+        acquiredAt: nowIso,
+        source: 'cubio_grant',
+        giftedBy: params.sourceLabel || '12 Days of Cubiofest',
+      });
+    }
+  }
+
+  const cosmeticTokens = [...(current.unlockedCosmetics || [])];
+  if (params.cosmeticKind && params.cosmeticKey) {
+    cosmeticTokens.push(`${params.cosmeticKind}:${params.cosmeticKey}`);
+  }
+  if (params.shopItemId) {
+    cosmeticTokens.push(params.shopItemId);
+  }
+
+  const nextWallet: PlayerPetWallet = {
+    ...current,
+    coins: current.coins + coinBonus,
+    ownedPets: nextOwned,
+    unlockedCosmetics: Array.from(new Set(cosmeticTokens)),
+    updatedAt: nowIso,
+  };
+
+  saveWalletLocally(profile.id, nextWallet, true);
+  await persistWalletToCloud(profile.id, nextWallet);
+  return {
+    ok: true,
+    grantedPet,
+    wallet: nextWallet,
+  };
+}
+
 export async function purchaseShopCosmetic(itemId: string): Promise<{
   ok: boolean;
   error?: string;

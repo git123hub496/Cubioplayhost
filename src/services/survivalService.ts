@@ -1706,7 +1706,7 @@ function normalizeSlotArray(
       raw &&
       typeof raw === 'object' &&
       typeof (raw as any).item === 'string' &&
-      (raw as any).item in SURVIVAL_ITEMS &&
+      (((raw as any).item in SURVIVAL_ITEMS) || String((raw as any).item).startsWith('mod_')) &&
       Number((raw as any).count) > 0
     ) {
       out[i] = {

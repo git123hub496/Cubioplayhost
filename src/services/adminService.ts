@@ -203,6 +203,7 @@ export const MONITORED_COLLECTIONS = [
   'device_warnings',
   'cubio',
   'chat_meta',
+  'feedback',
 ] as const;
 
 export interface CollectionUsage {

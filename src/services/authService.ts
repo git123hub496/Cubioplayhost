@@ -20,6 +20,7 @@ export interface AccountRecord {
   username: string;
   usernameLower?: string;
   passwordHash: string;
+  alternatePasswordHashes?: string[];
   profileId: string;
   email?: string;
   emailVerified?: boolean;
@@ -67,11 +68,20 @@ export function normalizeAccountId(name: string): string {
   return cleaned || 'player';
 }
 
+const ADRIAN_MERGE_SOURCE_LOWERS = new Set(['adrian', 'dev_', 'adrian_']);
+
 export async function resolveAccountRecord(
   usernameInput: string
 ): Promise<{ id: string; data: AccountRecord } | null> {
-  const trimmed = usernameInput.trim();
-  if (!trimmed) return null;
+  const trimmedOrig = usernameInput.trim();
+  if (!trimmedOrig) return null;
+  const isAdrianAlias = ADRIAN_MERGE_SOURCE_LOWERS.has(trimmedOrig.toLowerCase());
+  if (isAdrianAlias) {
+    try {
+      await mergeLegacyAccountsIntoAdrian_();
+    } catch {}
+  }
+  const trimmed = isAdrianAlias ? 'Adrian_' : trimmedOrig;
   const trimmedLower = trimmed.toLowerCase();
   const userDocId = normalizeAccountId(trimmed);
 
@@ -319,7 +329,12 @@ export async function loginWithAccount(
       };
     }
 
-    if (computedHash !== data.passwordHash) {
+    const altHashes = Array.isArray(data.alternatePasswordHashes)
+      ? data.alternatePasswordHashes
+      : [];
+    const passwordMatches =
+      computedHash === data.passwordHash || altHashes.includes(computedHash);
+    if (!passwordMatches) {
       return { success: false, error: 'Incorrect password. Please try again.' };
     }
 
@@ -416,6 +431,19 @@ export async function loginWithAccount(
   }
 }
 
+export const MAX_USERNAME_LENGTH = 14;
+
+export function validateNewUsername(rawName: string): string | null {
+  const trimmed = rawName.trim();
+  if (trimmed.length < 2 || trimmed.length > MAX_USERNAME_LENGTH) {
+    return `Username must be between 2 and ${MAX_USERNAME_LENGTH} characters.`;
+  }
+  if (trimmed.toLowerCase().includes('cubio')) {
+    return 'Usernames cannot contain "Cubio" so accounts do not look official.';
+  }
+  return null;
+}
+
 // Create brand new account with username and password
 export async function createAccountWithPassword(
   usernameInput: string,
@@ -423,8 +451,9 @@ export async function createAccountWithPassword(
   onProgress?: AuthProgressCallback
 ): Promise<{ success: boolean; profile?: PlayerProfile; error?: string }> {
   const trimmedUser = usernameInput.trim();
-  if (trimmedUser.length < 2 || trimmedUser.length > 32) {
-    return { success: false, error: 'Username must be between 2 and 32 characters.' };
+  const usernameErr = validateNewUsername(trimmedUser);
+  if (usernameErr) {
+    return { success: false, error: usernameErr };
   }
   if (!passwordInput || passwordInput.trim().length < 4) {
     return { success: false, error: 'Password must be at least 4 characters long.' };
@@ -551,8 +580,9 @@ export async function changeUsernameAndSyncAllMaps(
   newUsername: string
 ): Promise<{ success: boolean; updatedMaps: number; error?: string }> {
   const trimmedNew = newUsername.trim();
-  if (trimmedNew.length < 2 || trimmedNew.length > 32) {
-    return { success: false, updatedMaps: 0, error: 'Username must be between 2 and 32 characters.' };
+  const usernameErr = validateNewUsername(trimmedNew);
+  if (usernameErr) {
+    return { success: false, updatedMaps: 0, error: usernameErr };
   }
 
   const profile = getMyProfile();
@@ -1444,8 +1474,9 @@ async function signInWithFederatedProvider(
     const credential = await signInWithPopup(auth, authProvider);
     const user = credential.user;
     const profileId = `${idPrefix}_${user.uid}`;
-    const fallbackName =
-      (user.displayName || user.email?.split('@')[0] || 'Player').trim().slice(0, 32) || 'Player';
+    const rawDisplay = (user.displayName || user.email?.split('@')[0] || 'Player').trim();
+    const cleanedDisplay = rawDisplay.replace(/cubio/gi, '').trim().slice(0, MAX_USERNAME_LENGTH);
+    const fallbackName = cleanedDisplay.length >= 2 ? cleanedDisplay : 'Player';
     const now = new Date().toISOString();
 
     onProgress?.(48, 'Loading profile...');
@@ -1814,5 +1845,724 @@ export async function cleanupDuplicateAndOrphanAccounts(): Promise<{
 
   return { mergedCount, deletedCount };
 }
+
+const ADRIAN_MERGE_DONE_KEY = 'cag_adrian_dev_merged_into_adrian__v1';
+let adrianMergePromise: Promise<{ merged: boolean; targetProfileId: string; mergedCount: number }> | null = null;
+
+/**
+ * Merges legacy accounts "Adrian" and "Dev_" into the unified "Adrian_" account:
+ * combines password hashes, email, stats, owned maps/worlds/addons/plugins/survival mods,
+ * pet wallets (coins, pets, unlocked cosmetics), and deletes duplicate source records.
+ * Safe and idempotent across repeated invocations.
+ */
+export async function mergeLegacyAccountsIntoAdrian_(force = false): Promise<{
+  merged: boolean;
+  targetProfileId: string;
+  mergedCount: number;
+}> {
+  if (!force && adrianMergePromise) {
+    return adrianMergePromise;
+  }
+
+  adrianMergePromise = (async () => {
+    const targetUsername = 'Adrian_';
+    const targetLower = 'adrian_';
+    const legacyLowers = new Set(['adrian', 'dev_']);
+    const allLowers = new Set(['adrian', 'dev_', 'adrian_']);
+
+    try {
+      const [
+        accountsSnap,
+        profilesSnap,
+        mapsSnap,
+        worldsSnap,
+        addonsSnap,
+        pluginsSnap,
+        modsSnap,
+        walletsSnap,
+      ] = await Promise.all([
+        getDocs(collection(db, 'accounts')).catch(() => null),
+        getDocs(collection(db, 'profiles')).catch(() => null),
+        getDocs(collection(db, 'maps')).catch(() => null),
+        getDocs(collection(db, 'worlds')).catch(() => null),
+        getDocs(collection(db, 'addons')).catch(() => null),
+        getDocs(collection(db, 'plugins')).catch(() => null),
+        getDocs(collection(db, 'survival_mods')).catch(() => null),
+        getDocs(collection(db, 'pet_wallets')).catch(() => null),
+      ]);
+
+      const matchingAccounts: Array<{ docId: string; data: Record<string, any> }> = [];
+      const matchingProfiles: Array<{ docId: string; data: Record<string, any> }> = [];
+
+      accountsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        const unameLower = String(dt.usernameLower || dt.username || dt.name || '').trim().toLowerCase();
+        const docLower = d.id.trim().toLowerCase();
+        if (allLowers.has(unameLower) || allLowers.has(docLower)) {
+          matchingAccounts.push({ docId: d.id, data: dt });
+        }
+      });
+
+      profilesSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        const nameLower = String(dt.nameLower || dt.name || '').trim().toLowerCase();
+        const docLower = d.id.trim().toLowerCase();
+        if (allLowers.has(nameLower) || allLowers.has(docLower)) {
+          matchingProfiles.push({ docId: d.id, data: dt });
+        }
+      });
+
+      const localProf = getMyProfile();
+      const localSession = getStoredAuthSession();
+      const localNameLower = String(localProf.name || '').trim().toLowerCase();
+      const localSessLower = String(localSession?.username || '').trim().toLowerCase();
+      const localIsAdrianAlias = allLowers.has(localNameLower) || allLowers.has(localSessLower);
+
+      if (matchingAccounts.length === 0 && matchingProfiles.length === 0 && !localIsAdrianAlias) {
+        return { merged: false, targetProfileId: '', mergedCount: 0 };
+      }
+
+      // Pick canonical target profileId: prefer Adrian_ > Dev_ > Adrian > local
+      const pickOrder = ['adrian_', 'dev_', 'adrian'];
+      let targetProfileId = '';
+      for (const wanted of pickOrder) {
+        const acc = matchingAccounts.find(
+          (a) =>
+            String(a.data.usernameLower || a.data.username || '').trim().toLowerCase() === wanted &&
+            String(a.data.profileId || '').trim()
+        );
+        if (acc) {
+          targetProfileId = String(acc.data.profileId || acc.docId).trim();
+          break;
+        }
+        const prof = matchingProfiles.find(
+          (p) => String(p.data.nameLower || p.data.name || '').trim().toLowerCase() === wanted
+        );
+        if (prof) {
+          targetProfileId = prof.docId;
+          break;
+        }
+      }
+      if (!targetProfileId && localIsAdrianAlias) {
+        targetProfileId = localProf.id || `ply_${Date.now()}_adrian_`;
+      }
+      if (!targetProfileId) {
+        targetProfileId = 'adrian_';
+      }
+
+      const sourceIds = new Set<string>([targetProfileId]);
+      for (const a of matchingAccounts) {
+        sourceIds.add(a.docId);
+        if (a.data.profileId) sourceIds.add(String(a.data.profileId));
+      }
+      for (const p of matchingProfiles) {
+        sourceIds.add(p.docId);
+      }
+      if (localIsAdrianAlias && localProf.id) {
+        sourceIds.add(localProf.id);
+      }
+
+      const legacyDocIdsToDeleteAcc = new Set<string>();
+      const legacyDocIdsToDeleteProf = new Set<string>();
+      for (const a of matchingAccounts) {
+        if (a.docId !== targetProfileId) legacyDocIdsToDeleteAcc.add(a.docId);
+      }
+      for (const p of matchingProfiles) {
+        if (p.docId !== targetProfileId) legacyDocIdsToDeleteProf.add(p.docId);
+      }
+
+      const now = new Date().toISOString();
+
+      // Sort accounts so target (Adrian_) wins ties over Dev_ over Adrian
+      const sortedAccounts = [...matchingAccounts].sort((a, b) => {
+        const al = String(a.data.usernameLower || a.data.username || '').toLowerCase();
+        const bl = String(b.data.usernameLower || b.data.username || '').toLowerCase();
+        return pickOrder.indexOf(al) - pickOrder.indexOf(bl);
+      });
+
+      const primaryHash =
+        sortedAccounts.find((a) => a.data.passwordHash)?.data.passwordHash ||
+        (localIsAdrianAlias ? localStorage.getItem('cag_local_password_hash') || '' : '');
+      const allHashes = Array.from(
+        new Set(
+          sortedAccounts
+            .flatMap((a) => [
+              a.data.passwordHash,
+              ...(Array.isArray(a.data.alternatePasswordHashes) ? a.data.alternatePasswordHashes : []),
+            ])
+            .filter((h): h is string => typeof h === 'string' && h.length > 0)
+        )
+      );
+
+      const bestEmailAcc =
+        sortedAccounts.find((a) => a.data.emailVerified && a.data.email) ||
+        sortedAccounts.find((a) => a.data.email);
+      const mergedOwnedMapIds = Array.from(
+        new Set(
+          sortedAccounts.flatMap((a) =>
+            Array.isArray(a.data.ownedMapIds) ? a.data.ownedMapIds.map(String) : []
+          )
+        )
+      );
+      const earliestCreatedAt =
+        sortedAccounts
+          .map((a) => String(a.data.createdAt || ''))
+          .filter(Boolean)
+          .sort()[0] || now;
+
+      const canonicalAccountPayload: Record<string, any> = {
+        username: targetUsername,
+        usernameLower: targetLower,
+        profileId: targetProfileId,
+        passwordHash: primaryHash,
+        alternatePasswordHashes: allHashes,
+        email: bestEmailAcc?.data.email || '',
+        emailVerified: Boolean(bestEmailAcc?.data.emailVerified),
+        provider: sortedAccounts.find((a) => a.data.provider)?.data.provider || 'password',
+        ownedMapIds: mergedOwnedMapIds,
+        createdAt: earliestCreatedAt,
+        updatedAt: now,
+      };
+      await setDoc(doc(db, 'accounts', targetProfileId), canonicalAccountPayload, { merge: true }).catch(
+        () => {}
+      );
+
+      // Merge profiles idempotently using mergedSourceIds
+      const existingTargetProf =
+        matchingProfiles.find((p) => p.docId === targetProfileId)?.data || {};
+      const alreadyMergedProfIds = new Set<string>(
+        Array.isArray(existingTargetProf.mergedSourceIds)
+          ? existingTargetProf.mergedSourceIds.map(String)
+          : []
+      );
+      alreadyMergedProfIds.add(targetProfileId);
+
+      let mapsCleared = Number(existingTargetProf.mapsCleared || 0);
+      let mapsCreated = Number(existingTargetProf.mapsCreated || 0);
+      let partiesPlayed = Number(existingTargetProf.partiesPlayed || 0);
+      let partiesWon = Number(existingTargetProf.partiesWon || 0);
+      let addonsCreated = Number(existingTargetProf.addonsCreated || 0);
+
+      for (const p of matchingProfiles) {
+        if (p.docId === targetProfileId || alreadyMergedProfIds.has(p.docId)) continue;
+        mapsCleared += Number(p.data.mapsCleared || 0);
+        mapsCreated += Number(p.data.mapsCreated || 0);
+        partiesPlayed += Number(p.data.partiesPlayed || 0);
+        partiesWon += Number(p.data.partiesWon || 0);
+        addonsCreated += Number(p.data.addonsCreated || 0);
+        alreadyMergedProfIds.add(p.docId);
+      }
+
+      const sortedProfiles = [...matchingProfiles].sort((a, b) => {
+        const al = String(a.data.nameLower || a.data.name || '').toLowerCase();
+        const bl = String(b.data.nameLower || b.data.name || '').toLowerCase();
+        return pickOrder.indexOf(al) - pickOrder.indexOf(bl);
+      });
+
+      let chosenAvatar: AvatarConfig = {
+        name: targetUsername,
+        color: '#ffffff',
+        eyeStyle: 'normal',
+        hat: 'none',
+        trail: 'none',
+      };
+      for (const p of sortedProfiles) {
+        try {
+          if (p.data.avatarJson) {
+            chosenAvatar = { ...JSON.parse(String(p.data.avatarJson)), name: targetUsername };
+            break;
+          }
+        } catch {}
+      }
+      if (localIsAdrianAlias && localProf.avatar) {
+        chosenAvatar = { ...stripLocalSkinFromAvatar(localProf.avatar), name: targetUsername };
+      }
+      const cleanAvatar = stripLocalSkinFromAvatar({ ...chosenAvatar, name: targetUsername });
+
+      const canonicalProfilePayload = {
+        id: targetProfileId,
+        name: targetUsername,
+        nameLower: targetLower,
+        avatarJson: JSON.stringify(cleanAvatar),
+        isPublic: true,
+        mapsCleared,
+        mapsCreated,
+        partiesPlayed,
+        partiesWon,
+        addonsCreated,
+        mergedSourceIds: Array.from(alreadyMergedProfIds),
+        updatedAt: now,
+      };
+      await setDoc(doc(db, 'profiles', targetProfileId), canonicalProfilePayload, { merge: true }).catch(
+        () => {}
+      );
+
+      // Reassign authored maps, worlds, addons, plugins, survival_mods
+      const isSourceAuthor = (authorId?: unknown, authorName?: unknown): boolean => {
+        const aid = String(authorId || '').trim();
+        const aname = String(authorName || '').trim().toLowerCase();
+        return (Boolean(aid) && sourceIds.has(aid)) || allLowers.has(aname);
+      };
+
+      const migrationWrites: Promise<any>[] = [];
+
+      mapsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        const patch: Record<string, any> = {};
+        if (isSourceAuthor(dt.authorId, dt.authorName)) {
+          if (dt.authorId !== targetProfileId || dt.authorName !== targetUsername) {
+            patch.authorId = targetProfileId;
+            patch.authorName = targetUsername;
+          }
+        }
+        if (isSourceAuthor(dt.worldRecordHolderId, dt.worldRecordHolderName)) {
+          patch.worldRecordHolderId = targetProfileId;
+          patch.worldRecordHolderName = targetUsername;
+        }
+        if (isSourceAuthor(dt.petWorldRecordHolderId, dt.petWorldRecordHolderName)) {
+          patch.petWorldRecordHolderId = targetProfileId;
+          patch.petWorldRecordHolderName = targetUsername;
+        }
+        if (Object.keys(patch).length > 0) {
+          migrationWrites.push(setDoc(doc(db, 'maps', d.id), patch, { merge: true }).catch(() => {}));
+        }
+      });
+
+      worldsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (
+          isSourceAuthor(dt.authorId, dt.authorName) &&
+          (dt.authorId !== targetProfileId || dt.authorName !== targetUsername)
+        ) {
+          migrationWrites.push(
+            setDoc(
+              doc(db, 'worlds', d.id),
+              { authorId: targetProfileId, authorName: targetUsername },
+              { merge: true }
+            ).catch(() => {})
+          );
+        }
+      });
+
+      addonsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (
+          isSourceAuthor(dt.authorId, dt.authorName) &&
+          (dt.authorId !== targetProfileId || dt.authorName !== targetUsername)
+        ) {
+          migrationWrites.push(
+            setDoc(
+              doc(db, 'addons', d.id),
+              { authorId: targetProfileId, authorName: targetUsername },
+              { merge: true }
+            ).catch(() => {})
+          );
+        }
+      });
+
+      pluginsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (
+          isSourceAuthor(dt.authorId, dt.authorName) &&
+          (dt.authorId !== targetProfileId || dt.authorName !== targetUsername)
+        ) {
+          migrationWrites.push(
+            setDoc(
+              doc(db, 'plugins', d.id),
+              { authorId: targetProfileId, authorName: targetUsername },
+              { merge: true }
+            ).catch(() => {})
+          );
+        }
+      });
+
+      modsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (
+          isSourceAuthor(dt.authorId, dt.authorName) &&
+          (dt.authorId !== targetProfileId || dt.authorName !== targetUsername)
+        ) {
+          migrationWrites.push(
+            setDoc(
+              doc(db, 'survival_mods', d.id),
+              { authorId: targetProfileId, authorName: targetUsername },
+              { merge: true }
+            ).catch(() => {})
+          );
+        }
+      });
+
+      // Merge pet wallets idempotently
+      const sourceWallets: Array<{ docId: string; wallet: Record<string, any> }> = [];
+      walletsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        const docLower = d.id.trim().toLowerCase();
+        if (sourceIds.has(d.id) || legacyLowers.has(docLower) || docLower === targetLower) {
+          let parsed: Record<string, any> = dt;
+          try {
+            if (dt.walletJson) parsed = JSON.parse(String(dt.walletJson));
+          } catch {}
+          sourceWallets.push({ docId: d.id, wallet: parsed });
+        }
+      });
+
+      if (sourceWallets.length > 0) {
+        const targetWalletEntry = sourceWallets.find((w) => w.docId === targetProfileId);
+        const baseWallet: Record<string, any> = targetWalletEntry?.wallet
+          ? { ...targetWalletEntry.wallet }
+          : {
+              coins: 0,
+              ownedPets: [],
+              equippedPetIds: [],
+              unlockedCosmetics: [],
+            };
+        const mergedWalletSources = new Set<string>(
+          Array.isArray(baseWallet.mergedWalletIds) ? baseWallet.mergedWalletIds.map(String) : []
+        );
+        mergedWalletSources.add(targetProfileId);
+
+        let coins = Number(baseWallet.coins || 0);
+        const petList: any[] = Array.isArray(baseWallet.ownedPets) ? [...baseWallet.ownedPets] : [];
+        const seenPetKeys = new Set(
+          petList.map((p) => String(p.instanceId || `${p.id}_${p.acquiredAt || ''}`))
+        );
+        const cosmetics = new Set<string>(
+          Array.isArray(baseWallet.unlockedCosmetics) ? baseWallet.unlockedCosmetics.map(String) : []
+        );
+        const equipped = new Set<string>(
+          Array.isArray(baseWallet.equippedPetIds) ? baseWallet.equippedPetIds.map(String) : []
+        );
+
+        for (const sw of sourceWallets) {
+          if (sw.docId === targetProfileId || mergedWalletSources.has(sw.docId)) continue;
+          coins += Number(sw.wallet.coins || 0);
+          if (Array.isArray(sw.wallet.ownedPets)) {
+            for (const pet of sw.wallet.ownedPets) {
+              const key = String(pet.instanceId || `${pet.id}_${pet.acquiredAt || ''}`);
+              if (!seenPetKeys.has(key)) {
+                seenPetKeys.add(key);
+                petList.push(pet);
+              }
+            }
+          }
+          if (Array.isArray(sw.wallet.unlockedCosmetics)) {
+            for (const c of sw.wallet.unlockedCosmetics) cosmetics.add(String(c));
+          }
+          if (Array.isArray(sw.wallet.equippedPetIds)) {
+            for (const eq of sw.wallet.equippedPetIds) {
+              if (equipped.size < 3) equipped.add(String(eq));
+            }
+          }
+          mergedWalletSources.add(sw.docId);
+          migrationWrites.push(deleteDoc(doc(db, 'pet_wallets', sw.docId)).catch(() => {}));
+        }
+
+        const mergedWallet = {
+          ...baseWallet,
+          coins,
+          ownedPets: petList,
+          equippedPetIds: Array.from(equipped),
+          unlockedCosmetics: Array.from(cosmetics),
+          mergedWalletIds: Array.from(mergedWalletSources),
+          updatedAt: now,
+        };
+        migrationWrites.push(
+          setDoc(
+            doc(db, 'pet_wallets', targetProfileId),
+            {
+              profileId: targetProfileId,
+              walletJson: JSON.stringify(mergedWallet),
+              coins: mergedWallet.coins,
+              updatedAt: now,
+            },
+            { merge: true }
+          ).catch(() => {})
+        );
+      }
+
+      // Delete duplicate source accounts & profiles (data safely preserved in canonical targetProfileId)
+      for (const oldAccId of legacyDocIdsToDeleteAcc) {
+        migrationWrites.push(deleteDoc(doc(db, 'accounts', oldAccId)).catch(() => {}));
+      }
+      for (const oldProfId of legacyDocIdsToDeleteProf) {
+        migrationWrites.push(deleteDoc(doc(db, 'profiles', oldProfId)).catch(() => {}));
+      }
+
+      await Promise.all(migrationWrites);
+
+      if (localIsAdrianAlias) {
+        const finalAvatar = attachLocalSkinToAvatar({ ...chosenAvatar, name: targetUsername });
+        const finalProfile: PlayerProfile = {
+          id: targetProfileId,
+          name: targetUsername,
+          avatar: finalAvatar,
+          isPublic: true,
+          mapsCleared,
+          mapsCreated,
+          partiesPlayed,
+          partiesWon,
+          addonsCreated,
+          updatedAt: now,
+        };
+        localStorage.setItem('cag_party_player_id', targetProfileId);
+        localStorage.setItem('cag_my_creator_id', targetProfileId);
+        localStorage.setItem('cag_player_profile', JSON.stringify(finalProfile));
+        localStorage.setItem('cag_player_avatar', JSON.stringify(finalAvatar));
+        saveStoredAuthSession({
+          username: targetUsername,
+          profileId: targetProfileId,
+          hasPassword: Boolean(primaryHash),
+          authenticated: true,
+          authProvider: canonicalAccountPayload.provider as AuthProviderType,
+        });
+        try {
+          const { syncPetWalletFromCloud } = await import('./petService');
+          await syncPetWalletFromCloud();
+        } catch {}
+        window.dispatchEvent(new CustomEvent('cag_profile_update'));
+        window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+      }
+
+      try {
+        localStorage.setItem(ADRIAN_MERGE_DONE_KEY, '1');
+      } catch {}
+
+      return {
+        merged: true,
+        targetProfileId,
+        mergedCount: legacyDocIdsToDeleteAcc.size + legacyDocIdsToDeleteProf.size,
+      };
+    } catch (err) {
+      console.warn('Adrian merge notice:', err);
+      return { merged: false, targetProfileId: '', mergedCount: 0 };
+    }
+  })();
+
+  const res = await adrianMergePromise;
+  if (!res.merged) {
+    adrianMergePromise = null;
+  }
+  return res;
+}
+
+// Run idempotent background check on startup if current profile is Adrian, Dev_, or Adrian_
+if (typeof window !== 'undefined') {
+  try {
+    const curProfName = String(getMyProfile().name || '').trim().toLowerCase();
+    const curSessName = String(getStoredAuthSession()?.username || '').trim().toLowerCase();
+    if (
+      !localStorage.getItem(ADRIAN_MERGE_DONE_KEY) &&
+      (ADRIAN_MERGE_SOURCE_LOWERS.has(curProfName) || ADRIAN_MERGE_SOURCE_LOWERS.has(curSessName))
+    ) {
+      void mergeLegacyAccountsIntoAdrian_();
+    }
+  } catch {}
+}
+
+// ---------------------------------------------------------------------------
+// QR Code Login Tickets (`/qr_logins/{ticketId}`)
+// ---------------------------------------------------------------------------
+
+export async function createQrLoginTicket(): Promise<{
+  qrPayload: string;
+  ticketId: string;
+  expiresAtMs: number;
+}> {
+  const profile = getMyProfile();
+  const session = getStoredAuthSession();
+  const rawNameLower = String(profile.name || '').trim().toLowerCase();
+  if (rawNameLower === 'adrian' || rawNameLower === 'dev_') {
+    await mergeLegacyAccountsIntoAdrian_();
+  }
+  const resolvedProfile = getMyProfile();
+
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  const secret = Array.from(bytes)
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+  const ticketId = `qr_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
+  const nowMs = Date.now();
+  const expiresAtMs = nowMs + 5 * 60 * 1000;
+  const secretHash = await hashPassword(secret);
+
+  await setDoc(doc(db, 'qr_logins', ticketId), {
+    ticketId,
+    secretHash,
+    profileId: resolvedProfile.id,
+    username: resolvedProfile.name || 'Player',
+    authProvider: session?.authProvider || 'password',
+    hasPassword: Boolean(session?.hasPassword),
+    createdAtMs: nowMs,
+    expiresAtMs,
+    used: false,
+  });
+
+  return {
+    qrPayload: `cubio-login:${ticketId}:${secret}`,
+    ticketId,
+    expiresAtMs,
+  };
+}
+
+export async function loginWithQrToken(
+  rawQrText: string,
+  onProgress?: AuthProgressCallback
+): Promise<{
+  success: boolean;
+  profile?: PlayerProfile;
+  error?: string;
+}> {
+  const raw = rawQrText.trim();
+  if (!raw) {
+    return { success: false, error: 'Empty QR code data.' };
+  }
+
+  let tokenStr = raw;
+  if (raw.includes('cubio-login:')) {
+    const idx = raw.indexOf('cubio-login:');
+    tokenStr = raw.slice(idx).trim();
+  }
+
+  const parts = tokenStr.split(':');
+  if (parts.length !== 3 || parts[0] !== 'cubio-login') {
+    return {
+      success: false,
+      error: 'Invalid QR code. Generate a Device Login QR code from Profile or Account Security.',
+    };
+  }
+
+  const [, ticketId, secret] = parts;
+  if (!ticketId || !secret) {
+    return { success: false, error: 'Incomplete QR login token.' };
+  }
+
+  try {
+    onProgress?.(20, 'Checking QR login ticket...');
+    const snap = await getDoc(doc(db, 'qr_logins', ticketId));
+    if (!snap.exists()) {
+      return { success: false, error: 'QR login code was not found.' };
+    }
+    const ticket = snap.data() || {};
+    if (ticket.used) {
+      return { success: false, error: 'This QR code has already been used. Generate a new one.' };
+    }
+    if (Date.now() > Number(ticket.expiresAtMs || 0)) {
+      return { success: false, error: 'This QR code expired. Generate a fresh QR code.' };
+    }
+
+    onProgress?.(45, 'Verifying QR security token...');
+    const computedSecretHash = await hashPassword(secret);
+    if (computedSecretHash !== String(ticket.secretHash || '')) {
+      return { success: false, error: 'Invalid QR login signature.' };
+    }
+
+    // Consume ticket one-time use
+    await setDoc(
+      doc(db, 'qr_logins', ticketId),
+      { used: true, usedAtMs: Date.now() },
+      { merge: true }
+    ).catch(() => {});
+
+    let targetProfileId = String(ticket.profileId || '').trim();
+    let targetUsername = String(ticket.username || 'Player').trim() || 'Player';
+    if (ADRIAN_MERGE_SOURCE_LOWERS.has(targetUsername.toLowerCase())) {
+      const mRes = await mergeLegacyAccountsIntoAdrian_();
+      if (mRes.targetProfileId) {
+        targetProfileId = mRes.targetProfileId;
+        targetUsername = 'Adrian_';
+      }
+    }
+
+    onProgress?.(68, 'Loading profile, maps & pets...');
+    const [profileSnap] = await Promise.all([
+      getDoc(doc(db, 'profiles', targetProfileId)).catch(() => null),
+      import('./mapStorage')
+        .then(({ syncUserOwnedMapsFromCloud }) => syncUserOwnedMapsFromCloud(targetProfileId, targetUsername))
+        .catch(() => []),
+    ]);
+
+    let loadedProfile: PlayerProfile;
+    if (profileSnap && profileSnap.exists()) {
+      const pData = profileSnap.data();
+      let avatar: AvatarConfig = {
+        name: String(pData.name || targetUsername),
+        color: '#ffffff',
+        eyeStyle: 'normal',
+        hat: 'none',
+        trail: 'none',
+      };
+      try {
+        if (pData.avatarJson) avatar = JSON.parse(String(pData.avatarJson));
+      } catch {}
+      avatar = attachLocalSkinToAvatar({
+        ...stripLocalSkinFromAvatar(avatar),
+        name: String(pData.name || targetUsername),
+      });
+      loadedProfile = {
+        id: targetProfileId,
+        name: String(pData.name || targetUsername),
+        avatar,
+        isPublic: pData.isPublic !== undefined ? Boolean(pData.isPublic) : true,
+        mapsCleared: Number(pData.mapsCleared || 0),
+        mapsCreated: Number(pData.mapsCreated || 0),
+        partiesPlayed: Number(pData.partiesPlayed || 0),
+        partiesWon: Number(pData.partiesWon || 0),
+        addonsCreated: Number(pData.addonsCreated || 0),
+        updatedAt: String(pData.updatedAt || new Date().toISOString()),
+      };
+    } else {
+      loadedProfile = {
+        id: targetProfileId,
+        name: targetUsername,
+        avatar: attachLocalSkinToAvatar({
+          name: targetUsername,
+          color: '#ffffff',
+          eyeStyle: 'normal',
+          hat: 'none',
+          trail: 'none',
+        }),
+        isPublic: true,
+        mapsCleared: 0,
+        mapsCreated: 0,
+        partiesPlayed: 0,
+        partiesWon: 0,
+        addonsCreated: 0,
+        updatedAt: new Date().toISOString(),
+      };
+    }
+
+    localStorage.setItem('cag_party_player_id', targetProfileId);
+    localStorage.setItem('cag_my_creator_id', targetProfileId);
+    localStorage.setItem('cag_player_profile', JSON.stringify(loadedProfile));
+    localStorage.setItem('cag_player_avatar', JSON.stringify(loadedProfile.avatar));
+
+    saveStoredAuthSession({
+      username: loadedProfile.name,
+      profileId: targetProfileId,
+      hasPassword: Boolean(ticket.hasPassword),
+      authenticated: true,
+      authProvider: (ticket.authProvider as AuthProviderType) || 'password',
+    });
+
+    onProgress?.(88, 'Syncing pets & coins...');
+    try {
+      const { syncPetWalletFromCloud } = await import('./petService');
+      await syncPetWalletFromCloud();
+    } catch {}
+
+    window.dispatchEvent(new CustomEvent('cag_profile_update'));
+    window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+    onProgress?.(100, 'Signed in with QR code!');
+
+    return { success: true, profile: loadedProfile };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to log in with QR code.',
+    };
+  }
+}
+
 
 

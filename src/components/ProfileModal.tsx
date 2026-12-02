@@ -25,7 +25,10 @@ import {
   Coins,
   PawPrint,
   ShoppingBag,
+  QrCode,
+  GitMerge,
 } from 'lucide-react';
+import QRCode from 'qrcode';
 import { PetDefinition } from '../types';
 import {
   getEquippedPetInstances,
@@ -84,6 +87,10 @@ import {
   checkUsernameExists,
   changeUsernameAndSyncAllMaps,
   loginWithAccount,
+  createQrLoginTicket,
+  mergeLegacyAccountsIntoAdrian_,
+  validateNewUsername,
+  MAX_USERNAME_LENGTH,
 } from '../services/authService';
 
 interface ProfileModalProps {
@@ -220,6 +227,55 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [passwordInput, setPasswordInput] = useState('');
   const [changeError, setChangeError] = useState<string | null>(null);
   const [isProcessing, setIsProcessing] = useState(false);
+
+  const [qrImageUrl, setQrImageUrl] = useState<string | null>(null);
+  const [qrExpiresAtMs, setQrExpiresAtMs] = useState<number | null>(null);
+  const [qrLoading, setQrLoading] = useState(false);
+  const [qrError, setQrError] = useState<string | null>(null);
+  const [mergingAdrian, setMergingAdrian] = useState(false);
+
+  const handleGenerateQrCode = async () => {
+    sounds.playClick();
+    setQrLoading(true);
+    setQrError(null);
+    try {
+      const ticket = await createQrLoginTicket();
+      const dataUrl = await QRCode.toDataURL(ticket.qrPayload, {
+        width: 240,
+        margin: 2,
+        color: { dark: '#0f172a', light: '#ffffff' },
+      });
+      setQrImageUrl(dataUrl);
+      setQrExpiresAtMs(ticket.expiresAtMs);
+    } catch (err) {
+      setQrError(err instanceof Error ? err.message : 'Failed to generate login QR code.');
+    } finally {
+      setQrLoading(false);
+    }
+  };
+
+  const handleMergeAdrianAccounts = async () => {
+    if (mergingAdrian) return;
+    sounds.playClick();
+    setMergingAdrian(true);
+    try {
+      const res = await mergeLegacyAccountsIntoAdrian_(true);
+      const updatedProf = getMyProfile();
+      setProfile(updatedProf);
+      await loadAllCreatorContent(updatedProf.name, updatedProf.id, true);
+      setSaveStatus(
+        res.merged
+          ? 'Merged Adrian & Dev_ into Adrian_!'
+          : 'Adrian_ account is already up to date.'
+      );
+      setTimeout(() => setSaveStatus(null), 3200);
+    } catch {
+      setSaveStatus('Could not merge accounts right now.');
+      setTimeout(() => setSaveStatus(null), 3000);
+    } finally {
+      setMergingAdrian(false);
+    }
+  };
 
   const loadAllCreatorContent = useCallback(
     async (targetUser: string, targetId: string, viewingSelf: boolean) => {
@@ -443,6 +499,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       return;
     }
 
+    const usernameErr = validateNewUsername(trimmed);
+    if (usernameErr) {
+      setChangeError(usernameErr);
+      return;
+    }
+
     sounds.playClick();
     setChangeFlowState('checking');
     setIsProcessing(true);
@@ -636,8 +698,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                               type="text"
                               value={nameInput}
                               onChange={(e) => setNameInput(e.target.value)}
-                              maxLength={32}
-                              placeholder="Enter new username"
+                              maxLength={MAX_USERNAME_LENGTH}
+                              placeholder="Enter new username (max 14 chars)"
                               disabled={isProcessing}
                               className="flex-1 px-3 py-2 rounded-xl backdrop-blur-md bg-white/80 dark:bg-slate-900/60 border border-white/85 dark:border-white/20 text-xs text-slate-900 dark:text-white placeholder-slate-400 focus:outline-none focus:border-indigo-500 font-bold"
                             />
@@ -964,6 +1026,97 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Device Login QR Code & Adrian Merge (Self Only) */}
+                {isSelf && (
+                  <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-xl space-y-3">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="text-xs font-black text-slate-700 dark:text-slate-200 uppercase tracking-wider flex items-center gap-1.5">
+                        <QrCode className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
+                        <span>Device Login QR Code</span>
+                      </div>
+                      {qrImageUrl && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            setQrImageUrl(null);
+                            setQrExpiresAtMs(null);
+                          }}
+                          className="text-[10px] font-bold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white cursor-pointer"
+                        >
+                          Hide
+                        </button>
+                      )}
+                    </div>
+
+                    {qrError && (
+                      <div className="p-2.5 rounded-xl backdrop-blur-xl bg-rose-500/15 border border-rose-400/40 text-rose-700 dark:text-rose-200 text-[11px] font-semibold">
+                        {qrError}
+                      </div>
+                    )}
+
+                    {qrImageUrl ? (
+                      <div className="flex flex-col items-center gap-2.5 p-3 rounded-2xl backdrop-blur-xl bg-white/75 dark:bg-white/10 border border-white/85 dark:border-white/20">
+                        <img
+                          src={qrImageUrl}
+                          alt="Device Login QR Code"
+                          className="w-44 h-44 rounded-xl shadow-md bg-white p-1.5"
+                        />
+                        <div className="text-[10px] text-center text-slate-600 dark:text-slate-300 font-semibold leading-snug">
+                          Single-use QR code valid for 5 minutes
+                          {qrExpiresAtMs
+                            ? ` (until ${new Date(qrExpiresAtMs).toLocaleTimeString([], {
+                                hour: '2-digit',
+                                minute: '2-digit',
+                              })})`
+                            : ''}
+                          . Scan from Log In on another device.
+                        </div>
+                        <button
+                          type="button"
+                          disabled={qrLoading}
+                          onClick={handleGenerateQrCode}
+                          className="w-full py-2 px-3 rounded-xl backdrop-blur-xl bg-white/75 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 border border-white/85 dark:border-white/20 text-indigo-700 dark:text-indigo-200 text-xs font-bold transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-1.5"
+                        >
+                          <RefreshCw className={`w-3.5 h-3.5 ${qrLoading ? 'animate-spin' : ''}`} />
+                          <span>{qrLoading ? 'Refreshing...' : 'Generate Fresh QR'}</span>
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-2.5">
+                        <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                          Generate a temporary one-time QR code to sign in to {profile.name || 'this account'} from another device without typing your password.
+                        </p>
+                        <button
+                          type="button"
+                          disabled={qrLoading}
+                          onClick={handleGenerateQrCode}
+                          className="w-full py-2.5 px-3 rounded-2xl backdrop-blur-xl bg-indigo-600/90 hover:bg-indigo-500 border border-indigo-400/50 text-white text-xs font-bold shadow transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                        >
+                          <QrCode className="w-3.5 h-3.5" />
+                          <span>{qrLoading ? 'Generating QR...' : 'Show Login QR Code'}</span>
+                        </button>
+                      </div>
+                    )}
+
+                    {['adrian', 'dev_', 'adrian_'].includes((profile.name || '').trim().toLowerCase()) && (
+                      <button
+                        type="button"
+                        disabled={mergingAdrian}
+                        onClick={handleMergeAdrianAccounts}
+                        className="w-full py-2.5 px-3 rounded-2xl backdrop-blur-xl bg-white/65 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-800 dark:text-white text-xs font-bold transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                      >
+                        <GitMerge className={`w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300 ${mergingAdrian ? 'animate-pulse' : ''}`} />
+                        <span>
+                          {mergingAdrian
+                            ? 'Merging Adrian & Dev_...'
+                            : 'Merge Adrian & Dev_ into Adrian_'}
+                        </span>
+                      </button>
+                    )}
+                  </div>
+                )}
 
                 {/* Owned Shop Cosmetics Card — Only shown for items the player owns */}
                 {(() => {

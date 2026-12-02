@@ -28,6 +28,7 @@ import { SoundEditorView } from './components/SoundEditorView';
 import { ChatView } from './components/ChatView';
 import { FetcherView } from './components/FetcherView';
 import { MonitorView } from './components/MonitorView';
+import { FeedbackView } from './components/FeedbackView';
 import { MashupsView, MashupResultsModal, useMashupState } from './components/MashupsView';
 import { findNewOpponent, isMashupActive, leaveMashup, requestRematch } from './services/mashupService';
 import { EmbedPortalView } from './components/EmbedView';
@@ -628,6 +629,15 @@ export default function App() {
     }
 
     if (
+      cleanLowerPath === '/feedback' ||
+      cleanLowerHash === '#feedback' ||
+      cleanLowerHash === '#/feedback'
+    ) {
+      setCurrentView('feedback');
+      return;
+    }
+
+    if (
       cleanLowerPath === '/embed' ||
       cleanLowerHash === '#embed' ||
       cleanLowerHash === '#/embed'
@@ -1195,7 +1205,8 @@ export default function App() {
     currentView === 'fetcher' ||
     currentView === 'monitor' ||
     currentView === 'mashups' ||
-    currentView === 'embed';
+    currentView === 'embed' ||
+    currentView === 'feedback';
 
   return (
     <div className="w-screen h-screen flex overflow-hidden bg-gradient-to-br from-sky-200 via-indigo-100 to-rose-100 dark:from-slate-900 dark:via-indigo-950 dark:to-purple-950 font-sans">
@@ -1285,6 +1296,9 @@ export default function App() {
           }}
           onOpenCubiomas={() => {
             navigateTo('cubiomas', '/cubiomas');
+          }}
+          onOpenFeedback={() => {
+            navigateTo('feedback', '/feedback');
           }}
           activePartyCode={activeParty?.id || null}
         />
@@ -1431,8 +1445,10 @@ export default function App() {
         />
       )}
 
-      {/* 2D. Data Fetcher (/fetcher), Monitor (/monitor), Embed Portal (/embed) */}
+      {/* 2D. Data Fetcher (/fetcher), Monitor (/monitor), Feedback (/feedback), Embed Portal (/embed) */}
       {currentView === 'monitor' && <MonitorView onBack={goHomeScreen} />}
+
+      {currentView === 'feedback' && <FeedbackView onBack={goHomeScreen} />}
 
       {currentView === 'mashups' && <MashupsView avatar={avatar} onBack={goHomeScreen} />}
 
