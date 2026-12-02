@@ -453,7 +453,8 @@ export type AppView =
   | 'embed'
   | 'market'
   | 'cubiomas'
-  | 'feedback';
+  | 'feedback'
+  | 'forums';
 
 export type LeaderboardCategory =
   | 'worldRecords'

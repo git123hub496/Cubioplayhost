@@ -31,6 +31,7 @@ import {
   WifiOff,
   Cloud,
   Swords,
+  HelpCircle,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -112,6 +113,7 @@ interface CubioHomeScreenProps {
   onOpenMashups?: () => void;
   onOpenCubiomas?: () => void;
   onOpenFeedback?: () => void;
+  onOpenForums?: () => void;
   activePartyCode?: string | null;
 }
 
@@ -140,6 +142,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenMashups,
   onOpenCubiomas,
   onOpenFeedback,
+  onOpenForums,
   activePartyCode,
 }) => {
   const theme = useAppTheme();
@@ -569,6 +572,18 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       onClick: () => {
         sounds.playClick();
         setShowSettingsModal(true);
+      },
+    },
+    {
+      id: 'forums',
+      title: 'Forums',
+      subtitle: 'Ask & answer questions',
+      icon: HelpCircle,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        onOpenForums?.();
       },
     },
     {

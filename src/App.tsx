@@ -29,6 +29,7 @@ import { ChatView } from './components/ChatView';
 import { FetcherView } from './components/FetcherView';
 import { MonitorView } from './components/MonitorView';
 import { FeedbackView } from './components/FeedbackView';
+import { ForumsView } from './components/ForumsView';
 import { MashupsView, MashupResultsModal, useMashupState } from './components/MashupsView';
 import { findNewOpponent, isMashupActive, leaveMashup, requestRematch } from './services/mashupService';
 import { EmbedPortalView } from './components/EmbedView';
@@ -634,6 +635,15 @@ export default function App() {
       cleanLowerHash === '#/feedback'
     ) {
       setCurrentView('feedback');
+      return;
+    }
+
+    if (
+      cleanLowerPath === '/forums' ||
+      cleanLowerHash === '#forums' ||
+      cleanLowerHash === '#/forums'
+    ) {
+      setCurrentView('forums');
       return;
     }
 
@@ -1300,6 +1310,9 @@ export default function App() {
           onOpenFeedback={() => {
             navigateTo('feedback', '/feedback');
           }}
+          onOpenForums={() => {
+            navigateTo('forums', '/forums');
+          }}
           activePartyCode={activeParty?.id || null}
         />
       )}
@@ -1449,6 +1462,8 @@ export default function App() {
       {currentView === 'monitor' && <MonitorView onBack={goHomeScreen} />}
 
       {currentView === 'feedback' && <FeedbackView onBack={goHomeScreen} />}
+
+      {currentView === 'forums' && <ForumsView onBack={goHomeScreen} />}
 
       {currentView === 'mashups' && <MashupsView avatar={avatar} onBack={goHomeScreen} />}
 
