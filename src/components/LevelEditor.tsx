@@ -4631,16 +4631,22 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       const rect = btn.getBoundingClientRect();
       const menuWidth = Math.min(288, window.innerWidth - 16);
       const clampedLeft = Math.max(8, Math.min(rect.left, window.innerWidth - menuWidth - 8));
-      const openUpward = rect.top > window.innerHeight * 0.42;
+      const topLimit = isFoldedLayout
+        ? foldable.topHeightPx ?? Math.round(window.innerHeight * 0.5)
+        : window.innerHeight;
+      const openUpward = isFoldedLayout ? rect.top > topLimit * 0.42 : rect.top > window.innerHeight * 0.42;
       if (openUpward) {
+        const minBottomForTopScreen = isFoldedLayout
+          ? Math.max(8, window.innerHeight - topLimit + 8)
+          : 8;
         setMenuPos({
           left: clampedLeft,
-          bottom: Math.max(8, window.innerHeight - rect.top + 8),
+          bottom: Math.max(minBottomForTopScreen, window.innerHeight - rect.top + 8),
         });
       } else {
         setMenuPos({
           left: clampedLeft,
-          top: rect.bottom + 8,
+          top: Math.max(8, Math.min(rect.bottom + 8, topLimit - 140)),
         });
       }
     }
@@ -5451,6 +5457,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         <div
           ref={popoverRef}
           data-gamepad-scope="true"
+          data-foldable-popover="true"
           style={{
             left: menuPos.left,
             ...(menuPos.bottom !== undefined ? { bottom: menuPos.bottom } : { top: menuPos.top }),
@@ -5622,6 +5629,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         <div
           ref={popoverRef}
           data-gamepad-scope="true"
+          data-foldable-popover="true"
           style={{
             left: menuPos.left,
             ...(menuPos.bottom !== undefined ? { bottom: menuPos.bottom } : { top: menuPos.top }),
@@ -10913,8 +10921,12 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         const estimatedH = targetElem ? 380 : 260;
         const vw = typeof window !== 'undefined' ? window.innerWidth : 1200;
         const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+        const topLimit = isFoldedLayout
+          ? foldable.topHeightPx ?? Math.round(vh * 0.5)
+          : vh;
+        const effectiveH = Math.min(estimatedH, Math.max(120, topLimit - 24));
         const clampedLeft = Math.max(12, Math.min(contextMenu.screenX, vw - menuW - 12));
-        const clampedTop = Math.max(12, Math.min(contextMenu.screenY, vh - estimatedH - 12));
+        const clampedTop = Math.max(12, Math.min(contextMenu.screenY, topLimit - effectiveH - 12));
 
         const closeCtx = () => setContextMenu(null);
         const isSpawn = targetElem?.type === 'spawn';
@@ -10927,6 +10939,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         return (
           <div
             ref={contextMenuRef}
+            data-foldable-popover="true"
             onContextMenu={(e) => e.preventDefault()}
             onMouseDown={(e) => e.stopPropagation()}
             style={{ left: `${clampedLeft}px`, top: `${clampedTop}px`, width: `${menuW}px` }}

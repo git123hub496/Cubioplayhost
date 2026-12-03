@@ -98,6 +98,8 @@
 :root {
   color-scheme: light dark;
   --console-rail-w: clamp(148px, 14.2857vw, 280px);
+  --foldable-top-h: env(viewport-segment-height 0 0, 50dvh);
+  --foldable-hinge-h: 0px;
 }
 
 /* Mobile web zoom-out feel so phone screens fit full UI layouts clearly */
@@ -147,6 +149,55 @@ html.console-mode .w-screen {
 html.console-mode .fixed.inset-0:not([data-console-rail="true"]) {
   left: var(--console-rail-w);
   width: auto;
+}
+
+/* Foldable L-Shape Mode: keep popups, drawers, popovers, and toasts scaled cleanly on the top screen */
+html.foldable-mode:not(.console-mode) {
+  font-size: clamp(11px, 1.55dvh, 13.5px);
+}
+
+html.foldable-mode .fixed.inset-0.flex.items-center.justify-center {
+  align-items: center !important;
+  justify-content: center !important;
+  padding-top: 0.5rem !important;
+  padding-left: 0.625rem !important;
+  padding-right: 0.625rem !important;
+  padding-bottom: calc(100dvh - var(--foldable-top-h, 50dvh) + 0.5rem) !important;
+}
+
+html.foldable-mode .fixed.inset-0.flex.items-center.justify-center > *:not(style) {
+  max-height: calc(var(--foldable-top-h, 50dvh) - 1rem) !important;
+  max-width: calc(100vw - 1.25rem);
+  overflow-y: auto !important;
+}
+
+html.foldable-mode .fixed.inset-0.flex:has(> aside),
+html.foldable-mode .fixed.inset-0.flex.justify-end {
+  padding-bottom: calc(100dvh - var(--foldable-top-h, 50dvh)) !important;
+}
+
+html.foldable-mode .fixed.inset-0.flex:has(> aside) > aside,
+html.foldable-mode .fixed.inset-0.flex.justify-end > div {
+  height: var(--foldable-top-h, 50dvh) !important;
+  max-height: var(--foldable-top-h, 50dvh) !important;
+  overflow-y: auto !important;
+}
+
+html.foldable-mode [data-foldable-popover="true"] {
+  max-height: calc(var(--foldable-top-h, 50dvh) - 1rem) !important;
+}
+
+html.foldable-mode [data-foldable-toast="top"] {
+  top: 0.5rem !important;
+  right: 0.5rem !important;
+  max-width: min(calc(100vw - 1rem), 22rem);
+}
+
+html.foldable-mode [data-foldable-toast="bottom"] {
+  top: auto !important;
+  right: 0.5rem !important;
+  bottom: calc(100dvh - var(--foldable-top-h, 50dvh) + 0.5rem) !important;
+  max-width: min(calc(100vw - 1rem), 22rem);
 }
 
 @keyframes cagDanceGroove {

@@ -48,6 +48,7 @@ export function setFoldableMode(mode: FoldableModeOption): void {
   } catch {
     // ignore storage access errors
   }
+  syncFoldableDocumentAttributes();
   window.dispatchEvent(new CustomEvent(FOLDABLE_CHANGED_EVENT, { detail: mode }));
 }
 
@@ -133,6 +134,91 @@ function readHardwareFoldSnapshot(): {
   };
 }
 
+export function syncFoldableDocumentAttributes(): void {
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  const root = document.documentElement;
+  const mode = getFoldableMode();
+  const hw = readHardwareFoldSnapshot();
+  const isConsoleMode = root.classList.contains('console-mode');
+  const isFolded = mode === 'on' ? true : mode === 'off' ? false : hw.hardwareFolded;
+  const shouldEnable = isFolded && !isConsoleMode;
+
+  if (root.classList.contains('foldable-mode') !== shouldEnable) {
+    root.classList.toggle('foldable-mode', shouldEnable);
+  }
+
+  if (shouldEnable) {
+    if (hw.topHeightPx !== null) {
+      root.style.setProperty('--foldable-top-h', `${hw.topHeightPx}px`);
+    } else {
+      root.style.removeProperty('--foldable-top-h');
+    }
+    root.style.setProperty('--foldable-hinge-h', `${hw.hingeHeightPx}px`);
+  } else {
+    root.style.removeProperty('--foldable-top-h');
+    root.style.removeProperty('--foldable-hinge-h');
+  }
+}
+
+export function startFoldableLayoutSync(): () => void {
+  if (typeof window === 'undefined' || typeof document === 'undefined') {
+    return () => {};
+  }
+
+  const refresh = () => {
+    syncFoldableDocumentAttributes();
+  };
+
+  refresh();
+
+  window.addEventListener('resize', refresh);
+  window.addEventListener('orientationchange', refresh);
+  window.addEventListener(FOLDABLE_CHANGED_EVENT, refresh as EventListener);
+
+  const posture = (
+    navigator as unknown as { devicePosture?: DevicePostureLike }
+  ).devicePosture;
+  posture?.addEventListener?.('change', refresh);
+
+  let postureMq: MediaQueryList | null = null;
+  let segmentsMq: MediaQueryList | null = null;
+  try {
+    postureMq = window.matchMedia('(device-posture: folded)');
+    postureMq.addEventListener?.('change', refresh);
+  } catch {
+    postureMq = null;
+  }
+  try {
+    segmentsMq = window.matchMedia('(vertical-viewport-segments: 2)');
+    segmentsMq.addEventListener?.('change', refresh);
+  } catch {
+    segmentsMq = null;
+  }
+
+  let observer: MutationObserver | null = null;
+  try {
+    observer = new MutationObserver(() => {
+      refresh();
+    });
+    observer.observe(document.documentElement, {
+      attributes: true,
+      attributeFilter: ['class'],
+    });
+  } catch {
+    observer = null;
+  }
+
+  return () => {
+    window.removeEventListener('resize', refresh);
+    window.removeEventListener('orientationchange', refresh);
+    window.removeEventListener(FOLDABLE_CHANGED_EVENT, refresh as EventListener);
+    posture?.removeEventListener?.('change', refresh);
+    postureMq?.removeEventListener?.('change', refresh);
+    segmentsMq?.removeEventListener?.('change', refresh);
+    observer?.disconnect();
+  };
+}
+
 export function useFoldableState(): FoldableViewportInfo {
   const [mode, setModeState] = useState<FoldableModeOption>(() => getFoldableMode());
   const [hw, setHw] = useState(() => readHardwareFoldSnapshot());
@@ -143,6 +229,7 @@ export function useFoldableState(): FoldableViewportInfo {
     const refresh = () => {
       setModeState(getFoldableMode());
       setHw(readHardwareFoldSnapshot());
+      syncFoldableDocumentAttributes();
     };
 
     refresh();

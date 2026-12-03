@@ -60,6 +60,7 @@ import {
   normalizeRoomCode,
 } from './services/partyService';
 import { startGlobalGamepadNavigator, useConsoleMode } from './services/gamepadService';
+import { startFoldableLayoutSync } from './services/foldableService';
 import {
   isHalloweenEnabled,
   isChristmasEnabled,
@@ -253,6 +254,11 @@ export default function App() {
   // Global controller / D-pad button navigation across all screens and modals
   useEffect(() => {
     return startGlobalGamepadNavigator();
+  }, []);
+
+  // Sync global foldable screen layout class and top-half CSS variables
+  useEffect(() => {
+    return startFoldableLayoutSync();
   }, []);
 
   // Keep CubioShare Wi-Fi AirDrop receiver connected across screens (zero Firestore quota)
@@ -2045,7 +2051,7 @@ export default function App() {
       )}
       {/* Global In-Tab Chat Notification Toast (outside Play screen) */}
       {globalChatToast && currentView !== 'play' && (
-        <div className="fixed top-4 right-4 z-[60] max-w-sm w-[calc(100vw-2rem)]">
+        <div data-foldable-toast="top" className="fixed top-4 right-4 z-[60] max-w-sm w-[calc(100vw-2rem)]">
           <div className="rounded-2xl backdrop-blur-2xl bg-white/75 dark:bg-slate-900/80 border border-sky-300/70 dark:border-sky-400/40 px-4 py-3 shadow-2xl flex items-center justify-between gap-3 text-slate-900 dark:text-white">
             <div className="flex items-center gap-2.5 min-w-0">
               <div className="w-9 h-9 rounded-xl backdrop-blur-xl bg-sky-500/25 border border-sky-300/60 flex items-center justify-center shrink-0">
@@ -2086,7 +2092,7 @@ export default function App() {
 
       {/* Queued Offline Map Auto-Publish Toast */}
       {publishSyncToast && (
-        <div className="fixed bottom-4 right-4 z-[60] max-w-sm w-[calc(100vw-2rem)]">
+        <div data-foldable-toast="bottom" className="fixed bottom-4 right-4 z-[60] max-w-sm w-[calc(100vw-2rem)]">
           <div className="rounded-2xl backdrop-blur-2xl bg-emerald-500/25 dark:bg-emerald-950/75 border border-emerald-300/65 px-4 py-3 shadow-2xl flex items-center justify-between gap-3 text-slate-900 dark:text-white">
             <div className="flex items-center gap-2.5 min-w-0">
               <Cloud className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0" />
