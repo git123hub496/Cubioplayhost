@@ -83,6 +83,7 @@ import {
   syncUserOwnedMapsFromCloud,
   flushPendingPublishQueue,
   isOnlineNow,
+  isLocalAccountMode,
 } from './services/mapStorage';
 import {
   fetchWorldById,
@@ -186,6 +187,7 @@ export default function App() {
     checkingWorldRecord?: boolean;
     worldRecordResult?: WorldRecordClaimResult | null;
     petsEquippedBlockedWr?: boolean;
+    localAccountBlockedWr?: boolean;
   } | null>(null);
 
   // Authentication & Password Enforcement State
@@ -975,7 +977,7 @@ export default function App() {
     let syncToastTimer: number | null = null;
 
     const runCloudSync = async () => {
-      if (!isOnlineNow()) return;
+      if (!isOnlineNow() || isLocalAccountMode()) return;
       try {
         const res = await flushPendingPublishQueue();
         if (!cancelled && res.publishedIds.length > 0) {
@@ -1141,8 +1143,10 @@ export default function App() {
       const petNamesLabel = hasEquippedPets
         ? equippedPets.map((p) => p.definition.name).join(' & ')
         : '';
+      const localAccountBlockedWr = isLocalAccountMode() || Boolean(targetMap.localOnly);
       const canClaimWorldRecord =
         !isVerificationMode &&
+        !localAccountBlockedWr &&
         clearTimeMs > 0 &&
         Boolean(targetMap.verified);
 
@@ -1183,6 +1187,7 @@ export default function App() {
         checkingWorldRecord: canClaimWorldRecord,
         worldRecordResult: null,
         petsEquippedBlockedWr: hasEquippedPets,
+        localAccountBlockedWr,
       });
 
       if (canClaimWorldRecord) {
@@ -1832,6 +1837,7 @@ export default function App() {
           checkingWorldRecord={victoryData.checkingWorldRecord}
           worldRecordResult={victoryData.worldRecordResult}
           petsEquippedBlockedWr={Boolean(victoryData.petsEquippedBlockedWr)}
+          localAccountBlockedWr={Boolean(victoryData.localAccountBlockedWr)}
           party={activeParty}
           onSelectPartyWorldStage={
             activeParty && activeParty.worldData && activeParty.hostId === getPartyPlayerId()

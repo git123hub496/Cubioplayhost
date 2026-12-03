@@ -222,7 +222,7 @@ function saveWalletLocally(
 let cloudSaveTimer: number | null = null;
 
 function scheduleWalletCloudSync(profileId: string, wallet: PlayerPetWallet): void {
-  if (!profileId) return;
+  if (!profileId || profileId.startsWith('loc_') || getMyProfile().isLocalAccount) return;
   if (cloudSaveTimer !== null) {
     window.clearTimeout(cloudSaveTimer);
     cloudSaveTimer = null;
@@ -238,6 +238,9 @@ export function persistWalletToCloud(
   wallet: PlayerPetWallet
 ): Promise<{ ok: boolean; error?: string }> {
   if (!profileId) return Promise.resolve({ ok: false, error: 'Missing profile ID.' });
+  if (profileId.startsWith('loc_') || getMyProfile().isLocalAccount) {
+    return Promise.resolve({ ok: true });
+  }
   if (cloudSaveTimer !== null) {
     window.clearTimeout(cloudSaveTimer);
     cloudSaveTimer = null;
@@ -383,6 +386,9 @@ export async function syncPetWalletFromCloud(): Promise<PlayerPetWallet> {
   const profile = getMyProfile();
   const startEpoch = getMutationEpoch(profile.id);
   const initialLocal = getPetWallet();
+  if (profile.isLocalAccount || profile.id.startsWith('loc_')) {
+    return initialLocal;
+  }
 
   try {
     const snap = await getDoc(doc(db, 'profiles', profile.id));

@@ -4,6 +4,7 @@ import {
   generateMapId,
   getCurrentUsername,
   getMyCreatorId,
+  isLocalAccountMode,
   saveLocalMap,
 } from './mapStorage';
 
@@ -342,6 +343,18 @@ export function setCubioShareReceiveEnabled(enabled: boolean) {
 }
 
 export function sendMapViaCubioShare(targetPeerId: string, map: GameMap): boolean {
+  if (isLocalAccountMode() || map.localOnly) {
+    outgoingByPeer[targetPeerId] = {
+      transferId: `err_${Date.now()}`,
+      targetPeerId,
+      mapTitle: map.title || 'Untitled Map',
+      status: 'failed',
+      error: 'Local accounts cannot share maps. Make your account public in Settings first.',
+      updatedAt: Date.now(),
+    };
+    notify();
+    return false;
+  }
   if (!ws || ws.readyState !== WebSocket.OPEN) {
     outgoingByPeer[targetPeerId] = {
       transferId: `err_${Date.now()}`,

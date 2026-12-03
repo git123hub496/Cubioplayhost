@@ -21,6 +21,7 @@ import {
   fetchUserMaps,
   getCurrentUsername,
   getMyCreatorId,
+  isLocalAccountMode,
 } from '../services/mapStorage';
 import { toggleMessageReaction } from '../services/chatService';
 import { sounds } from '../services/sound';
@@ -235,16 +236,19 @@ export const ShareMapModal: React.FC<{
 
   useEffect(() => {
     let cancelled = false;
+    const isLocal = isLocalAccountMode();
     fetchUserMaps(getCurrentUsername(), getMyCreatorId())
       .then((list) => {
-        if (!cancelled) setMyMaps(list.filter((m) => m.verified));
+        if (!cancelled) {
+          setMyMaps(isLocal ? [] : list.filter((m) => m.verified && !m.localOnly));
+        }
       })
       .catch(() => {
         if (!cancelled) setMyMaps([]);
       });
     fetchAllExploreMaps(false)
       .then((list) => {
-        if (!cancelled) setAllMaps(list.filter((m) => m.verified));
+        if (!cancelled) setAllMaps(list.filter((m) => m.verified && !m.localOnly));
       })
       .catch(() => {
         if (!cancelled) setAllMaps([]);

@@ -20,7 +20,7 @@ import {
   ThemeType,
   ThemeZone,
 } from '../types';
-import { getCurrentUsername, getMapIdCandidates, getMyCreatorId } from './mapStorage';
+import { getCurrentUsername, getMapIdCandidates, getMyCreatorId, isLocalAccountMode } from './mapStorage';
 import { censorMapTitleForDisplay } from './profanityFilter';
 import { stripLocalSkinFromAvatar } from './avatarStyle';
 
@@ -1034,6 +1034,7 @@ export async function saveCollabDraftToCloud(
   opts?: { revision?: number; updatedById?: string; updatedByName?: string }
 ): Promise<boolean> {
   if (!map || !map.id) return false;
+  if (isLocalAccountMode() || map.localOnly) return false;
   const isShared = Boolean(
     map.isSharedCollab ||
       (map.collaborators && map.collaborators.length > 1) ||
@@ -1254,6 +1255,11 @@ export async function shareMapWithUser(
   targetUser: { id: string; name: string; avatar: AvatarConfig },
   scope: CollabScope = activeScope
 ): Promise<{ collaborators: MapCollaborator[]; collaboratorIds: string[]; session?: MapCollabSession }> {
+  if (isLocalAccountMode() || map.localOnly) {
+    throw new Error(
+      'Local accounts cannot share maps with other players. Make your account public in Settings first.'
+    );
+  }
   const cleanOwnerAvatar = stripLocalSkinFromAvatar(ownerAvatar);
   const cleanTargetUser = {
     ...targetUser,

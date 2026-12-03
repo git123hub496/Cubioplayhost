@@ -33,6 +33,7 @@ interface VictoryModalProps {
   checkingWorldRecord?: boolean;
   worldRecordResult?: WorldRecordClaimResult | null;
   petsEquippedBlockedWr?: boolean;
+  localAccountBlockedWr?: boolean;
   party?: PartyData | null;
   onSelectPartyWorldStage?: (stageIndex: number) => void;
   worldProgress?: {
@@ -60,6 +61,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   checkingWorldRecord = false,
   worldRecordResult = null,
   petsEquippedBlockedWr = false,
+  localAccountBlockedWr = false,
   party = null,
   onSelectPartyWorldStage,
   worldProgress = null,
@@ -77,7 +79,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   const isPartyHost = Boolean(party && party.hostId === myPartyPlayerId);
   const celebratedWrRef = useRef(false);
 
-  const wonWorldRecord = Boolean(!isVerificationMode && worldRecordResult?.wonWorldRecord);
+  const wonWorldRecord = Boolean(!isVerificationMode && !localAccountBlockedWr && worldRecordResult?.wonWorldRecord);
   const isPetWrRun = Boolean(worldRecordResult?.isPetWorldRecord || petsEquippedBlockedWr);
   const resolvedStarTotal =
     typeof starCoinsTotal === 'number' && starCoinsTotal > 0
@@ -338,10 +340,15 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           </div>
         )}
 
-        {/* Map World Record / Pet WR Status Bar (when not won or still checking) */}
-        {!isVerificationMode && !wonWorldRecord && (checkingWorldRecord || activeWrTimeMs > 0) && (
+        {/* Map World Record / Pet WR Status Bar (when not won, still checking, or blocked for local accounts) */}
+        {!isVerificationMode && !wonWorldRecord && (checkingWorldRecord || activeWrTimeMs > 0 || localAccountBlockedWr) && (
           <div className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/[0.07] border border-white/80 dark:border-white/15 flex items-center justify-between gap-3 text-xs shadow-sm">
-            {checkingWorldRecord ? (
+            {localAccountBlockedWr ? (
+              <div className="w-full flex items-center justify-center gap-2 text-slate-700 dark:text-slate-200 font-bold">
+                <Trophy className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
+                <span>Local Account · World Records require a public account in Settings</span>
+              </div>
+            ) : checkingWorldRecord ? (
               <div className="w-full flex items-center justify-center gap-2 text-slate-600 dark:text-slate-300 font-bold">
                 <Loader2 className="w-3.5 h-3.5 animate-spin text-amber-500" />
                 <span>{isPetWrRun ? 'Checking Pet World Record...' : 'Checking World Record...'}</span>

@@ -1,6 +1,7 @@
 // Party real-time multiplayer service (Rooms Wi-Fi LAN & Online WebRTC P2P + Relay & Static Cloud Fallback)
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import { stripLocalSkinFromAvatar } from './avatarStyle';
+import { isLocalAccountMode } from './mapStorage';
 
 export const DEFAULT_AVATAR: AvatarConfig = {
   name: 'Player',
@@ -2120,6 +2121,10 @@ export async function shareCatalogToParty(
   worlds: GameWorld[]
 ) {
   if (!partyCode) return;
+  if (isLocalAccountMode()) return;
+  const shareableMaps = maps.filter((m) => !m.localOnly);
+  const shareableWorlds = worlds.filter((w) => !w.localOnly);
+  if (shareableMaps.length === 0 && shareableWorlds.length === 0) return;
   const cleanCode = normalizeRoomCode(partyCode);
   if (ws && ws.readyState === WebSocket.OPEN) {
     try {
@@ -2127,8 +2132,8 @@ export async function shareCatalogToParty(
         type: 'share_catalog',
         code: cleanCode,
         playerId: getPartyPlayerId(),
-        maps: maps.slice(0, 30),
-        worlds: worlds.slice(0, 15),
+        maps: shareableMaps.slice(0, 30),
+        worlds: shareableWorlds.slice(0, 15),
       });
     } catch {}
   } else if (activeParty && cloudRoomMode) {
@@ -2138,11 +2143,11 @@ export async function shareCatalogToParty(
       ...activeParty,
       peerMaps: {
         ...(activeParty.peerMaps || {}),
-        [myId]: { ownerId: myId, ownerName: myName, maps: maps.slice(0, 18) },
+        [myId]: { ownerId: myId, ownerName: myName, maps: shareableMaps.slice(0, 18) },
       },
       peerWorlds: {
         ...(activeParty.peerWorlds || {}),
-        [myId]: { ownerId: myId, ownerName: myName, worlds: worlds.slice(0, 10) },
+        [myId]: { ownerId: myId, ownerName: myName, worlds: shareableWorlds.slice(0, 10) },
       },
       updatedAt: new Date().toISOString(),
     };
@@ -2157,6 +2162,10 @@ export async function suggestPartyMap(
   stageIndex?: number
 ) {
   if (!partyCode || (!mapData && !worldData)) return;
+  if (mapData?.localOnly || worldData?.localOnly) return;
+  if (isLocalAccountMode() && (mapData?.authorId === getPartyPlayerId() || worldData?.authorId === getPartyPlayerId())) {
+    return;
+  }
   const cleanCode = normalizeRoomCode(partyCode);
   if (ws && ws.readyState === WebSocket.OPEN) {
     try {
@@ -2235,6 +2244,7 @@ export async function updatePartySettings(
   }
 ) {
   if (!partyCode) return;
+  if (updates.mapData?.localOnly || updates.worldData?.localOnly) return;
   const cleanCode = normalizeRoomCode(partyCode);
   if (ws && ws.readyState === WebSocket.OPEN) {
     await sendWsPayload({

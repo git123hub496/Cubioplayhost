@@ -16,10 +16,14 @@ import {
   useLowRamMode,
 } from '../services/fpsService';
 import { useLiquidGlass } from '../services/liquidGlassService';
+import { useFoldableState, FoldableModeOption } from '../services/foldableService';
 import {
-  FoldableModeOption,
-  useFoldableState,
-} from '../services/foldableService';
+  isCurrentAccountLocal,
+  upgradeLocalAccountToPublic,
+  validateNewUsername,
+  MAX_USERNAME_LENGTH,
+} from '../services/authService';
+import { getMyProfile } from '../services/profileService';
 import { sounds } from '../services/sound';
 import {
   SlidersHorizontal,
@@ -71,6 +75,64 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const detectedLowRamHardware = isDeviceLowRamHardware();
   const liquidGlass = useLiquidGlass();
   const foldable = useFoldableState();
+  const [isLocalAcc, setIsLocalAcc] = useState(() => isCurrentAccountLocal());
+  const [publicUsername, setPublicUsername] = useState(() => getMyProfile().name || '');
+  const [publicPassword, setPublicPassword] = useState('');
+  const [publicConfirmPassword, setPublicConfirmPassword] = useState('');
+  const [publicUpgradeBusy, setPublicUpgradeBusy] = useState(false);
+  const [publicUpgradeError, setPublicUpgradeError] = useState<string | null>(null);
+  const [publicUpgradeSuccess, setPublicUpgradeSuccess] = useState<string | null>(null);
+
+  React.useEffect(() => {
+    const syncAccountType = () => {
+      const local = isCurrentAccountLocal();
+      setIsLocalAcc(local);
+      if (local) {
+        setPublicUsername((prev) => prev || getMyProfile().name || '');
+      }
+    };
+    window.addEventListener('cag_auth_changed', syncAccountType);
+    window.addEventListener('cag_profile_update', syncAccountType);
+    return () => {
+      window.removeEventListener('cag_auth_changed', syncAccountType);
+      window.removeEventListener('cag_profile_update', syncAccountType);
+    };
+  }, []);
+
+  const handleMakeAccountPublic = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setPublicUpgradeError(null);
+    setPublicUpgradeSuccess(null);
+
+    const err = validateNewUsername(publicUsername);
+    if (err) {
+      setPublicUpgradeError(err);
+      return;
+    }
+    if (publicPassword.trim().length < 4) {
+      setPublicUpgradeError('Password must be at least 4 characters.');
+      return;
+    }
+    if (publicPassword !== publicConfirmPassword) {
+      setPublicUpgradeError('Passwords do not match.');
+      return;
+    }
+
+    setPublicUpgradeBusy(true);
+    sounds.playClick();
+    const res = await upgradeLocalAccountToPublic(publicUsername, publicPassword);
+    setPublicUpgradeBusy(false);
+
+    if (!res.success) {
+      setPublicUpgradeError(res.error || 'Could not make account public.');
+      return;
+    }
+
+    setPublicPassword('');
+    setPublicConfirmPassword('');
+    setIsLocalAcc(false);
+    setPublicUpgradeSuccess('Account is now public! You can now publish maps and set World Records.');
+  };
 
   if (showMergeAccounts) {
     return (
@@ -137,6 +199,86 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         </div>
       ) : (
         <div className="mt-5 space-y-4">
+          {/* Make Local Account Public Card */}
+          {(isLocalAcc || publicUpgradeSuccess) && (
+            <form
+              onSubmit={handleMakeAccountPublic}
+              className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg space-y-3.5"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-3 rounded-2xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shadow-sm text-indigo-600 dark:text-indigo-300">
+                    <Globe className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-slate-900 dark:text-white flex items-center gap-2">
+                      <span>{isLocalAcc ? 'Local Account (Browser Storage Only)' : 'Public Cloud Account'}</span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      {isLocalAcc
+                        ? 'Your maps save only to browser storage, cannot publish to the cloud, nobody else can play them, and World Records are disabled. Make your account public below when ready.'
+                        : 'Your account is now public and synced to the cloud.'}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {publicUpgradeError && (
+                <div className="p-3 rounded-2xl backdrop-blur-xl bg-rose-500/15 border border-rose-400/45 text-rose-800 dark:text-rose-200 text-xs font-bold">
+                  {publicUpgradeError}
+                </div>
+              )}
+
+              {publicUpgradeSuccess && (
+                <div className="p-3 rounded-2xl backdrop-blur-xl bg-emerald-500/15 border border-emerald-400/45 text-emerald-800 dark:text-emerald-200 text-xs font-bold">
+                  {publicUpgradeSuccess}
+                </div>
+              )}
+
+              {isLocalAcc && (
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                  <input
+                    type="text"
+                    value={publicUsername}
+                    onChange={(e) => setPublicUsername(e.target.value)}
+                    maxLength={MAX_USERNAME_LENGTH}
+                    placeholder="Public username (2-14 chars)"
+                    required
+                    className="px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 text-xs font-semibold text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:border-indigo-500"
+                  />
+                  <input
+                    type="password"
+                    value={publicPassword}
+                    onChange={(e) => setPublicPassword(e.target.value)}
+                    placeholder="Create password (min 4 chars)"
+                    required
+                    className="px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 text-xs font-semibold text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:border-indigo-500"
+                  />
+                  <input
+                    type="password"
+                    value={publicConfirmPassword}
+                    onChange={(e) => setPublicConfirmPassword(e.target.value)}
+                    placeholder="Confirm password"
+                    required
+                    className="px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 text-xs font-semibold text-slate-900 dark:text-white placeholder-slate-400 outline-none focus:border-indigo-500"
+                  />
+                </div>
+              )}
+
+              {isLocalAcc && (
+                <div className="flex justify-end">
+                  <button
+                    type="submit"
+                    disabled={publicUpgradeBusy}
+                    className="px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-indigo-600/90 hover:bg-indigo-500 disabled:opacity-50 text-white text-xs font-black shadow-sm transition cursor-pointer"
+                  >
+                    {publicUpgradeBusy ? 'Making Account Public...' : 'Make Account Public'}
+                  </button>
+                </div>
+              )}
+            </form>
+          )}
+
           {/* Install App Card (auto-hides if already installed) */}
           <PWAInstallButton variant="full" />
 
@@ -447,7 +589,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               <Lock className="w-5 h-5 text-emerald-600 dark:text-emerald-300 mb-2.5" />
               <div className="text-sm font-black text-slate-900 dark:text-white">Account</div>
               <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                Login, email &amp; password
+                {isLocalAcc ? 'Local account · switch or log in' : 'Login, email & password'}
               </div>
             </button>
 

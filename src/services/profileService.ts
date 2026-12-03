@@ -86,9 +86,30 @@ function resolvePersistentProfileId(): string {
   return freshId;
 }
 
+function isStoredLocalAccountFlag(): boolean {
+  try {
+    const rawAuth = localStorage.getItem(AUTH_STORAGE_KEY);
+    if (rawAuth) {
+      const parsedAuth = JSON.parse(rawAuth);
+      if (parsedAuth?.isLocal === true) return true;
+      if (typeof parsedAuth?.profileId === 'string' && parsedAuth.profileId.startsWith('loc_')) return true;
+    }
+  } catch {}
+  try {
+    const rawProfile = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (rawProfile) {
+      const parsedProfile = JSON.parse(rawProfile);
+      if (parsedProfile?.isLocalAccount === true) return true;
+      if (typeof parsedProfile?.id === 'string' && parsedProfile.id.startsWith('loc_')) return true;
+    }
+  } catch {}
+  return false;
+}
+
 export function getMyProfile(): PlayerProfile {
   const myId = resolvePersistentProfileId();
   const storedAvatar = getStoredAvatarFallback();
+  const authIsLocal = isStoredLocalAccountFlag();
 
   try {
     const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
@@ -101,6 +122,7 @@ export function getMyProfile(): PlayerProfile {
       };
       const resolvedName =
         String(parsed.name || mergedAvatar.name || 'Player').trim() || 'Player';
+      const isLocal = Boolean(parsed.isLocalAccount || authIsLocal || myId.startsWith('loc_'));
       return {
         id: myId,
         name: resolvedName,
@@ -108,13 +130,14 @@ export function getMyProfile(): PlayerProfile {
           ...mergedAvatar,
           name: mergedAvatar.name || resolvedName,
         }),
-        isPublic: parsed.isPublic !== undefined ? Boolean(parsed.isPublic) : true,
+        isPublic: isLocal ? false : parsed.isPublic !== undefined ? Boolean(parsed.isPublic) : true,
         mapsCleared: Number(parsed.mapsCleared || 0),
         mapsCreated: Number(parsed.mapsCreated || 0),
         partiesPlayed: Number(parsed.partiesPlayed || 0),
         partiesWon: Number(parsed.partiesWon || 0),
         addonsCreated: Number(parsed.addonsCreated || 0),
         cubiomas2026Completed: Boolean(parsed.cubiomas2026Completed),
+        ...(isLocal ? { isLocalAccount: true } : {}),
         updatedAt: String(parsed.updatedAt || new Date().toISOString()),
       };
     }
@@ -161,12 +184,19 @@ export async function saveMyProfile(
     name: resolvedName,
   };
 
+  const isLocal = Boolean(
+    updates.isLocalAccount === true ||
+      (updates.isLocalAccount !== false && (current.isLocalAccount || isStoredLocalAccountFlag() || (updates.id || current.id).startsWith('loc_')))
+  );
+
   const updated: PlayerProfile = {
     ...current,
     ...updates,
     id: updates.id || current.id,
     name: resolvedName,
     avatar: nextAvatar,
+    isPublic: isLocal ? false : (updates.isPublic !== undefined ? Boolean(updates.isPublic) : current.isPublic),
+    ...(isLocal ? { isLocalAccount: true } : { isLocalAccount: false }),
     updatedAt: new Date().toISOString(),
   };
 
@@ -178,6 +208,10 @@ export async function saveMyProfile(
     localStorage.setItem('cag_party_player_id', updated.id);
     window.dispatchEvent(new CustomEvent('cag_profile_update'));
   } catch {}
+
+  if (isLocal) {
+    return updated;
+  }
 
   const avatarJson = JSON.stringify(stripLocalSkinFromAvatar(updated.avatar));
   const path = `profiles/${updated.id}`;
@@ -372,6 +406,9 @@ export async function fetchPublicProfile(
 
 export async function syncMyProfileFromCloud(): Promise<PlayerProfile> {
   const current = getMyProfile();
+  if (current.isLocalAccount || isStoredLocalAccountFlag() || current.id.startsWith('loc_')) {
+    return current;
+  }
   try {
     const snap = await getDoc(doc(db, 'profiles', current.id));
     if (snap.exists()) {

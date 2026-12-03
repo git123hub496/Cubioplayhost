@@ -41,6 +41,8 @@ import {
   consumePendingEmailLinkNotice,
   createQrLoginTicket,
   loginWithQrToken,
+  createLocalAccount,
+  isCurrentAccountLocal,
   validateNewUsername,
   MAX_USERNAME_LENGTH,
   EmailStatusResult,
@@ -50,7 +52,7 @@ import { AvatarConfig } from '../types';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 
 interface AuthModalProps {
-  initialMode?: 'secure' | 'login' | 'register';
+  initialMode?: 'secure' | 'login' | 'register' | 'local';
   forcedSecure?: boolean;
   onClose?: () => void;
   onAuthenticated?: (avatar?: AvatarConfig) => void;
@@ -61,7 +63,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   onClose,
   onAuthenticated,
 }) => {
-  const [mode, setMode] = useState<'secure' | 'login' | 'register' | 'reset'>(initialMode);
+  const [mode, setMode] = useState<'secure' | 'login' | 'register' | 'reset' | 'local'>(initialMode);
+  const [isLocalActive, setIsLocalActive] = useState(() => isCurrentAccountLocal());
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -156,6 +159,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       void refreshCurrentEmailStatus();
     }
     const onAuthChanged = () => {
+      setIsLocalActive(isCurrentAccountLocal());
       applyPendingEmailLinkState();
       if (mode === 'secure') {
         void refreshCurrentEmailStatus();
@@ -400,6 +404,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         onClose?.();
       }, 320);
     }
+  };
+
+  const handleCreateLocalAccount = (e: React.FormEvent) => {
+    e.preventDefault();
+    setErrorMessage(null);
+    setSuccessMessage(null);
+
+    const usernameErr = validateNewUsername(username);
+    if (usernameErr) {
+      setErrorMessage(usernameErr);
+      return;
+    }
+
+    sounds.playClick();
+    const res = createLocalAccount(username);
+    if (!res.success) {
+      setErrorMessage(res.error || 'Could not create local account.');
+      return;
+    }
+
+    setSuccessMessage('Local account created! Saved to browser storage only.');
+    setTimeout(() => {
+      onAuthenticated?.(res.profile?.avatar);
+      onClose?.();
+    }, 220);
   };
 
   const handleRegister = async (e: React.FormEvent) => {
@@ -982,6 +1011,16 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         {/* Mode: Secure Account / Email Verification / Password */}
         {mode === 'secure' && (
           <div className="space-y-5">
+            {isLocalActive && (
+              <div className="p-4 rounded-2xl backdrop-blur-xl bg-amber-500/15 border border-amber-400/45 text-xs text-slate-800 dark:text-amber-100 leading-relaxed space-y-1.5">
+                <div className="font-black text-slate-900 dark:text-white">
+                  Local Account Active (Browser Storage Only)
+                </div>
+                <p>
+                  This account is stored only in your browser. Your maps cannot publish to the cloud, nobody else can play them, and World Records are disabled. Open Settings to make this account public later.
+                </p>
+              </div>
+            )}
             {/* Link & Verify Email Card */}
             <form
               onSubmit={handleVerifyAndLinkEmail}
@@ -1432,6 +1471,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             {googleButtonBlock}
 
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => {
+                sounds.playClick();
+                setErrorMessage(null);
+                setSuccessMessage(null);
+                setMode('local');
+              }}
+              className="w-full py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-white/60 hover:bg-white/85 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              <User className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
+              <span>Make a Local Account</span>
+            </button>
+
             <div className="flex items-center justify-between text-xs pt-2">
               <button
                 type="button"
@@ -1690,6 +1744,21 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
             {googleButtonBlock}
 
+            <button
+              type="button"
+              disabled={isSubmitting}
+              onClick={() => {
+                sounds.playClick();
+                setErrorMessage(null);
+                setSuccessMessage(null);
+                setMode('local');
+              }}
+              className="w-full py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-white/60 hover:bg-white/85 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+            >
+              <User className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
+              <span>Make a Local Account</span>
+            </button>
+
             <div className="text-center pt-2">
               <button
                 type="button"
@@ -1700,6 +1769,74 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 className="text-xs text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition cursor-pointer font-semibold"
               >
                 Already have an account? Log in
+              </button>
+            </div>
+          </form>
+        )}
+
+        {/* Mode: Make a Local Account */}
+        {mode === 'local' && (
+          <form onSubmit={handleCreateLocalAccount} className="space-y-4">
+            <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 text-xs text-slate-700 dark:text-slate-200 leading-relaxed space-y-1.5">
+              <div className="font-black text-slate-900 dark:text-white">
+                Make a Local Account
+              </div>
+              <p>
+                Everything saves to browser storage on this device only. Your maps cannot publish to the cloud, nobody else can play them, and you cannot get World Records. You can make this account public in Settings later.
+              </p>
+            </div>
+
+            <div>
+              <label className="text-xs font-bold text-slate-700 dark:text-slate-200 block mb-1">
+                Choose Local Username
+              </label>
+              <div className="relative">
+                <input
+                  type="text"
+                  value={username}
+                  onChange={(e) => setUsername(e.target.value)}
+                  maxLength={MAX_USERNAME_LENGTH}
+                  placeholder="Username (2-14 characters)"
+                  required
+                  className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-slate-900/60 border border-white/90 dark:border-white/20 focus:border-indigo-500 text-slate-900 dark:text-white placeholder-slate-400 text-xs outline-none transition pl-9"
+                />
+                <User className="w-4 h-4 text-slate-400 absolute left-3 top-2.5" />
+              </div>
+            </div>
+
+            <button
+              type="submit"
+              className="w-full py-3 rounded-2xl backdrop-blur-xl bg-indigo-600 hover:bg-indigo-500 text-white font-black text-xs shadow-lg transition cursor-pointer flex items-center justify-center gap-2"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Make a Local Account</span>
+            </button>
+
+            <div className="flex items-center justify-between text-xs pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setErrorMessage(null);
+                  setSuccessMessage(null);
+                  setMode('register');
+                }}
+                className="inline-flex items-center gap-1.5 text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white transition cursor-pointer font-semibold"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Create cloud account instead</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setErrorMessage(null);
+                  setSuccessMessage(null);
+                  setMode('login');
+                }}
+                className="text-indigo-700 dark:text-indigo-300 hover:text-indigo-600 dark:hover:text-indigo-200 transition cursor-pointer font-bold"
+              >
+                Log in
               </button>
             </div>
           </form>

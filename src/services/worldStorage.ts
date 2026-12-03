@@ -12,7 +12,7 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { GameWorld, GameMap, WorldLevelEntry } from '../types';
-import { fetchMapById, getMyCreatorId } from './mapStorage';
+import { fetchMapById, getMyCreatorId, isLocalAccountMode } from './mapStorage';
 import {
   censorMapTitleForDisplay,
   isCensoredMapTitle,
@@ -46,11 +46,14 @@ export function saveLocalWorld(world: GameWorld): void {
   const safeTitle = isCensoredMapTitle(world.title)
     ? censorMapTitleForDisplay(world.title, 'Untitled World')
     : world.title;
+  const isLocal = isLocalAccountMode();
+  const myId = getMyCreatorId();
   const worlds = getLocalWorlds();
   const idx = worlds.findIndex((w) => w.id === world.id);
   const updated: GameWorld = {
     ...world,
     title: safeTitle,
+    ...(isLocal ? { authorId: myId, published: false, localOnly: true } : {}),
     updatedAt: new Date().toISOString(),
   };
   if (idx >= 0) {
@@ -71,7 +74,9 @@ export function deleteLocalWorld(worldId: string): void {
 }
 
 export async function deleteWorldFromEverywhere(worldId: string): Promise<void> {
+  const target = getLocalWorlds().find((w) => w.id === worldId);
   deleteLocalWorld(worldId);
+  if (isLocalAccountMode() || target?.localOnly) return;
   try {
     await deleteDoc(doc(db, 'worlds', worldId));
   } catch {}
@@ -146,6 +151,11 @@ export async function resolveWorldStageMap(entry: WorldLevelEntry): Promise<Game
 }
 
 export async function publishWorldToCloud(world: GameWorld): Promise<GameWorld> {
+  if (isLocalAccountMode() || world.localOnly) {
+    throw new Error(
+      'Local accounts cannot publish worlds to the cloud. Make your account public in Settings first.'
+    );
+  }
   if (isCensoredMapTitle(world.title)) {
     throw new Error('World name contains inappropriate language and cannot be published.');
   }
@@ -214,10 +224,10 @@ export async function fetchAllExploreWorlds(forceRefresh = false): Promise<GameW
   const runFetch = async (): Promise<GameWorld[]> => {
     const byId = new Map<string, GameWorld>();
     for (const cached of getCachedExploreWorlds()) {
-      byId.set(cached.id, cached);
+      if (!cached.localOnly) byId.set(cached.id, cached);
     }
     for (const local of getLocalWorlds()) {
-      byId.set(local.id, local);
+      if (!local.localOnly) byId.set(local.id, local);
     }
 
     try {
@@ -252,7 +262,12 @@ export async function fetchAllExploreWorlds(forceRefresh = false): Promise<GameW
 }
 
 export async function fetchWorldById(worldId: string): Promise<GameWorld | null> {
-  const local = getLocalWorlds().find((w) => w.id.toLowerCase() === worldId.toLowerCase());
+  const myId = getMyCreatorId();
+  const rawLocal = getLocalWorlds().find((w) => w.id.toLowerCase() === worldId.toLowerCase());
+  const local = rawLocal && rawLocal.localOnly && rawLocal.authorId !== myId ? undefined : rawLocal;
+  if (local?.localOnly) {
+    return local;
+  }
   try {
     const snap = await getDoc(doc(db, 'worlds', worldId));
     if (snap.exists()) {

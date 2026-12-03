@@ -268,6 +268,7 @@ export interface GameMap {
   createdAt: string;
   isAiGenerated?: boolean;
   aiPrompt?: string;
+  localOnly?: boolean;
 }
 
 export interface WorldRecordClaimResult {
@@ -306,6 +307,7 @@ export interface GameWorld {
   published: boolean;
   createdAt: string;
   updatedAt: string;
+  localOnly?: boolean;
 }
 
 export type EyeStyle =
@@ -653,6 +655,7 @@ export interface PlayerProfile {
   partiesWon: number;
   addonsCreated: number;
   cubiomas2026Completed?: boolean;
+  isLocalAccount?: boolean;
   updatedAt: string;
 }
 

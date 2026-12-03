@@ -150,6 +150,7 @@ export interface StoredAuthSession {
   hasPassword: boolean;
   authenticated: boolean;
   authProvider?: AuthProviderType;
+  isLocal?: boolean;
 }
 
 export function getStoredAuthSession(): StoredAuthSession | null {
@@ -160,6 +161,21 @@ export function getStoredAuthSession(): StoredAuthSession | null {
     }
   } catch {}
   return null;
+}
+
+export function isCurrentAccountLocal(): boolean {
+  const session = getStoredAuthSession();
+  if (session?.isLocal === true) return true;
+  if (typeof session?.profileId === 'string' && session.profileId.startsWith('loc_')) return true;
+  try {
+    const rawProfile = localStorage.getItem('cag_player_profile');
+    if (rawProfile) {
+      const parsed = JSON.parse(rawProfile);
+      if (parsed?.isLocalAccount === true) return true;
+      if (typeof parsed?.id === 'string' && parsed.id.startsWith('loc_')) return true;
+    }
+  } catch {}
+  return false;
 }
 
 export function saveStoredAuthSession(session: StoredAuthSession) {
@@ -185,6 +201,10 @@ export async function checkCurrentAccountHasPassword(): Promise<{
   const profile = getMyProfile();
   const profileId = profile.id;
   const username = profile.name || 'Player';
+
+  if (isCurrentAccountLocal()) {
+    return { hasPassword: false, username, profileId };
+  }
 
   const session = getStoredAuthSession();
   if (session && session.profileId === profileId && session.hasPassword) {
@@ -244,6 +264,12 @@ export async function setAccountPassword(
   password: string,
   onProgress?: AuthProgressCallback
 ): Promise<{ success: boolean; profile?: PlayerProfile; error?: string }> {
+  if (isCurrentAccountLocal()) {
+    return {
+      success: false,
+      error: 'Local accounts only save to browser storage. Make your account public in Settings first.',
+    };
+  }
   if (!password || password.trim().length < 4) {
     return { success: false, error: 'Password must be at least 4 characters long.' };
   }
@@ -581,6 +607,242 @@ export async function checkUsernameExists(username: string): Promise<boolean> {
   }
 }
 
+// Create a browser-only Local Account (no cloud writes, no cloud map publishing, no World Records)
+export function createLocalAccount(
+  usernameInput: string
+): { success: boolean; profile?: PlayerProfile; error?: string } {
+  const trimmedUser = usernameInput.trim();
+  const usernameErr = validateNewUsername(trimmedUser);
+  if (usernameErr) {
+    return { success: false, error: usernameErr };
+  }
+
+  const localProfileId = `loc_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+  const now = new Date().toISOString();
+
+  const localAvatar: AvatarConfig = attachLocalSkinToAvatar({
+    name: trimmedUser,
+    color: '#ffffff',
+    eyeStyle: 'normal',
+    hat: 'none',
+    trail: 'none',
+  });
+
+  const localProfile: PlayerProfile = {
+    id: localProfileId,
+    name: trimmedUser,
+    avatar: localAvatar,
+    isPublic: false,
+    isLocalAccount: true,
+    mapsCleared: 0,
+    mapsCreated: 0,
+    partiesPlayed: 0,
+    partiesWon: 0,
+    addonsCreated: 0,
+    updatedAt: now,
+  };
+
+  try {
+    localStorage.removeItem('cag_local_password_hash');
+    localStorage.removeItem('cag_account_email');
+    localStorage.setItem('cag_owned_map_ids', JSON.stringify([]));
+    localStorage.setItem('cag_party_player_id', localProfileId);
+    localStorage.setItem('cag_my_creator_id', localProfileId);
+    localStorage.setItem('cag_player_profile', JSON.stringify(localProfile));
+    localStorage.setItem('cag_player_avatar', JSON.stringify(localAvatar));
+  } catch {}
+
+  saveStoredAuthSession({
+    username: trimmedUser,
+    profileId: localProfileId,
+    hasPassword: false,
+    authenticated: true,
+    isLocal: true,
+  });
+
+  window.dispatchEvent(new CustomEvent('cag_profile_update'));
+  window.dispatchEvent(new CustomEvent('cag_maps_updated'));
+  window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+
+  return { success: true, profile: localProfile };
+}
+
+// Convert a browser-only Local Account into a public cloud account from Settings
+export async function upgradeLocalAccountToPublic(
+  newUsernameInput: string,
+  passwordInput: string,
+  onProgress?: AuthProgressCallback
+): Promise<{ success: boolean; profile?: PlayerProfile; error?: string }> {
+  if (!isCurrentAccountLocal()) {
+    return { success: false, error: 'Current account is already a cloud account.' };
+  }
+
+  const currentProfile = getMyProfile();
+  const oldLocalId = currentProfile.id;
+  const trimmedUser = (newUsernameInput || currentProfile.name || '').trim();
+  const usernameErr = validateNewUsername(trimmedUser);
+  if (usernameErr) {
+    return { success: false, error: usernameErr };
+  }
+  if (!passwordInput || passwordInput.trim().length < 4) {
+    return { success: false, error: 'Password must be at least 4 characters long.' };
+  }
+
+  try {
+    onProgress?.(20, 'Checking username availability...');
+    const [existingAccount, passwordHash] = await Promise.all([
+      resolveAccountRecord(trimmedUser),
+      hashPassword(passwordInput),
+    ]);
+    if (existingAccount) {
+      return {
+        success: false,
+        error: 'Username is already taken on the cloud. Choose a different username.',
+      };
+    }
+
+    onProgress?.(45, 'Creating public cloud account...');
+    const newProfileId = `ply_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const now = new Date().toISOString();
+
+    const cleanAvatar: AvatarConfig = stripLocalSkinFromAvatar({
+      ...currentProfile.avatar,
+      name: trimmedUser,
+    });
+    const avatarJson = JSON.stringify(cleanAvatar);
+
+    const publicProfile: PlayerProfile = {
+      id: newProfileId,
+      name: trimmedUser,
+      avatar: attachLocalSkinToAvatar({
+        ...currentProfile.avatar,
+        name: trimmedUser,
+      }),
+      isPublic: true,
+      isLocalAccount: false,
+      mapsCleared: Number(currentProfile.mapsCleared || 0),
+      mapsCreated: Number(currentProfile.mapsCreated || 0),
+      partiesPlayed: Number(currentProfile.partiesPlayed || 0),
+      partiesWon: Number(currentProfile.partiesWon || 0),
+      addonsCreated: Number(currentProfile.addonsCreated || 0),
+      cubiomas2026Completed: Boolean(currentProfile.cubiomas2026Completed),
+      updatedAt: now,
+    };
+
+    const accountData: AccountRecord & { avatarJson: string } = {
+      username: trimmedUser,
+      usernameLower: trimmedUser.toLowerCase(),
+      passwordHash,
+      profileId: newProfileId,
+      avatarJson,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    await Promise.all([
+      setDoc(doc(db, 'accounts', newProfileId), accountData),
+      setDoc(doc(db, 'profiles', newProfileId), {
+        id: newProfileId,
+        name: trimmedUser,
+        nameLower: trimmedUser.toLowerCase(),
+        avatarJson,
+        isPublic: true,
+        mapsCleared: publicProfile.mapsCleared,
+        mapsCreated: publicProfile.mapsCreated,
+        partiesPlayed: publicProfile.partiesPlayed,
+        partiesWon: publicProfile.partiesWon,
+        addonsCreated: publicProfile.addonsCreated,
+        cubiomas2026Completed: Boolean(publicProfile.cubiomas2026Completed),
+        createdAt: now,
+        updatedAt: now,
+      }),
+    ]);
+
+    onProgress?.(70, 'Migrating local maps, worlds & wallet...');
+
+    // Migrate browser-only pet wallet from old local profile ID to new cloud profile ID
+    try {
+      const oldWalletRaw = localStorage.getItem(`cag_pet_wallet_v1_${oldLocalId}`);
+      if (oldWalletRaw) {
+        localStorage.setItem(`cag_pet_wallet_v1_${newProfileId}`, oldWalletRaw);
+      }
+    } catch {}
+
+    // Migrate local maps authored by this local account so they now belong to the public profile ID and unlock publishing
+    const migratedMapIds: string[] = [];
+    try {
+      const rawLocalMaps = localStorage.getItem('cag_local_saved_maps');
+      if (rawLocalMaps) {
+        const parsed = JSON.parse(rawLocalMaps);
+        if (Array.isArray(parsed)) {
+          const updatedMaps = parsed.map((m: any) => {
+            if (m && (m.authorId === oldLocalId || (m.localOnly && m.authorId === oldLocalId))) {
+              const copy = { ...m, authorId: newProfileId, authorName: trimmedUser };
+              delete copy.localOnly;
+              if (copy.id) migratedMapIds.push(String(copy.id));
+              return copy;
+            }
+            return m;
+          });
+          localStorage.setItem('cag_local_saved_maps', JSON.stringify(updatedMaps));
+        }
+      }
+    } catch {}
+
+    // Migrate local worlds authored by this local account
+    try {
+      const rawLocalWorlds = localStorage.getItem('cag_local_worlds');
+      if (rawLocalWorlds) {
+        const parsed = JSON.parse(rawLocalWorlds);
+        if (Array.isArray(parsed)) {
+          const updatedWorlds = parsed.map((w: any) => {
+            if (w && w.authorId === oldLocalId) {
+              const copy = { ...w, authorId: newProfileId, authorName: trimmedUser };
+              delete copy.localOnly;
+              return copy;
+            }
+            return w;
+          });
+          localStorage.setItem('cag_local_worlds', JSON.stringify(updatedWorlds));
+        }
+      }
+    } catch {}
+
+    localStorage.setItem('cag_local_password_hash', passwordHash);
+    localStorage.setItem('cag_owned_map_ids', JSON.stringify(migratedMapIds));
+    localStorage.setItem('cag_party_player_id', newProfileId);
+    localStorage.setItem('cag_my_creator_id', newProfileId);
+    localStorage.setItem('cag_player_profile', JSON.stringify(publicProfile));
+    localStorage.setItem('cag_player_avatar', JSON.stringify(publicProfile.avatar));
+
+    saveStoredAuthSession({
+      username: trimmedUser,
+      profileId: newProfileId,
+      hasPassword: true,
+      authenticated: true,
+      isLocal: false,
+    });
+
+    try {
+      const { getPetWallet, persistWalletToCloud } = await import('./petService');
+      await persistWalletToCloud(newProfileId, getPetWallet());
+    } catch {}
+
+    window.dispatchEvent(new CustomEvent('cag_maps_updated'));
+    window.dispatchEvent(new CustomEvent('cag_wallet_update'));
+    window.dispatchEvent(new CustomEvent('cag_profile_update'));
+    window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+    onProgress?.(100, 'Account is now public!');
+
+    return { success: true, profile: publicProfile };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to make local account public.',
+    };
+  }
+}
+
 // Change username and sync all authored maps and items to the new username
 export async function changeUsernameAndSyncAllMaps(
   oldUsername: string,
@@ -596,6 +858,57 @@ export async function changeUsernameAndSyncAllMaps(
   const profileId = profile.id;
   const now = new Date().toISOString();
   const newUserDocId = normalizeAccountId(trimmedNew);
+
+  if (isCurrentAccountLocal()) {
+    const updatedProfile: PlayerProfile = {
+      ...profile,
+      name: trimmedNew,
+      avatar: {
+        ...profile.avatar,
+        name: trimmedNew,
+      },
+      isPublic: false,
+      isLocalAccount: true,
+      updatedAt: now,
+    };
+    let updatedCount = 0;
+    try {
+      localStorage.setItem('cag_player_profile', JSON.stringify(updatedProfile));
+      localStorage.setItem('cag_player_avatar', JSON.stringify(updatedProfile.avatar));
+      const rawMaps = localStorage.getItem('cag_local_saved_maps');
+      if (rawMaps) {
+        const parsed = JSON.parse(rawMaps);
+        if (Array.isArray(parsed)) {
+          const nextMaps = parsed.map((m: any) => {
+            if (m && m.authorId === profileId) {
+              updatedCount += 1;
+              return { ...m, authorName: trimmedNew };
+            }
+            return m;
+          });
+          localStorage.setItem('cag_local_saved_maps', JSON.stringify(nextMaps));
+        }
+      }
+      const rawWorlds = localStorage.getItem('cag_local_worlds');
+      if (rawWorlds) {
+        const parsedW = JSON.parse(rawWorlds);
+        if (Array.isArray(parsedW)) {
+          const nextWorlds = parsedW.map((w: any) =>
+            w && w.authorId === profileId ? { ...w, authorName: trimmedNew } : w
+          );
+          localStorage.setItem('cag_local_worlds', JSON.stringify(nextWorlds));
+        }
+      }
+    } catch {}
+    const existingAuth = getStoredAuthSession();
+    if (existingAuth) {
+      saveStoredAuthSession({ ...existingAuth, username: trimmedNew, isLocal: true });
+    }
+    window.dispatchEvent(new CustomEvent('cag_maps_updated'));
+    window.dispatchEvent(new CustomEvent('cag_profile_update'));
+    window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+    return { success: true, updatedMaps: updatedCount };
+  }
 
   try {
     const syncedAvatar: AvatarConfig = stripLocalSkinFromAvatar({
@@ -747,6 +1060,9 @@ export async function getCurrentAccountEmailStatus(): Promise<EmailStatusResult>
   const profile = getMyProfile();
   const profileId = profile.id;
   const username = profile.name || 'Player';
+  if (isCurrentAccountLocal()) {
+    return { found: false, username, profileId, hasEmail: false, emailVerified: false };
+  }
   try {
     const [pidSnap, userSnap] = await Promise.all([
       getDoc(doc(db, 'accounts', profileId)).catch(() => null),

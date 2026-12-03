@@ -50,6 +50,7 @@ import {
   getMapAuthorList,
   isOnlineNow,
   isMapPendingPublish,
+  isLocalAccountMode,
 } from '../services/mapStorage';
 import {
   censorMapTitleForDisplay,
@@ -4667,6 +4668,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   // Handle Publish to Cloud
   const handlePublish = async () => {
     sounds.playClick();
+    if (isLocalAccountMode() || map.localOnly) {
+      setPublishNotice('Local accounts cannot publish maps to the cloud. Make your account public in Settings first.');
+      sounds.playSpikeDeath();
+      return;
+    }
     const cleanTitle = (map.title || '').trim() || 'My Platformer';
 
     const censorCheck = checkMapTitleCensor(cleanTitle);
@@ -4934,6 +4940,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
   const handleConfirmShareWithUser = async () => {
     if (!shareFoundUser) return;
+    if (isLocalAccountMode() || map.localOnly) {
+      setShareLookupError('Local accounts cannot share maps. Make your account public in Settings first.');
+      sounds.playSpikeDeath();
+      return;
+    }
     setIsSharingWithUser(true);
     setShareLookupError(null);
     sounds.playClick();
@@ -5366,40 +5377,51 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             </button>
           )}
 
-          {/* Publish to Cloud (queues offline until internet returns) */}
-          <button
-            onClick={handlePublish}
-            disabled={isPublishing}
-            title={
-              isCensoredMapTitle(map.title)
-                ? 'Rename your map to remove inappropriate language before publishing'
-                : !map.verified
-                ? 'Verify your map first to publish'
-                : !isOnline
-                ? 'Offline: click Publish to save locally and wait for internet to publish'
-                : 'Publish map to community cloud'
-            }
-            className={`shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow cursor-pointer ${
-              isCensoredMapTitle(map.title)
-                ? 'backdrop-blur-md bg-rose-500/20 text-rose-200 border border-rose-400/50'
-                : isQueuedForPublish
-                ? 'backdrop-blur-md bg-amber-500/25 hover:bg-amber-500/35 text-amber-100 border border-amber-300/60'
-                : map.verified
-                ? 'bg-indigo-600/90 hover:bg-indigo-500 text-white border border-indigo-400/40'
-                : 'backdrop-blur-md bg-white/5 text-neutral-400 border border-white/10 cursor-not-allowed'
-            }`}
-          >
-            <Cloud className="w-3.5 h-3.5" />
-            <span>
-              {isPublishing
-                ? 'Publishing...'
-                : isQueuedForPublish
-                ? 'Waiting for Net'
-                : !isOnline && map.verified
-                ? 'Queue Publish'
-                : 'Publish'}
-            </span>
-          </button>
+          {/* Publish to Cloud (queues offline until internet returns; blocked on local accounts) */}
+          {(() => {
+            const localBlocked = isLocalAccountMode() || Boolean(map.localOnly);
+            return (
+              <button
+                onClick={handlePublish}
+                disabled={isPublishing}
+                title={
+                  localBlocked
+                    ? 'Local accounts cannot publish maps. Make your account public in Settings first.'
+                    : isCensoredMapTitle(map.title)
+                    ? 'Rename your map to remove inappropriate language before publishing'
+                    : !map.verified
+                    ? 'Verify your map first to publish'
+                    : !isOnline
+                    ? 'Offline: click Publish to save locally and wait for internet to publish'
+                    : 'Publish map to community cloud'
+                }
+                className={`shrink-0 flex items-center gap-1 px-3 py-1.5 rounded-xl text-xs font-bold transition shadow ${
+                  localBlocked
+                    ? 'backdrop-blur-md bg-white/10 text-neutral-300 border border-white/20 cursor-not-allowed'
+                    : isCensoredMapTitle(map.title)
+                    ? 'backdrop-blur-md bg-rose-500/20 text-rose-200 border border-rose-400/50 cursor-pointer'
+                    : isQueuedForPublish
+                    ? 'backdrop-blur-md bg-amber-500/25 hover:bg-amber-500/35 text-amber-100 border border-amber-300/60 cursor-pointer'
+                    : map.verified
+                    ? 'backdrop-blur-md bg-indigo-600/85 hover:bg-indigo-500 text-white border border-indigo-400/40 cursor-pointer'
+                    : 'backdrop-blur-md bg-white/5 text-neutral-400 border border-white/10 cursor-not-allowed'
+                }`}
+              >
+                <Cloud className="w-3.5 h-3.5" />
+                <span>
+                  {localBlocked
+                    ? 'Local Only'
+                    : isPublishing
+                    ? 'Publishing...'
+                    : isQueuedForPublish
+                    ? 'Waiting for Net'
+                    : !isOnline && map.verified
+                    ? 'Queue Publish'
+                    : 'Publish'}
+                </span>
+              </button>
+            );
+          })()}
 
           {/* Import .cag */}
           <button
@@ -10728,7 +10750,19 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
               </button>
             </div>
 
-            {shareStep === 'private' ? (
+            {isLocalAccountMode() || map.localOnly ? (
+              <div className="p-5 rounded-2xl backdrop-blur-xl bg-white/60 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 text-center space-y-3">
+                <div className="w-12 h-12 mx-auto rounded-2xl backdrop-blur-md bg-slate-500/15 border border-white/60 dark:border-white/20 flex items-center justify-center text-slate-700 dark:text-slate-200">
+                  <Lock className="w-6 h-6" />
+                </div>
+                <div className="text-sm font-black text-slate-900 dark:text-white">
+                  Local Account Only
+                </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Nobody else can play or edit maps saved on a local account. Make your account public in Settings first.
+                </p>
+              </div>
+            ) : shareStep === 'private' ? (
               <div className="p-5 rounded-2xl backdrop-blur-xl bg-white/60 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 text-center space-y-4">
                 <div className="w-12 h-12 mx-auto rounded-2xl backdrop-blur-md bg-slate-500/15 border border-white/60 dark:border-white/20 flex items-center justify-center text-slate-700 dark:text-slate-200">
                   <Lock className="w-6 h-6" />

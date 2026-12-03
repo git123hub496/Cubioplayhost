@@ -19,7 +19,7 @@ import { MapThumbnail } from './MapThumbnail';
 import { BtTag, OfficialTag } from './OfficialTag';
 import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
 import { DEFAULT_MAPS } from '../services/defaultMaps';
-import { getLocalMaps } from '../services/mapStorage';
+import { getLocalMaps, isLocalAccountMode } from '../services/mapStorage';
 import { sounds } from '../services/sound';
 import {
   CubioShareSnapshot,
@@ -119,13 +119,16 @@ export const CubioShareView: React.FC<CubioShareViewProps> = ({
   const outgoingByPeer = shareState?.outgoingByPeer ?? {};
   const receivedMaps = shareState?.receivedMaps ?? [];
 
+  const isLocalMode = isLocalAccountMode();
+  const sendBlockedByLocal = isLocalMode || Boolean(selectedMap?.localOnly);
+
   const handleToggleReceive = () => {
     sounds.playClick();
     setCubioShareReceiveEnabled(!receiveEnabled);
   };
 
   const handleSendToPeer = (peerId: string) => {
-    if (!selectedMap) return;
+    if (!selectedMap || sendBlockedByLocal) return;
     sounds.playClick();
     sendMapViaCubioShare(peerId, selectedMap);
   };
@@ -336,6 +339,12 @@ export const CubioShareView: React.FC<CubioShareViewProps> = ({
               </div>
             </div>
 
+            {sendBlockedByLocal && (
+              <div className={`${glassRowClass} p-3.5 text-xs font-bold text-amber-950 dark:text-amber-100`}>
+                Local Account Only · Local accounts cannot send maps to other players. Make your account public in Settings first.
+              </div>
+            )}
+
             {/* Nearby Players List */}
             <div className="space-y-2.5">
               {peers.length === 0 ? (
@@ -409,7 +418,7 @@ export const CubioShareView: React.FC<CubioShareViewProps> = ({
 
                       <button
                         type="button"
-                        disabled={!selectedMap || isBusy || connectionState !== 'connected'}
+                        disabled={!selectedMap || sendBlockedByLocal || isBusy || connectionState !== 'connected'}
                         onClick={() => handleSendToPeer(peer.peerId)}
                         className={`px-4 py-2 rounded-xl ${primaryBtnClass} text-xs flex items-center gap-1.5 shrink-0`}
                       >

@@ -31,6 +31,7 @@ import {
   fetchAllExploreMaps,
   getCurrentUsername,
   getMyCreatorId,
+  isLocalAccountMode,
 } from '../services/mapStorage';
 import {
   fetchAllExploreWorlds,
@@ -159,22 +160,24 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
         ]);
         if (!active) return;
 
-        setMyMaps(mine);
+        const localAccount = isLocalAccountMode();
+        const shareableMine = localAccount ? [] : mine.filter((m) => !m.localOnly);
+        setMyMaps(shareableMine);
         const explorePool = Array.from(
-          new Map([...DEFAULT_MAPS, ...explore].map((m) => [m.id, m])).values()
+          new Map([...DEFAULT_MAPS, ...explore].filter((m) => !m.localOnly).map((m) => [m.id, m])).values()
         );
         setExploreMaps(explorePool);
 
-        const combinedMaps = [...mine, ...explorePool];
+        const combinedMaps = [...shareableMine, ...explorePool];
         const dedupedMaps = Array.from(new Map(combinedMaps.map((m) => [m.id, m])).values());
         setAvailableMaps(dedupedMaps);
         if (dedupedMaps.length > 0) {
           setSelectedMap((prev) => dedupedMaps.find((m) => m.id === prev.id) || dedupedMaps[0]);
         }
 
-        const localW = getLocalWorlds();
+        const localW = localAccount ? [] : getLocalWorlds().filter((w) => !w.localOnly);
         const mergedWorlds = Array.from(
-          new Map([...localW, ...exploreWorlds].map((w) => [w.id, w])).values()
+          new Map([...localW, ...exploreWorlds].filter((w) => !w.localOnly).map((w) => [w.id, w])).values()
         );
         const ownedWorlds = mergedWorlds.filter(
           (w) =>
@@ -200,11 +203,12 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
 
   // Broadcast local maps & worlds to the active party room so all players can see each other's maps
   useEffect(() => {
-    if (!party?.id) return;
+    if (!party?.id || isLocalAccountMode()) return;
     setErrorMsg(null);
-    const localW = myWorlds.length > 0 ? myWorlds : getLocalWorlds();
-    if (myMaps.length > 0 || localW.length > 0) {
-      shareCatalogToParty(party.id, myMaps, localW);
+    const localW = (myWorlds.length > 0 ? myWorlds : getLocalWorlds()).filter((w) => !w.localOnly);
+    const shareableMyMaps = myMaps.filter((m) => !m.localOnly);
+    if (shareableMyMaps.length > 0 || localW.length > 0) {
+      shareCatalogToParty(party.id, shareableMyMaps, localW);
     }
   }, [party?.id, myMaps, myWorlds]);
 
@@ -244,6 +248,13 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
 
   const handleCreateParty = async () => {
     if (isBusy) return;
+    if (
+      (createKind === 'world' && selectedStartWorld?.localOnly) ||
+      (createKind === 'map' && selectedMap?.localOnly)
+    ) {
+      setErrorMsg('Local-only maps cannot be played in multiplayer rooms. Make your account public in Settings first.');
+      return;
+    }
     setErrorMsg(null);
     setIsBusy(true);
     sounds.playClick();
@@ -393,7 +404,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
     for (const [ownerId, bucket] of Object.entries(party.peerMaps)) {
       if (!bucket || !Array.isArray(bucket.maps)) continue;
       for (const m of bucket.maps) {
-        if (!m || !m.id || seen.has(m.id)) continue;
+        if (!m || !m.id || m.localOnly || seen.has(m.id)) continue;
         seen.add(m.id);
         list.push({ map: m, sharedBy: bucket.ownerName || m.authorName || 'Player', ownerId });
       }
@@ -408,7 +419,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
     for (const [ownerId, bucket] of Object.entries(party.peerWorlds)) {
       if (!bucket || !Array.isArray(bucket.worlds)) continue;
       for (const w of bucket.worlds) {
-        if (!w || !w.id || seen.has(w.id)) continue;
+        if (!w || !w.id || w.localOnly || seen.has(w.id)) continue;
         seen.add(w.id);
         list.push({ world: w, sharedBy: bucket.ownerName || w.authorName || 'Player', ownerId });
       }

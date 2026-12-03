@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { AvatarConfig, GameMap, GameWorld, WorldLevelEntry } from '../types';
-import { fetchUserMaps, getMyCreatorId } from '../services/mapStorage';
+import { fetchUserMaps, getMyCreatorId, isLocalAccountMode } from '../services/mapStorage';
 import {
   generateWorldId,
   saveLocalWorld,
@@ -72,6 +72,7 @@ export const WorldEditor: React.FC<WorldEditorProps> = ({
   const [isPublishing, setIsPublishing] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const isLocalMode = isLocalAccountMode() || Boolean(initialWorld?.localOnly);
 
   useEffect(() => {
     setLoadingMaps(true);
@@ -148,6 +149,11 @@ export const WorldEditor: React.FC<WorldEditorProps> = ({
   };
 
   const handlePublish = async () => {
+    if (isLocalMode) {
+      sounds.playSpikeDeath();
+      setErrorMsg('Local accounts cannot publish worlds to the cloud. Make your account public in Settings first.');
+      return;
+    }
     if (!title.trim()) {
       setErrorMsg('Please enter a World title.');
       return;
@@ -233,14 +239,23 @@ export const WorldEditor: React.FC<WorldEditorProps> = ({
             type="button"
             onClick={handlePublish}
             disabled={isPublishing}
-            className="px-4 py-2 rounded-2xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 disabled:opacity-50 text-white text-xs font-black flex items-center gap-1.5 shadow-lg transition cursor-pointer"
+            title={
+              isLocalMode
+                ? 'Local accounts cannot publish worlds. Make your account public in Settings first.'
+                : 'Publish World to community cloud'
+            }
+            className={
+              isLocalMode
+                ? 'px-4 py-2 rounded-2xl backdrop-blur-xl bg-white/30 dark:bg-white/10 border border-white/50 dark:border-white/20 text-slate-700 dark:text-slate-300 text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-not-allowed'
+                : 'px-4 py-2 rounded-2xl backdrop-blur-xl bg-amber-500/85 hover:bg-amber-400/90 border border-amber-300/60 disabled:opacity-50 text-white text-xs font-black flex items-center gap-1.5 shadow-lg transition cursor-pointer'
+            }
           >
             {isPublishing ? (
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
             ) : (
               <Cloud className="w-3.5 h-3.5" />
             )}
-            <span>{isPublishing ? 'Publishing...' : 'Publish World'}</span>
+            <span>{isPublishing ? 'Publishing...' : isLocalMode ? 'Local Only' : 'Publish World'}</span>
           </button>
         </div>
       }

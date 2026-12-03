@@ -92,6 +92,7 @@ import {
   mergeLegacyAccountsIntoElizabeth_,
   validateNewUsername,
   MAX_USERNAME_LENGTH,
+  isCurrentAccountLocal,
 } from '../services/authService';
 
 interface ProfileModalProps {
@@ -885,42 +886,54 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                   </div>
 
                   {isSelf && (
-                    <div className="w-full pt-3 border-t border-white/65 dark:border-white/10 flex items-center justify-between">
-                      <div className="text-left">
+                    isCurrentAccountLocal() ? (
+                      <div className="w-full pt-3 border-t border-white/65 dark:border-white/10 text-left">
                         <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
-                          {profile.isPublic ? (
-                            <>
-                              <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" />
-                              <span>Public Profile</span>
-                            </>
-                          ) : (
-                            <>
-                              <EyeOff className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
-                              <span>Hidden Profile</span>
-                            </>
-                          )}
+                          <EyeOff className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300" />
+                          <span>Local Account</span>
                         </div>
                         <div className="text-[10px] text-slate-600 dark:text-slate-300 mt-0.5">
-                          {profile.isPublic
-                            ? 'Shown automatically to the community'
-                            : 'Hidden from other players'}
+                          Browser storage only · Make public in Settings to publish maps or get World Records
                         </div>
                       </div>
+                    ) : (
+                      <div className="w-full pt-3 border-t border-white/65 dark:border-white/10 flex items-center justify-between">
+                        <div className="text-left">
+                          <div className="text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                            {profile.isPublic ? (
+                              <>
+                                <Eye className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" />
+                                <span>Public Profile</span>
+                              </>
+                            ) : (
+                              <>
+                                <EyeOff className="w-3.5 h-3.5 text-slate-500 dark:text-slate-400" />
+                                <span>Hidden Profile</span>
+                              </>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-600 dark:text-slate-300 mt-0.5">
+                            {profile.isPublic
+                              ? 'Shown automatically to the community'
+                              : 'Hidden from other players'}
+                          </div>
+                        </div>
 
-                      <button
-                        type="button"
-                        onClick={handleTogglePublic}
-                        className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
-                          profile.isPublic ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-white/20'
-                        }`}
-                      >
-                        <span
-                          className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
-                            profile.isPublic ? 'translate-x-5' : 'translate-x-0'
+                        <button
+                          type="button"
+                          onClick={handleTogglePublic}
+                          className={`relative inline-flex h-6 w-11 shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none ${
+                            profile.isPublic ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-white/20'
                           }`}
-                        />
-                      </button>
-                    </div>
+                        >
+                          <span
+                            className={`pointer-events-none inline-block h-5 w-5 transform rounded-full bg-white shadow-md ring-0 transition duration-200 ease-in-out ${
+                              profile.isPublic ? 'translate-x-5' : 'translate-x-0'
+                            }`}
+                          />
+                        </button>
+                      </div>
+                    )
                   )}
                 </div>
 

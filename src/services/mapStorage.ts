@@ -240,6 +240,26 @@ export function isOnlineNow(): boolean {
   return typeof navigator === 'undefined' ? true : navigator.onLine !== false;
 }
 
+export function isLocalAccountMode(): boolean {
+  try {
+    const rawAuth = localStorage.getItem('cag_account_auth');
+    if (rawAuth) {
+      const parsed = JSON.parse(rawAuth);
+      if (parsed?.isLocal === true) return true;
+      if (typeof parsed?.profileId === 'string' && parsed.profileId.startsWith('loc_')) return true;
+    }
+  } catch {}
+  try {
+    const rawProfile = localStorage.getItem('cag_player_profile');
+    if (rawProfile) {
+      const parsed = JSON.parse(rawProfile);
+      if (parsed?.isLocalAccount === true) return true;
+      if (typeof parsed?.id === 'string' && parsed.id.startsWith('loc_')) return true;
+    }
+  } catch {}
+  return false;
+}
+
 export function getPendingPublishMapIds(): string[] {
   try {
     const raw = localStorage.getItem(PENDING_PUBLISH_QUEUE_KEY);
@@ -429,6 +449,7 @@ export function getLocalMaps(): GameMap[] {
 // Save a map ID to the user's ownedMapIds on Firebase Firestore
 export async function saveOwnedMapIdToCloud(mapId: string, profileId?: string, username?: string): Promise<void> {
   if (!mapId) return;
+  if (isLocalAccountMode()) return;
 
   // 1. Save to local storage cache
   try {
@@ -441,6 +462,7 @@ export async function saveOwnedMapIdToCloud(mapId: string, profileId?: string, u
   } catch {}
 
   const pid = profileId || getMyCreatorId();
+  if (pid.startsWith('loc_')) return;
   const uname = username || getCurrentUsername();
   const userDocId = uname.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'player';
 
@@ -479,6 +501,11 @@ export async function saveOwnedMapIdToCloud(mapId: string, profileId?: string, u
 // Fetch all owned map IDs from Firebase Firestore (parallelized)
 export async function fetchOwnedMapIdsFromCloud(profileId?: string, username?: string): Promise<string[]> {
   const pid = profileId || getMyCreatorId();
+  if (isLocalAccountMode() || pid.startsWith('loc_')) {
+    return getLocalMaps()
+      .filter((m) => m.authorId === pid)
+      .map((m) => m.id);
+  }
   const uname = username || getCurrentUsername();
   const userDocId = uname.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'player';
 
@@ -526,11 +553,10 @@ export async function fetchOwnedMapIdsFromCloud(profileId?: string, username?: s
 // Sync all owned maps from Firebase Firestore into local memory/storage (fast parallel sync)
 export async function syncUserOwnedMapsFromCloud(profileId?: string, username?: string): Promise<GameMap[]> {
   const localMaps = getLocalMaps();
-  if (!isOnlineNow()) {
+  const pid = profileId || getMyCreatorId();
+  if (!isOnlineNow() || isLocalAccountMode() || pid.startsWith('loc_')) {
     return localMaps;
   }
-
-  const pid = profileId || getMyCreatorId();
   const uname = username || getCurrentUsername();
   const userDocId = uname.trim().toLowerCase().replace(/[^a-z0-9_-]/g, '_') || 'player';
 
@@ -621,8 +647,25 @@ export function saveLocalMap(map: GameMap) {
     const safeTitle = isCensoredMapTitle(map.title)
       ? censorMapTitleForDisplay(map.title, 'Untitled Map')
       : map.title;
-    const sanitizedMap: GameMap =
-      safeTitle === map.title ? map : { ...map, title: safeTitle };
+    const isLocalAcc = isLocalAccountMode();
+    const myCreatorId = getMyCreatorId();
+    const isOwnedByLocal =
+      isLocalAcc &&
+      (!map.authorId ||
+        map.authorId === myCreatorId ||
+        map.authorId === 'imported' ||
+        map.authorId === 'unknown');
+    const sanitizedMap: GameMap = {
+      ...map,
+      title: safeTitle,
+      ...(isOwnedByLocal
+        ? {
+            authorId: myCreatorId,
+            authorName: map.authorName || getCurrentUsername(),
+            localOnly: true,
+          }
+        : {}),
+    };
     const maps = getLocalMaps();
     const idx = maps.findIndex((m) => m.id === sanitizedMap.id);
     if (idx >= 0) {
@@ -649,6 +692,9 @@ export function saveLocalMap(map: GameMap) {
 // Sync single verified map to cloud without requiring an account
 export async function syncMapToCloud(map: GameMap): Promise<string> {
   const mapId = map.id && /^cag-/i.test(map.id) ? map.id : generateMapId();
+  if (isLocalAccountMode() || map.localOnly) {
+    return mapId;
+  }
   if (!map.verified) {
     return mapId;
   }
@@ -718,12 +764,13 @@ export async function syncMapToCloud(map: GameMap): Promise<string> {
   }
 }
 
-// Sync verified local maps to cloud (unverified drafts stay on device only)
+// Sync verified local maps to cloud (unverified drafts and local-account maps stay on device only)
 export async function syncLocalMapsToCloud(): Promise<number> {
+  if (isLocalAccountMode()) return 0;
   const maps = getLocalMaps();
   let synced = 0;
   for (const m of maps) {
-    if (!m.verified) continue;
+    if (!m.verified || m.localOnly) continue;
     try {
       await syncMapToCloud(m);
       synced++;
@@ -738,6 +785,11 @@ export interface PublishMapResult {
 }
 
 export async function publishMapToCloud(map: GameMap): Promise<PublishMapResult> {
+  if (isLocalAccountMode() || map.localOnly) {
+    throw new Error(
+      'Local accounts cannot publish maps to the cloud. Make your account public in Settings first.'
+    );
+  }
   if (isCensoredMapTitle(map.title)) {
     throw new Error('Map name contains inappropriate language and cannot be published.');
   }
@@ -839,7 +891,7 @@ export async function flushPendingPublishQueue(): Promise<{
 
   const run = async () => {
     const queue = getPendingPublishMapIds();
-    if (queue.length === 0 || !isOnlineNow()) {
+    if (queue.length === 0 || !isOnlineNow() || isLocalAccountMode()) {
       return { publishedIds: [], remainingIds: queue };
     }
 
@@ -850,6 +902,9 @@ export async function flushPendingPublishQueue(): Promise<{
       const target = localMaps.find((m) => m.id === mapId);
       if (!target) {
         removePendingPublishMapId(mapId);
+        continue;
+      }
+      if (target.localOnly) {
         continue;
       }
       try {
@@ -1045,8 +1100,16 @@ export async function fetchMapById(id: string, _allowCollabAccess = false): Prom
     (Boolean(targetCodeLower) && extractMapCode(m.id).toLowerCase() === targetCodeLower);
 
   // 1. Check local device maps (fastest & includes own unverified creations + offline cache)
+  const myCreatorId = getMyCreatorId();
   const localMaps = getLocalMaps();
-  const localMatch = localMaps.find(matchesMapId);
+  const rawLocalMatch = localMaps.find(matchesMapId);
+  const localMatch =
+    rawLocalMatch && rawLocalMatch.localOnly && rawLocalMatch.authorId !== myCreatorId
+      ? undefined
+      : rawLocalMatch;
+  if (localMatch?.localOnly) {
+    return localMatch;
+  }
   if (localMatch && (!localMatch.verified || !isOnlineNow())) {
     return localMatch;
   }
@@ -1103,6 +1166,7 @@ export async function fetchAllExploreMaps(forceRefresh = false): Promise<GameMap
     const merged = new Map<string, GameMap>();
     exploreCacheMaps.forEach((m) => merged.set(m.id, m));
     getLocalMaps().forEach((m) => {
+      if (m.localOnly) return;
       const existing = merged.get(m.id);
       if (
         existing &&
@@ -1139,10 +1203,14 @@ export async function fetchAllExploreMaps(forceRefresh = false): Promise<GameMap
     DEFAULT_MAPS.forEach((m) => mapMap.set(m.id, m));
 
     // 2. Add cached community maps from prior successful syncs
-    getCachedExploreMaps().forEach((m) => mapMap.set(m.id, m));
+    getCachedExploreMaps().forEach((m) => {
+      if (!m.localOnly) mapMap.set(m.id, m);
+    });
 
-    // 3. Add local created maps
-    getLocalMaps().forEach((m) => mapMap.set(m.id, m));
+    // 3. Add local created maps (never expose local-account localOnly maps)
+    getLocalMaps().forEach((m) => {
+      if (!m.localOnly) mapMap.set(m.id, m);
+    });
 
     // 4. Query Firestore cloud maps when online
     if (isOnlineNow()) {
@@ -1223,15 +1291,19 @@ export async function getRandomMap(excludeId?: string): Promise<GameMap> {
 
 // Track accurate real plays
 export async function incrementMapPlays(mapId: string) {
+  let isLocalOnlyTarget = false;
   // Update local storage copy
   try {
     const maps = getLocalMaps();
     const m = maps.find((x) => x.id === mapId);
     if (m) {
+      isLocalOnlyTarget = Boolean(m.localOnly);
       m.playCount = (m.playCount || 0) + 1;
       localStorage.setItem(LOCAL_MAPS_KEY, JSON.stringify(maps));
     }
   } catch {}
+
+  if (isLocalOnlyTarget || isLocalAccountMode()) return;
 
   // Update Firestore
   try {
@@ -1244,15 +1316,19 @@ export async function incrementMapPlays(mapId: string) {
 
 // Track accurate real clears
 export async function incrementMapClears(mapId: string) {
+  let isLocalOnlyTarget = false;
   // Update local storage copy
   try {
     const maps = getLocalMaps();
     const m = maps.find((x) => x.id === mapId);
     if (m) {
+      isLocalOnlyTarget = Boolean(m.localOnly);
       m.clearCount = (m.clearCount || 0) + 1;
       localStorage.setItem(LOCAL_MAPS_KEY, JSON.stringify(maps));
     }
   } catch {}
+
+  if (isLocalOnlyTarget || isLocalAccountMode()) return;
 
   // Update Firestore
   try {
@@ -1280,12 +1356,16 @@ export async function likeMap(mapId: string): Promise<boolean> {
     localStorage.setItem(LIKED_MAPS_KEY, JSON.stringify(liked));
 
     // Update local cache
+    let isLocalOnlyTarget = false;
     const maps = getLocalMaps();
     const m = maps.find((x) => x.id === mapId);
     if (m) {
+      isLocalOnlyTarget = Boolean(m.localOnly);
       m.likesCount = (m.likesCount || 0) + 1;
       localStorage.setItem(LOCAL_MAPS_KEY, JSON.stringify(maps));
     }
+
+    if (isLocalOnlyTarget || isLocalAccountMode()) return true;
 
     // Update Firestore
     const ref = doc(db, 'maps', mapId);
@@ -1300,9 +1380,12 @@ export async function likeMap(mapId: string): Promise<boolean> {
 
 // Permanently delete a map from Firestore and local cache
 export async function deleteMapFromEverywhere(mapId: string): Promise<boolean> {
+  let isLocalOnlyTarget = isLocalAccountMode();
   // 1. Remove from local cache
   try {
     const maps = getLocalMaps();
+    const existing = maps.find((m) => m.id === mapId);
+    if (existing?.localOnly) isLocalOnlyTarget = true;
     const updated = maps.filter((m) => m.id !== mapId);
     localStorage.setItem(LOCAL_MAPS_KEY, JSON.stringify(updated));
 
@@ -1313,6 +1396,11 @@ export async function deleteMapFromEverywhere(mapId: string): Promise<boolean> {
     }
     removePendingPublishMapId(mapId);
   } catch {}
+
+  if (isLocalOnlyTarget) {
+    window.dispatchEvent(new CustomEvent('cag_maps_updated'));
+    return true;
+  }
 
   // 2. Remove from Firestore cloud
   try {
@@ -1469,7 +1557,19 @@ export async function fetchUserMaps(username: string, authorId?: string): Promis
   const normalizedUser = (username || '').trim().toLowerCase();
   const effectiveAuthorId = authorId || getMyCreatorId();
 
+  if (effectiveAuthorId.startsWith('loc_') || (isLocalAccountMode() && effectiveAuthorId === getMyCreatorId())) {
+    getLocalMaps().forEach((m) => {
+      if (m.authorId === effectiveAuthorId) {
+        mapMap.set(m.id, m);
+      }
+    });
+    return Array.from(mapMap.values()).sort(
+      (a, b) => new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
+    );
+  }
+
   const matchesUserOrCollab = (m: GameMap): boolean => {
+    if (m.localOnly && m.authorId !== getMyCreatorId()) return false;
     const mUser = (m.authorName || '').trim().toLowerCase();
     if (mUser === normalizedUser || (effectiveAuthorId && m.authorId === effectiveAuthorId)) {
       return true;
@@ -1731,8 +1831,20 @@ export async function attemptClaimWorldRecord(
   holderIdOverride?: string,
   holderNameOverride?: string
 ): Promise<WorldRecordClaimResult> {
-  const safeClearMs = Math.max(10, Math.round(clearTimeMs));
   const holderId = holderIdOverride || getMyCreatorId();
+  if (isLocalAccountMode() || holderId.startsWith('loc_') || map.localOnly) {
+    const existingTime = Number(map.worldRecordTimeMs || 0);
+    return {
+      wonWorldRecord: false,
+      isFirstRecord: false,
+      newRecordTimeMs: existingTime,
+      previousRecordTimeMs: existingTime > 0 ? existingTime : undefined,
+      previousHolderName: map.worldRecordHolderName || undefined,
+      holderId: map.worldRecordHolderId || '',
+      holderName: map.worldRecordHolderName || 'Player',
+    };
+  }
+  const safeClearMs = Math.max(10, Math.round(clearTimeMs));
   const holderName = (holderNameOverride || getCurrentUsername() || 'Player').trim().slice(0, 32) || 'Player';
   const nowIso = new Date().toISOString();
 
@@ -1890,11 +2002,25 @@ export async function attemptClaimPetWorldRecord(
   holderIdOverride?: string,
   holderNameOverride?: string
 ): Promise<WorldRecordClaimResult> {
-  const safeClearMs = Math.max(10, Math.round(clearTimeMs));
   const holderId = holderIdOverride || getMyCreatorId();
+  const cleanPetsLabel = (petNamesLabel || 'Equipped Pet').trim().slice(0, 80) || 'Equipped Pet';
+  if (isLocalAccountMode() || holderId.startsWith('loc_') || map.localOnly) {
+    const existingTime = Number(map.petWorldRecordTimeMs || 0);
+    return {
+      wonWorldRecord: false,
+      isFirstRecord: false,
+      newRecordTimeMs: existingTime,
+      previousRecordTimeMs: existingTime > 0 ? existingTime : undefined,
+      previousHolderName: map.petWorldRecordHolderName || undefined,
+      holderId: map.petWorldRecordHolderId || '',
+      holderName: map.petWorldRecordHolderName || 'Player',
+      isPetWorldRecord: true,
+      petNamesLabel: map.petWorldRecordPetsLabel || cleanPetsLabel,
+    };
+  }
+  const safeClearMs = Math.max(10, Math.round(clearTimeMs));
   const holderName =
     (holderNameOverride || getCurrentUsername() || 'Player').trim().slice(0, 32) || 'Player';
-  const cleanPetsLabel = (petNamesLabel || 'Equipped Pet').trim().slice(0, 80) || 'Equipped Pet';
   const nowIso = new Date().toISOString();
 
   const localFallbackTime = Number(map.petWorldRecordTimeMs || 0);

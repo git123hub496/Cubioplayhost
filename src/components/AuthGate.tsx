@@ -40,7 +40,7 @@ function isFirstVisit(): boolean {
 }
 
 /** First visit: a playable taste of the game with sign-in at the bottom. */
-const LanderView: React.FC<{ onOpenAuth: (mode: 'login' | 'register') => void }> = ({ onOpenAuth }) => {
+const LanderView: React.FC<{ onOpenAuth: (mode: 'login' | 'register' | 'local') => void }> = ({ onOpenAuth }) => {
   const tutorial = DEFAULT_MAPS.find((m) => m.id === 'CAG-TUTORIAL') || DEFAULT_MAPS[0];
   const [round, setRound] = useState(0);
   const [won, setWon] = useState(false);
@@ -110,11 +110,11 @@ const LanderView: React.FC<{ onOpenAuth: (mode: 'login' | 'register') => void }>
               Terms of Service
             </a>
           </div>
-          <div className="flex gap-2">
+          <div className="flex flex-wrap justify-center gap-2">
             <button
               type="button"
               onClick={() => onOpenAuth('login')}
-              className="px-5 py-2.5 rounded-2xl bg-sky-500 hover:bg-sky-400 text-white text-sm font-black flex items-center gap-2 shadow cursor-pointer"
+              className="px-5 py-2.5 rounded-2xl backdrop-blur-xl bg-sky-500/90 hover:bg-sky-400 text-white text-sm font-black flex items-center gap-2 shadow cursor-pointer"
             >
               <LogIn className="w-4 h-4" />
               Log in
@@ -122,10 +122,17 @@ const LanderView: React.FC<{ onOpenAuth: (mode: 'login' | 'register') => void }>
             <button
               type="button"
               onClick={() => onOpenAuth('register')}
-              className="px-5 py-2.5 rounded-2xl bg-emerald-500 hover:bg-emerald-400 text-white text-sm font-black flex items-center gap-2 shadow cursor-pointer"
+              className="px-5 py-2.5 rounded-2xl backdrop-blur-xl bg-emerald-500/90 hover:bg-emerald-400 text-white text-sm font-black flex items-center gap-2 shadow cursor-pointer"
             >
               <UserPlus className="w-4 h-4" />
               Create account
+            </button>
+            <button
+              type="button"
+              onClick={() => onOpenAuth('local')}
+              className="px-5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/65 hover:bg-white/85 dark:bg-white/10 dark:hover:bg-white/20 border border-white/80 dark:border-white/20 text-slate-900 dark:text-white text-sm font-black shadow cursor-pointer"
+            >
+              Make a Local Account
             </button>
           </div>
         </div>
@@ -181,7 +188,7 @@ const TermsGate: React.FC = () => {
  */
 export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [, force] = useState(0);
-  const [authMode, setAuthMode] = useState<'login' | 'register' | null>(null);
+  const [authMode, setAuthMode] = useState<'login' | 'register' | 'local' | null>(null);
   const [firstVisit] = useState(isFirstVisit);
 
   useEffect(() => {
