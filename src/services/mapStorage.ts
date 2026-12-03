@@ -1438,8 +1438,25 @@ export async function deleteMapFromEverywhere(mapId: string): Promise<boolean> {
   return true;
 }
 
-// Export Map as .cag file
-export function exportMapToCagFile(map: GameMap) {
+export function isMapOwnedByMe(map: GameMap): boolean {
+  const myCreatorId = getMyCreatorId();
+  const myNameLower = (getCurrentUsername() || '').trim().toLowerCase();
+  const isLocal = getLocalMaps().some((m) => m.id === map.id);
+  return Boolean(
+    map.authorId === myCreatorId ||
+      isLocal ||
+      map.collaboratorIds?.includes(myCreatorId) ||
+      (myNameLower &&
+        (map.authorName?.trim().toLowerCase() === myNameLower ||
+          map.collaborators?.some((c) => c.name?.trim().toLowerCase() === myNameLower)))
+  );
+}
+
+// Export Map as .cag file (only allowed for your own maps)
+export function exportMapToCagFile(map: GameMap): boolean {
+  if (!isMapOwnedByMe(map)) {
+    return false;
+  }
   const exportData = {
     cagFormatVersion: '1.0',
     app: 'CubioWorkshop',
@@ -1487,6 +1504,7 @@ export function exportMapToCagFile(map: GameMap) {
   a.click();
   document.body.removeChild(a);
   URL.revokeObjectURL(url);
+  return true;
 }
 
 // Import Map from .cag file

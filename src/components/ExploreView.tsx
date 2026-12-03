@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { GameMap, GameWorld, AvatarConfig, MapGameMode } from '../types';
 import {
   fetchAllExploreMaps,
@@ -51,6 +51,7 @@ import {
   AlertCircle,
   Trophy,
   Pin,
+  Menu,
 } from 'lucide-react';
 import { togglePinnedHomescreen, usePinnedHomescreen } from '../services/pinService';
 import { ProfileModal } from './ProfileModal';
@@ -123,6 +124,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [isDeleting, setIsDeleting] = useState(false);
   const [selectedProfile, setSelectedProfile] = useState<{ id: string; name?: string } | null>(null);
   const [remixTreeTarget, setRemixTreeTarget] = useState<GameMap | null>(null);
+  const [openCardMenu, setOpenCardMenu] = useState<
+    | { type: 'map'; item: GameMap; x: number; y: number }
+    | { type: 'world'; item: GameWorld; x: number; y: number }
+    | null
+  >(null);
+  const cardMenuRef = useRef<HTMLDivElement | null>(null);
 
   const myCreatorId = getMyCreatorId();
 
@@ -135,6 +142,76 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   useEffect(() => {
     setExploreSection(initialSection);
   }, [initialSection]);
+
+  useEffect(() => {
+    if (!openCardMenu) return;
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (cardMenuRef.current?.contains(target)) return;
+      if (target?.closest?.('[data-explore-menu-trigger="true"]')) return;
+      setOpenCardMenu(null);
+    };
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setOpenCardMenu(null);
+    };
+    const handleScroll = () => setOpenCardMenu(null);
+    document.addEventListener('pointerdown', handlePointerDown);
+    window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('scroll', handleScroll, true);
+    return () => {
+      document.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('scroll', handleScroll, true);
+    };
+  }, [openCardMenu]);
+
+  const handleOpenCardMenuFromButton = (
+    e: React.MouseEvent<HTMLButtonElement>,
+    target: { type: 'map'; item: GameMap } | { type: 'world'; item: GameWorld }
+  ) => {
+    e.stopPropagation();
+    sounds.playClick();
+    if (
+      openCardMenu &&
+      openCardMenu.type === target.type &&
+      openCardMenu.item.id === target.item.id
+    ) {
+      setOpenCardMenu(null);
+      return;
+    }
+    const rect = e.currentTarget.getBoundingClientRect();
+    const menuWidth = 216;
+    const approxHeight = target.type === 'map' ? 236 : 168;
+    const x = Math.max(12, Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth));
+    const openAbove =
+      rect.bottom + approxHeight + 12 > window.innerHeight && rect.top > approxHeight + 16;
+    const y = openAbove
+      ? Math.max(12, rect.top - approxHeight - 8)
+      : Math.min(window.innerHeight - approxHeight - 12, rect.bottom + 8);
+    setOpenCardMenu(
+      target.type === 'map'
+        ? { type: 'map', item: target.item, x, y }
+        : { type: 'world', item: target.item, x, y }
+    );
+  };
+
+  const handleOpenCardMenuFromContext = (
+    e: React.MouseEvent,
+    target: { type: 'map'; item: GameMap } | { type: 'world'; item: GameWorld }
+  ) => {
+    e.preventDefault();
+    e.stopPropagation();
+    sounds.playClick();
+    const menuWidth = 216;
+    const approxHeight = target.type === 'map' ? 236 : 168;
+    const x = Math.max(12, Math.min(window.innerWidth - menuWidth - 12, e.clientX));
+    const y = Math.max(12, Math.min(window.innerHeight - approxHeight - 12, e.clientY));
+    setOpenCardMenu(
+      target.type === 'map'
+        ? { type: 'map', item: target.item, x, y }
+        : { type: 'world', item: target.item, x, y }
+    );
+  };
 
   const handleDeleteMap = (e: React.MouseEvent, mapItem: GameMap) => {
     e.stopPropagation();
@@ -658,7 +735,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
               <div className="grid grid-cols-1 md:grid-cols-2 gap-5">
                 {filteredWorlds.map((worldItem) => {
                   const isMine = isUserWorld(worldItem);
-                  const liked = hasLikedWorld(worldItem.id);
+                  const isMenuOpen =
+                    openCardMenu?.type === 'world' && openCardMenu.item.id === worldItem.id;
                   return (
                     <div
                       key={worldItem.id}
@@ -666,6 +744,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                         sounds.playClick();
                         onPlayWorld?.(worldItem);
                       }}
+                      onContextMenu={(e) =>
+                        handleOpenCardMenuFromContext(e, { type: 'world', item: worldItem })
+                      }
                       className={`backdrop-blur-2xl border rounded-3xl p-5 flex flex-col justify-between transition group hover:shadow-2xl cursor-pointer relative overflow-hidden ${
                         isMine
                           ? 'border-amber-400/75 bg-white/75 dark:bg-white/[0.12] shadow-lg'
@@ -754,7 +835,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                               sounds.playClick();
                               onPlayWorld?.(worldItem);
                             }}
-                            className="flex-1 py-2 px-3 rounded-xl bg-gradient-to-r from-amber-500 to-orange-500 hover:from-amber-400 hover:to-orange-400 text-white font-black text-xs flex items-center justify-center gap-1.5 transition shadow-sm cursor-pointer"
+                            className="flex-1 py-2.5 px-4 rounded-xl backdrop-blur-xl bg-amber-500/85 hover:bg-amber-400/95 border border-amber-300/50 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition duration-150 shadow-sm cursor-pointer whitespace-nowrap"
                           >
                             <Play className="w-3.5 h-3.5 fill-current" />
                             <span>Open World Timeline</span>
@@ -768,48 +849,30 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                                 sounds.playClick();
                                 onEditWorld(worldItem);
                               }}
-                              className="px-2.5 py-2 rounded-xl bg-white/85 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 text-amber-700 dark:text-amber-300 border border-slate-200 dark:border-white/15 text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                              className="py-2.5 px-3.5 rounded-xl backdrop-blur-xl bg-white/70 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 text-slate-800 dark:text-amber-300 border border-white/85 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 transition duration-150 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
                             >
-                              <Pencil className="w-3 h-3" />
+                              <Pencil className="w-3.5 h-3.5" />
                               <span>Edit</span>
                             </button>
                           )}
 
-                          {isMine && (
-                            <button
-                              type="button"
-                              onClick={(e) => handleDeleteWorld(e, worldItem)}
-                              className="p-2 rounded-xl bg-white/85 hover:bg-rose-500/15 dark:bg-white/10 dark:hover:bg-rose-500/25 text-slate-500 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 border border-slate-200 dark:border-white/15 transition cursor-pointer"
-                              title="Delete World"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
-
                           <button
                             type="button"
-                            onClick={(e) => handleLikeWorld(e, worldItem.id)}
-                            className={`p-2 rounded-xl border text-xs font-semibold flex items-center gap-1 transition cursor-pointer ${
-                              liked
-                                ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-400/50'
-                                : 'bg-white/85 dark:bg-white/10 text-slate-700 dark:text-slate-200 border-slate-200 dark:border-white/15'
+                            data-explore-menu-trigger="true"
+                            aria-label="More world options"
+                            aria-haspopup="menu"
+                            aria-expanded={isMenuOpen}
+                            onClick={(e) =>
+                              handleOpenCardMenuFromButton(e, { type: 'world', item: worldItem })
+                            }
+                            title="More options (or right-click card)"
+                            className={`p-2.5 rounded-xl backdrop-blur-xl border transition duration-150 shadow-sm cursor-pointer shrink-0 ${
+                              isMenuOpen
+                                ? 'bg-amber-500/85 border-amber-300/60 text-white'
+                                : 'bg-white/70 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 text-slate-700 dark:text-slate-200 border-white/85 dark:border-white/20'
                             }`}
                           >
-                            <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-current' : ''}`} />
-                            <span>{worldItem.likesCount || 0}</span>
-                          </button>
-
-                          <button
-                            type="button"
-                            onClick={(e) => handleCopyWorldLink(e, worldItem.id)}
-                            className="p-2 rounded-xl bg-white/85 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 text-slate-700 dark:text-slate-200 border border-slate-200 dark:border-white/15 transition cursor-pointer"
-                            title="Copy World share link"
-                          >
-                            {copiedId === worldItem.id ? (
-                              <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" />
-                            ) : (
-                              <Share2 className="w-3.5 h-3.5" />
-                            )}
+                            <Menu className="w-4 h-4" />
                           </button>
                         </div>
                       </div>
@@ -1109,8 +1172,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
             {filteredMaps.map((mapItem) => {
-              const liked = hasLikedMap(mapItem.id);
               const isMine = isUserMap(mapItem);
+              const isMenuOpen =
+                openCardMenu?.type === 'map' && openCardMenu.item.id === mapItem.id;
               const clearPercent =
                 mapItem.playCount && mapItem.playCount > 0
                   ? Math.round(((mapItem.clearCount || 0) / mapItem.playCount) * 100)
@@ -1123,6 +1187,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     sounds.playClick();
                     onPlayMap(mapItem);
                   }}
+                  onContextMenu={(e) =>
+                    handleOpenCardMenuFromContext(e, { type: 'map', item: mapItem })
+                  }
                   className={`backdrop-blur-2xl border rounded-3xl p-5 flex flex-col justify-between transition group hover:shadow-2xl cursor-pointer relative overflow-hidden ${
                     isMine
                       ? 'border-indigo-400/70 bg-white/75 dark:bg-white/[0.12] shadow-lg'
@@ -1424,92 +1491,51 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
 
                     <div className="flex items-center gap-2">
                       <button
+                        type="button"
                         onClick={(e) => {
                           e.stopPropagation();
                           sounds.playClick();
                           onPlayMap(mapItem);
                         }}
-                        className="flex-1 py-2 px-3 rounded-xl bg-indigo-600 hover:bg-indigo-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow-sm cursor-pointer"
+                        className="flex-1 py-2.5 px-4 rounded-xl backdrop-blur-xl bg-indigo-600/85 hover:bg-indigo-500/95 border border-indigo-400/40 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition duration-150 shadow-sm cursor-pointer whitespace-nowrap"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
                         <span>Play Challenge</span>
                       </button>
 
-                      {onRemixMap && (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            sounds.playClick();
-                            onRemixMap(mapItem);
-                          }}
-                          title="Remix this map in the Editor"
-                          className="px-2.5 py-2 rounded-xl backdrop-blur-md bg-white/85 hover:bg-amber-500/20 dark:bg-white/10 dark:hover:bg-amber-500/25 text-amber-700 dark:text-amber-300 border border-slate-200 dark:border-white/15 hover:border-amber-400/50 text-xs font-bold flex items-center gap-1 transition cursor-pointer"
-                        >
-                          <GitFork className="w-3.5 h-3.5" />
-                          <span>Remix</span>
-                        </button>
-                      )}
-
                       {isMine && onEditMap && (
                         <button
+                          type="button"
                           onClick={(e) => {
                             e.stopPropagation();
                             sounds.playClick();
                             onEditMap(mapItem);
                           }}
                           title="Open in Map Editor"
-                          className="px-2.5 py-2 rounded-xl bg-white/85 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 text-amber-700 dark:text-amber-300 border border-slate-200 dark:border-white/15 text-xs font-bold transition cursor-pointer"
+                          className="py-2.5 px-3.5 rounded-xl backdrop-blur-xl bg-white/70 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 text-slate-800 dark:text-amber-300 border border-white/85 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 transition duration-150 shadow-sm cursor-pointer whitespace-nowrap shrink-0"
                         >
-                          Edit
-                        </button>
-                      )}
-
-                      {isMine && (
-                        <button
-                          onClick={(e) => handleDeleteMap(e, mapItem)}
-                          title="Delete your map permanently"
-                          className="p-2 rounded-xl bg-white/85 hover:bg-rose-500/15 dark:bg-white/10 dark:hover:bg-rose-500/25 text-slate-500 dark:text-slate-300 hover:text-rose-600 dark:hover:text-rose-300 border border-slate-200 dark:border-white/15 hover:border-rose-300 transition cursor-pointer"
-                        >
-                          <Trash2 className="w-3.5 h-3.5" />
+                          <Pencil className="w-3.5 h-3.5" />
+                          <span>Edit</span>
                         </button>
                       )}
 
                       <button
-                        onClick={(e) => handleLike(e, mapItem.id)}
-                        title="Star / Like this level"
-                        className={`p-2 rounded-xl border text-xs font-semibold flex items-center gap-1 transition cursor-pointer ${
-                          liked
-                            ? 'bg-rose-500/15 text-rose-700 dark:text-rose-300 border-rose-300 dark:border-rose-400/50'
-                            : 'bg-white/85 dark:bg-white/10 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white border-slate-200 dark:border-white/15'
+                        type="button"
+                        data-explore-menu-trigger="true"
+                        aria-label="More map options"
+                        aria-haspopup="menu"
+                        aria-expanded={isMenuOpen}
+                        onClick={(e) =>
+                          handleOpenCardMenuFromButton(e, { type: 'map', item: mapItem })
+                        }
+                        title="More options (or right-click card)"
+                        className={`p-2.5 rounded-xl backdrop-blur-xl border transition duration-150 shadow-sm cursor-pointer shrink-0 ${
+                          isMenuOpen
+                            ? 'bg-indigo-600/85 border-indigo-300/60 text-white'
+                            : 'bg-white/70 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 text-slate-700 dark:text-slate-200 border-white/85 dark:border-white/20'
                         }`}
                       >
-                        <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-current' : ''}`} />
-                        <span>{mapItem.likesCount || 0}</span>
-                      </button>
-
-                      <button
-                        onClick={(e) => handleCopyLink(e, mapItem.id)}
-                        title="Copy direct share link"
-                        className="p-2 rounded-xl bg-white/85 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white border border-slate-200 dark:border-white/15 transition cursor-pointer"
-                      >
-                        {copiedId === mapItem.id ? (
-                          <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" />
-                        ) : (
-                          <Share2 className="w-3.5 h-3.5" />
-                        )}
-                      </button>
-
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          sounds.playCoin();
-                          exportMapToCagFile(mapItem);
-                        }}
-                        title="Download .cag file"
-                        className="p-2 rounded-xl bg-white/85 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white border border-slate-200 dark:border-white/15 transition cursor-pointer"
-                      >
-                        <Download className="w-3.5 h-3.5" />
+                        <Menu className="w-4 h-4" />
                       </button>
                     </div>
                   </div>
@@ -1678,6 +1704,146 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           onClose={() => setRemixTreeTarget(null)}
         />
       )}
+
+      {/* Floating Blurred Glass 3-Line / Right-Click Card Menu */}
+      {openCardMenu && (() => {
+        const isMapMenu = openCardMenu.type === 'map';
+        const isMineItem = isMapMenu
+          ? isUserMap(openCardMenu.item)
+          : isUserWorld(openCardMenu.item);
+        const isLikedItem = isMapMenu
+          ? hasLikedMap(openCardMenu.item.id)
+          : hasLikedWorld(openCardMenu.item.id);
+        const liveLikesCount = isMapMenu
+          ? (maps.find((m) => m.id === openCardMenu.item.id)?.likesCount ??
+            openCardMenu.item.likesCount ??
+            0)
+          : (worlds.find((w) => w.id === openCardMenu.item.id)?.likesCount ??
+            openCardMenu.item.likesCount ??
+            0);
+        const isCopiedItem = copiedId === openCardMenu.item.id;
+
+        return (
+          <div
+            ref={cardMenuRef}
+            role="menu"
+            style={{ left: openCardMenu.x, top: openCardMenu.y }}
+            onContextMenu={(e) => {
+              e.preventDefault();
+              e.stopPropagation();
+            }}
+            className="fixed z-[60] w-[216px] p-1.5 rounded-2xl backdrop-blur-2xl bg-white/75 dark:bg-slate-900/75 border border-white/85 dark:border-white/20 shadow-2xl text-slate-800 dark:text-slate-100 select-none"
+          >
+            <div className="px-2.5 py-1.5 mb-1 border-b border-slate-300/40 dark:border-white/10 text-[11px] font-semibold text-slate-500 dark:text-slate-400 truncate">
+              {openCardMenu.item.title}
+            </div>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                if (isMapMenu) {
+                  handleLike(e, openCardMenu.item.id);
+                } else {
+                  handleLikeWorld(e, openCardMenu.item.id);
+                }
+                setOpenCardMenu(null);
+              }}
+              className="w-full px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center justify-between gap-2 hover:bg-white/75 dark:hover:bg-white/15 transition duration-150 cursor-pointer"
+            >
+              <span className="flex items-center gap-2">
+                <Heart
+                  className={`w-3.5 h-3.5 ${
+                    isLikedItem ? 'text-rose-500 fill-current' : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                />
+                <span>{isLikedItem ? 'Liked' : 'Like'}</span>
+              </span>
+              <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                {liveLikesCount}
+              </span>
+            </button>
+
+            {isMapMenu && onRemixMap && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  sounds.playClick();
+                  const target = openCardMenu.item;
+                  setOpenCardMenu(null);
+                  onRemixMap(target);
+                }}
+                className="w-full px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-white/75 dark:hover:bg-white/15 transition duration-150 cursor-pointer"
+              >
+                <GitFork className="w-3.5 h-3.5 text-amber-600 dark:text-amber-300" />
+                <span>Remix</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(e) => {
+                if (isMapMenu) {
+                  handleCopyLink(e, openCardMenu.item.id);
+                } else {
+                  handleCopyWorldLink(e, openCardMenu.item.id);
+                }
+                setOpenCardMenu(null);
+              }}
+              className="w-full px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-white/75 dark:hover:bg-white/15 transition duration-150 cursor-pointer"
+            >
+              {isCopiedItem ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600 dark:text-emerald-300" />
+              ) : (
+                <Share2 className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
+              )}
+              <span>{isCopiedItem ? 'Link Copied' : 'Share Link'}</span>
+            </button>
+
+            {isMapMenu && isMineItem && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  sounds.playCoin();
+                  const target = openCardMenu.item;
+                  setOpenCardMenu(null);
+                  exportMapToCagFile(target);
+                }}
+                className="w-full px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-white/75 dark:hover:bg-white/15 transition duration-150 cursor-pointer"
+              >
+                <Download className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
+                <span>Download .cag</span>
+              </button>
+            )}
+
+            {isMineItem && (
+              <div className="mt-1 pt-1 border-t border-slate-300/40 dark:border-white/10">
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={(e) => {
+                    if (isMapMenu) {
+                      handleDeleteMap(e, openCardMenu.item);
+                    } else {
+                      handleDeleteWorld(e, openCardMenu.item);
+                    }
+                    setOpenCardMenu(null);
+                  }}
+                  className="w-full px-2.5 py-2 rounded-xl text-xs font-semibold text-rose-600 dark:text-rose-300 flex items-center gap-2 hover:bg-rose-500/15 transition duration-150 cursor-pointer"
+                >
+                  <Trash2 className="w-3.5 h-3.5" />
+                  <span>{isMapMenu ? 'Delete Map' : 'Delete World'}</span>
+                </button>
+              </div>
+            )}
+          </div>
+        );
+      })()}
     </div>
   );
 };
