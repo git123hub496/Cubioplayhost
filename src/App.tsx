@@ -1,5 +1,18 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import { GameMap, GameWorld, AvatarConfig, AppView, WorldRecordClaimResult } from './types';
+import {
+  GameMap,
+  GameWorld,
+  AvatarConfig,
+  AppView,
+  WorldRecordClaimResult,
+  OpenCubioSite,
+  OpenCubioMap,
+} from './types';
+import {
+  RESERVED_TOP_ROUTES,
+  getOpenCubioExplorePath,
+  getOpenCubioSitePath,
+} from './services/openCubioService';
 import { TitleScreen } from './components/TitleScreen';
 import { LevelEditor } from './components/LevelEditor';
 import { GameCanvas } from './components/GameCanvas';
@@ -30,6 +43,7 @@ import { FetcherView } from './components/FetcherView';
 import { MonitorView } from './components/MonitorView';
 import { FeedbackView } from './components/FeedbackView';
 import { ForumsView } from './components/ForumsView';
+import { OpenCubioView, OpenCubioRouteMode } from './components/OpenCubioView';
 import { MashupsView, MashupResultsModal, useMashupState } from './components/MashupsView';
 import { findNewOpponent, isMashupActive, leaveMashup, requestRematch } from './services/mashupService';
 import { EmbedPortalView } from './components/EmbedView';
@@ -140,6 +154,13 @@ export default function App() {
   const [targetChatRoomId, setTargetChatRoomId] = useState<string | null>(null);
   const [globalChatToast, setGlobalChatToast] = useState<IncomingChatAlert | null>(null);
   const [publishSyncToast, setPublishSyncToast] = useState<string | null>(null);
+  const [openCubioRoute, setOpenCubioRoute] = useState<{
+    mode: OpenCubioRouteMode;
+    username?: string;
+    slug?: string;
+  }>({ mode: 'hub' });
+  const [openCubioEditorSite, setOpenCubioEditorSite] = useState<OpenCubioSite | null>(null);
+  const [playingOpenCubioReturnSite, setPlayingOpenCubioReturnSite] = useState<OpenCubioSite | null>(null);
 
   // Worlds state
   const [activeWorld, setActiveWorld] = useState<GameWorld | null>(null);
@@ -351,6 +372,8 @@ export default function App() {
   }, []);
 
   const goHomeScreen = useCallback(() => {
+    setOpenCubioEditorSite(null);
+    setPlayingOpenCubioReturnSite(null);
     const pinned = getPinnedHomescreen();
     navigateTo('title', pinned === 'title' ? '/' : '/home');
   }, [navigateTo]);
@@ -648,6 +671,32 @@ export default function App() {
     }
 
     if (
+      cleanLowerPath === '/opencubio' ||
+      cleanLowerHash === '#opencubio' ||
+      cleanLowerHash === '#/opencubio'
+    ) {
+      setOpenCubioEditorSite(null);
+      setPlayingOpenCubioReturnSite(null);
+      setOpenCubioRoute({ mode: 'hub' });
+      setCurrentView('opencubio');
+      return;
+    }
+
+    const openCubioExploreMatch =
+      path.replace(/\/+$/, '').match(/^\/opencubio\/([^/]+)\/explore$/i) ||
+      hash.replace(/^#\/?/, '/').replace(/\/+$/, '').match(/^\/opencubio\/([^/]+)\/explore$/i);
+    if (openCubioExploreMatch) {
+      setOpenCubioEditorSite(null);
+      setPlayingOpenCubioReturnSite(null);
+      setOpenCubioRoute({
+        mode: 'explore',
+        username: decodeURIComponent(openCubioExploreMatch[1]),
+      });
+      setCurrentView('opencubio');
+      return;
+    }
+
+    if (
       cleanLowerPath === '/embed' ||
       cleanLowerHash === '#embed' ||
       cleanLowerHash === '#/embed'
@@ -794,6 +843,30 @@ export default function App() {
         handlePlayMap(map);
       }
       return;
+    }
+
+    // Dynamic openCubio hosted site route: /{username}/{siteSlug}
+    const twoSegMatch = path.replace(/\/+$/, '').match(/^\/([^/]+)\/([^/]+)$/);
+    const hashTwoSegMatch =
+      !twoSegMatch && hash
+        ? hash.replace(/^#\/?/, '/').replace(/\/+$/, '').match(/^\/([^/]+)\/([^/]+)$/)
+        : null;
+    const matchedSiteSegments = twoSegMatch || hashTwoSegMatch;
+    if (matchedSiteSegments) {
+      const segUser = decodeURIComponent(matchedSiteSegments[1]);
+      const segSlug = decodeURIComponent(matchedSiteSegments[2]);
+      const segUserLower = segUser.toLowerCase();
+      if (!RESERVED_TOP_ROUTES.has(segUserLower) && !segUserLower.includes('.')) {
+        setOpenCubioEditorSite(null);
+        setPlayingOpenCubioReturnSite(null);
+        setOpenCubioRoute({
+          mode: 'site',
+          username: segUser,
+          slug: segSlug,
+        });
+        setCurrentView('opencubio');
+        return;
+      }
     }
 
     if (path === '/' && !hash && !urlParams.toString()) {
@@ -1036,8 +1109,17 @@ export default function App() {
     if (isVerificationMode || isEditorPlaytest) {
       setIsVerificationMode(false);
       setIsEditorPlaytest(false);
-      const editId = editorMap?.id || activeMap.id;
-      navigateTo('editor', editId ? getMapEditPath(editId) : '/edit');
+      if (openCubioEditorSite) {
+        navigateTo('editor');
+      } else {
+        const editId = editorMap?.id || activeMap.id;
+        navigateTo('editor', editId ? getMapEditPath(editId) : '/edit');
+      }
+    } else if (playingOpenCubioReturnSite) {
+      const targetSite = playingOpenCubioReturnSite;
+      setPlayingOpenCubioReturnSite(null);
+      setOpenCubioRoute({ mode: 'explore', username: targetSite.username });
+      navigateTo('opencubio', getOpenCubioExplorePath(targetSite.username));
     } else if (activeParty) {
       if (activeParty.hostId === getPartyPlayerId()) {
         returnPartyToLobby(activeParty.id);
@@ -1049,7 +1131,19 @@ export default function App() {
     } else {
       goHomeScreen();
     }
-  }, [isVerificationMode, isEditorPlaytest, editorMap?.id, activeMap.id, activeParty, worldStageIndex, activeWorld, navigateTo, goHomeScreen]);
+  }, [
+    isVerificationMode,
+    isEditorPlaytest,
+    openCubioEditorSite,
+    playingOpenCubioReturnSite,
+    editorMap?.id,
+    activeMap.id,
+    activeParty,
+    worldStageIndex,
+    activeWorld,
+    navigateTo,
+    goHomeScreen,
+  ]);
 
   // Keyboard shortcut: 'k' plays random map
   useEffect(() => {
@@ -1099,7 +1193,11 @@ export default function App() {
         ? equippedPets.map((p) => p.definition.name).join(' & ')
         : '';
       const canClaimWorldRecord =
-        !isVerificationMode && clearTimeMs > 0 && Boolean(targetMap.verified);
+        !isVerificationMode &&
+        !playingOpenCubioReturnSite &&
+        !openCubioEditorSite &&
+        clearTimeMs > 0 &&
+        Boolean(targetMap.verified);
 
       if (isVerificationMode && editorMap) {
         const verifiedMap: GameMap = {
@@ -1108,8 +1206,10 @@ export default function App() {
           verifiedTimeMs: clearTimeMs,
         };
         setEditorMap(verifiedMap);
-        saveLocalMap(verifiedMap);
-      } else if (!isVerificationMode) {
+        if (!openCubioEditorSite) {
+          saveLocalMap(verifiedMap);
+        }
+      } else if (!isVerificationMode && !playingOpenCubioReturnSite) {
         incrementMapClears(targetMap.id);
         incrementProfileStat('mapsCleared');
         if (activeParty && activeParty.gameMode !== 'free') {
@@ -1216,7 +1316,9 @@ export default function App() {
     currentView === 'monitor' ||
     currentView === 'mashups' ||
     currentView === 'embed' ||
-    currentView === 'feedback';
+    currentView === 'feedback' ||
+    currentView === 'forums' ||
+    currentView === 'opencubio';
 
   return (
     <div className="w-screen h-screen flex overflow-hidden bg-gradient-to-br from-sky-200 via-indigo-100 to-rose-100 dark:from-slate-900 dark:via-indigo-950 dark:to-purple-950 font-sans">
@@ -1313,6 +1415,12 @@ export default function App() {
           onOpenForums={() => {
             navigateTo('forums', '/forums');
           }}
+          onOpenOpenCubio={() => {
+            setOpenCubioEditorSite(null);
+            setPlayingOpenCubioReturnSite(null);
+            setOpenCubioRoute({ mode: 'hub' });
+            navigateTo('opencubio', '/opencubio');
+          }}
           activePartyCode={activeParty?.id || null}
         />
       )}
@@ -1385,10 +1493,26 @@ export default function App() {
         <LevelEditor
           initialMap={editorMap}
           avatar={avatar}
-          onExit={goHomeScreen}
+          openCubioSite={openCubioEditorSite}
+          onExit={() => {
+            if (openCubioEditorSite) {
+              const targetSite = openCubioEditorSite;
+              setOpenCubioEditorSite(null);
+              setOpenCubioRoute({
+                mode: 'site',
+                username: targetSite.username,
+                slug: targetSite.siteSlug,
+              });
+              navigateTo('opencubio', getOpenCubioSitePath(targetSite));
+            } else {
+              goHomeScreen();
+            }
+          }}
           onOpenSoundEditor={(draftMap, trackId) => {
             setEditorMap(draftMap);
-            saveLocalMap(draftMap);
+            if (!openCubioEditorSite) {
+              saveLocalMap(draftMap);
+            }
             setSoundEditorReturnMap(draftMap);
             setSoundEditorInitialTrackId(trackId || null);
             navigateTo('sound-editor', '/sound-editor');
@@ -1464,6 +1588,80 @@ export default function App() {
       {currentView === 'feedback' && <FeedbackView onBack={goHomeScreen} />}
 
       {currentView === 'forums' && <ForumsView onBack={goHomeScreen} />}
+
+      {currentView === 'opencubio' && (
+        <OpenCubioView
+          mode={openCubioRoute.mode}
+          routeUsername={openCubioRoute.username}
+          routeSlug={openCubioRoute.slug}
+          avatar={avatar}
+          onBackHome={goHomeScreen}
+          onNavigateHub={() => {
+            setOpenCubioEditorSite(null);
+            setPlayingOpenCubioReturnSite(null);
+            setOpenCubioRoute({ mode: 'hub' });
+            navigateTo('opencubio', '/opencubio');
+          }}
+          onNavigateSite={(site) => {
+            setOpenCubioEditorSite(null);
+            setPlayingOpenCubioReturnSite(null);
+            setOpenCubioRoute({
+              mode: 'site',
+              username: site.username,
+              slug: site.siteSlug,
+            });
+            navigateTo('opencubio', getOpenCubioSitePath(site));
+          }}
+          onNavigateSiteExplore={(username) => {
+            setOpenCubioEditorSite(null);
+            setPlayingOpenCubioReturnSite(null);
+            setOpenCubioRoute({
+              mode: 'explore',
+              username,
+            });
+            navigateTo('opencubio', getOpenCubioExplorePath(username));
+          }}
+          onOpenEditor={(site, existingMap) => {
+            setOpenCubioEditorSite(site);
+            setPlayingOpenCubioReturnSite(null);
+            setEditorMap(
+              existingMap || {
+                id: `OCM-${Date.now().toString(36).toUpperCase()}`,
+                title: '',
+                description: '',
+                authorName: site.username,
+                authorId: site.ownerId,
+                verified: false,
+                difficulty: 'Normal',
+                theme: 'Grassland',
+                gameMode: 'classic',
+                elements: [
+                  { id: 'spawn_1', type: 'spawn', x: 80, y: 368, width: 32, height: 32 },
+                  { id: 'ground_1', type: 'grass', x: 32, y: 400, width: 320, height: 64 },
+                  { id: 'flag_1', type: 'flag', x: 280, y: 320, width: 40, height: 80 },
+                ],
+                playCount: 0,
+                clearCount: 0,
+                likesCount: 0,
+                createdAt: new Date().toISOString(),
+              }
+            );
+            navigateTo('editor');
+          }}
+          onPlayMap={(mapToPlay: OpenCubioMap, site: OpenCubioSite) => {
+            setPlayingOpenCubioReturnSite(site);
+            setOpenCubioEditorSite(null);
+            setWorldStageIndex(null);
+            setActiveWorld(null);
+            setActiveMap(mapToPlay);
+            setIsVerificationMode(false);
+            setIsEditorPlaytest(false);
+            setVictoryData(null);
+            setGameRunId((prev) => prev + 1);
+            setCurrentView('play');
+          }}
+        />
+      )}
 
       {currentView === 'mashups' && <MashupsView avatar={avatar} onBack={goHomeScreen} />}
 
@@ -1824,7 +2022,7 @@ export default function App() {
             }
           }}
           onPlayAnother={
-            worldStageIndex === null && !activeParty
+            worldStageIndex === null && !activeParty && !playingOpenCubioReturnSite
               ? () => {
                   setVictoryData(null);
                   handlePlayRandomMap(activeMap.id);
@@ -1832,7 +2030,7 @@ export default function App() {
               : undefined
           }
           onSeeCubioMaps={
-            !isVerificationMode
+            !isVerificationMode && !playingOpenCubioReturnSite
               ? () => {
                   setVictoryData(null);
                   setWorldStageIndex(null);
@@ -1843,7 +2041,12 @@ export default function App() {
           }
           onBackToMenu={() => {
             setVictoryData(null);
-            if (activeParty) {
+            if (playingOpenCubioReturnSite) {
+              const targetSite = playingOpenCubioReturnSite;
+              setPlayingOpenCubioReturnSite(null);
+              setOpenCubioRoute({ mode: 'explore', username: targetSite.username });
+              navigateTo('opencubio', getOpenCubioExplorePath(targetSite.username));
+            } else if (activeParty) {
               if (activeParty.hostId === getPartyPlayerId()) {
                 returnPartyToLobby(activeParty.id);
               }
@@ -1858,7 +2061,11 @@ export default function App() {
           onContinueToPublish={() => {
             setVictoryData(null);
             const editId = editorMap?.id || activeMap.id;
-            navigateTo('editor', editId ? getMapEditPath(editId) : '/edit');
+            if (openCubioEditorSite) {
+              navigateTo('editor');
+            } else {
+              navigateTo('editor', editId ? getMapEditPath(editId) : '/edit');
+            }
           }}
         />
       )}

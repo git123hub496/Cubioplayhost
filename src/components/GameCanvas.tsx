@@ -64,6 +64,15 @@ import { drawTurkey, drawCornucopia, drawPumpkinPie, drawHayBale } from '../serv
 import { drawAdaptiveProp, isAdaptivePropType } from '../services/propRenderer';
 import { drawChaserEnemy } from '../services/chaserRenderer';
 import {
+  drawConveyorBlock,
+  drawGlassBlock,
+  drawDashRing,
+  drawLaserBeamBlock,
+  drawShieldOrb,
+  drawCloudPad,
+  isLaserBeamActive,
+} from '../services/openCubioElementsRenderer';
+import {
   drawBrittleIceCrumble,
   drawSantaHatOverlay,
   drawChristmasVariantElement,
@@ -3144,6 +3153,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let invisTotalSec = 0;
     let lastInvisHudTenth = -1;
     const collectedInvisTokens = new Set<string>();
+    const collectedShieldOrbs = new Set<string>();
+    let dashRingCooldown = 0;
     let portalCooldown = 0;
     let standingOnIce = false;
     let touchingSlime = false;
@@ -4841,6 +4852,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (boostPadCooldown > 0) {
         boostPadCooldown = Math.max(0, boostPadCooldown - dt);
       }
+      if (dashRingCooldown > 0) {
+        dashRingCooldown = Math.max(0, dashRingCooldown - dt);
+      }
       for (const [wallId, flashVal] of bounceWallFlash.entries()) {
         const nextFlash = flashVal - dt * 4.5;
         if (nextFlash <= 0) bounceWallFlash.delete(wallId);
@@ -5052,6 +5066,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           invisTotalSec = 0;
           lastInvisHudTenth = -1;
           collectedInvisTokens.clear();
+          collectedShieldOrbs.clear();
+          dashRingCooldown = 0;
           setInvisHud(null);
           portalCooldown = 0;
           standingOnIce = false;
@@ -5408,6 +5424,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             e.type === 'haybale' ||
             e.type === 'bouncewall' ||
             e.type === 'windfan' ||
+            e.type === 'conveyor' ||
+            e.type === 'glassblock' ||
             Boolean(e.customImg && e.behavior === 'solid')
           );
         };
@@ -6408,6 +6426,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type === 'haybale' ||
           elem.type === 'bouncewall' ||
           elem.type === 'windfan' ||
+          elem.type === 'conveyor' ||
+          elem.type === 'glassblock' ||
           isActiveCrumble ||
           isActivePipe ||
           isClosedTrapdoor ||
@@ -6534,6 +6554,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 elem.type === 'haybale' ||
                 elem.type === 'bouncewall' ||
                 elem.type === 'windfan' ||
+                elem.type === 'conveyor' ||
+                elem.type === 'glassblock' ||
                 (elem.type === 'crumble' && dynamicPlatformById.get(elem.id)?.collapseState !== 'broken') ||
                 (elem.type === 'gravitypipe' && !gravityPipeById.get(elem.id)?.collapsed) ||
                 (elem.type === 'trapdoor' && trapdoorById.get(elem.id)?.state !== 'open') ||
@@ -6648,7 +6670,45 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // Solid Ground / Grass / Ice / Slime / BeatBlock / BridgeBlock / WindFan / Hay Bale / Bounce Wall / Crumble / Gravity Pipe / Trapdoor / Locked Door blocks
+        // Dash Ring (Aerial directional boost + upward lift)
+        if (elem.type === 'dashring' && dashRingCooldown <= 0) {
+          if (
+            player.x < elem.x + elem.width &&
+            player.x + player.width > elem.x &&
+            player.y < elem.y + elem.height &&
+            player.y + player.height > elem.y
+          ) {
+            const dirSign = elem.boostDir === 'left' ? -1 : 1;
+            player.vx = dirSign * 12.2 * speedScale;
+            player.vy = -8.2 * gravityDir;
+            player.isGrounded = false;
+            player.facing = dirSign === 1 ? 'right' : 'left';
+            boostMomentumTimer = 0.35;
+            dashRingCooldown = 0.25;
+            sounds.playBoost();
+          }
+        }
+
+        // Bouncy Cloud Pad (One-way soft bounce)
+        if (elem.type === 'cloudpad') {
+          if (
+            gravityDir === 1 &&
+            player.x < elem.x + elem.width &&
+            player.x + player.width > elem.x &&
+            player.y + player.height >= elem.y - 2 &&
+            player.y + player.height <= elem.y + 18 &&
+            player.vy >= 0
+          ) {
+            player.y = elem.y - player.height;
+            player.vy = -11.5;
+            player.isGrounded = false;
+            player.squashX = 0.78;
+            player.squashY = 1.28;
+            sounds.playSpring();
+          }
+        }
+
+        // Solid Ground / Grass / Ice / Slime / Conveyor / GlassBlock / BeatBlock / BridgeBlock / WindFan / Hay Bale / Bounce Wall / Crumble / Gravity Pipe / Trapdoor / Locked Door blocks
         if (
           elem.type === 'ground' ||
           elem.type === 'grass' ||
@@ -6657,6 +6717,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type === 'haybale' ||
           elem.type === 'bouncewall' ||
           elem.type === 'windfan' ||
+          elem.type === 'conveyor' ||
+          elem.type === 'glassblock' ||
           isActiveCrumble ||
           isActivePipe ||
           isClosedTrapdoor ||
@@ -6706,6 +6768,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 player.isGrounded = true;
                 if (elem.type === 'ice') {
                   standingOnIce = true;
+                }
+                if (elem.type === 'conveyor') {
+                  const beltDir = elem.boostDir === 'left' ? -1 : 1;
+                  player.x += beltDir * 2.1 * speedScale;
                 }
                 if (isActivePipe && gpState) {
                   gpState.playerStanding = true;
@@ -6994,6 +7060,37 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
+        // Shield Orb Pickup (Blocks 1 hazard/enemy hit for 20s)
+        if (elem.type === 'shieldorb' && !collectedShieldOrbs.has(elem.id)) {
+          if (
+            player.x < elem.x + elem.width &&
+            player.x + player.width > elem.x &&
+            player.y < elem.y + elem.height &&
+            player.y + player.height > elem.y
+          ) {
+            collectedShieldOrbs.add(elem.id);
+            shieldTimer = 20;
+            sounds.playCheckpoint();
+            showPluginToast('Shield Active (Blocks 1 Hit)');
+            for (let i = 0; i < 14; i++) {
+              const ang = Math.random() * Math.PI * 2;
+              const spd = 1.2 + Math.random() * 3.2;
+              particles.push({
+                x: elem.x + elem.width / 2,
+                y: elem.y + elem.height / 2,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd,
+                color: i % 2 === 0 ? '#fde047' : '#38bdf8',
+                size: 3 + Math.random() * 2.5,
+                alpha: 1,
+                life: 0,
+                maxLife: 22,
+                shape: 'spark',
+              });
+            }
+          }
+        }
+
         // Coins
         if (elem.type === 'coin' && !collectedCoins.has(elem.id)) {
           if (
@@ -7216,6 +7313,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const pCx = player.x + player.width / 2;
           const pCy = player.y + player.height / 2;
           if (Math.hypot(pCx - sawCx, pCy - sawCy) < sawRadius + 10) {
+            triggerDeath('spike', `hazard:${elem.id}`);
+          }
+        }
+
+        // Pulsing Laser Beam Hazard
+        if (elem.type === 'laserbeam' && !player.dead && !hiddenElementIds.has(elem.id) && isLaserBeamActive(performance.now() * 0.001)) {
+          const beamX = elem.x + elem.width * 0.28;
+          const beamW = Math.max(6, elem.width * 0.44);
+          if (
+            player.x < beamX + beamW &&
+            player.x + player.width > beamX &&
+            player.y < elem.y + elem.height - 8 &&
+            player.y + player.height > elem.y + 8
+          ) {
             triggerDeath('spike', `hazard:${elem.id}`);
           }
         }
@@ -9609,6 +9720,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Ice Block
         if (elem.type === 'ice') {
           drawIceBlock(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
+        }
+
+        // openCubio Built-In Extras
+        if (elem.type === 'conveyor') {
+          drawConveyorBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec);
+        }
+        if (elem.type === 'glassblock') {
+          drawGlassBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+        }
+        if (elem.type === 'dashring') {
+          drawDashRing(ctx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec, dashRingCooldown > 0);
+        }
+        if (elem.type === 'laserbeam') {
+          drawLaserBeamBlock(ctx, elem.x, elem.y, elem.width, elem.height, animSec, false);
+        }
+        if (elem.type === 'shieldorb' && !collectedShieldOrbs.has(elem.id)) {
+          drawShieldOrb(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
+        }
+        if (elem.type === 'cloudpad') {
+          drawCloudPad(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
         }
 
         // Slime Block

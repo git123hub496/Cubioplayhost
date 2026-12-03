@@ -57,6 +57,12 @@ export type ElementType =
   | 'gravitypipe'
   | 'trapdoor'
   | 'blackhole'
+  | 'conveyor'
+  | 'glassblock'
+  | 'dashring'
+  | 'laserbeam'
+  | 'shieldorb'
+  | 'cloudpad'
   | string;
 
 export type TriggerEventType =
@@ -454,7 +460,8 @@ export type AppView =
   | 'market'
   | 'cubiomas'
   | 'feedback'
-  | 'forums';
+  | 'forums'
+  | 'opencubio';
 
 export type LeaderboardCategory =
   | 'worldRecords'
@@ -841,3 +848,34 @@ export interface MarketStand {
   updatedAt: string;
 }
 
+export interface OpenCubioMascotConfig {
+  name: string;
+  color: string;
+  eyeStyle: AvatarConfig['eyeStyle'];
+  hat: AvatarConfig['hat'];
+  trail: AvatarConfig['trail'];
+  greeting: string;
+  chatbotPersona: string;
+}
+
+export interface OpenCubioSite {
+  ownerId: string;
+  username: string;
+  usernameLower: string;
+  siteSlug: string;
+  slugLower: string;
+  siteTitle: string;
+  tagline: string;
+  mascot: OpenCubioMascotConfig;
+  hasAiKey: boolean;
+  mapCount?: number;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface OpenCubioMap extends GameMap {
+  siteOwnerId: string;
+  siteUsername: string;
+  siteUsernameLower: string;
+  siteSlug: string;
+}

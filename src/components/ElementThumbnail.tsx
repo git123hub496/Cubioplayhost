@@ -769,6 +769,54 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
           <circle cx="8" cy="16.5" r="0.9" fill="#c084fc" />
         </svg>
       )}
+
+      {type === 'conveyor' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2" y="8" width="20" height="8" rx="3" fill="#1e293b" stroke="#38bdf8" strokeWidth="1.4" />
+          <polyline points="7,10.5 9.5,12 7,13.5" fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <polyline points="11.5,10.5 14,12 11.5,13.5" fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <polyline points="16,10.5 18.5,12 16,13.5" fill="none" stroke="#38bdf8" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+
+      {type === 'glassblock' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="3" y="3" width="18" height="18" rx="3.5" fill="rgba(186,230,253,0.35)" stroke="#ffffff" strokeWidth="1.5" />
+          <line x1="6" y1="18" x2="17" y2="7" stroke="#ffffff" strokeOpacity="0.65" strokeWidth="2" strokeLinecap="round" />
+          <line x1="11" y1="18" x2="18" y2="11" stroke="#ffffff" strokeOpacity="0.45" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      )}
+
+      {type === 'dashring' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <circle cx="12" cy="12" r="8.5" fill="rgba(56,189,248,0.22)" stroke="#38bdf8" strokeWidth="2.4" />
+          <polyline points="10,8.5 14.5,12 10,15.5" fill="none" stroke="#e0f2fe" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+
+      {type === 'laserbeam' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="7" y="2" width="10" height="4" rx="1.2" fill="#334155" />
+          <rect x="7" y="18" width="10" height="4" rx="1.2" fill="#334155" />
+          <rect x="9.5" y="6" width="5" height="12" fill="#fb7185" />
+          <rect x="11" y="6" width="2" height="12" fill="#ffe4e6" />
+        </svg>
+      )}
+
+      {type === 'shieldorb' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <path d="M12 3.5 L19 6.5 Q18.5 15.5 12 20.5 Q5.5 15.5 5 6.5 Z" fill="#0284c7" stroke="#fde047" strokeWidth="1.8" strokeLinejoin="round" />
+        </svg>
+      )}
+
+      {type === 'cloudpad' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2.5" y="11" width="19" height="7" rx="3.5" fill="#ffffff" fillOpacity="0.92" stroke="#bae6fd" strokeWidth="1.2" />
+          <circle cx="8" cy="11.5" r="3.5" fill="#ffffff" />
+          <circle cx="13" cy="10.2" r="4" fill="#ffffff" />
+          <circle cx="17" cy="12" r="2.8" fill="#ffffff" />
+        </svg>
+      )}
     </div>
   );
 };

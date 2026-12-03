@@ -8,7 +8,18 @@ import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
 import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import { initializeApp, getApps, getApp } from 'firebase/app';
-import { getFirestore, collection, getDocs } from 'firebase/firestore';
+import {
+  getFirestore,
+  collection,
+  getDocs,
+  doc,
+  getDoc,
+  setDoc,
+  deleteDoc,
+  query,
+  where,
+  limit,
+} from 'firebase/firestore';
 import {
   BLOCK_SIZE,
   CHUNK_WIDTH,
@@ -5066,6 +5077,156 @@ Return ONLY valid JSON with:
     res.json({ ok: true, email: rawEmail, purpose });
   });
 
+  app.post('/api/opencubio/save-key', async (req, res) => {
+    try {
+      const ownerId = String(req.body?.ownerId || '').trim().slice(0, 128);
+      const usernameLower = String(req.body?.usernameLower || '').trim().toLowerCase().slice(0, 32);
+      const clear = Boolean(req.body?.clear);
+      const apiKey = String(req.body?.apiKey || '').trim().slice(0, 256);
+
+      if (!ownerId || !usernameLower) {
+        res.status(400).json({ error: 'Missing openCubio owner account details.' });
+        return;
+      }
+
+      const fdb = getServerFirestoreDb();
+      const siteRef = doc(fdb, 'opencubio_sites', ownerId);
+      const siteSnap = await getDoc(siteRef);
+      if (!siteSnap.exists()) {
+        res.status(404).json({ error: 'Create and save your openCubio site first.' });
+        return;
+      }
+      const siteData = siteSnap.data() || {};
+      if (
+        String(siteData.ownerId || '') !== ownerId ||
+        String(siteData.usernameLower || '').toLowerCase() !== usernameLower
+      ) {
+        res.status(403).json({ error: 'Not authorized to update this openCubio site API key.' });
+        return;
+      }
+
+      const secretRef = doc(fdb, 'opencubio_site_secrets', ownerId);
+      if (clear || !apiKey) {
+        await deleteDoc(secretRef).catch(() => {});
+        await setDoc(
+          siteRef,
+          { hasAiKey: false, updatedAt: new Date().toISOString() },
+          { merge: true }
+        );
+        res.json({ ok: true, hasAiKey: false });
+        return;
+      }
+
+      await setDoc(secretRef, {
+        ownerId,
+        usernameLower,
+        geminiApiKey: apiKey,
+        updatedAt: new Date().toISOString(),
+      });
+      await setDoc(
+        siteRef,
+        { hasAiKey: true, updatedAt: new Date().toISOString() },
+        { merge: true }
+      );
+      res.json({ ok: true, hasAiKey: true });
+    } catch (err: any) {
+      res.status(500).json({ error: err?.message || 'Failed to store API key securely on server.' });
+    }
+  });
+
+  app.post('/api/opencubio/chat', async (req, res) => {
+    try {
+      const siteOwnerId = String(req.body?.siteOwnerId || '').trim().slice(0, 128);
+      const message = stripEmojis(String(req.body?.message || '').trim()).slice(0, 800);
+      const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-10) : [];
+
+      if (!siteOwnerId || !message) {
+        res.status(400).json({ error: 'Please provide a site and message.' });
+        return;
+      }
+
+      const fdb = getServerFirestoreDb();
+      const [siteSnap, secretSnap, mapsSnap] = await Promise.all([
+        getDoc(doc(fdb, 'opencubio_sites', siteOwnerId)),
+        getDoc(doc(fdb, 'opencubio_site_secrets', siteOwnerId)),
+        getDocs(query(collection(fdb, 'opencubio_maps'), where('siteOwnerId', '==', siteOwnerId), limit(12))),
+      ]);
+
+      if (!siteSnap.exists()) {
+        res.status(404).json({ error: 'Hosted openCubio site not found.' });
+        return;
+      }
+      const apiKey = secretSnap.exists() ? String(secretSnap.data()?.geminiApiKey || '').trim() : '';
+      if (!apiKey) {
+        res.status(400).json({ error: 'The owner of this openCubio site has not configured a Gemini API key yet.' });
+        return;
+      }
+
+      const site = siteSnap.data() || {};
+      let mascotName = 'Site Cubio';
+      let persona = 'Friendly guide for this openCubio site.';
+      let greeting = '';
+      try {
+        const m = JSON.parse(String(site.mascotJson || '{}'));
+        if (m?.name) mascotName = String(m.name);
+        if (m?.chatbotPersona) persona = String(m.chatbotPersona);
+        if (m?.greeting) greeting = String(m.greeting);
+      } catch {}
+
+      const mapTitles = mapsSnap.docs
+        .map((d) => String(d.data()?.title || '').trim())
+        .filter(Boolean);
+
+      const systemInstruction = [
+        `You are ${mascotName}, the custom mascot assistant on "${site.siteTitle || 'openCubio Site'}" (hosted by @${site.username || 'creator'} on openCubio).`,
+        persona ? `Persona & role: ${persona}` : '',
+        site.tagline ? `Site tagline: ${site.tagline}` : '',
+        greeting ? `Site greeting: ${greeting}` : '',
+        mapTitles.length > 0
+          ? `Hosted levels available on this site: ${mapTitles.join(', ')}.`
+          : 'No levels have been published to this site yet.',
+        'Keep replies concise, helpful, and friendly. Never use emojis.',
+      ]
+        .filter(Boolean)
+        .join('\n');
+
+      const conversationHistory = rawHistory
+        .filter((item: any) => item && typeof item.text === 'string' && item.text.trim())
+        .map((item: any) => ({
+          role: item.role === 'assistant' ? 'model' : 'user',
+          parts: [{ text: stripEmojis(String(item.text)).slice(0, 600) }],
+        }));
+
+      const contents = [
+        ...conversationHistory,
+        { role: 'user', parts: [{ text: message }] },
+      ];
+
+      const ai = new GoogleGenAI({
+        apiKey,
+        httpOptions: {
+          headers: {
+            'User-Agent': 'aistudio-build',
+          },
+        },
+      });
+
+      const response = await ai.models.generateContent({
+        model: 'gemini-4-hydrogen',
+        contents,
+        config: {
+          systemInstruction,
+        },
+      });
+
+      const reply = stripEmojis(String(response.text || 'I could not think of a reply right now.'));
+      res.json({ reply });
+    } catch (err: any) {
+      const msg = String(err?.message || 'Chatbot request failed.');
+      res.status(500).json({ error: msg });
+    }
+  });
+
   // Anti-embedding: only /embed/{map code} may be shown inside someone else's site.
   // (Enforced in production only, because dev previews such as AI Studio live inside an iframe.)
   if (process.env.NODE_ENV === 'production') {
@@ -7150,6 +7311,9 @@ Return ONLY valid JSON with:
   };
   let lastChatDay = getChatDayStartMs();
   runChatSweep();
+  void mergeElsbethIntoElizabethOnServer(getServerFirestoreDb()).catch((err) =>
+    console.warn('[account-merge] elsbeth->elizabeth notice:', err?.message || err)
+  );
   setInterval(() => {
     const day = getChatDayStartMs();
     if (day !== lastChatDay) {
@@ -7157,6 +7321,721 @@ Return ONLY valid JSON with:
       runChatSweep();
     }
   }, 30_000);
+}
+
+async function mergeElsbethIntoElizabethOnServer(fdb: ReturnType<typeof getServerFirestoreDb>) {
+  const targetUsername = 'Elizabeth';
+  const targetLower = 'elizabeth';
+  const legacyLowers = new Set(['elsbeth']);
+  const allLowers = new Set(['elsbeth', 'elizabeth']);
+  const pickOrder = ['elizabeth', 'elsbeth'];
+
+  const [
+    accountsSnap,
+    profilesSnap,
+    mapsSnap,
+    collabSnap,
+    worldsSnap,
+    addonsSnap,
+    pluginsSnap,
+    modsSnap,
+    soundsSnap,
+    survivalSnap,
+    chatSnap,
+    giftsSnap,
+    forumsSnap,
+    openSitesSnap,
+    openMapsSnap,
+    walletsSnap,
+  ] = await Promise.all([
+    getDocs(collection(fdb, 'accounts')).catch(() => null),
+    getDocs(collection(fdb, 'profiles')).catch(() => null),
+    getDocs(collection(fdb, 'maps')).catch(() => null),
+    getDocs(collection(fdb, 'map_collab')).catch(() => null),
+    getDocs(collection(fdb, 'worlds')).catch(() => null),
+    getDocs(collection(fdb, 'addons')).catch(() => null),
+    getDocs(collection(fdb, 'plugins')).catch(() => null),
+    getDocs(collection(fdb, 'survival_mods')).catch(() => null),
+    getDocs(collection(fdb, 'sound_tracks')).catch(() => null),
+    getDocs(collection(fdb, 'survival_servers')).catch(() => null),
+    getDocs(collection(fdb, 'chat_rooms')).catch(() => null),
+    getDocs(collection(fdb, 'gifts')).catch(() => null),
+    getDocs(collection(fdb, 'forums')).catch(() => null),
+    getDocs(collection(fdb, 'opencubio_sites')).catch(() => null),
+    getDocs(collection(fdb, 'opencubio_maps')).catch(() => null),
+    getDocs(collection(fdb, 'pet_wallets')).catch(() => null),
+  ]);
+
+  const matchingAccounts: Array<{ docId: string; data: Record<string, any> }> = [];
+  const matchingProfiles: Array<{ docId: string; data: Record<string, any> }> = [];
+
+  accountsSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    const unameLower = String(dt.usernameLower || dt.username || dt.name || '').trim().toLowerCase();
+    const docLower = d.id.trim().toLowerCase();
+    if (allLowers.has(unameLower) || allLowers.has(docLower)) {
+      matchingAccounts.push({ docId: d.id, data: dt });
+    }
+  });
+
+  profilesSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    const nameLower = String(dt.nameLower || dt.name || '').trim().toLowerCase();
+    const docLower = d.id.trim().toLowerCase();
+    if (allLowers.has(nameLower) || allLowers.has(docLower)) {
+      matchingProfiles.push({ docId: d.id, data: dt });
+    }
+  });
+
+  if (matchingAccounts.length === 0 && matchingProfiles.length === 0) {
+    return;
+  }
+
+  let targetProfileId = '';
+  for (const wanted of pickOrder) {
+    const acc = matchingAccounts.find(
+      (a) =>
+        String(a.data.usernameLower || a.data.username || '').trim().toLowerCase() === wanted &&
+        String(a.data.profileId || '').trim()
+    );
+    if (acc) {
+      targetProfileId = String(acc.data.profileId || acc.docId).trim();
+      break;
+    }
+    const prof = matchingProfiles.find(
+      (p) => String(p.data.nameLower || p.data.name || '').trim().toLowerCase() === wanted
+    );
+    if (prof) {
+      targetProfileId = prof.docId;
+      break;
+    }
+  }
+  if (!targetProfileId) targetProfileId = 'elizabeth';
+
+  const sourceIds = new Set<string>([targetProfileId]);
+  for (const a of matchingAccounts) {
+    sourceIds.add(a.docId);
+    if (a.data.profileId) sourceIds.add(String(a.data.profileId));
+  }
+  for (const p of matchingProfiles) {
+    sourceIds.add(p.docId);
+  }
+
+  const legacyDocIdsToDeleteAcc = new Set<string>();
+  const legacyDocIdsToDeleteProf = new Set<string>();
+  for (const a of matchingAccounts) {
+    if (a.docId !== targetProfileId) legacyDocIdsToDeleteAcc.add(a.docId);
+  }
+  for (const p of matchingProfiles) {
+    if (p.docId !== targetProfileId) legacyDocIdsToDeleteProf.add(p.docId);
+  }
+
+  const now = new Date().toISOString();
+  const sortedAccounts = [...matchingAccounts].sort((a, b) => {
+    const al = String(a.data.usernameLower || a.data.username || '').toLowerCase();
+    const bl = String(b.data.usernameLower || b.data.username || '').toLowerCase();
+    return pickOrder.indexOf(al) - pickOrder.indexOf(bl);
+  });
+
+  const primaryHash = sortedAccounts.find((a) => a.data.passwordHash)?.data.passwordHash || '';
+  const allHashes = Array.from(
+    new Set(
+      sortedAccounts
+        .flatMap((a) => [
+          a.data.passwordHash,
+          ...(Array.isArray(a.data.alternatePasswordHashes) ? a.data.alternatePasswordHashes : []),
+        ])
+        .filter((h): h is string => typeof h === 'string' && h.length > 0)
+    )
+  );
+  const bestEmailAcc =
+    sortedAccounts.find((a) => a.data.emailVerified && a.data.email) ||
+    sortedAccounts.find((a) => a.data.email);
+  const mergedOwnedMapIds = Array.from(
+    new Set(
+      sortedAccounts.flatMap((a) =>
+        Array.isArray(a.data.ownedMapIds) ? a.data.ownedMapIds.map(String) : []
+      )
+    )
+  );
+  const earliestCreatedAt =
+    sortedAccounts
+      .map((a) => String(a.data.createdAt || ''))
+      .filter(Boolean)
+      .sort()[0] || now;
+
+  await setDoc(
+    doc(fdb, 'accounts', targetProfileId),
+    {
+      username: targetUsername,
+      usernameLower: targetLower,
+      profileId: targetProfileId,
+      passwordHash: primaryHash,
+      alternatePasswordHashes: allHashes,
+      email: bestEmailAcc?.data.email || '',
+      emailVerified: Boolean(bestEmailAcc?.data.emailVerified),
+      provider: sortedAccounts.find((a) => a.data.provider)?.data.provider || 'password',
+      ownedMapIds: mergedOwnedMapIds,
+      createdAt: earliestCreatedAt,
+      updatedAt: now,
+    },
+    { merge: true }
+  ).catch(() => {});
+
+  const safeJsonArray = <T,>(raw: unknown): T[] => {
+    if (Array.isArray(raw)) return raw as T[];
+    if (typeof raw === 'string' && raw.trim()) {
+      try {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed as T[];
+      } catch {}
+    }
+    return [];
+  };
+
+  const existingTargetProf =
+    matchingProfiles.find((p) => p.docId === targetProfileId)?.data || {};
+  const alreadyMergedProfIds = new Set<string>(
+    Array.isArray(existingTargetProf.mergedSourceIds)
+      ? existingTargetProf.mergedSourceIds.map(String)
+      : []
+  );
+  alreadyMergedProfIds.add(targetProfileId);
+
+  let mapsCleared = Number(existingTargetProf.mapsCleared || 0);
+  let mapsCreated = Number(existingTargetProf.mapsCreated || 0);
+  let partiesPlayed = Number(existingTargetProf.partiesPlayed || 0);
+  let partiesWon = Number(existingTargetProf.partiesWon || 0);
+  let addonsCreated = Number(existingTargetProf.addonsCreated || 0);
+  let hearts = Math.max(
+    0,
+    Number(existingTargetProf.hearts || 0),
+    Number(existingTargetProf.totalLikesCount || 0)
+  );
+
+  let profCoins = Math.max(0, Math.floor(Number(existingTargetProf.coins || 0)));
+  const profPets: any[] = safeJsonArray<any>(existingTargetProf.petsJson);
+  const seenProfPetKeys = new Set<string>(
+    profPets.map((p, idx) => String(p?.instanceId || `${p?.petId || p?.id || 'pet'}_${idx}`))
+  );
+  const profEquipped = new Set<string>(
+    safeJsonArray<string>(existingTargetProf.equippedPetIdsJson).map(String)
+  );
+  const profCosmetics = new Set<string>(
+    safeJsonArray<string>(existingTargetProf.unlockedCosmeticsJson).map(String)
+  );
+  const profStarterClaimed = new Set<string>(
+    safeJsonArray<string>(existingTargetProf.starterClaimedIdsJson).map(String)
+  );
+  const profSeenUpdates = new Set<string>(
+    safeJsonArray<string>(existingTargetProf.seenUpdateIdsJson).map(String)
+  );
+  let profDailyStreak = Math.max(0, Number(existingTargetProf.dailyStreak || 0));
+  let profLastDailyDay = String(existingTargetProf.lastDailyRewardDay || '');
+  let profLastDailyAt = String(existingTargetProf.lastDailyRewardAt || '');
+  let profStarterDone = Boolean(existingTargetProf.starterChoiceCompleted);
+
+  for (const p of matchingProfiles) {
+    if (p.docId === targetProfileId || alreadyMergedProfIds.has(p.docId)) continue;
+    mapsCleared += Number(p.data.mapsCleared || 0);
+    mapsCreated += Number(p.data.mapsCreated || 0);
+    partiesPlayed += Number(p.data.partiesPlayed || 0);
+    partiesWon += Number(p.data.partiesWon || 0);
+    addonsCreated += Number(p.data.addonsCreated || 0);
+    hearts += Math.max(0, Number(p.data.hearts || 0), Number(p.data.totalLikesCount || 0));
+    profCoins += Math.max(0, Math.floor(Number(p.data.coins || 0)));
+    for (const pet of safeJsonArray<any>(p.data.petsJson)) {
+      if (!pet || typeof pet !== 'object') continue;
+      let iid = String(pet.instanceId || `${pet.petId || pet.id || 'pet'}_${Math.random().toString(36).slice(2, 7)}`);
+      if (seenProfPetKeys.has(iid)) {
+        iid = `merged_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
+      }
+      seenProfPetKeys.add(iid);
+      profPets.push({ ...pet, instanceId: iid });
+    }
+    for (const eq of safeJsonArray<string>(p.data.equippedPetIdsJson)) {
+      if (profEquipped.size < 2 && eq) profEquipped.add(String(eq));
+    }
+    for (const c of safeJsonArray<string>(p.data.unlockedCosmeticsJson)) {
+      if (c) profCosmetics.add(String(c));
+    }
+    for (const sc of safeJsonArray<string>(p.data.starterClaimedIdsJson)) {
+      if (sc) profStarterClaimed.add(String(sc));
+    }
+    for (const su of safeJsonArray<string>(p.data.seenUpdateIdsJson)) {
+      if (su) profSeenUpdates.add(String(su));
+    }
+    profDailyStreak = Math.max(profDailyStreak, Number(p.data.dailyStreak || 0));
+    if (!profLastDailyDay && p.data.lastDailyRewardDay) profLastDailyDay = String(p.data.lastDailyRewardDay);
+    if (!profLastDailyAt && p.data.lastDailyRewardAt) profLastDailyAt = String(p.data.lastDailyRewardAt);
+    profStarterDone = profStarterDone || Boolean(p.data.starterChoiceCompleted);
+    alreadyMergedProfIds.add(p.docId);
+  }
+
+  const sortedProfiles = [...matchingProfiles].sort((a, b) => {
+    const al = String(a.data.nameLower || a.data.name || '').toLowerCase();
+    const bl = String(b.data.nameLower || b.data.name || '').toLowerCase();
+    return pickOrder.indexOf(al) - pickOrder.indexOf(bl);
+  });
+
+  let chosenAvatar: Record<string, any> = {
+    name: targetUsername,
+    color: '#ffffff',
+    eyeStyle: 'normal',
+    hat: 'none',
+    trail: 'none',
+  };
+  for (const p of sortedProfiles) {
+    try {
+      if (p.data.avatarJson) {
+        chosenAvatar = { ...JSON.parse(String(p.data.avatarJson)), name: targetUsername };
+        break;
+      }
+    } catch {}
+  }
+
+  const sourceWallets: Array<{ docId: string; wallet: Record<string, any> }> = [];
+  walletsSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    const docLower = d.id.trim().toLowerCase();
+    if (sourceIds.has(d.id) || legacyLowers.has(docLower) || docLower === targetLower) {
+      let parsed: Record<string, any> = dt;
+      try {
+        if (dt.walletJson) parsed = JSON.parse(String(dt.walletJson));
+      } catch {}
+      sourceWallets.push({ docId: d.id, wallet: parsed });
+    }
+  });
+
+  const migrationWrites: Promise<any>[] = [];
+
+  if (sourceWallets.length > 0) {
+    const targetWalletEntry = sourceWallets.find((w) => w.docId === targetProfileId);
+    const baseWallet: Record<string, any> = targetWalletEntry?.wallet
+      ? { ...targetWalletEntry.wallet }
+      : {
+          coins: profCoins,
+          ownedPets: profPets,
+          equippedPetIds: Array.from(profEquipped),
+          unlockedCosmetics: Array.from(profCosmetics),
+        };
+    const mergedWalletSources = new Set<string>(
+      Array.isArray(baseWallet.mergedWalletIds) ? baseWallet.mergedWalletIds.map(String) : []
+    );
+    mergedWalletSources.add(targetProfileId);
+
+    let wCoins = Math.max(profCoins, Number(baseWallet.coins || 0));
+    if (Array.isArray(baseWallet.ownedPets)) {
+      for (const pet of baseWallet.ownedPets) {
+        const key = String(pet?.instanceId || `${pet?.petId || pet?.id || ''}_${pet?.acquiredAt || ''}`);
+        if (pet && !seenProfPetKeys.has(key)) {
+          seenProfPetKeys.add(key);
+          profPets.push(pet);
+        }
+      }
+    }
+    if (Array.isArray(baseWallet.unlockedCosmetics)) {
+      for (const c of baseWallet.unlockedCosmetics) profCosmetics.add(String(c));
+    }
+    if (Array.isArray(baseWallet.equippedPetIds)) {
+      for (const eq of baseWallet.equippedPetIds) {
+        if (profEquipped.size < 2) profEquipped.add(String(eq));
+      }
+    }
+
+    for (const sw of sourceWallets) {
+      if (sw.docId === targetProfileId || mergedWalletSources.has(sw.docId)) continue;
+      wCoins += Math.max(0, Number(sw.wallet.coins || 0));
+      if (Array.isArray(sw.wallet.ownedPets)) {
+        for (const pet of sw.wallet.ownedPets) {
+          const key = String(pet?.instanceId || `${pet?.petId || pet?.id || ''}_${pet?.acquiredAt || ''}`);
+          if (pet && !seenProfPetKeys.has(key)) {
+            seenProfPetKeys.add(key);
+            profPets.push(pet);
+          }
+        }
+      }
+      if (Array.isArray(sw.wallet.unlockedCosmetics)) {
+        for (const c of sw.wallet.unlockedCosmetics) profCosmetics.add(String(c));
+      }
+      if (Array.isArray(sw.wallet.equippedPetIds)) {
+        for (const eq of sw.wallet.equippedPetIds) {
+          if (profEquipped.size < 2) profEquipped.add(String(eq));
+        }
+      }
+      mergedWalletSources.add(sw.docId);
+      migrationWrites.push(deleteDoc(doc(fdb, 'pet_wallets', sw.docId)).catch(() => {}));
+    }
+
+    profCoins = wCoins;
+    const mergedWalletDoc = {
+      ...baseWallet,
+      coins: profCoins,
+      ownedPets: profPets,
+      equippedPetIds: Array.from(profEquipped),
+      unlockedCosmetics: Array.from(profCosmetics),
+      mergedWalletIds: Array.from(mergedWalletSources),
+      updatedAt: now,
+    };
+    migrationWrites.push(
+      setDoc(
+        doc(fdb, 'pet_wallets', targetProfileId),
+        {
+          profileId: targetProfileId,
+          walletJson: JSON.stringify(mergedWalletDoc),
+          coins: profCoins,
+          updatedAt: now,
+        },
+        { merge: true }
+      ).catch(() => {})
+    );
+  }
+
+  await setDoc(
+    doc(fdb, 'profiles', targetProfileId),
+    {
+      id: targetProfileId,
+      name: targetUsername,
+      nameLower: targetLower,
+      avatarJson: JSON.stringify(chosenAvatar),
+      isPublic: existingTargetProf.isPublic !== undefined ? Boolean(existingTargetProf.isPublic) : true,
+      mapsCleared,
+      mapsCreated,
+      partiesPlayed,
+      partiesWon,
+      addonsCreated,
+      hearts,
+      totalLikesCount: hearts,
+      coins: profCoins,
+      petsJson: JSON.stringify(profPets),
+      equippedPetIdsJson: JSON.stringify(Array.from(profEquipped).slice(0, 2)),
+      unlockedCosmeticsJson: JSON.stringify(Array.from(profCosmetics)),
+      starterClaimedIdsJson: JSON.stringify(Array.from(profStarterClaimed)),
+      starterChoiceCompleted: profStarterDone,
+      dailyStreak: profDailyStreak,
+      ...(profLastDailyDay ? { lastDailyRewardDay: profLastDailyDay } : {}),
+      ...(profLastDailyAt ? { lastDailyRewardAt: profLastDailyAt } : {}),
+      seenUpdateIdsJson: JSON.stringify(Array.from(profSeenUpdates)),
+      mergedSourceIds: Array.from(alreadyMergedProfIds),
+      updatedAt: now,
+    },
+    { merge: true }
+  ).catch(() => {});
+
+  const isSourceAuthor = (authorId?: unknown, authorName?: unknown): boolean => {
+    const aid = String(authorId || '').trim();
+    const aname = String(authorName || '').trim().toLowerCase();
+    return (Boolean(aid) && sourceIds.has(aid)) || allLowers.has(aname);
+  };
+
+  mapsSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    const patch: Record<string, any> = {};
+    if (isSourceAuthor(dt.authorId, dt.authorName)) {
+      if (dt.authorId !== targetProfileId || dt.authorName !== targetUsername) {
+        patch.authorId = targetProfileId;
+        patch.authorName = targetUsername;
+      }
+    }
+    if (isSourceAuthor(dt.worldRecordHolderId, dt.worldRecordHolderName)) {
+      if (dt.worldRecordHolderId !== targetProfileId || dt.worldRecordHolderName !== targetUsername) {
+        patch.worldRecordHolderId = targetProfileId;
+        patch.worldRecordHolderName = targetUsername;
+      }
+    }
+    if (isSourceAuthor(dt.petWorldRecordHolderId, dt.petWorldRecordHolderName)) {
+      if (dt.petWorldRecordHolderId !== targetProfileId || dt.petWorldRecordHolderName !== targetUsername) {
+        patch.petWorldRecordHolderId = targetProfileId;
+        patch.petWorldRecordHolderName = targetUsername;
+      }
+    }
+    const rawCollabIds: string[] = Array.isArray(dt.collaboratorIds)
+      ? dt.collaboratorIds.map(String)
+      : [];
+    if (rawCollabIds.some((cid) => cid !== targetProfileId && sourceIds.has(cid))) {
+      patch.collaboratorIds = Array.from(
+        new Set(rawCollabIds.map((cid) => (sourceIds.has(cid) ? targetProfileId : cid)))
+      );
+      const parsedCollabs = safeJsonArray<any>(dt.collaboratorsJson);
+      if (parsedCollabs.length > 0) {
+        const seenCollab = new Set<string>();
+        const nextCollabs: any[] = [];
+        for (const c of parsedCollabs) {
+          const oldCid = String(c?.id || '');
+          const isSrc = sourceIds.has(oldCid) || allLowers.has(String(c?.name || '').trim().toLowerCase());
+          const cid = isSrc ? targetProfileId : oldCid;
+          const cname = isSrc ? targetUsername : String(c?.name || 'Creator');
+          if (cid && !seenCollab.has(cid)) {
+            seenCollab.add(cid);
+            nextCollabs.push({ ...c, id: cid, name: cname });
+          }
+        }
+        patch.collaboratorsJson = JSON.stringify(nextCollabs).slice(0, 16000);
+      }
+    }
+    if (Object.keys(patch).length > 0) {
+      migrationWrites.push(setDoc(doc(fdb, 'maps', d.id), patch, { merge: true }).catch(() => {}));
+    }
+  });
+
+  collabSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    const patch: Record<string, any> = {};
+    if (isSourceAuthor(dt.ownerId, dt.ownerName)) {
+      if (dt.ownerId !== targetProfileId || dt.ownerName !== targetUsername) {
+        patch.ownerId = targetProfileId;
+        patch.ownerName = targetUsername;
+      }
+    }
+    const rawCollabIds: string[] = Array.isArray(dt.collaboratorIds)
+      ? dt.collaboratorIds.map(String)
+      : [];
+    if (rawCollabIds.some((cid) => cid !== targetProfileId && sourceIds.has(cid))) {
+      patch.collaboratorIds = Array.from(
+        new Set(rawCollabIds.map((cid) => (sourceIds.has(cid) ? targetProfileId : cid)))
+      );
+    }
+    if (Object.keys(patch).length > 0) {
+      migrationWrites.push(setDoc(doc(fdb, 'map_collab', d.id), patch, { merge: true }).catch(() => {}));
+    }
+  });
+
+  worldsSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    if (
+      isSourceAuthor(dt.authorId, dt.authorName) &&
+      (dt.authorId !== targetProfileId || dt.authorName !== targetUsername)
+    ) {
+      migrationWrites.push(
+        setDoc(doc(fdb, 'worlds', d.id), { authorId: targetProfileId, authorName: targetUsername }, { merge: true }).catch(() => {})
+      );
+    }
+  });
+
+  addonsSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    if (
+      isSourceAuthor(dt.authorId, dt.authorName) &&
+      (dt.authorId !== targetProfileId || dt.authorName !== targetUsername)
+    ) {
+      migrationWrites.push(
+        setDoc(doc(fdb, 'addons', d.id), { authorId: targetProfileId, authorName: targetUsername }, { merge: true }).catch(() => {})
+      );
+    }
+  });
+
+  pluginsSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    if (
+      isSourceAuthor(dt.authorId, dt.authorName) &&
+      (dt.authorId !== targetProfileId || dt.authorName !== targetUsername)
+    ) {
+      migrationWrites.push(
+        setDoc(doc(fdb, 'plugins', d.id), { authorId: targetProfileId, authorName: targetUsername }, { merge: true }).catch(() => {})
+      );
+    }
+  });
+
+  modsSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    if (
+      isSourceAuthor(dt.authorId, dt.authorName) &&
+      (dt.authorId !== targetProfileId || dt.authorName !== targetUsername)
+    ) {
+      migrationWrites.push(
+        setDoc(doc(fdb, 'survival_mods', d.id), { authorId: targetProfileId, authorName: targetUsername }, { merge: true }).catch(() => {})
+      );
+    }
+  });
+
+  soundsSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    if (
+      isSourceAuthor(dt.authorId, dt.authorName) &&
+      (dt.authorId !== targetProfileId || dt.authorName !== targetUsername)
+    ) {
+      let nextTrackJson = typeof dt.trackJson === 'string' ? dt.trackJson : undefined;
+      if (nextTrackJson) {
+        try {
+          const parsed = JSON.parse(nextTrackJson);
+          parsed.authorId = targetProfileId;
+          parsed.authorName = targetUsername;
+          nextTrackJson = JSON.stringify(parsed);
+        } catch {}
+      }
+      migrationWrites.push(
+        setDoc(
+          doc(fdb, 'sound_tracks', d.id),
+          {
+            authorId: targetProfileId,
+            authorName: targetUsername,
+            ...(nextTrackJson ? { trackJson: nextTrackJson } : {}),
+          },
+          { merge: true }
+        ).catch(() => {})
+      );
+    }
+  });
+
+  survivalSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    if (
+      isSourceAuthor(dt.ownerId, dt.ownerName) &&
+      (dt.ownerId !== targetProfileId || dt.ownerName !== targetUsername)
+    ) {
+      migrationWrites.push(
+        setDoc(doc(fdb, 'survival_servers', d.id), { ownerId: targetProfileId, ownerName: targetUsername }, { merge: true }).catch(() => {})
+      );
+    }
+  });
+
+  chatSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    const mIds: string[] = Array.isArray(dt.memberIds) ? dt.memberIds.map(String) : [];
+    const mNames: string[] = Array.isArray(dt.memberNames) ? dt.memberNames.map(String) : [];
+    const hasSourceId = mIds.some((id) => id !== targetProfileId && sourceIds.has(id));
+    const hasSourceCreator = isSourceAuthor(dt.createdById, dt.createdByName);
+    const hasLegacyName = mNames.some((n) => legacyLowers.has(n.trim().toLowerCase()));
+    if (hasSourceId || hasLegacyName || (hasSourceCreator && dt.createdByName !== targetUsername)) {
+      const nextMemberIds = Array.from(
+        new Set(mIds.map((id) => (sourceIds.has(id) ? targetProfileId : id)))
+      );
+      const nextMemberNames = Array.from(
+        new Set(mNames.map((n) => (allLowers.has(n.trim().toLowerCase()) ? targetUsername : n)))
+      );
+      migrationWrites.push(
+        setDoc(
+          doc(fdb, 'chat_rooms', d.id),
+          {
+            memberIds: nextMemberIds,
+            memberNames: nextMemberNames,
+            ...(hasSourceCreator ? { createdById: targetProfileId, createdByName: targetUsername } : {}),
+          },
+          { merge: true }
+        ).catch(() => {})
+      );
+    }
+  });
+
+  giftsSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    const toLower = String(dt.toUsernameLower || dt.toUsername || '').trim().toLowerCase();
+    const toId = String(dt.toUserId || '').trim();
+    if (
+      (sourceIds.has(toId) || allLowers.has(toLower)) &&
+      (toId !== targetProfileId || dt.toUsername !== targetUsername || toLower !== targetLower)
+    ) {
+      migrationWrites.push(
+        setDoc(
+          doc(fdb, 'gifts', d.id),
+          {
+            toUserId: targetProfileId,
+            toUsername: targetUsername,
+            toUsernameLower: targetLower,
+          },
+          { merge: true }
+        ).catch(() => {})
+      );
+    }
+  });
+
+  forumsSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    if (
+      isSourceAuthor(dt.authorId, dt.authorName) &&
+      (dt.authorId !== targetProfileId || dt.authorName !== targetUsername)
+    ) {
+      migrationWrites.push(
+        setDoc(doc(fdb, 'forums', d.id), { authorId: targetProfileId, authorName: targetUsername }, { merge: true }).catch(() => {})
+      );
+    }
+  });
+
+  const matchingOpenSites: Array<{ docId: string; data: Record<string, any> }> = [];
+  openSitesSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    const oid = String(dt.ownerId || d.id).trim();
+    const ulower = String(dt.usernameLower || dt.username || '').trim().toLowerCase();
+    if (sourceIds.has(oid) || allLowers.has(ulower)) {
+      matchingOpenSites.push({ docId: d.id, data: dt });
+    }
+  });
+
+  let canonicalOpenSiteSlug = '';
+  if (matchingOpenSites.length > 0) {
+    const sortedOpenSites = [...matchingOpenSites].sort((a, b) => {
+      const al = String(a.data.usernameLower || a.data.username || '').toLowerCase();
+      const bl = String(b.data.usernameLower || b.data.username || '').toLowerCase();
+      return pickOrder.indexOf(al) - pickOrder.indexOf(bl);
+    });
+    const chosenSite = sortedOpenSites[0];
+    canonicalOpenSiteSlug = String(chosenSite.data.siteSlug || 'world');
+    const hasAiKeyAny = sortedOpenSites.some((s) => Boolean(s.data.hasAiKey));
+    migrationWrites.push(
+      setDoc(
+        doc(fdb, 'opencubio_sites', targetProfileId),
+        {
+          ...chosenSite.data,
+          ownerId: targetProfileId,
+          username: targetUsername,
+          usernameLower: targetLower,
+          hasAiKey: hasAiKeyAny,
+          updatedAt: now,
+        },
+        { merge: true }
+      ).catch(() => {})
+    );
+    for (const s of matchingOpenSites) {
+      if (s.docId !== targetProfileId) {
+        if (s.data.hasAiKey && !chosenSite.data.hasAiKey) {
+          const oldSecretSnap = await getDoc(doc(fdb, 'opencubio_site_secrets', s.docId)).catch(() => null);
+          if (oldSecretSnap?.exists()) {
+            migrationWrites.push(
+              setDoc(doc(fdb, 'opencubio_site_secrets', targetProfileId), {
+                ...oldSecretSnap.data(),
+                ownerId: targetProfileId,
+                usernameLower: targetLower,
+                updatedAt: now,
+              }).catch(() => {})
+            );
+          }
+        }
+        migrationWrites.push(deleteDoc(doc(fdb, 'opencubio_sites', s.docId)).catch(() => {}));
+        migrationWrites.push(deleteDoc(doc(fdb, 'opencubio_site_secrets', s.docId)).catch(() => {}));
+      }
+    }
+  }
+
+  openMapsSnap?.forEach((d) => {
+    const dt = d.data() || {};
+    const oid = String(dt.siteOwnerId || dt.authorId || '').trim();
+    const ulower = String(dt.siteUsernameLower || dt.siteUsername || dt.authorName || '').trim().toLowerCase();
+    if (sourceIds.has(oid) || allLowers.has(ulower)) {
+      migrationWrites.push(
+        setDoc(
+          doc(fdb, 'opencubio_maps', d.id),
+          {
+            siteOwnerId: targetProfileId,
+            siteUsername: targetUsername,
+            siteUsernameLower: targetLower,
+            authorId: targetProfileId,
+            authorName: targetUsername,
+            ...(canonicalOpenSiteSlug ? { siteSlug: canonicalOpenSiteSlug } : {}),
+          },
+          { merge: true }
+        ).catch(() => {})
+      );
+    }
+  });
+
+  for (const oldAccId of legacyDocIdsToDeleteAcc) {
+    migrationWrites.push(deleteDoc(doc(fdb, 'accounts', oldAccId)).catch(() => {}));
+  }
+  for (const oldProfId of legacyDocIdsToDeleteProf) {
+    migrationWrites.push(deleteDoc(doc(fdb, 'profiles', oldProfId)).catch(() => {}));
+  }
+
+  await Promise.all(migrationWrites);
 }
 
 startServer();

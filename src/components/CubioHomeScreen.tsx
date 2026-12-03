@@ -32,6 +32,7 @@ import {
   Cloud,
   Swords,
   HelpCircle,
+  Globe,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -114,6 +115,7 @@ interface CubioHomeScreenProps {
   onOpenCubiomas?: () => void;
   onOpenFeedback?: () => void;
   onOpenForums?: () => void;
+  onOpenOpenCubio?: () => void;
   activePartyCode?: string | null;
 }
 
@@ -143,6 +145,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenCubiomas,
   onOpenFeedback,
   onOpenForums,
+  onOpenOpenCubio,
   activePartyCode,
 }) => {
   const theme = useAppTheme();
@@ -596,6 +599,18 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       onClick: () => {
         sounds.playClick();
         onOpenFeedback?.();
+      },
+    },
+    {
+      id: 'opencubio',
+      title: 'openCubio',
+      subtitle: 'Host site & maps',
+      icon: Globe,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        onOpenOpenCubio?.();
       },
     },
   ];

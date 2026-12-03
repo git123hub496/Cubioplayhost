@@ -1004,6 +1004,71 @@
         "createdAt": { "type": "string" }
       },
       "required": ["id", "postId", "body", "authorId", "authorName", "createdAt"]
+    },
+    "OpenCubioSite": {
+      "title": "OpenCubioSite",
+      "description": "User-hosted openCubio site configuration (1 site per account) routed at /{username}/{siteSlug}",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "username": { "type": "string", "maxLength": 32 },
+        "usernameLower": { "type": "string", "maxLength": 32 },
+        "siteSlug": { "type": "string", "maxLength": 48 },
+        "slugLower": { "type": "string", "maxLength": 48 },
+        "siteTitle": { "type": "string", "maxLength": 80 },
+        "tagline": { "type": "string", "maxLength": 240 },
+        "mascotJson": { "type": "string", "maxLength": 4000 },
+        "hasAiKey": { "type": "boolean" },
+        "mapCount": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["ownerId", "username", "usernameLower", "siteSlug", "slugLower", "siteTitle", "createdAt", "updatedAt"]
+    },
+    "OpenCubioSiteSecret": {
+      "title": "OpenCubioSiteSecret",
+      "description": "Write-only server secret storage for an openCubio site optional Gemini API key",
+      "type": "object",
+      "properties": {
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "usernameLower": { "type": "string", "maxLength": 32 },
+        "geminiApiKey": { "type": "string", "maxLength": 256 },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["ownerId", "updatedAt"]
+    },
+    "OpenCubioMap": {
+      "title": "OpenCubioMap",
+      "description": "Platformer map published exclusively inside an openCubio hosted site and shown at /opencubio/{username}/explore",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 96 },
+        "siteOwnerId": { "type": "string", "maxLength": 128 },
+        "siteUsername": { "type": "string", "maxLength": 32 },
+        "siteUsernameLower": { "type": "string", "maxLength": 32 },
+        "siteSlug": { "type": "string", "maxLength": 48 },
+        "title": { "type": "string", "maxLength": 60 },
+        "description": { "type": "string", "maxLength": 240 },
+        "authorName": { "type": "string", "maxLength": 32 },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "elementsJson": { "type": "string", "maxLength": 200000 },
+        "verified": { "type": "boolean" },
+        "verifiedTimeMs": { "type": "number" },
+        "difficulty": { "type": "string", "enum": ["Easy", "Normal", "Hard", "Insane"] },
+        "theme": { "type": "string", "maxLength": 60 },
+        "gameMode": { "type": "string", "enum": ["classic", "coin_hunt", "speed_trial", "hardcore", "low_gravity"] },
+        "timeLimitSec": { "type": "number" },
+        "customThemeJson": { "type": "string", "maxLength": 4000 },
+        "themeZonesJson": { "type": "string", "maxLength": 12000 },
+        "disableBottomDeathLine": { "type": "boolean" },
+        "musicJson": { "type": "string", "maxLength": 650000 },
+        "playCount": { "type": "number" },
+        "clearCount": { "type": "number" },
+        "likesCount": { "type": "number" },
+        "createdAt": { "type": "string" },
+        "updatedAt": { "type": "string" }
+      },
+      "required": ["id", "siteOwnerId", "siteUsername", "siteUsernameLower", "title", "authorName", "elementsJson", "verified"]
     }
   },
   "firestore": {
@@ -1138,6 +1203,24 @@
         "$ref": "#/entities/ForumAnswer"
       },
       "description": "Answers posted on community forum questions"
+    },
+    "/opencubio_sites/{ownerId}": {
+      "schema": {
+        "$ref": "#/entities/OpenCubioSite"
+      },
+      "description": "openCubio hosted user sites (1 per account)"
+    },
+    "/opencubio_site_secrets/{ownerId}": {
+      "schema": {
+        "$ref": "#/entities/OpenCubioSiteSecret"
+      },
+      "description": "Server-managed optional Gemini API key storage for openCubio site chatbots"
+    },
+    "/opencubio_maps/{mapId}": {
+      "schema": {
+        "$ref": "#/entities/OpenCubioMap"
+      },
+      "description": "Maps hosted on openCubio sites (isolated from global community maps)"
     }
   }
 }

@@ -89,6 +89,7 @@ import {
   loginWithAccount,
   createQrLoginTicket,
   mergeLegacyAccountsIntoAdrian_,
+  mergeLegacyAccountsIntoElizabeth_,
   validateNewUsername,
   MAX_USERNAME_LENGTH,
 } from '../services/authService';
@@ -233,6 +234,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [qrLoading, setQrLoading] = useState(false);
   const [qrError, setQrError] = useState<string | null>(null);
   const [mergingAdrian, setMergingAdrian] = useState(false);
+  const [mergingElizabeth, setMergingElizabeth] = useState(false);
 
   const handleGenerateQrCode = async () => {
     sounds.playClick();
@@ -274,6 +276,29 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       setTimeout(() => setSaveStatus(null), 3000);
     } finally {
       setMergingAdrian(false);
+    }
+  };
+
+  const handleMergeElizabethAccounts = async () => {
+    if (mergingElizabeth) return;
+    sounds.playClick();
+    setMergingElizabeth(true);
+    try {
+      const res = await mergeLegacyAccountsIntoElizabeth_(true);
+      const updatedProf = getMyProfile();
+      setProfile(updatedProf);
+      await loadAllCreatorContent(updatedProf.name, updatedProf.id, true);
+      setSaveStatus(
+        res.merged
+          ? 'Merged Elsbeth into Elizabeth!'
+          : 'Elizabeth account is already up to date.'
+      );
+      setTimeout(() => setSaveStatus(null), 3200);
+    } catch {
+      setSaveStatus('Could not merge accounts right now.');
+      setTimeout(() => setSaveStatus(null), 3000);
+    } finally {
+      setMergingElizabeth(false);
     }
   };
 
@@ -1112,6 +1137,22 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                           {mergingAdrian
                             ? 'Merging Adrian & Dev_...'
                             : 'Merge Adrian & Dev_ into Adrian_'}
+                        </span>
+                      </button>
+                    )}
+
+                    {['elsbeth', 'elizabeth'].includes((profile.name || '').trim().toLowerCase()) && (
+                      <button
+                        type="button"
+                        disabled={mergingElizabeth}
+                        onClick={handleMergeElizabethAccounts}
+                        className="w-full py-2.5 px-3 rounded-2xl backdrop-blur-xl bg-white/65 hover:bg-white/90 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-800 dark:text-white text-xs font-bold transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                      >
+                        <GitMerge className={`w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300 ${mergingElizabeth ? 'animate-pulse' : ''}`} />
+                        <span>
+                          {mergingElizabeth
+                            ? 'Merging Elsbeth...'
+                            : 'Merge Elsbeth into Elizabeth'}
                         </span>
                       </button>
                     )}
