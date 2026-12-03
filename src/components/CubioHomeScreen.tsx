@@ -28,11 +28,11 @@ import {
   Pin,
   MessageSquare,
   Store,
+  Wifi,
   WifiOff,
   Cloud,
   Swords,
   HelpCircle,
-  Globe,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -115,7 +115,7 @@ interface CubioHomeScreenProps {
   onOpenCubiomas?: () => void;
   onOpenFeedback?: () => void;
   onOpenForums?: () => void;
-  onOpenOpenCubio?: () => void;
+  onOpenCubioShare?: () => void;
   activePartyCode?: string | null;
 }
 
@@ -145,7 +145,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenCubiomas,
   onOpenFeedback,
   onOpenForums,
-  onOpenOpenCubio,
+  onOpenCubioShare,
   activePartyCode,
 }) => {
   const theme = useAppTheme();
@@ -590,6 +590,18 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       },
     },
     {
+      id: 'cubioshare',
+      title: 'CubioShare',
+      subtitle: 'AirDrop maps over Wi-Fi',
+      icon: Wifi,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        onOpenCubioShare?.();
+      },
+    },
+    {
       id: 'feedback',
       title: 'Feedback',
       subtitle: 'Send ideas to Cubio',
@@ -599,18 +611,6 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       onClick: () => {
         sounds.playClick();
         onOpenFeedback?.();
-      },
-    },
-    {
-      id: 'opencubio',
-      title: 'openCubio',
-      subtitle: 'Host site & maps',
-      icon: Globe,
-      tint: softTileTint,
-      iconColor: softIconTone,
-      onClick: () => {
-        sounds.playClick();
-        onOpenOpenCubio?.();
       },
     },
   ];

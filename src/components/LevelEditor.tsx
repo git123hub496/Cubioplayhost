@@ -20,9 +20,7 @@ import {
   MapMusicConfig,
   MapMusicSource,
   SoundEditorTrack,
-  OpenCubioSite,
 } from '../types';
-import { publishOpenCubioMap } from '../services/openCubioService';
 import {
   drawConveyorBlock,
   drawGlassBlock,
@@ -30,7 +28,7 @@ import {
   drawLaserBeamBlock,
   drawShieldOrb,
   drawCloudPad,
-} from '../services/openCubioElementsRenderer';
+} from '../services/extraElementsRenderer';
 import { sounds } from '../services/sound';
 import {
   BUILTIN_MUSIC_TRACKS,
@@ -236,7 +234,6 @@ import {
 interface LevelEditorProps {
   initialMap?: GameMap | null;
   avatar: AvatarConfig;
-  openCubioSite?: OpenCubioSite | null;
   onExit: () => void;
   onOpenSoundEditor?: (draftMap: GameMap, trackId?: string) => void;
   onTestPlay: (map: GameMap, isVerification: boolean) => void;
@@ -316,9 +313,6 @@ const ELEMENT_PALETTE: PaletteItem[] = [
   { type: 'lantern', label: 'Street Lantern', defaultW: 32, defaultH: 72, color: '#fde047', desc: 'Glowing iron lamp post tinted by the zone theme' },
   { type: 'fence', label: 'Wooden Fence', defaultW: 80, defaultH: 36, color: '#b45309', desc: 'Pass-through wooden fence matching theme wood' },
   { type: 'signpost', label: 'Signpost', defaultW: 40, defaultH: 48, color: '#b45309', desc: 'Wooden trail sign matching theme platforms' },
-];
-
-const OPENCUBIO_EXTRA_PALETTE: PaletteItem[] = [
   { type: 'conveyor', label: 'Conveyor Belt', defaultW: 128, defaultH: 24, color: '#38bdf8', desc: 'Rolling solid belt that pushes players left or right' },
   { type: 'glassblock', label: 'Glass Block', defaultW: 96, defaultH: 48, color: '#bae6fd', desc: 'Frosted blurred transparent glass solid block' },
   { type: 'dashring', label: 'Dash Ring', defaultW: 44, defaultH: 44, color: '#0ea5e9', desc: 'Aerial boost ring that rockets players forward and up' },
@@ -335,12 +329,12 @@ const CORE_PALETTE_CATEGORIES: Array<{
   {
     id: 'cat_terrain',
     label: 'Terrain & Platforms',
-    types: ['grass', 'ground', 'ice', 'slime', 'beatblock', 'water', 'platform', 'movingplatform', 'fallingplatform', 'crumble', 'gravitypipe', 'trapdoor'],
+    types: ['grass', 'ground', 'ice', 'slime', 'glassblock', 'beatblock', 'water', 'platform', 'movingplatform', 'fallingplatform', 'crumble', 'conveyor', 'cloudpad', 'gravitypipe', 'trapdoor'],
   },
   {
     id: 'cat_hazards',
     label: 'Hazards',
-    types: ['spike', 'lava', 'sawblade', 'spikeball', 'blackhole'],
+    types: ['spike', 'lava', 'sawblade', 'spikeball', 'laserbeam', 'blackhole'],
   },
   {
     id: 'cat_enemies',
@@ -350,7 +344,7 @@ const CORE_PALETTE_CATEGORIES: Array<{
   {
     id: 'cat_interactive',
     label: 'Interactive & Goals',
-    types: ['spawn', 'crate', 'spring', 'bouncewall', 'boostpad', 'windfan', 'bumperorb', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal', 'gravityflip', 'scaleblock', 'invisibilitytoken', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin', 'checkpoint', 'flag', 'coinvault'],
+    types: ['spawn', 'crate', 'spring', 'bouncewall', 'boostpad', 'dashring', 'windfan', 'bumperorb', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal', 'gravityflip', 'scaleblock', 'invisibilitytoken', 'shieldorb', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin', 'checkpoint', 'flag', 'coinvault'],
   },
   {
     id: 'cat_props',
@@ -369,19 +363,19 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
     id: 'sq_blocks',
     label: 'Blocks',
     shortLabel: 'Blocks',
-    types: ['grass', 'ground', 'ice', 'slime', 'beatblock', 'water'],
+    types: ['grass', 'ground', 'ice', 'slime', 'glassblock', 'beatblock', 'water'],
   },
   {
     id: 'sq_platforms',
     label: 'Platforms & Pipes',
     shortLabel: 'Platforms',
-    types: ['platform', 'movingplatform', 'fallingplatform', 'crumble', 'gravitypipe', 'trapdoor'],
+    types: ['platform', 'movingplatform', 'fallingplatform', 'crumble', 'conveyor', 'cloudpad', 'gravitypipe', 'trapdoor'],
   },
   {
     id: 'sq_hazards',
     label: 'Hazards',
     shortLabel: 'Hazards',
-    types: ['spike', 'lava', 'sawblade', 'spikeball', 'blackhole'],
+    types: ['spike', 'lava', 'sawblade', 'spikeball', 'laserbeam', 'blackhole'],
   },
   {
     id: 'sq_enemies',
@@ -393,7 +387,7 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
     id: 'sq_motion',
     label: 'Motion & Physics',
     shortLabel: 'Motion',
-    types: ['crate', 'spring', 'bouncewall', 'boostpad', 'windfan', 'bumperorb'],
+    types: ['crate', 'spring', 'bouncewall', 'boostpad', 'dashring', 'windfan', 'bumperorb'],
   },
   {
     id: 'sq_logic',
@@ -405,7 +399,7 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
     id: 'sq_effects',
     label: 'Powers & Effects',
     shortLabel: 'Effects',
-    types: ['gravityflip', 'scaleblock', 'invisibilitytoken'],
+    types: ['gravityflip', 'scaleblock', 'invisibilitytoken', 'shieldorb'],
   },
   {
     id: 'sq_goals',
@@ -495,7 +489,6 @@ const findSpawnTrapIssue = (elements: LevelElement[]): string | null => {
 export const LevelEditor: React.FC<LevelEditorProps> = ({
   initialMap,
   avatar,
-  openCubioSite,
   onExit,
   onOpenSoundEditor,
   onTestPlay,
@@ -761,7 +754,6 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
   const rawCombinedPalette: PaletteItem[] = [
     ...ELEMENT_PALETTE,
-    ...(openCubioSite ? OPENCUBIO_EXTRA_PALETTE : []),
     ...addonElements.map((ae) => ({
       type: ae.id,
       label: ae.name,
@@ -4718,33 +4710,21 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         id: map.id || generateMapId(),
         title: cleanTitle,
       });
-      if (openCubioSite) {
-        const res = await publishOpenCubioMap(openCubioSite, mapToPublish);
-        setPublishedId(res.mapId);
-        setMap(mapToPublish);
+      const res = await publishMapToCloud(mapToPublish);
+      setPublishedId(res.mapId);
+      setMap(mapToPublish);
+      if (res.queued) {
+        prevQueuedRef.current = true;
+        setIsQueuedForPublish(true);
+        sounds.playClick();
+        setPublishNotice(
+          `Offline right now — "${mapToPublish.title}" is saved locally and waiting for internet to publish (${res.mapId}).`
+        );
+      } else {
         prevQueuedRef.current = false;
         setIsQueuedForPublish(false);
         sounds.playVictory();
-        setPublishNotice(
-          `Published to /opencubio/${openCubioSite.username}/explore (${res.mapId}) — not added to global community maps.`
-        );
-      } else {
-        const res = await publishMapToCloud(mapToPublish);
-        setPublishedId(res.mapId);
-        setMap(mapToPublish);
-        if (res.queued) {
-          prevQueuedRef.current = true;
-          setIsQueuedForPublish(true);
-          sounds.playClick();
-          setPublishNotice(
-            `Offline right now — "${mapToPublish.title}" is saved locally and waiting for internet to publish (${res.mapId}).`
-          );
-        } else {
-          prevQueuedRef.current = false;
-          setIsQueuedForPublish(false);
-          sounds.playVictory();
-          setPublishNotice(`Published to cloud with ID: ${res.mapId}`);
-        }
+        setPublishNotice(`Published to cloud with ID: ${res.mapId}`);
       }
     } catch (err) {
       setPublishNotice(
@@ -5175,14 +5155,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 text-neutral-200 hover:text-white text-xs font-bold border border-white/15 transition cursor-pointer"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>{openCubioSite ? 'Site' : 'Home'}</span>
+            <span>Home</span>
           </button>
-
-          {openCubioSite && (
-            <span className="shrink-0 px-2.5 py-1 rounded-xl backdrop-blur-md bg-white/10 border border-white/25 text-[11px] font-bold text-cyan-200">
-              openCubio · /{openCubioSite.username}/{openCubioSite.siteSlug}
-            </span>
-          )}
 
           <div className="h-4 w-px bg-white/15 shrink-0" />
 
@@ -5395,8 +5369,6 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                 ? 'Rename your map to remove inappropriate language before publishing'
                 : !map.verified
                 ? 'Verify your map first to publish'
-                : openCubioSite
-                ? `Publish directly to /opencubio/${openCubioSite.username}/explore`
                 : !isOnline
                 ? 'Offline: click Publish to save locally and wait for internet to publish'
                 : 'Publish map to community cloud'
@@ -5417,10 +5389,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                 ? 'Publishing...'
                 : isQueuedForPublish
                 ? 'Waiting for Net'
-                : !isOnline && map.verified && !openCubioSite
+                : !isOnline && map.verified
                 ? 'Queue Publish'
-                : openCubioSite
-                ? 'Publish to Site'
                 : 'Publish'}
             </span>
           </button>
@@ -5835,7 +5805,6 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   { id: 'sq_goals', label: 'Goals', icon: Flag },
                   { id: 'sq_nature', label: 'Nature', icon: Trees },
                   { id: 'sq_props', label: 'Props', icon: Eye },
-                  ...(openCubioSite ? [{ id: 'sq_opencubio', label: 'openCubio', icon: Globe }] : []),
                   ...(addonGroups.length > 0 ? [{ id: 'sq_addons', label: 'Add-ons', icon: Package }] : []),
                   ...(pluginItems.length > 0 ? [{ id: 'sq_plugins', label: 'Plugins', icon: Wand2 }] : []),
                 ].map((cat) => {
@@ -5957,40 +5926,6 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     </div>
                   );
                 })}
-
-                {/* openCubio Extras Icon Squares */}
-                {openCubioSite && (
-                  <div
-                    ref={(el) => {
-                      squareSectionRefs.current['sq_opencubio'] = el;
-                    }}
-                  >
-                    <div className="text-[10px] font-bold text-cyan-300 uppercase tracking-wider px-0.5 mb-1.5">
-                      openCubio Extras
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
-                      {OPENCUBIO_EXTRA_PALETTE.map((item) => {
-                        const isSelected = selectedTool === item.type;
-                        return (
-                          <button
-                            key={item.type}
-                            type="button"
-                            onClick={() => selectPaletteTool(item.type)}
-                            title={item.desc}
-                            aria-label={item.label}
-                            className={`aspect-square rounded-xl backdrop-blur-md border flex items-center justify-center p-1.5 transition cursor-pointer ${
-                              isSelected
-                                ? 'border-cyan-400/90 bg-cyan-500/25 shadow-[0_0_12px_rgba(34,211,238,0.28)]'
-                                : 'border-white/12 bg-white/[0.06] hover:bg-white/[0.14]'
-                            }`}
-                          >
-                            <ElementThumbnail type={item.type} size={28} />
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-                )}
 
                 {/* Add-ons Icon Squares */}
                 {addonGroups.length > 0 && (
@@ -6158,51 +6093,6 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                 </button>
               </div>
               <div className="flex flex-col gap-1.5">
-                {openCubioSite && (
-                  <div className="backdrop-blur-md bg-white/[0.06] border border-cyan-400/30 rounded-xl overflow-hidden">
-                    <button
-                      type="button"
-                      onClick={() => toggleCategory('cat_opencubio')}
-                      className="w-full flex items-center justify-between px-2.5 py-1.5 text-left hover:bg-white/[0.07] transition cursor-pointer"
-                    >
-                      <span className="flex items-center gap-1.5 text-[11px] font-bold text-cyan-200 tracking-wide">
-                        {!collapsedCategories['cat_opencubio'] ? (
-                          <ChevronDown className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
-                        ) : (
-                          <ChevronRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
-                        )}
-                        <span>openCubio Extras</span>
-                      </span>
-                      <span className="text-[10px] font-mono text-cyan-200 px-1.5 py-0.5 rounded-md bg-black/30 border border-white/10">
-                        {OPENCUBIO_EXTRA_PALETTE.length}
-                      </span>
-                    </button>
-                    {!collapsedCategories['cat_opencubio'] && (
-                      <div className="px-1.5 pb-1.5 pt-0.5 flex flex-col gap-1 border-t border-white/10">
-                        {OPENCUBIO_EXTRA_PALETTE.map((item) => {
-                          const isSelected = selectedTool === item.type;
-                          return (
-                            <button
-                              key={item.type}
-                              onClick={() => selectPaletteTool(item.type)}
-                              title={item.desc}
-                              className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition border cursor-pointer backdrop-blur-sm ${
-                                isSelected
-                                  ? 'border-cyan-400/70 bg-cyan-500/20 text-white'
-                                  : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.1] text-neutral-200'
-                              }`}
-                            >
-                              <ElementThumbnail type={item.type} size={22} />
-                              <div className="flex-1 min-w-0">
-                                <div className="text-[11px] font-bold truncate">{item.label}</div>
-                              </div>
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-                  </div>
-                )}
                 {CORE_PALETTE_CATEGORIES.map((cat) => {
                   const catItems = cat.types
                     .map((t) => combinedPalette.find((p) => p.type === t))

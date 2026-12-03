@@ -121,6 +121,12 @@ const STANDARD_ELEMENT_TYPES = [
   'lantern',
   'fence',
   'signpost',
+  'conveyor',
+  'glassblock',
+  'dashring',
+  'laserbeam',
+  'shieldorb',
+  'cloudpad',
 ] as const;
 
 const STANDARD_ELEMENT_SET = new Set<string>(STANDARD_ELEMENT_TYPES);
@@ -5077,156 +5083,6 @@ Return ONLY valid JSON with:
     res.json({ ok: true, email: rawEmail, purpose });
   });
 
-  app.post('/api/opencubio/save-key', async (req, res) => {
-    try {
-      const ownerId = String(req.body?.ownerId || '').trim().slice(0, 128);
-      const usernameLower = String(req.body?.usernameLower || '').trim().toLowerCase().slice(0, 32);
-      const clear = Boolean(req.body?.clear);
-      const apiKey = String(req.body?.apiKey || '').trim().slice(0, 256);
-
-      if (!ownerId || !usernameLower) {
-        res.status(400).json({ error: 'Missing openCubio owner account details.' });
-        return;
-      }
-
-      const fdb = getServerFirestoreDb();
-      const siteRef = doc(fdb, 'opencubio_sites', ownerId);
-      const siteSnap = await getDoc(siteRef);
-      if (!siteSnap.exists()) {
-        res.status(404).json({ error: 'Create and save your openCubio site first.' });
-        return;
-      }
-      const siteData = siteSnap.data() || {};
-      if (
-        String(siteData.ownerId || '') !== ownerId ||
-        String(siteData.usernameLower || '').toLowerCase() !== usernameLower
-      ) {
-        res.status(403).json({ error: 'Not authorized to update this openCubio site API key.' });
-        return;
-      }
-
-      const secretRef = doc(fdb, 'opencubio_site_secrets', ownerId);
-      if (clear || !apiKey) {
-        await deleteDoc(secretRef).catch(() => {});
-        await setDoc(
-          siteRef,
-          { hasAiKey: false, updatedAt: new Date().toISOString() },
-          { merge: true }
-        );
-        res.json({ ok: true, hasAiKey: false });
-        return;
-      }
-
-      await setDoc(secretRef, {
-        ownerId,
-        usernameLower,
-        geminiApiKey: apiKey,
-        updatedAt: new Date().toISOString(),
-      });
-      await setDoc(
-        siteRef,
-        { hasAiKey: true, updatedAt: new Date().toISOString() },
-        { merge: true }
-      );
-      res.json({ ok: true, hasAiKey: true });
-    } catch (err: any) {
-      res.status(500).json({ error: err?.message || 'Failed to store API key securely on server.' });
-    }
-  });
-
-  app.post('/api/opencubio/chat', async (req, res) => {
-    try {
-      const siteOwnerId = String(req.body?.siteOwnerId || '').trim().slice(0, 128);
-      const message = stripEmojis(String(req.body?.message || '').trim()).slice(0, 800);
-      const rawHistory = Array.isArray(req.body?.history) ? req.body.history.slice(-10) : [];
-
-      if (!siteOwnerId || !message) {
-        res.status(400).json({ error: 'Please provide a site and message.' });
-        return;
-      }
-
-      const fdb = getServerFirestoreDb();
-      const [siteSnap, secretSnap, mapsSnap] = await Promise.all([
-        getDoc(doc(fdb, 'opencubio_sites', siteOwnerId)),
-        getDoc(doc(fdb, 'opencubio_site_secrets', siteOwnerId)),
-        getDocs(query(collection(fdb, 'opencubio_maps'), where('siteOwnerId', '==', siteOwnerId), limit(12))),
-      ]);
-
-      if (!siteSnap.exists()) {
-        res.status(404).json({ error: 'Hosted openCubio site not found.' });
-        return;
-      }
-      const apiKey = secretSnap.exists() ? String(secretSnap.data()?.geminiApiKey || '').trim() : '';
-      if (!apiKey) {
-        res.status(400).json({ error: 'The owner of this openCubio site has not configured a Gemini API key yet.' });
-        return;
-      }
-
-      const site = siteSnap.data() || {};
-      let mascotName = 'Site Cubio';
-      let persona = 'Friendly guide for this openCubio site.';
-      let greeting = '';
-      try {
-        const m = JSON.parse(String(site.mascotJson || '{}'));
-        if (m?.name) mascotName = String(m.name);
-        if (m?.chatbotPersona) persona = String(m.chatbotPersona);
-        if (m?.greeting) greeting = String(m.greeting);
-      } catch {}
-
-      const mapTitles = mapsSnap.docs
-        .map((d) => String(d.data()?.title || '').trim())
-        .filter(Boolean);
-
-      const systemInstruction = [
-        `You are ${mascotName}, the custom mascot assistant on "${site.siteTitle || 'openCubio Site'}" (hosted by @${site.username || 'creator'} on openCubio).`,
-        persona ? `Persona & role: ${persona}` : '',
-        site.tagline ? `Site tagline: ${site.tagline}` : '',
-        greeting ? `Site greeting: ${greeting}` : '',
-        mapTitles.length > 0
-          ? `Hosted levels available on this site: ${mapTitles.join(', ')}.`
-          : 'No levels have been published to this site yet.',
-        'Keep replies concise, helpful, and friendly. Never use emojis.',
-      ]
-        .filter(Boolean)
-        .join('\n');
-
-      const conversationHistory = rawHistory
-        .filter((item: any) => item && typeof item.text === 'string' && item.text.trim())
-        .map((item: any) => ({
-          role: item.role === 'assistant' ? 'model' : 'user',
-          parts: [{ text: stripEmojis(String(item.text)).slice(0, 600) }],
-        }));
-
-      const contents = [
-        ...conversationHistory,
-        { role: 'user', parts: [{ text: message }] },
-      ];
-
-      const ai = new GoogleGenAI({
-        apiKey,
-        httpOptions: {
-          headers: {
-            'User-Agent': 'aistudio-build',
-          },
-        },
-      });
-
-      const response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents,
-        config: {
-          systemInstruction,
-        },
-      });
-
-      const reply = stripEmojis(String(response.text || 'I could not think of a reply right now.'));
-      res.json({ reply });
-    } catch (err: any) {
-      const msg = String(err?.message || 'Chatbot request failed.');
-      res.status(500).json({ error: msg });
-    }
-  });
-
   // Anti-embedding: only /embed/{map code} may be shown inside someone else's site.
   // (Enforced in production only, because dev previews such as AI Studio live inside an iframe.)
   if (process.env.NODE_ENV === 'production') {
@@ -5265,6 +5121,7 @@ Return ONLY valid JSON with:
   const collabWss = new WebSocketServer({ noServer: true });
   const survivalWss = new WebSocketServer({ noServer: true });
   const marketWss = new WebSocketServer({ noServer: true });
+  const shareWss = new WebSocketServer({ noServer: true });
   const wsAliveMap = new WeakMap<WebSocket, boolean>();
 
   const wsHeartbeatInterval = setInterval(() => {
@@ -5316,6 +5173,18 @@ Return ONLY valid JSON with:
         client.ping();
       } catch {}
     }
+    for (const client of shareWss.clients) {
+      if (wsAliveMap.get(client) === false) {
+        try {
+          client.terminate();
+        } catch {}
+        continue;
+      }
+      wsAliveMap.set(client, false);
+      try {
+        client.ping();
+      } catch {}
+    }
   }, 15_000);
   wifiWss.on('close', () => clearInterval(wsHeartbeatInterval));
 
@@ -5337,6 +5206,10 @@ Return ONLY valid JSON with:
       } else if (url.pathname === '/ws/pet-market') {
         marketWss.handleUpgrade(request, socket, head, (ws) => {
           marketWss.emit('connection', ws, request);
+        });
+      } else if (url.pathname === '/ws/cubioshare') {
+        shareWss.handleUpgrade(request, socket, head, (ws) => {
+          shareWss.emit('connection', ws, request);
         });
       }
     } catch {
@@ -7289,6 +7162,249 @@ Return ONLY valid JSON with:
     });
   });
 
+  // CubioShare Wi-Fi AirDrop Relay (100% in-memory, zero Firestore quota)
+  interface CubioSharePeerRecord {
+    peerId: string;
+    name: string;
+    avatar: Record<string, any>;
+    receiveEnabled: boolean;
+    networkKey: string;
+    ws: WebSocket;
+    joinedAt: number;
+  }
+
+  interface PendingShareTransfer {
+    transferId: string;
+    fromPeerId: string;
+    targetPeerId: string;
+    expiresAt: number;
+  }
+
+  const cubioSharePeers = new Map<string, CubioSharePeerRecord>();
+  const socketToSharePeerId = new Map<WebSocket, string>();
+  const pendingShareTransfers = new Map<string, PendingShareTransfer>();
+
+  function getShareNetworkKey(req: http.IncomingMessage): string {
+    const base = getWifiNetworkKey(req);
+    if (base.startsWith('net:') && base.includes(':')) {
+      const ip = base.slice(4).toLowerCase();
+      const parts = ip.split(':').slice(0, 4).join(':');
+      if (parts) return `v6:${parts}`;
+    }
+    return base;
+  }
+
+  function isSameShareWifi(netA: string, netB: string): boolean {
+    return isSameWifiNetwork(netA, netB) || netA === netB;
+  }
+
+  function serializeSharePeersFor(receiver: CubioSharePeerRecord) {
+    const list: Array<{
+      peerId: string;
+      name: string;
+      avatar: Record<string, any>;
+      joinedAt: number;
+    }> = [];
+    for (const peer of cubioSharePeers.values()) {
+      if (peer.peerId === receiver.peerId) continue;
+      if (!peer.receiveEnabled) continue;
+      if (!isSameShareWifi(peer.networkKey, receiver.networkKey)) continue;
+      list.push({
+        peerId: peer.peerId,
+        name: peer.name,
+        avatar: peer.avatar,
+        joinedAt: peer.joinedAt,
+      });
+    }
+    list.sort((a, b) => a.name.localeCompare(b.name) || b.joinedAt - a.joinedAt);
+    return list;
+  }
+
+  function broadcastSharePeersForNetwork(networkKey: string) {
+    for (const peer of cubioSharePeers.values()) {
+      if (!isSameShareWifi(peer.networkKey, networkKey)) continue;
+      if (peer.ws.readyState !== WebSocket.OPEN) continue;
+      sendWsJson(peer.ws, {
+        type: 'peers_update',
+        peers: serializeSharePeersFor(peer),
+      });
+    }
+  }
+
+  function removeShareSocket(ws: WebSocket) {
+    const peerId = socketToSharePeerId.get(ws);
+    if (!peerId) return;
+    socketToSharePeerId.delete(ws);
+    const current = cubioSharePeers.get(peerId);
+    if (current && current.ws === ws) {
+      cubioSharePeers.delete(peerId);
+      broadcastSharePeersForNetwork(current.networkKey);
+    }
+  }
+
+  shareWss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
+    const clientNetKey = getShareNetworkKey(req);
+    wsAliveMap.set(ws, true);
+    ws.on('pong', () => {
+      wsAliveMap.set(ws, true);
+    });
+
+    ws.on('message', (rawMsg) => {
+      let msg: any;
+      try {
+        msg = JSON.parse(rawMsg.toString());
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg.type !== 'string') return;
+      wsAliveMap.set(ws, true);
+
+      if (msg.type === 'ping') {
+        sendWsJson(ws, { type: 'pong' });
+        return;
+      }
+
+      if (msg.type === 'register') {
+        const peerId = String(msg.peerId || '').trim().slice(0, 128);
+        if (!peerId) return;
+
+        const existingSocketId = socketToSharePeerId.get(ws);
+        if (existingSocketId && existingSocketId !== peerId) {
+          removeShareSocket(ws);
+        }
+
+        const prevPeer = cubioSharePeers.get(peerId);
+        if (prevPeer && prevPeer.ws !== ws) {
+          socketToSharePeerId.delete(prevPeer.ws);
+          try {
+            prevPeer.ws.close();
+          } catch {}
+        }
+
+        const name = stripEmojis(String(msg.name || 'Player')).slice(0, 32) || 'Player';
+        const avatar =
+          msg.avatar && typeof msg.avatar === 'object'
+            ? msg.avatar
+            : { name, color: '#ffffff', eyeStyle: 'normal', hat: 'none', trail: 'none' };
+        const receiveEnabled = msg.receiveEnabled !== false;
+
+        const record: CubioSharePeerRecord = {
+          peerId,
+          name,
+          avatar,
+          receiveEnabled,
+          networkKey: clientNetKey,
+          ws,
+          joinedAt: prevPeer?.joinedAt || Date.now(),
+        };
+
+        cubioSharePeers.set(peerId, record);
+        socketToSharePeerId.set(ws, peerId);
+        broadcastSharePeersForNetwork(clientNetKey);
+        return;
+      }
+
+      const peerId = socketToSharePeerId.get(ws);
+      if (!peerId) return;
+      const peer = cubioSharePeers.get(peerId);
+      if (!peer) return;
+
+      if (msg.type === 'set_receive') {
+        peer.receiveEnabled = Boolean(msg.receiveEnabled);
+        broadcastSharePeersForNetwork(peer.networkKey);
+        return;
+      }
+
+      if (msg.type === 'send_map') {
+        const transferId = String(msg.transferId || '').trim().slice(0, 128);
+        const targetPeerId = String(msg.targetPeerId || '').trim().slice(0, 128);
+        const mapObj = msg.map;
+        if (!transferId || !targetPeerId || !mapObj || typeof mapObj !== 'object') {
+          return;
+        }
+        if (!Array.isArray(mapObj.elements)) {
+          sendWsJson(ws, {
+            type: 'transfer_status',
+            transferId,
+            status: 'failed',
+            error: 'Invalid map data.',
+          });
+          return;
+        }
+
+        const targetPeer = cubioSharePeers.get(targetPeerId);
+        if (
+          !targetPeer ||
+          targetPeer.ws.readyState !== WebSocket.OPEN ||
+          !targetPeer.receiveEnabled ||
+          !isSameShareWifi(peer.networkKey, targetPeer.networkKey)
+        ) {
+          sendWsJson(ws, {
+            type: 'transfer_status',
+            transferId,
+            status: 'failed',
+            error: 'Player is no longer available on this Wi-Fi network.',
+          });
+          return;
+        }
+
+        const now = Date.now();
+        for (const [tid, pending] of pendingShareTransfers.entries()) {
+          if (pending.expiresAt <= now) {
+            pendingShareTransfers.delete(tid);
+          }
+        }
+
+        pendingShareTransfers.set(transferId, {
+          transferId,
+          fromPeerId: peer.peerId,
+          targetPeerId: targetPeer.peerId,
+          expiresAt: now + 120_000,
+        });
+
+        sendWsJson(targetPeer.ws, {
+          type: 'incoming_map',
+          transferId,
+          fromPeerId: peer.peerId,
+          fromName: peer.name,
+          fromAvatar: peer.avatar,
+          map: mapObj,
+          sentAt: now,
+        });
+
+        sendWsJson(ws, {
+          type: 'transfer_status',
+          transferId,
+          status: 'ringing',
+        });
+        return;
+      }
+
+      if (msg.type === 'respond_transfer') {
+        const transferId = String(msg.transferId || '').trim().slice(0, 128);
+        const accepted = Boolean(msg.accepted);
+        const pending = pendingShareTransfers.get(transferId);
+        if (!pending || pending.targetPeerId !== peer.peerId) {
+          return;
+        }
+        pendingShareTransfers.delete(transferId);
+
+        const sender = cubioSharePeers.get(pending.fromPeerId);
+        if (sender && sender.ws.readyState === WebSocket.OPEN) {
+          sendWsJson(sender.ws, {
+            type: 'transfer_status',
+            transferId,
+            status: accepted ? 'accepted' : 'declined',
+          });
+        }
+      }
+    });
+
+    ws.on('close', () => {
+      removeShareSocket(ws);
+    });
+  });
+
   const PORT = 3000;
   httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`CubioWorkshop server listening on http://0.0.0.0:${PORT}`);
@@ -7344,8 +7460,6 @@ async function mergeElsbethIntoElizabethOnServer(fdb: ReturnType<typeof getServe
     chatSnap,
     giftsSnap,
     forumsSnap,
-    openSitesSnap,
-    openMapsSnap,
     walletsSnap,
   ] = await Promise.all([
     getDocs(collection(fdb, 'accounts')).catch(() => null),
@@ -7361,8 +7475,6 @@ async function mergeElsbethIntoElizabethOnServer(fdb: ReturnType<typeof getServe
     getDocs(collection(fdb, 'chat_rooms')).catch(() => null),
     getDocs(collection(fdb, 'gifts')).catch(() => null),
     getDocs(collection(fdb, 'forums')).catch(() => null),
-    getDocs(collection(fdb, 'opencubio_sites')).catch(() => null),
-    getDocs(collection(fdb, 'opencubio_maps')).catch(() => null),
     getDocs(collection(fdb, 'pet_wallets')).catch(() => null),
   ]);
 
@@ -7947,83 +8059,6 @@ async function mergeElsbethIntoElizabethOnServer(fdb: ReturnType<typeof getServe
     ) {
       migrationWrites.push(
         setDoc(doc(fdb, 'forums', d.id), { authorId: targetProfileId, authorName: targetUsername }, { merge: true }).catch(() => {})
-      );
-    }
-  });
-
-  const matchingOpenSites: Array<{ docId: string; data: Record<string, any> }> = [];
-  openSitesSnap?.forEach((d) => {
-    const dt = d.data() || {};
-    const oid = String(dt.ownerId || d.id).trim();
-    const ulower = String(dt.usernameLower || dt.username || '').trim().toLowerCase();
-    if (sourceIds.has(oid) || allLowers.has(ulower)) {
-      matchingOpenSites.push({ docId: d.id, data: dt });
-    }
-  });
-
-  let canonicalOpenSiteSlug = '';
-  if (matchingOpenSites.length > 0) {
-    const sortedOpenSites = [...matchingOpenSites].sort((a, b) => {
-      const al = String(a.data.usernameLower || a.data.username || '').toLowerCase();
-      const bl = String(b.data.usernameLower || b.data.username || '').toLowerCase();
-      return pickOrder.indexOf(al) - pickOrder.indexOf(bl);
-    });
-    const chosenSite = sortedOpenSites[0];
-    canonicalOpenSiteSlug = String(chosenSite.data.siteSlug || 'world');
-    const hasAiKeyAny = sortedOpenSites.some((s) => Boolean(s.data.hasAiKey));
-    migrationWrites.push(
-      setDoc(
-        doc(fdb, 'opencubio_sites', targetProfileId),
-        {
-          ...chosenSite.data,
-          ownerId: targetProfileId,
-          username: targetUsername,
-          usernameLower: targetLower,
-          hasAiKey: hasAiKeyAny,
-          updatedAt: now,
-        },
-        { merge: true }
-      ).catch(() => {})
-    );
-    for (const s of matchingOpenSites) {
-      if (s.docId !== targetProfileId) {
-        if (s.data.hasAiKey && !chosenSite.data.hasAiKey) {
-          const oldSecretSnap = await getDoc(doc(fdb, 'opencubio_site_secrets', s.docId)).catch(() => null);
-          if (oldSecretSnap?.exists()) {
-            migrationWrites.push(
-              setDoc(doc(fdb, 'opencubio_site_secrets', targetProfileId), {
-                ...oldSecretSnap.data(),
-                ownerId: targetProfileId,
-                usernameLower: targetLower,
-                updatedAt: now,
-              }).catch(() => {})
-            );
-          }
-        }
-        migrationWrites.push(deleteDoc(doc(fdb, 'opencubio_sites', s.docId)).catch(() => {}));
-        migrationWrites.push(deleteDoc(doc(fdb, 'opencubio_site_secrets', s.docId)).catch(() => {}));
-      }
-    }
-  }
-
-  openMapsSnap?.forEach((d) => {
-    const dt = d.data() || {};
-    const oid = String(dt.siteOwnerId || dt.authorId || '').trim();
-    const ulower = String(dt.siteUsernameLower || dt.siteUsername || dt.authorName || '').trim().toLowerCase();
-    if (sourceIds.has(oid) || allLowers.has(ulower)) {
-      migrationWrites.push(
-        setDoc(
-          doc(fdb, 'opencubio_maps', d.id),
-          {
-            siteOwnerId: targetProfileId,
-            siteUsername: targetUsername,
-            siteUsernameLower: targetLower,
-            authorId: targetProfileId,
-            authorName: targetUsername,
-            ...(canonicalOpenSiteSlug ? { siteSlug: canonicalOpenSiteSlug } : {}),
-          },
-          { merge: true }
-        ).catch(() => {})
       );
     }
   });

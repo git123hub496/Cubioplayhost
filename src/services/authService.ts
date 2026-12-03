@@ -2358,7 +2358,7 @@ let elizabethMergePromise: Promise<{ merged: boolean; targetProfileId: string; m
 /**
  * Merges legacy account "Elsbeth" into the unified "Elizabeth" account:
  * combines password hashes, email, stats, hearts, coins, pets, unlocked cosmetics,
- * owned maps/collab maps/worlds/addons/plugins/survival mods/sound tracks/servers/chats/gifts/forums/openCubio,
+ * owned maps/collab maps/worlds/addons/plugins/survival mods/sound tracks/servers/chats/gifts/forums,
  * and removes duplicate source records. Safe and idempotent across repeated invocations.
  */
 export async function mergeLegacyAccountsIntoElizabeth_(force = false): Promise<{
@@ -2391,8 +2391,6 @@ export async function mergeLegacyAccountsIntoElizabeth_(force = false): Promise<
         chatSnap,
         giftsSnap,
         forumsSnap,
-        openSitesSnap,
-        openMapsSnap,
         walletsSnap,
       ] = await Promise.all([
         getDocs(collection(db, 'accounts')).catch(() => null),
@@ -2408,8 +2406,6 @@ export async function mergeLegacyAccountsIntoElizabeth_(force = false): Promise<
         getDocs(collection(db, 'chat_rooms')).catch(() => null),
         getDocs(collection(db, 'gifts')).catch(() => null),
         getDocs(collection(db, 'forums')).catch(() => null),
-        getDocs(collection(db, 'opencubio_sites')).catch(() => null),
-        getDocs(collection(db, 'opencubio_maps')).catch(() => null),
         getDocs(collection(db, 'pet_wallets')).catch(() => null),
       ]);
 
@@ -2802,7 +2798,7 @@ export async function mergeLegacyAccountsIntoElizabeth_(force = false): Promise<
         () => {}
       );
 
-      // Reassign authored maps, map_collab, worlds, addons, plugins, survival_mods, sounds, servers, chats, gifts, forums, openCubio
+      // Reassign authored maps, map_collab, worlds, addons, plugins, survival_mods, sounds, servers, chats, gifts, forums
       const isSourceAuthor = (authorId?: unknown, authorName?: unknown): boolean => {
         const aid = String(authorId || '').trim();
         const aname = String(authorName || '').trim().toLowerCase();
@@ -3053,79 +3049,6 @@ export async function mergeLegacyAccountsIntoElizabeth_(force = false): Promise<
               { merge: true }
             ).catch(() => {})
           );
-        }
-      });
-
-      // Handle openCubio hosted sites (1 site per account) & isolated openCubio maps
-      const matchingOpenSites: Array<{ docId: string; data: Record<string, any> }> = [];
-      openSitesSnap?.forEach((d) => {
-        const dt = d.data() || {};
-        const oid = String(dt.ownerId || d.id).trim();
-        const ulower = String(dt.usernameLower || dt.username || '').trim().toLowerCase();
-        if (sourceIds.has(oid) || allLowers.has(ulower)) {
-          matchingOpenSites.push({ docId: d.id, data: dt });
-        }
-      });
-
-      let canonicalOpenSiteSlug = '';
-      if (matchingOpenSites.length > 0) {
-        const sortedOpenSites = [...matchingOpenSites].sort((a, b) => {
-          const al = String(a.data.usernameLower || a.data.username || '').toLowerCase();
-          const bl = String(b.data.usernameLower || b.data.username || '').toLowerCase();
-          return pickOrder.indexOf(al) - pickOrder.indexOf(bl);
-        });
-        const chosenSite = sortedOpenSites[0];
-        canonicalOpenSiteSlug = String(chosenSite.data.siteSlug || 'world');
-        const hasAiKeyAny = sortedOpenSites.some((s) => Boolean(s.data.hasAiKey));
-        migrationWrites.push(
-          setDoc(
-            doc(db, 'opencubio_sites', targetProfileId),
-            {
-              ...chosenSite.data,
-              ownerId: targetProfileId,
-              username: targetUsername,
-              usernameLower: targetLower,
-              hasAiKey: hasAiKeyAny,
-              updatedAt: now,
-            },
-            { merge: true }
-          ).catch(() => {})
-        );
-        for (const s of matchingOpenSites) {
-          if (s.docId !== targetProfileId) {
-            if (s.data.hasAiKey && !chosenSite.data.hasAiKey) {
-              const oldSecretSnap = await getDoc(doc(db, 'opencubio_site_secrets', s.docId)).catch(() => null);
-              if (oldSecretSnap?.exists()) {
-                migrationWrites.push(
-                  setDoc(doc(db, 'opencubio_site_secrets', targetProfileId), {
-                    ...oldSecretSnap.data(),
-                    ownerId: targetProfileId,
-                    usernameLower: targetLower,
-                    updatedAt: now,
-                  }).catch(() => {})
-                );
-              }
-            }
-            migrationWrites.push(deleteDoc(doc(db, 'opencubio_sites', s.docId)).catch(() => {}));
-            migrationWrites.push(deleteDoc(doc(db, 'opencubio_site_secrets', s.docId)).catch(() => {}));
-          }
-        }
-      }
-
-      openMapsSnap?.forEach((d) => {
-        const dt = d.data() || {};
-        const oid = String(dt.siteOwnerId || dt.authorId || '').trim();
-        const ulower = String(dt.siteUsernameLower || dt.siteUsername || dt.authorName || '').trim().toLowerCase();
-        if (sourceIds.has(oid) || allLowers.has(ulower)) {
-          const patch: Record<string, any> = {
-            siteOwnerId: targetProfileId,
-            siteUsername: targetUsername,
-            siteUsernameLower: targetLower,
-            authorId: targetProfileId,
-            authorName: targetUsername,
-            ...(canonicalOpenSiteSlug ? { siteSlug: canonicalOpenSiteSlug } : {}),
-          };
-          migrationWrites.push(setDoc(doc(db, 'opencubio_maps', d.id), patch, { merge: true }).catch(() => {}));
         }
       });
 

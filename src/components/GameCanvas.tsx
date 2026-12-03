@@ -71,7 +71,7 @@ import {
   drawShieldOrb,
   drawCloudPad,
   isLaserBeamActive,
-} from '../services/openCubioElementsRenderer';
+} from '../services/extraElementsRenderer';
 import {
   drawBrittleIceCrumble,
   drawSantaHatOverlay,
@@ -9722,7 +9722,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           drawIceBlock(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
         }
 
-        // openCubio Built-In Extras
+        // Extra Base Built-In Elements
         if (elem.type === 'conveyor') {
           drawConveyorBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec);
         }

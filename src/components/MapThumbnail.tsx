@@ -261,11 +261,14 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         t === 'lockeddoor' ||
         t === 'crate' ||
         t === 'gravitypipe' ||
-        t === 'trapdoor'
+        t === 'trapdoor' ||
+        t === 'conveyor' ||
+        t === 'glassblock' ||
+        t === 'cloudpad'
       ) {
         return 2;
       }
-      if (t === 'spike' || t === 'sawblade' || t === 'spikeball' || t === 'boss' || t === 'bumperorb' || t === 'blackhole') return 3;
+      if (t === 'spike' || t === 'sawblade' || t === 'spikeball' || t === 'boss' || t === 'bumperorb' || t === 'blackhole' || t === 'laserbeam') return 3;
       return 4;
     };
 
@@ -621,6 +624,57 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
             bc === 'blue' ? '#3b82f6' : bc === 'green' ? '#22c55e' : bc === 'purple' ? '#a855f7' : '#ef4444';
           ctx.fillStyle = col;
           ctx.fillRect(x, y, w, h);
+          break;
+        }
+        case 'conveyor': {
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = Math.max(minPx, 1.4);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'glassblock': {
+          ctx.fillStyle = el.color ? `${el.color}55` : 'rgba(186, 230, 253, 0.45)';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+          ctx.lineWidth = Math.max(minPx, 1.4);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'cloudpad': {
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.9)';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#bae6fd';
+          ctx.lineWidth = Math.max(minPx, 1.2);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'dashring': {
+          ctx.strokeStyle = '#38bdf8';
+          ctx.lineWidth = Math.max(minPx * 1.6, 2.2);
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, Math.max(minPx * 2, Math.min(w, h) * 0.42), 0, Math.PI * 2);
+          ctx.stroke();
+          break;
+        }
+        case 'laserbeam': {
+          ctx.fillStyle = 'rgba(244, 63, 94, 0.65)';
+          ctx.fillRect(x + w * 0.25, y, Math.max(minPx * 2, w * 0.5), h);
+          ctx.fillStyle = '#334155';
+          ctx.fillRect(x, y, w, Math.max(minPx * 2, h * 0.14));
+          ctx.fillRect(x, y + h - Math.max(minPx * 2, h * 0.14), w, Math.max(minPx * 2, h * 0.14));
+          break;
+        }
+        case 'shieldorb': {
+          ctx.fillStyle = '#0284c7';
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = Math.max(minPx, 1.6);
+          const r = Math.max(minPx * 2, Math.min(w, h) * 0.4);
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.stroke();
           break;
         }
         case 'chest': {
