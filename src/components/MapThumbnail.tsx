@@ -239,7 +239,9 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         t === 'turkey' ||
         t === 'cornucopia' ||
         t === 'pumpkinpie' ||
-        t === 'haybale'
+        t === 'haybale' ||
+        t === 'pillar' ||
+        t === 'particleemitter'
       ) {
         return 1;
       }
@@ -264,7 +266,13 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         t === 'trapdoor' ||
         t === 'conveyor' ||
         t === 'glassblock' ||
-        t === 'cloudpad'
+        t === 'cloudpad' ||
+        t === 'metal' ||
+        t === 'brick' ||
+        t === 'wood' ||
+        t === 'stone' ||
+        t === 'girder' ||
+        t === 'scaffold'
       ) {
         return 2;
       }
@@ -640,6 +648,82 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
           ctx.lineWidth = Math.max(minPx, 1.4);
           ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'metal': {
+          ctx.fillStyle = el.color || '#64748b';
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(x, y, w, Math.max(minPx, h * 0.14));
+          ctx.strokeStyle = '#1e293b';
+          ctx.lineWidth = Math.max(minPx, 1.4);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'brick': {
+          ctx.fillStyle = el.color || '#b91c1c';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#d6d3d1';
+          ctx.lineWidth = Math.max(minPx * 0.7, 1);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'wood': {
+          ctx.fillStyle = el.color || '#92400e';
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = '#b45309';
+          ctx.fillRect(x, y, w, Math.max(minPx, h * 0.2));
+          ctx.strokeStyle = '#451a03';
+          ctx.lineWidth = Math.max(minPx, 1.2);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'stone': {
+          ctx.fillStyle = el.color || '#64748b';
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(x, y, w, Math.max(minPx, h * 0.14));
+          ctx.strokeStyle = '#334155';
+          ctx.lineWidth = Math.max(minPx, 1.2);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'girder': {
+          ctx.fillStyle = el.color || '#475569';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = Math.max(minPx, 1.2);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'scaffold': {
+          ctx.fillStyle = el.color || '#d97706';
+          ctx.fillRect(x, y, w, Math.max(minPx * 2, h * 0.24));
+          ctx.strokeStyle = '#94a3b8';
+          ctx.lineWidth = Math.max(minPx, 1.4);
+          ctx.beginPath();
+          ctx.moveTo(x, y);
+          ctx.lineTo(x + w, y + h);
+          ctx.moveTo(x + w, y);
+          ctx.lineTo(x, y + h);
+          ctx.stroke();
+          break;
+        }
+        case 'pillar': {
+          ctx.fillStyle = el.color || '#cbd5e1';
+          ctx.fillRect(x + w * 0.12, y, w * 0.76, h);
+          ctx.fillRect(x, y, w, Math.max(minPx * 2, h * 0.1));
+          ctx.fillRect(x, y + h - Math.max(minPx * 2, h * 0.1), w, Math.max(minPx * 2, h * 0.1));
+          break;
+        }
+        case 'particleemitter': {
+          ctx.fillStyle = el.emitterColor || '#38bdf8';
+          ctx.globalAlpha = 0.75;
+          const r = Math.max(minPx * 1.8, Math.min(w, h) * 0.3);
+          ctx.beginPath();
+          ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.globalAlpha = 1;
           break;
         }
         case 'cloudpad': {

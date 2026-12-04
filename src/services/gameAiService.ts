@@ -665,7 +665,7 @@ export function extractPackagableContentFromMap(map: GameMap): {
     if (!seen.has(key)) {
       seen.set(key, {
         id:
-          el.type && !['ground', 'grass', 'ice', 'water', 'platform', 'movingplatform', 'fallingplatform', 'crumble', 'spike', 'lava', 'sawblade', 'spring', 'bouncewall', 'boostpad', 'portal', 'gravityflip', 'key', 'lockeddoor', 'coin', 'checkpoint', 'flag', 'coinvault', 'spawn', 'text', 'arrow', 'chaser', 'hopper', 'flyer', 'turret', 'spikeball', 'tree', 'pinetree', 'bush', 'flower', 'rock', 'lantern', 'fence', 'signpost'].includes(el.type)
+          el.type && !['ground', 'grass', 'ice', 'slime', 'glassblock', 'beatblock', 'water', 'platform', 'movingplatform', 'fallingplatform', 'crumble', 'conveyor', 'cloudpad', 'gravitypipe', 'trapdoor', 'metal', 'brick', 'wood', 'stone', 'girder', 'scaffold', 'pillar', 'particleemitter', 'spike', 'lava', 'sawblade', 'spring', 'bouncewall', 'boostpad', 'dashring', 'laserbeam', 'shieldorb', 'windfan', 'bumperorb', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'scaleblock', 'invisibilitytoken', 'portal', 'gravityflip', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin', 'checkpoint', 'flag', 'coinvault', 'spawn', 'crate', 'fogzone', 'blackhole', 'text', 'arrow', 'chaser', 'hopper', 'flyer', 'turret', 'boss', 'spikeball', 'dragonegg', 'tree', 'pinetree', 'bush', 'flower', 'rock', 'lantern', 'fence', 'signpost'].includes(el.type)
             ? el.type
             : `prop_${Date.now()}_${seen.size}`,
         name: (el.customName || el.type || `Custom Prop ${seen.size + 1}`).slice(0, 32),

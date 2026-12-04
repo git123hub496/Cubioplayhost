@@ -71,6 +71,17 @@ import {
   drawShieldOrb,
   drawCloudPad,
   isLaserBeamActive,
+  drawMetalBlock,
+  drawBrickBlock,
+  drawWoodBlock,
+  drawStoneBlock,
+  drawGirderBlock,
+  drawScaffoldBlock,
+  drawPillarElement,
+  drawParticleEmitterElement,
+  getDefaultEmitterColor,
+  ParticleEmitterKind,
+  ParticleEmitterDir,
 } from '../services/extraElementsRenderer';
 import {
   drawBrittleIceCrumble,
@@ -229,6 +240,8 @@ interface Particle {
   life: number;
   maxLife: number;
   shape?: 'square' | 'circle' | 'heart' | 'spark' | 'bubble';
+  gravity?: number;
+  vxDrift?: number;
 }
 
 interface LavaBubble {
@@ -3267,6 +3280,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let boostPadCooldown = 0;
     const bounceWallFlash = new Map<string, number>();
     const slimeWobbleMap = new Map<string, SlimeWaveImpact>();
+    const particleEmitterAccumMap = new Map<string, number>();
     const toggledSwitchColors = new Set<string>();
     const activeSwitchStepIds = new Set<string>();
     const bumperFlashMap = new Map<string, number>();
@@ -4931,9 +4945,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
-        p.x += p.vx;
+        p.x += p.vx + (p.vxDrift ? Math.sin(p.life * 0.14 + p.y * 0.04) * p.vxDrift : 0);
         p.y += p.vy;
-        p.vy += 0.2;
+        p.vy += p.gravity !== undefined ? p.gravity : 0.2;
         p.life += 1;
         p.alpha = 1 - p.life / p.maxLife;
         if (p.life >= p.maxLife) {
@@ -5021,6 +5035,169 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         else bumperCooldownMap.set(bId, nextCd);
       }
       advancePluginCoroutines(dt);
+
+      // Step Particle Emitters (when in or near viewport and within frame particle cap)
+      const maxParticlesCap = lowRamRef.current ? 160 : 340;
+      if (particles.length < maxParticlesCap) {
+        const activePartySim = partyRef.current;
+        const isTvSim = Boolean(
+          activePartySim &&
+            activePartySim.hostId === myId &&
+            activePartySim.players?.[myId]?.deviceRole === 'tv_host'
+        );
+        const simScale = Math.max(0.35, isTvSim ? dynamicTvScale : getWorldScale());
+        const eLeft = camera.x - 260;
+        const eRight = camera.x + canvas.width / simScale + 260;
+        const eTop = camera.y - 260;
+        const eBottom = camera.y + canvas.height / simScale + 260;
+        const confettiColors = ['#f43f5e', '#38bdf8', '#facc15', '#34d399', '#c084fc', '#fb923c'];
+
+        for (const elem of elements) {
+          if (elem.type !== 'particleemitter' || hiddenElementIds.has(elem.id)) continue;
+          if (
+            elem.x + elem.width < eLeft ||
+            elem.x > eRight ||
+            elem.y + elem.height < eTop ||
+            elem.y > eBottom
+          ) {
+            continue;
+          }
+          const rate = Math.max(2, Math.min(45, elem.emitterRate ?? 14));
+          let accum = (particleEmitterAccumMap.get(elem.id) || 0) + rate * dt;
+          const kind = (elem.emitterKind || 'sparks') as ParticleEmitterKind;
+          const dir = (elem.emitterDir || 'up') as ParticleEmitterDir;
+          const baseColor = elem.emitterColor || getDefaultEmitterColor(kind);
+
+          while (accum >= 1 && particles.length < maxParticlesCap) {
+            accum -= 1;
+            const spawnX = elem.x + Math.random() * elem.width;
+            const spawnY = elem.y + Math.random() * elem.height;
+            let vx = (Math.random() - 0.5) * 1.4;
+            let vy = -1.6 - Math.random() * 1.8;
+            if (dir === 'down') {
+              vy = 1.2 + Math.random() * 1.8;
+            } else if (dir === 'left') {
+              vx = -1.8 - Math.random() * 2.0;
+              vy = (Math.random() - 0.5) * 1.2;
+            } else if (dir === 'right') {
+              vx = 1.8 + Math.random() * 2.0;
+              vy = (Math.random() - 0.5) * 1.2;
+            } else if (dir === 'burst') {
+              const ang = Math.random() * Math.PI * 2;
+              const spd = 1.4 + Math.random() * 2.6;
+              vx = Math.cos(ang) * spd;
+              vy = Math.sin(ang) * spd;
+            }
+
+            if (kind === 'sparks') {
+              particles.push({
+                x: spawnX,
+                y: spawnY,
+                vx: vx * 1.45,
+                vy: vy * 1.45,
+                color: Math.random() < 0.25 ? '#fef08a' : baseColor,
+                size: 2.2 + Math.random() * 2.2,
+                alpha: 1,
+                life: 0,
+                maxLife: 24 + Math.floor(Math.random() * 14),
+                shape: 'spark',
+                gravity: 0.14,
+              });
+            } else if (kind === 'embers') {
+              particles.push({
+                x: spawnX,
+                y: spawnY,
+                vx: vx * 0.7,
+                vy: dir === 'down' ? vy * 0.7 : -Math.abs(vy) * 0.85,
+                color: Math.random() < 0.35 ? '#fde047' : baseColor,
+                size: 2 + Math.random() * 2.2,
+                alpha: 1,
+                life: 0,
+                maxLife: 38 + Math.floor(Math.random() * 18),
+                shape: 'circle',
+                gravity: -0.02,
+                vxDrift: 0.45,
+              });
+            } else if (kind === 'snow') {
+              particles.push({
+                x: spawnX,
+                y: spawnY,
+                vx: dir === 'left' || dir === 'right' ? vx * 0.8 : (Math.random() - 0.5) * 0.6,
+                vy: dir === 'up' ? vy * 0.5 : 0.7 + Math.random() * 0.9,
+                color: baseColor,
+                size: 2.2 + Math.random() * 2.2,
+                alpha: 0.9,
+                life: 0,
+                maxLife: 56 + Math.floor(Math.random() * 24),
+                shape: 'circle',
+                gravity: 0.015,
+                vxDrift: 0.55,
+              });
+            } else if (kind === 'bubbles') {
+              particles.push({
+                x: spawnX,
+                y: spawnY,
+                vx: vx * 0.45,
+                vy: dir === 'down' ? vy * 0.5 : -0.9 - Math.random() * 1.1,
+                color: baseColor,
+                size: 3.2 + Math.random() * 3.4,
+                alpha: 0.9,
+                life: 0,
+                maxLife: 42 + Math.floor(Math.random() * 20),
+                shape: 'bubble',
+                gravity: -0.03,
+                vxDrift: 0.5,
+              });
+            } else if (kind === 'stars') {
+              particles.push({
+                x: spawnX,
+                y: spawnY,
+                vx: vx * 1.0,
+                vy: vy * 1.0,
+                color: Math.random() < 0.3 ? '#ffffff' : baseColor,
+                size: 2.6 + Math.random() * 2.2,
+                alpha: 1,
+                life: 0,
+                maxLife: 30 + Math.floor(Math.random() * 16),
+                shape: 'spark',
+                gravity: 0.03,
+              });
+            } else if (kind === 'smoke') {
+              particles.push({
+                x: spawnX,
+                y: spawnY,
+                vx: vx * 0.45,
+                vy: dir === 'down' ? vy * 0.45 : -0.8 - Math.random() * 0.8,
+                color: baseColor,
+                size: 4.5 + Math.random() * 4.5,
+                alpha: 0.75,
+                life: 0,
+                maxLife: 46 + Math.floor(Math.random() * 20),
+                shape: 'circle',
+                gravity: -0.015,
+                vxDrift: 0.35,
+              });
+            } else {
+              // confetti
+              particles.push({
+                x: spawnX,
+                y: spawnY,
+                vx: vx * 1.25,
+                vy: vy * 1.15,
+                color: confettiColors[Math.floor(Math.random() * confettiColors.length)],
+                size: 3.5 + Math.random() * 2.5,
+                alpha: 1,
+                life: 0,
+                maxLife: 44 + Math.floor(Math.random() * 20),
+                shape: 'square',
+                gravity: 0.08,
+                vxDrift: 0.6,
+              });
+            }
+          }
+          particleEmitterAccumMap.set(elem.id, accum);
+        }
+      }
 
       // Smoothly interpolate all Wi-Fi party & live collab peer positions in 60fps frame loop
       for (const [pid, targetPeer] of Object.entries(peerPositionsRef.current)) {
@@ -5574,6 +5751,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             e.type === 'windfan' ||
             e.type === 'conveyor' ||
             e.type === 'glassblock' ||
+            e.type === 'metal' ||
+            e.type === 'brick' ||
+            e.type === 'wood' ||
+            e.type === 'stone' ||
+            e.type === 'girder' ||
             Boolean(e.customImg && e.behavior === 'solid')
           );
         };
@@ -5781,6 +5963,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             } else if (
               elem.type === 'platform' ||
+              elem.type === 'scaffold' ||
               elem.type === 'movingplatform' ||
               elem.type === 'fallingplatform'
             ) {
@@ -6576,6 +6759,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type === 'windfan' ||
           elem.type === 'conveyor' ||
           elem.type === 'glassblock' ||
+          elem.type === 'metal' ||
+          elem.type === 'brick' ||
+          elem.type === 'wood' ||
+          elem.type === 'stone' ||
+          elem.type === 'girder' ||
           isActiveCrumble ||
           isActivePipe ||
           isClosedTrapdoor ||
@@ -6709,6 +6897,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 elem.type === 'windfan' ||
                 elem.type === 'conveyor' ||
                 elem.type === 'glassblock' ||
+                elem.type === 'metal' ||
+                elem.type === 'brick' ||
+                elem.type === 'wood' ||
+                elem.type === 'stone' ||
+                elem.type === 'girder' ||
                 (elem.type === 'crumble' && dynamicPlatformById.get(elem.id)?.collapseState !== 'broken') ||
                 (elem.type === 'gravitypipe' && !gravityPipeById.get(elem.id)?.collapsed) ||
                 (elem.type === 'trapdoor' && trapdoorById.get(elem.id)?.state !== 'open') ||
@@ -6872,6 +7065,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type === 'windfan' ||
           elem.type === 'conveyor' ||
           elem.type === 'glassblock' ||
+          elem.type === 'metal' ||
+          elem.type === 'brick' ||
+          elem.type === 'wood' ||
+          elem.type === 'stone' ||
+          elem.type === 'girder' ||
           isActiveCrumble ||
           isActivePipe ||
           isClosedTrapdoor ||
@@ -6996,6 +7194,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Floating, Moving, & Falling Platforms (One-way jump through)
         if (
           elem.type === 'platform' ||
+          elem.type === 'scaffold' ||
           elem.type === 'movingplatform' ||
           elem.type === 'fallingplatform'
         ) {
@@ -7880,6 +8079,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 e.type === 'haybale' ||
                 e.type === 'bouncewall' ||
                 e.type === 'windfan' ||
+                e.type === 'metal' ||
+                e.type === 'brick' ||
+                e.type === 'wood' ||
+                e.type === 'stone' ||
+                e.type === 'girder' ||
                 (e.type === 'beatblock' && isBeatBlockSolid(e.beatColor, beatSec)) ||
                 (e.type === 'bridgeblock' && isBridgeBlockSolid(e)) ||
                 (e.type === 'lockeddoor' && !unlockedDoorIds.has(e.id)) ||
@@ -8258,6 +8462,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               if (hiddenElementIds.has(elem.id)) continue;
               if (
                 elem.type === 'platform' ||
+                elem.type === 'scaffold' ||
                 elem.type === 'movingplatform' ||
                 elem.type === 'fallingplatform' ||
                 elem.type === 'cloudpad'
@@ -10977,6 +11182,36 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (elem.type === 'glassblock') {
           drawGlassBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
         }
+        if (elem.type === 'metal') {
+          drawMetalBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+        }
+        if (elem.type === 'brick') {
+          drawBrickBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+        }
+        if (elem.type === 'wood') {
+          drawWoodBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+        }
+        if (elem.type === 'stone') {
+          drawStoneBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+        }
+        if (elem.type === 'girder') {
+          drawGirderBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+        }
+        if (elem.type === 'scaffold') {
+          drawScaffoldBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+        }
+        if (elem.type === 'pillar') {
+          drawPillarElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+        }
+        if (elem.type === 'particleemitter' && elem.emitterHiddenInPlay === false) {
+          drawParticleEmitterElement(ctx, elem.x, elem.y, elem.width, elem.height, {
+            kind: elem.emitterKind || 'sparks',
+            dir: elem.emitterDir || 'up',
+            color: elem.emitterColor || getDefaultEmitterColor((elem.emitterKind || 'sparks') as ParticleEmitterKind),
+            animSec,
+            isEditor: false,
+          });
+        }
         if (elem.type === 'dashring') {
           drawDashRing(ctx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec, dashRingCooldown > 0);
         }
@@ -11909,9 +12144,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.save();
         ctx.globalAlpha = p.alpha;
         ctx.fillStyle = p.color;
-        ctx.beginPath();
-        ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
-        ctx.fill();
+        if (p.shape === 'bubble') {
+          ctx.strokeStyle = p.color;
+          ctx.lineWidth = 1.4;
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.globalAlpha = p.alpha * 0.7;
+          ctx.beginPath();
+          ctx.arc(p.x - p.size * 0.3, p.y - p.size * 0.3, Math.max(0.8, p.size * 0.28), 0, Math.PI * 2);
+          ctx.fill();
+        } else if (p.shape === 'spark') {
+          const ang = Math.atan2(p.vy, p.vx);
+          ctx.translate(p.x, p.y);
+          ctx.rotate(ang);
+          ctx.beginPath();
+          ctx.roundRect(-p.size * 1.4, -p.size * 0.42, p.size * 2.8, p.size * 0.84, p.size * 0.4);
+          ctx.fill();
+        } else if (p.shape === 'square') {
+          ctx.translate(p.x, p.y);
+          ctx.rotate((p.life + p.x) * 0.14);
+          ctx.fillRect(-p.size * 0.5, -p.size * 0.5, p.size, p.size * 0.72);
+        } else {
+          ctx.beginPath();
+          ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
+          ctx.fill();
+        }
         ctx.restore();
       }
 

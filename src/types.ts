@@ -64,6 +64,14 @@ export type ElementType =
   | 'shieldorb'
   | 'cloudpad'
   | 'dragonegg'
+  | 'metal'
+  | 'brick'
+  | 'wood'
+  | 'stone'
+  | 'girder'
+  | 'scaffold'
+  | 'pillar'
+  | 'particleemitter'
   | string;
 
 export type TriggerEventType =
@@ -178,6 +186,11 @@ export interface LevelElement {
   crumbleSkin?: 'classic' | 'brittle_ice';
   dragonHatchSec?: number;
   dragonBreath?: 'ice' | 'fire' | 'rock' | 'random';
+  emitterKind?: 'sparks' | 'embers' | 'snow' | 'bubbles' | 'stars' | 'smoke' | 'confetti';
+  emitterColor?: string;
+  emitterDir?: 'up' | 'down' | 'left' | 'right' | 'burst';
+  emitterRate?: number;
+  emitterHiddenInPlay?: boolean;
 }
 
 export type BuiltinThemeType =

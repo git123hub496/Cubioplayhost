@@ -123,6 +123,14 @@ const STANDARD_ELEMENT_TYPES = [
   'signpost',
   'conveyor',
   'glassblock',
+  'metal',
+  'brick',
+  'wood',
+  'stone',
+  'girder',
+  'scaffold',
+  'pillar',
+  'particleemitter',
   'dashring',
   'laserbeam',
   'shieldorb',
@@ -150,12 +158,29 @@ const THANKSGIVING_ELEMENT_SET = new Set<string>(THANKSGIVING_ELEMENT_TYPES);
 
 const TYPE_ALIASES: Record<string, string> = {
   dirt: 'ground',
-  stone: 'ground',
   wall: 'ground',
-  brick: 'ground',
   floor: 'ground',
   block: 'ground',
   solid: 'ground',
+  metal_block: 'metal',
+  steel: 'metal',
+  iron: 'metal',
+  brick_block: 'brick',
+  wood_block: 'wood',
+  timber: 'wood',
+  plank: 'wood',
+  stone_block: 'stone',
+  cobble: 'stone',
+  steel_girder: 'girder',
+  beam: 'girder',
+  i_beam: 'girder',
+  scaffolding: 'scaffold',
+  column: 'pillar',
+  pillar_prop: 'pillar',
+  particle_emitter: 'particleemitter',
+  emitter: 'particleemitter',
+  particles: 'particleemitter',
+  sparks: 'particleemitter',
   turf: 'grass',
   grass_block: 'grass',
   snow_block: 'grass',
@@ -363,6 +388,11 @@ interface GeneratedElementRaw {
   trapRecloseMs?: number;
   blackHoleRadius?: number;
   blackHoleStrength?: number;
+  emitterKind?: string;
+  emitterDir?: string;
+  emitterRate?: number;
+  emitterColor?: string;
+  emitterHiddenInPlay?: boolean;
 }
 
 type AiProviderId = 'gameai' | 'groq' | 'chatgpt';
@@ -856,6 +886,14 @@ function summarizeMapBlueprint(map: CommunityMapRecord): string {
     'checkpoint',
     'grass',
     'ground',
+    'metal',
+    'brick',
+    'wood',
+    'stone',
+    'girder',
+    'scaffold',
+    'pillar',
+    'particleemitter',
     'ice',
     'water',
     'platform',
@@ -1272,8 +1310,16 @@ You are NOT restricted to 5 sections, any fixed element count, or left-to-right 
 - Example B (Backwards / Loop / Portal): Spawn on right (X=960) moving LEFT across crumbling ledges & gravity pipes to fetch a key at X=-240, then warping via Portal A back to unlock a door guarding the Flag!
 
 === DYNAMIC PLATFORMS, PORTALS, GRAVITY, PIPES & ADAPTIVE PROPS ===
-- Solid & Dynamic Terrain:
+- Solid & Dynamic Terrain & Building Materials:
   - "grass", "ground": Standard solid terrain blocks.
+  - "metal" (96x48): Riveted brushed-steel solid block (great for factories, cyber bases, airships). Optional "color" hex.
+  - "brick" (96x48): Classic masonry brick solid block (castles, towns, dungeons). Optional "color" hex.
+  - "wood" (96x48): Sturdy timber plank solid block (cabins, bridges, docks). Optional "color" hex.
+  - "stone" (96x48): Carved ashlar stone solid block (temples, ruins, fortresses). Optional "color" hex.
+  - "girder" (128x24): Industrial steel beam solid block. Optional "color" hex.
+  - "scaffold" (96x48): One-way jump-through metal frame deck (pass through from below, land on top). Optional "color" hex.
+  - "glassblock" (96x48): Translucent solid glass block.
+  - "conveyor" (128x24, boostDir: "right" | "left"): Solid moving belt.
   - "ice" (160x64): Slippery low-friction solid block.
   - "slime" (160x64): Bouncy elastic block ("color" hex optional).
   - "beatblock" (64x64, beatColor: "red" | "blue" | "green" | "purple"): Rhythm block that toggles solid/ghost on the beat!
@@ -1301,7 +1347,9 @@ You are NOT restricted to 5 sections, any fixed element count, or left-to-right 
   - "gravityflip" (36x36, flipDirection: "toggle" | "up" | "down"): Flips player gravity! Whenever you place an upside-down gravity section, place overhead ceiling terrain above it and another "gravityflip" to return.
   - "starcoin" (32x32, starIndex: 1 | 2 | 3): Optional secret challenge Star Coin (never exceed 3 starcoins in a level!).
   - "chest" (36x32, chestCoins: 5..50): Treasure chest that bursts coins when touched.
-- Theme-Adaptive Scenery Props (Pass-Through Decor):
+- Architecture, FX Emitters & Theme-Adaptive Scenery Props (Pass-Through Decor):
+  - "pillar" (32x128): Pass-through architectural column for buildings, bridges, temples, and caves. Optional "color" hex.
+  - "particleemitter" (32x32): Continuous live particle emitter for atmosphere & highlights! Set emitterKind ("sparks" | "embers" | "snow" | "bubbles" | "stars" | "smoke" | "confetti"), emitterDir ("up" | "down" | "left" | "right" | "burst"), emitterRate (4..40), emitterColor ("#RRGGBB"), emitterHiddenInPlay (true by default for invisible magic/smoke, or false to show nozzle).
   - "tree" (80x112), "pinetree" (64x112), "bush" (64x36), "flower" (36x32), "rock" (48x34), "lantern" (32x72), "fence" (80x36), "signpost" (40x48), "text" (96x40), "arrow" (48x48).
 
 === ENEMY VARIETY & GAME MODES ===
@@ -1382,7 +1430,7 @@ For each entry in "customObjects":
 === STRICT RULES ===
 - Output ONLY valid types allowed by the JSON schema.
 - NEVER use emojis in title, description, or "text" elements.
-- Surface-mounted items ("flag", "coinvault", "checkpoint", "spring", "portal", "spike", "trapdoor", "crate", "chaser", "hopper", "turret", "spikeball", "tree", "pinetree", "bush", "flower", "rock", "lantern", "fence", "signpost", "snowman", "christmastree", "candycane", "pumpkin", "jackolantern", "turkey", "cornucopia", "haybale") resting on ground should sit cleanly on top of their supporting block (elem.y = block.y - elem.height). Do NOT snap mid-air "flyer", "bumperorb", "fogzone", or mid-air "gravityflip" triggers!
+- Surface-mounted items ("flag", "coinvault", "checkpoint", "spring", "portal", "spike", "trapdoor", "crate", "pillar", "chaser", "hopper", "turret", "spikeball", "tree", "pinetree", "bush", "flower", "rock", "lantern", "fence", "signpost", "snowman", "christmastree", "candycane", "pumpkin", "jackolantern", "turkey", "cornucopia", "haybale") resting on ground should sit cleanly on top of their supporting block (elem.y = block.y - elem.height). Do NOT snap mid-air "flyer", "bumperorb", "fogzone", "particleemitter", or mid-air "gravityflip" triggers!
 - Never place more than 3 "starcoin" items in a level.
 - Build whatever length, shape, direction (forward, backwards, vertical, branching), and element count fits the user's request!`;
 }
@@ -1927,6 +1975,14 @@ function sanitizeGeneratedMap(
       resolvedType === 'ground' ||
       resolvedType === 'ice' ||
       resolvedType === 'slime' ||
+      resolvedType === 'metal' ||
+      resolvedType === 'brick' ||
+      resolvedType === 'wood' ||
+      resolvedType === 'stone' ||
+      resolvedType === 'girder' ||
+      resolvedType === 'scaffold' ||
+      resolvedType === 'glassblock' ||
+      resolvedType === 'conveyor' ||
       resolvedType === 'beatblock' ||
       resolvedType === 'water' ||
       resolvedType === 'fogzone' ||
@@ -2127,6 +2183,30 @@ function sanitizeGeneratedMap(
     } else if (resolvedType === 'blackhole') {
       width = clamp(width || 48, 36, 96);
       height = clamp(height || 48, 36, 96);
+    } else if (
+      resolvedType === 'metal' ||
+      resolvedType === 'brick' ||
+      resolvedType === 'wood' ||
+      resolvedType === 'stone' ||
+      resolvedType === 'glassblock'
+    ) {
+      width = clamp(width, 32, 640);
+      height = clamp(height, 24, 480);
+    } else if (resolvedType === 'girder') {
+      width = clamp(width, 48, 480);
+      height = clamp(height, 16, 48);
+    } else if (resolvedType === 'scaffold') {
+      width = clamp(width, 48, 320);
+      height = clamp(height, 32, 160);
+    } else if (resolvedType === 'pillar') {
+      width = clamp(width, 24, 64);
+      height = clamp(height, 64, 320);
+    } else if (resolvedType === 'particleemitter') {
+      width = clamp(width, 24, 128);
+      height = clamp(height, 24, 128);
+    } else if (resolvedType === 'conveyor') {
+      width = clamp(width, 48, 360);
+      height = clamp(height, 18, 36);
     } else if (customAddonMeta) {
       width = customAddonMeta.defaultW || 40;
       height = customAddonMeta.defaultH || 40;
@@ -2260,6 +2340,59 @@ function sanitizeGeneratedMap(
       elem.blackHoleStrength = clamp(Math.round(Number(item.blackHoleStrength ?? 420)), 140, 900);
     }
     if (
+      resolvedType === 'metal' ||
+      resolvedType === 'brick' ||
+      resolvedType === 'wood' ||
+      resolvedType === 'stone' ||
+      resolvedType === 'girder' ||
+      resolvedType === 'scaffold' ||
+      resolvedType === 'pillar' ||
+      resolvedType === 'glassblock'
+    ) {
+      if (typeof item.color === 'string' && /^#[0-9a-f]{3,6}$/i.test(item.color.trim())) {
+        elem.color = item.color.trim();
+      }
+      if (resolvedType === 'pillar') {
+        elem.behavior = 'decor';
+      }
+    }
+    if (resolvedType === 'particleemitter') {
+      const ek = String(item.emitterKind || 'sparks').toLowerCase();
+      elem.emitterKind =
+        ek === 'sparks' ||
+        ek === 'embers' ||
+        ek === 'snow' ||
+        ek === 'bubbles' ||
+        ek === 'stars' ||
+        ek === 'smoke' ||
+        ek === 'confetti'
+          ? ek
+          : 'sparks';
+      const ed = String(item.emitterDir || 'up').toLowerCase();
+      elem.emitterDir =
+        ed === 'up' || ed === 'down' || ed === 'left' || ed === 'right' || ed === 'burst'
+          ? ed
+          : 'up';
+      elem.emitterRate = clamp(Math.round(Number(item.emitterRate ?? 14)), 4, 40);
+      const defaultEmitterHex =
+        elem.emitterKind === 'embers'
+          ? '#f97316'
+          : elem.emitterKind === 'snow'
+          ? '#e0f2fe'
+          : elem.emitterKind === 'bubbles'
+          ? '#7dd3fc'
+          : elem.emitterKind === 'stars'
+          ? '#fde047'
+          : elem.emitterKind === 'smoke'
+          ? '#94a3b8'
+          : elem.emitterKind === 'confetti'
+          ? '#f43f5e'
+          : '#38bdf8';
+      elem.emitterColor = sanitizeHexColor(item.emitterColor, defaultEmitterHex);
+      elem.emitterHiddenInPlay = item.emitterHiddenInPlay !== false;
+      elem.behavior = 'decor';
+    }
+    if (
       resolvedType === 'tree' ||
       resolvedType === 'pinetree' ||
       resolvedType === 'bush' ||
@@ -2341,7 +2474,14 @@ function sanitizeGeneratedMap(
       e.type === 'grass' ||
       e.type === 'ground' ||
       e.type === 'ice' ||
+      e.type === 'metal' ||
+      e.type === 'brick' ||
+      e.type === 'wood' ||
+      e.type === 'stone' ||
+      e.type === 'girder' ||
+      e.type === 'glassblock' ||
       e.type === 'platform' ||
+      e.type === 'scaffold' ||
       e.behavior === 'solid'
   );
 
@@ -2368,7 +2508,16 @@ function sanitizeGeneratedMap(
 
   const sortedSolids = cleanedElements
     .filter(
-      (e) => e.type === 'grass' || e.type === 'ground' || e.behavior === 'solid'
+      (e) =>
+        e.type === 'grass' ||
+        e.type === 'ground' ||
+        e.type === 'metal' ||
+        e.type === 'brick' ||
+        e.type === 'wood' ||
+        e.type === 'stone' ||
+        e.type === 'girder' ||
+        e.type === 'glassblock' ||
+        e.behavior === 'solid'
     )
     .sort((a, b) => a.x - b.x);
 
@@ -2446,6 +2595,14 @@ function sanitizeGeneratedMap(
       e.type === 'grass' ||
       e.type === 'ground' ||
       e.type === 'ice' ||
+      e.type === 'metal' ||
+      e.type === 'brick' ||
+      e.type === 'wood' ||
+      e.type === 'stone' ||
+      e.type === 'girder' ||
+      e.type === 'scaffold' ||
+      e.type === 'glassblock' ||
+      e.type === 'conveyor' ||
       e.type === 'platform' ||
       e.type === 'movingplatform' ||
       e.type === 'fallingplatform' ||
@@ -2472,6 +2629,7 @@ function sanitizeGeneratedMap(
     'lantern',
     'fence',
     'signpost',
+    'pillar',
     'snowman',
     'christmastree',
     'candycane',
@@ -2841,6 +2999,11 @@ function summarizeExistingMapForAi(existingMap: any): string {
       'pipeCollapseMs',
       'trapDelayMs',
       'trapRecloseMs',
+      'emitterKind',
+      'emitterDir',
+      'emitterRate',
+      'emitterColor',
+      'emitterHiddenInPlay',
       'customName',
       'behavior',
     ];
@@ -2910,7 +3073,7 @@ async function requestLevelFromProvider(
 - "difficulty" (Easy | Normal | Hard | Insane)
 - "gameMode" (classic | coin_hunt | speed_trial | hardcore | low_gravity)
 - optional "timeLimitSec" (number 30..90 if speed_trial)
-- "elements" (flexible array of level objects — any size, forward/backwards/vertical/branching/portal layouts allowed; each with { optional id (keep existing id when preserving an element), type, x, y, width, height, plus optional spikeDir, moving, moveAxis, moveRange, moveSpeed, fallDelayMs, respawnDelayMs, portalChannel, flipDirection, keyColor, boostDir, text, color, rotation, chaseSpeed, patrolRange, detectionRange, fireIntervalMs, beatColor, switchColor, bridgeDefaultOpen, windDir, windRange, windStrength, scaleMode, invisDurationSec, chestCoins, bossHp, hasKey, starIndex, fogIntensity, fogLightRadius, fogColor, crateRespawn, crateColor, pipeEnemyLimit, pipeCollapseMs, trapDelayMs, trapRecloseMs, blackHoleRadius, blackHoleStrength }; each type MUST be one of: ${allowedTypeEnum.join(', ')})
+- "elements" (flexible array of level objects — any size, forward/backwards/vertical/branching/portal layouts allowed; each with { optional id (keep existing id when preserving an element), type, x, y, width, height, plus optional spikeDir, moving, moveAxis, moveRange, moveSpeed, fallDelayMs, respawnDelayMs, portalChannel, flipDirection, keyColor, boostDir, text, color, rotation, chaseSpeed, patrolRange, detectionRange, fireIntervalMs, beatColor, switchColor, bridgeDefaultOpen, windDir, windRange, windStrength, scaleMode, invisDurationSec, chestCoins, bossHp, hasKey, starIndex, fogIntensity, fogLightRadius, fogColor, crateRespawn, crateColor, pipeEnemyLimit, pipeCollapseMs, trapDelayMs, trapRecloseMs, blackHoleRadius, blackHoleStrength, emitterKind, emitterDir, emitterRate, emitterColor, emitterHiddenInPlay }; each type MUST be one of: ${allowedTypeEnum.join(', ')})
 ${allowCustomProps ? '- "customObjects" (array of 3-6 objects with { id, name, desc, behavior, width, height, svgCode })' : ''}
 ${allowCustomTheme ? '- "customTheme" ({ name, description, skyTop, skyMid, skyBottom, groundColor, grassTopColor, grassHighlight, platformColor, platformHighlight, accentColor, celestialType, celestialColor, silhouetteType, silhouetteColor, particleType, particleColor }) and "customColors" ([{ name, hex }])' : ''}`;
 
@@ -3003,6 +3166,11 @@ ${allowCustomTheme ? '- "customTheme" ({ name, description, skyTop, skyMid, skyB
           trapRecloseMs: { type: Type.NUMBER },
           blackHoleRadius: { type: Type.NUMBER },
           blackHoleStrength: { type: Type.NUMBER },
+          emitterKind: { type: Type.STRING },
+          emitterDir: { type: Type.STRING },
+          emitterRate: { type: Type.NUMBER },
+          emitterColor: { type: Type.STRING },
+          emitterHiddenInPlay: { type: Type.BOOLEAN },
         },
         required: ['type', 'x', 'y', 'width', 'height'],
       },

@@ -28,6 +28,17 @@ import {
   drawLaserBeamBlock,
   drawShieldOrb,
   drawCloudPad,
+  drawMetalBlock,
+  drawBrickBlock,
+  drawWoodBlock,
+  drawStoneBlock,
+  drawGirderBlock,
+  drawScaffoldBlock,
+  drawPillarElement,
+  drawParticleEmitterElement,
+  getDefaultEmitterColor,
+  ParticleEmitterKind,
+  ParticleEmitterDir,
 } from '../services/extraElementsRenderer';
 import { sounds } from '../services/sound';
 import {
@@ -323,6 +334,14 @@ const ELEMENT_PALETTE: PaletteItem[] = [
   { type: 'laserbeam', label: 'Laser Emitter', defaultW: 32, defaultH: 96, color: '#f43f5e', desc: 'Cycling laser hazard beam that pulses on and off' },
   { type: 'shieldorb', label: 'Shield Orb', defaultW: 32, defaultH: 32, color: '#fde047', desc: 'Collectible energy shield that absorbs 1 hazard hit' },
   { type: 'cloudpad', label: 'Bouncy Cloud', defaultW: 96, defaultH: 24, color: '#ffffff', desc: 'Soft floating cloud platform that bounces players upward' },
+  { type: 'metal', label: 'Metal Block', defaultW: 96, defaultH: 48, color: '#94a3b8', desc: 'Riveted brushed steel solid structural block' },
+  { type: 'brick', label: 'Brick Block', defaultW: 96, defaultH: 48, color: '#b91c1c', desc: 'Classic masonry brick solid building block' },
+  { type: 'wood', label: 'Wood Block', defaultW: 96, defaultH: 48, color: '#92400e', desc: 'Sturdy timber plank solid building block' },
+  { type: 'stone', label: 'Stone Block', defaultW: 96, defaultH: 48, color: '#64748b', desc: 'Carved ashlar stone solid castle block' },
+  { type: 'girder', label: 'Steel Girder', defaultW: 128, defaultH: 24, color: '#475569', desc: 'Solid industrial steel cross-brace beam' },
+  { type: 'scaffold', label: 'Scaffold', defaultW: 96, defaultH: 48, color: '#d97706', desc: 'Pass-through frame deck you can jump onto from below' },
+  { type: 'pillar', label: 'Pillar', defaultW: 32, defaultH: 128, color: '#cbd5e1', desc: 'Pass-through architectural column for buildings and temples' },
+  { type: 'particleemitter', label: 'Particle Emitter', defaultW: 32, defaultH: 32, color: '#38bdf8', desc: 'Emits sparks, embers, snow, bubbles, stars, smoke, or confetti' },
 ];
 
 const CORE_PALETTE_CATEGORIES: Array<{
@@ -332,8 +351,8 @@ const CORE_PALETTE_CATEGORIES: Array<{
 }> = [
   {
     id: 'cat_terrain',
-    label: 'Terrain & Platforms',
-    types: ['grass', 'ground', 'ice', 'slime', 'glassblock', 'beatblock', 'water', 'platform', 'movingplatform', 'fallingplatform', 'crumble', 'conveyor', 'cloudpad', 'gravitypipe', 'trapdoor'],
+    label: 'Terrain & Building',
+    types: ['grass', 'ground', 'ice', 'slime', 'glassblock', 'metal', 'brick', 'wood', 'stone', 'girder', 'scaffold', 'beatblock', 'water', 'platform', 'movingplatform', 'fallingplatform', 'crumble', 'conveyor', 'cloudpad', 'gravitypipe', 'trapdoor'],
   },
   {
     id: 'cat_hazards',
@@ -353,7 +372,7 @@ const CORE_PALETTE_CATEGORIES: Array<{
   {
     id: 'cat_props',
     label: 'Props & Visuals',
-    types: ['fogzone', 'tree', 'pinetree', 'bush', 'flower', 'rock', 'lantern', 'fence', 'signpost', 'text', 'arrow'],
+    types: ['particleemitter', 'pillar', 'fogzone', 'tree', 'pinetree', 'bush', 'flower', 'rock', 'lantern', 'fence', 'signpost', 'text', 'arrow'],
   },
 ];
 
@@ -365,15 +384,15 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
 }> = [
   {
     id: 'sq_blocks',
-    label: 'Blocks',
+    label: 'Blocks & Building',
     shortLabel: 'Blocks',
-    types: ['grass', 'ground', 'ice', 'slime', 'glassblock', 'beatblock', 'water'],
+    types: ['grass', 'ground', 'ice', 'slime', 'glassblock', 'metal', 'brick', 'wood', 'stone', 'beatblock', 'water'],
   },
   {
     id: 'sq_platforms',
-    label: 'Platforms & Pipes',
+    label: 'Platforms & Beams',
     shortLabel: 'Platforms',
-    types: ['platform', 'movingplatform', 'fallingplatform', 'crumble', 'conveyor', 'cloudpad', 'gravitypipe', 'trapdoor'],
+    types: ['platform', 'movingplatform', 'fallingplatform', 'crumble', 'girder', 'scaffold', 'conveyor', 'cloudpad', 'gravitypipe', 'trapdoor'],
   },
   {
     id: 'sq_hazards',
@@ -403,7 +422,7 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
     id: 'sq_effects',
     label: 'Powers & Effects',
     shortLabel: 'Effects',
-    types: ['gravityflip', 'scaleblock', 'invisibilitytoken', 'shieldorb'],
+    types: ['particleemitter', 'gravityflip', 'scaleblock', 'invisibilitytoken', 'shieldorb'],
   },
   {
     id: 'sq_goals',
@@ -419,9 +438,9 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
   },
   {
     id: 'sq_props',
-    label: 'Props & Fog',
+    label: 'Props & Architecture',
     shortLabel: 'Props',
-    types: ['fogzone', 'lantern', 'fence', 'signpost', 'text', 'arrow'],
+    types: ['pillar', 'fogzone', 'lantern', 'fence', 'signpost', 'text', 'arrow'],
   },
 ];
 
@@ -1691,7 +1710,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
     const newId = createUniqueElemId();
     const isTextOrArrow = type === 'text' || type === 'arrow';
-    const isProp = isTextOrArrow || isAdaptivePropType(type);
+    const isProp =
+      isTextOrArrow ||
+      isAdaptivePropType(type) ||
+      type === 'pillar' ||
+      type === 'particleemitter';
     const newElement: LevelElement = {
       id: newId,
       type,
@@ -1774,6 +1797,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       blackHoleStrength: type === 'blackhole' ? 420 : undefined,
       dragonHatchSec: type === 'dragonegg' ? 4 : undefined,
       dragonBreath: type === 'dragonegg' ? 'random' : undefined,
+      emitterKind: type === 'particleemitter' ? 'sparks' : undefined,
+      emitterDir: type === 'particleemitter' ? 'up' : undefined,
+      emitterRate: type === 'particleemitter' ? 14 : undefined,
+      emitterColor: type === 'particleemitter' ? '#38bdf8' : undefined,
+      emitterHiddenInPlay: type === 'particleemitter' ? true : undefined,
     };
 
     const existingSpawn = mapRef.current.elements.find((e) => e.type === 'spawn');
@@ -3861,6 +3889,28 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         drawConveyorBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', 0);
       } else if (elem.type === 'glassblock') {
         drawGlassBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+      } else if (elem.type === 'metal') {
+        drawMetalBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+      } else if (elem.type === 'brick') {
+        drawBrickBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+      } else if (elem.type === 'wood') {
+        drawWoodBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+      } else if (elem.type === 'stone') {
+        drawStoneBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+      } else if (elem.type === 'girder') {
+        drawGirderBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+      } else if (elem.type === 'scaffold') {
+        drawScaffoldBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+      } else if (elem.type === 'pillar') {
+        drawPillarElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+      } else if (elem.type === 'particleemitter') {
+        drawParticleEmitterElement(ctx, elem.x, elem.y, elem.width, elem.height, {
+          kind: elem.emitterKind || 'sparks',
+          dir: elem.emitterDir || 'up',
+          color: elem.emitterColor || getDefaultEmitterColor((elem.emitterKind || 'sparks') as ParticleEmitterKind),
+          animSec: 0,
+          isEditor: true,
+        });
       } else if (elem.type === 'dashring') {
         drawDashRing(ctx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', 0, false);
       } else if (elem.type === 'laserbeam') {
@@ -4258,7 +4308,13 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         ctx.strokeStyle = '#38bdf8';
         ctx.lineWidth = Math.max(2, 2 / zoom);
         ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
-      } else if (elem.type === 'text' || elem.type === 'arrow' || isAdaptivePropType(elem.type)) {
+      } else if (
+        elem.type === 'text' ||
+        elem.type === 'arrow' ||
+        elem.type === 'pillar' ||
+        elem.type === 'particleemitter' ||
+        isAdaptivePropType(elem.type)
+      ) {
         ctx.strokeStyle = 'rgba(255, 255, 255, 0.2)';
         ctx.lineWidth = 1;
         ctx.setLineDash([4, 4]);
@@ -4708,7 +4764,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     if (isPlaceholderOrMissingTitle(map.title, 'map')) {
       setPendingActionAfterName('publish');
       setNameModalInput('');
-      setNameModalError('Please enter a name for your map before publishing.');
+      setNameModalError('');
       setShowNameModal(true);
       return;
     }
@@ -5377,9 +5433,10 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
               onClick={() => {
                 if (isPlaceholderOrMissingTitle(map.title, 'map')) {
                   sounds.playClick();
+                  setPublishNotice(null);
                   setPendingActionAfterName('verify');
                   setNameModalInput('');
-                  setNameModalError('Please name your map before verifying.');
+                  setNameModalError('');
                   setShowNameModal(true);
                   return;
                 }
@@ -9110,13 +9167,226 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     </div>
                   )}
 
-                  {/* Pass-through Notice */}
+                  {/* Building Material Color Controls */}
+                  {(selectedElement.type === 'metal' ||
+                    selectedElement.type === 'brick' ||
+                    selectedElement.type === 'wood' ||
+                    selectedElement.type === 'stone' ||
+                    selectedElement.type === 'girder' ||
+                    selectedElement.type === 'scaffold' ||
+                    selectedElement.type === 'pillar') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-white/15 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-neutral-200 font-bold uppercase tracking-wide">
+                          Material Finish
+                        </span>
+                        {selectedElement.color && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ color: undefined });
+                            }}
+                            className="text-[10px] font-bold text-sky-300 hover:text-sky-200 cursor-pointer"
+                          >
+                            Reset Default
+                          </button>
+                        )}
+                      </div>
+                      <div className="grid grid-cols-6 gap-1.5">
+                        {[
+                          { hex: '#94a3b8', name: 'Steel' },
+                          { hex: '#b91c1c', name: 'Crimson Brick' },
+                          { hex: '#92400e', name: 'Oak' },
+                          { hex: '#64748b', name: 'Slate Stone' },
+                          { hex: '#d97706', name: 'Amber' },
+                          { hex: '#cbd5e1', name: 'Marble' },
+                        ].map((sw) => {
+                          const active = selectedElement.color === sw.hex;
+                          return (
+                            <button
+                              key={sw.hex}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ color: sw.hex });
+                              }}
+                              title={sw.name}
+                              className={`h-7 rounded-lg border transition cursor-pointer ${
+                                active ? 'border-white ring-2 ring-sky-300' : 'border-white/20 opacity-85 hover:opacity-100'
+                              }`}
+                              style={{ backgroundColor: sw.hex }}
+                            />
+                          );
+                        })}
+                      </div>
+                      <div className="text-[10px] text-neutral-300/80 leading-relaxed">
+                        {selectedElement.type === 'scaffold'
+                          ? 'One-way scaffold deck: jump up through from below and stand on top.'
+                          : selectedElement.type === 'pillar'
+                          ? 'Pass-through architectural column positioned behind the player.'
+                          : 'Solid structural block for factories, castles, bridges, and buildings.'}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Particle Emitter Controls */}
+                  {selectedElement.type === 'particleemitter' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-sky-400/35 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-sky-200 font-bold uppercase tracking-wide">
+                          Particle Emitter
+                        </span>
+                        <span className="text-[10px] font-mono text-sky-300 uppercase">
+                          {selectedElement.emitterKind || 'sparks'}
+                        </span>
+                      </div>
+
+                      <div>
+                        <span className="text-[10px] text-neutral-300 font-semibold block mb-1.5">
+                          Particle Effect
+                        </span>
+                        <div className="grid grid-cols-4 gap-1">
+                          {(
+                            [
+                              { k: 'sparks', label: 'Sparks' },
+                              { k: 'embers', label: 'Embers' },
+                              { k: 'snow', label: 'Snow' },
+                              { k: 'bubbles', label: 'Bubbles' },
+                              { k: 'stars', label: 'Stars' },
+                              { k: 'smoke', label: 'Smoke' },
+                              { k: 'confetti', label: 'Confetti' },
+                            ] as Array<{ k: ParticleEmitterKind; label: string }>
+                          ).map((item) => {
+                            const active = (selectedElement.emitterKind || 'sparks') === item.k;
+                            return (
+                              <button
+                                key={item.k}
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  updateSelected({
+                                    emitterKind: item.k,
+                                    emitterColor: getDefaultEmitterColor(item.k),
+                                  });
+                                }}
+                                className={`py-1.5 px-1 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                                  active
+                                    ? 'bg-sky-500/35 border-sky-300 text-white'
+                                    : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                                }`}
+                              >
+                                {item.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <span className="text-[10px] text-neutral-300 font-semibold block mb-1.5">
+                          Direction
+                        </span>
+                        <div className="grid grid-cols-5 gap-1">
+                          {(['up', 'down', 'left', 'right', 'burst'] as ParticleEmitterDir[]).map((dir) => {
+                            const active = (selectedElement.emitterDir || 'up') === dir;
+                            return (
+                              <button
+                                key={dir}
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  updateSelected({ emitterDir: dir });
+                                }}
+                                className={`py-1.5 rounded-lg text-[10px] font-bold border capitalize transition cursor-pointer ${
+                                  active
+                                    ? 'bg-sky-500/35 border-sky-300 text-white'
+                                    : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                                }`}
+                              >
+                                {dir}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-[10px] text-neutral-300 font-semibold mb-1">
+                          <span>Emission Rate</span>
+                          <span className="font-mono text-sky-300 font-bold">
+                            {Math.round(selectedElement.emitterRate ?? 14)} / sec
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={4}
+                          max={40}
+                          step={2}
+                          value={selectedElement.emitterRate ?? 14}
+                          onChange={(e) => updateSelected({ emitterRate: Number(e.target.value) })}
+                          className="w-full accent-sky-400 cursor-pointer"
+                        />
+                      </div>
+
+                      <div>
+                        <span className="text-[10px] text-neutral-300 font-semibold block mb-1.5">
+                          Particle Color
+                        </span>
+                        <div className="grid grid-cols-6 gap-1.5">
+                          {['#38bdf8', '#f97316', '#fde047', '#34d399', '#f472b6', '#e2e8f0'].map((hex) => {
+                            const active =
+                              (selectedElement.emitterColor ||
+                                getDefaultEmitterColor((selectedElement.emitterKind || 'sparks') as ParticleEmitterKind)) ===
+                              hex;
+                            return (
+                              <button
+                                key={hex}
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  updateSelected({ emitterColor: hex });
+                                }}
+                                className={`h-7 rounded-lg border transition cursor-pointer ${
+                                  active ? 'border-white ring-2 ring-sky-300' : 'border-white/20 opacity-85 hover:opacity-100'
+                                }`}
+                                style={{ backgroundColor: hex }}
+                              />
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <label className="flex items-center justify-between gap-2 text-xs text-neutral-200 cursor-pointer pt-0.5">
+                        <span>Hide emitter box in gameplay</span>
+                        <input
+                          type="checkbox"
+                          checked={selectedElement.emitterHiddenInPlay !== false}
+                          onChange={(e) => {
+                            sounds.playClick();
+                            updateSelected({ emitterHiddenInPlay: e.target.checked });
+                          }}
+                          className="accent-sky-400 w-4 h-4 cursor-pointer"
+                        />
+                      </label>
+                    </div>
+                  )}
+
+                  {/* Pass-through / Platform Notice */}
                   {(selectedElement.type === 'text' ||
                     selectedElement.type === 'arrow' ||
+                    selectedElement.type === 'pillar' ||
+                    selectedElement.type === 'particleemitter' ||
                     isAdaptivePropType(selectedElement.type)) && (
                     <div className="backdrop-blur-md bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] text-neutral-300 flex items-center justify-between">
                       <span className="font-semibold text-white">Collision:</span>
                       <span className="text-emerald-400 font-bold">Pass-through</span>
+                    </div>
+                  )}
+                  {(selectedElement.type === 'platform' || selectedElement.type === 'scaffold') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-white/10 rounded-lg px-2.5 py-1.5 text-[11px] text-neutral-300 flex items-center justify-between">
+                      <span className="font-semibold text-white">Collision:</span>
+                      <span className="text-amber-300 font-bold">One-way Platform</span>
                     </div>
                   )}
 
@@ -11733,6 +12003,99 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     <span>Apply Changes</span>
                   </>
                 )}
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Blurred Transparent Glass Map Name Prompt (Verify / Publish / Save) */}
+      {showNameModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/55 backdrop-blur-md">
+          <form
+            onSubmit={handleConfirmMapName}
+            data-gamepad-scope="true"
+            className="w-full max-w-md rounded-3xl backdrop-blur-2xl bg-slate-900/75 border border-white/20 shadow-2xl p-6 flex flex-col gap-4 text-white"
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="w-9 h-9 rounded-xl backdrop-blur-md bg-amber-500/25 border border-amber-300/40 flex items-center justify-center">
+                  <Flag className="w-4 h-4 text-amber-300" />
+                </div>
+                <div>
+                  <h3 className="text-base font-black text-white">
+                    Please name this map
+                  </h3>
+                  <p className="text-[11px] text-neutral-300">
+                    {pendingActionAfterName === 'verify'
+                      ? 'Give your map a clear name before verifying so players know what to play.'
+                      : pendingActionAfterName === 'publish'
+                      ? 'Every published map needs a name before it can go to Explore.'
+                      : 'Choose a unique name so your map can be saved.'}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setShowNameModal(false);
+                  setPendingActionAfterName(null);
+                  setNameModalError('');
+                }}
+                className="p-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 text-neutral-300 hover:text-white transition cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="flex flex-col gap-1.5">
+              <label className="text-xs font-bold text-neutral-200">
+                Map Name
+              </label>
+              <input
+                type="text"
+                autoFocus
+                maxLength={56}
+                value={nameModalInput}
+                onChange={(e) => {
+                  setNameModalInput(e.target.value);
+                  if (nameModalError) setNameModalError('');
+                }}
+                placeholder="Please name this map..."
+                className="w-full px-3.5 py-2.5 rounded-2xl backdrop-blur-md bg-white/10 border border-white/20 focus:border-amber-300/80 text-sm text-white placeholder-neutral-400 focus:outline-none"
+              />
+            </div>
+
+            {nameModalError && (
+              <div className="px-3 py-2 rounded-2xl backdrop-blur-md bg-rose-500/20 border border-rose-400/45 text-xs text-rose-100 font-semibold flex items-center gap-2">
+                <AlertCircle className="w-4 h-4 text-rose-300 shrink-0" />
+                <span>{nameModalError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setShowNameModal(false);
+                  setPendingActionAfterName(null);
+                  setNameModalError('');
+                }}
+                className="px-4 py-2.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 border border-white/15 text-xs font-bold text-neutral-200 transition cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2.5 rounded-xl backdrop-blur-md bg-amber-500/90 hover:bg-amber-400 border border-amber-300/50 text-xs font-black text-slate-950 shadow-lg transition cursor-pointer"
+              >
+                {pendingActionAfterName === 'verify'
+                  ? 'Save & Verify'
+                  : pendingActionAfterName === 'publish'
+                  ? 'Save & Publish'
+                  : 'Save Map Name'}
               </button>
             </div>
           </form>

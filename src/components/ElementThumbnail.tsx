@@ -831,6 +831,94 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
           <circle cx="9.6" cy="12" r="1.2" fill="#f59e0b" />
         </svg>
       )}
+
+      {type === 'metal' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2.5" y="4" width="19" height="16" rx="1.8" fill="#64748b" stroke="#cbd5e1" strokeWidth="1.4" />
+          <line x1="4" y1="8" x2="20" y2="8" stroke="#94a3b8" strokeWidth="1.2" />
+          <line x1="5" y1="18" x2="18" y2="6" stroke="#e2e8f0" strokeOpacity="0.4" strokeWidth="2.2" />
+          <circle cx="5.5" cy="7" r="1.1" fill="#e2e8f0" />
+          <circle cx="18.5" cy="7" r="1.1" fill="#e2e8f0" />
+          <circle cx="5.5" cy="17" r="1.1" fill="#e2e8f0" />
+          <circle cx="18.5" cy="17" r="1.1" fill="#e2e8f0" />
+        </svg>
+      )}
+
+      {type === 'brick' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2.5" y="4" width="19" height="16" rx="1.2" fill="#991b1b" stroke="#450a0a" strokeWidth="1.2" />
+          <line x1="2.5" y1="9.3" x2="21.5" y2="9.3" stroke="#d6d3d1" strokeWidth="1.3" />
+          <line x1="2.5" y1="14.7" x2="21.5" y2="14.7" stroke="#d6d3d1" strokeWidth="1.3" />
+          <line x1="12" y1="4" x2="12" y2="9.3" stroke="#d6d3d1" strokeWidth="1.3" />
+          <line x1="7.5" y1="9.3" x2="7.5" y2="14.7" stroke="#d6d3d1" strokeWidth="1.3" />
+          <line x1="16.5" y1="9.3" x2="16.5" y2="14.7" stroke="#d6d3d1" strokeWidth="1.3" />
+          <line x1="12" y1="14.7" x2="12" y2="20" stroke="#d6d3d1" strokeWidth="1.3" />
+        </svg>
+      )}
+
+      {type === 'wood' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2.5" y="4" width="19" height="16" rx="1.4" fill="#92400e" stroke="#451a03" strokeWidth="1.2" />
+          <line x1="2.5" y1="9.3" x2="21.5" y2="9.3" stroke="#451a03" strokeWidth="1.1" />
+          <line x1="2.5" y1="14.7" x2="21.5" y2="14.7" stroke="#451a03" strokeWidth="1.1" />
+          <line x1="4" y1="6.7" x2="15" y2="6.7" stroke="#b45309" strokeWidth="1.2" />
+          <circle cx="17" cy="12" r="1.2" fill="#451a03" />
+          <line x1="13" y1="14.7" x2="13" y2="20" stroke="#451a03" strokeWidth="1.1" />
+        </svg>
+      )}
+
+      {type === 'stone' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2.5" y="4" width="19" height="16" rx="1.2" fill="#64748b" stroke="#1e293b" strokeWidth="1.2" />
+          <line x1="2.5" y1="12" x2="21.5" y2="12" stroke="#334155" strokeWidth="1.4" />
+          <line x1="14" y1="4" x2="14" y2="12" stroke="#334155" strokeWidth="1.4" />
+          <line x1="9" y1="12" x2="9" y2="20" stroke="#334155" strokeWidth="1.4" />
+          <line x1="3.5" y1="5.2" x2="20.5" y2="5.2" stroke="#cbd5e1" strokeOpacity="0.6" strokeWidth="1.2" />
+        </svg>
+      )}
+
+      {type === 'girder' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2" y="6" width="20" height="3" fill="#64748b" stroke="#1e293b" strokeWidth="0.9" />
+          <rect x="2" y="15" width="20" height="3" fill="#64748b" stroke="#1e293b" strokeWidth="0.9" />
+          <line x1="3.5" y1="9" x2="8.5" y2="15" stroke="#94a3b8" strokeWidth="2" />
+          <line x1="8.5" y1="15" x2="13.5" y2="9" stroke="#94a3b8" strokeWidth="2" />
+          <line x1="13.5" y1="9" x2="18.5" y2="15" stroke="#94a3b8" strokeWidth="2" />
+          <line x1="18.5" y1="15" x2="21" y2="11" stroke="#94a3b8" strokeWidth="2" />
+        </svg>
+      )}
+
+      {type === 'scaffold' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2.5" y="4" width="19" height="3.2" rx="1" fill="#d97706" stroke="#78350f" strokeWidth="0.9" />
+          <line x1="4.5" y1="7.2" x2="4.5" y2="20" stroke="#94a3b8" strokeWidth="2" />
+          <line x1="19.5" y1="7.2" x2="19.5" y2="20" stroke="#94a3b8" strokeWidth="2" />
+          <line x1="4.5" y1="7.5" x2="19.5" y2="19.5" stroke="#cbd5e1" strokeWidth="1.4" />
+          <line x1="19.5" y1="7.5" x2="4.5" y2="19.5" stroke="#cbd5e1" strokeWidth="1.4" />
+        </svg>
+      )}
+
+      {type === 'pillar' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="6" y="3" width="12" height="3" rx="0.8" fill="#e2e8f0" stroke="#64748b" strokeWidth="0.9" />
+          <rect x="7.8" y="6" width="8.4" height="12" fill="#cbd5e1" stroke="#64748b" strokeWidth="0.9" />
+          <line x1="10.2" y1="6.5" x2="10.2" y2="17.5" stroke="#94a3b8" strokeWidth="1" />
+          <line x1="13.8" y1="6.5" x2="13.8" y2="17.5" stroke="#94a3b8" strokeWidth="1" />
+          <rect x="6" y="18" width="12" height="3" rx="0.8" fill="#e2e8f0" stroke="#64748b" strokeWidth="0.9" />
+        </svg>
+      )}
+
+      {type === 'particleemitter' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <circle cx="12" cy="14" r="5" fill="#0f172a" stroke="#38bdf8" strokeWidth="1.8" />
+          <circle cx="12" cy="14" r="2.2" fill="#38bdf8" />
+          <circle cx="8" cy="7" r="1.4" fill="#fde047" />
+          <circle cx="12.5" cy="4.5" r="1.6" fill="#38bdf8" />
+          <circle cx="16.5" cy="7.5" r="1.3" fill="#f97316" />
+          <circle cx="5.5" cy="11" r="1.1" fill="#e0f2fe" />
+          <circle cx="18.5" cy="11.5" r="1.1" fill="#fde047" />
+        </svg>
+      )}
     </div>
   );
 };
