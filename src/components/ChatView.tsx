@@ -1154,7 +1154,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   type="text"
                   value={draftMessage}
                   disabled={selectedRoomBlockedByOther}
-                  onChange={(e) => setDraftMessage(e.target.value)}
+                  onChange={(e) => {
+                    setDraftMessage(e.target.value);
+                    if (sendError) setSendError(null);
+                  }}
                   placeholder={
                     selectedRoomBlockedByOther
                       ? 'Messaging disabled for this chat'

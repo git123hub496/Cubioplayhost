@@ -350,3 +350,35 @@ export function censorMapTitleForDisplay(
   }
   return fallback;
 }
+
+const PLACEHOLDER_MAP_TITLES = new Set([
+  'untitled',
+  'untitled map',
+  'untitled stage',
+  'my platformer',
+  'my custom platformer',
+  'new map',
+]);
+
+const PLACEHOLDER_WORLD_TITLES = new Set([
+  'untitled',
+  'untitled world',
+  'my adventure world',
+  'new world',
+]);
+
+export function isPlaceholderOrMissingTitle(
+  rawTitle: string | undefined | null,
+  kind: 'map' | 'world' = 'map'
+): boolean {
+  const normalized = String(rawTitle || '')
+    .trim()
+    .replace(/\s+/g, ' ')
+    .toLowerCase();
+  if (!normalized) return true;
+  if (kind === 'world') {
+    return PLACEHOLDER_WORLD_TITLES.has(normalized) || PLACEHOLDER_MAP_TITLES.has(normalized);
+  }
+  return PLACEHOLDER_MAP_TITLES.has(normalized);
+}
+

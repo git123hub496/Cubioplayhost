@@ -685,6 +685,16 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           ctx.strokeRect(x, y, w, h);
           break;
         }
+        case 'dragonegg': {
+          ctx.fillStyle = el.dragonBreath === 'ice' ? '#0284c7' : el.dragonBreath === 'rock' ? '#78716c' : '#dc2626';
+          ctx.beginPath();
+          ctx.ellipse(x + w / 2, y + h * 0.55, w * 0.4, h * 0.44, 0, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.strokeStyle = '#fde047';
+          ctx.lineWidth = Math.max(minPx, 1.4);
+          ctx.stroke();
+          break;
+        }
         case 'chaser':
         case 'hopper':
         case 'flyer':

@@ -81,6 +81,15 @@ export const BUILTIN_BLOCKS_CATALOG: CatalogBlockEntry[] = [
   { type: 'flyer', label: 'Flyer Drone', category: 'Enemies', description: 'Airborne swooping drone', baseline: true },
   { type: 'turret', label: 'Plasma Turret', category: 'Enemies', description: 'Aims and fires plasma bolts', baseline: true },
   { type: 'boss', label: 'Boss Enemy', category: 'Enemies', description: 'Multi-HP armored boss', baseline: true },
+  {
+    type: 'dragonegg',
+    label: 'Dragon Egg',
+    category: 'Enemies',
+    description: 'Hatches after a countdown into a winged dragon breathing Ice, Fire, or Rock',
+    details:
+      'Places an incubating Dragon Egg with customizable hatch timer and breath type (Random, Ice, Fire, or Rock). Once hatched, the flying dragon hunts nearby players and breathes elemental attacks.',
+    whereToFind: 'Level Editor -> Enemies',
+  },
   { type: 'spawn', label: 'Spawn Point', category: 'Interactive', description: 'Player starting location', baseline: true },
   { type: 'spring', label: 'Spring Pad', category: 'Interactive', description: 'High-bounce pad', baseline: true },
   { type: 'bouncewall', label: 'Bounce Wall', category: 'Interactive', description: 'Elastic wall-jump launcher', baseline: true },

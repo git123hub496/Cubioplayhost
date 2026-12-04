@@ -482,7 +482,10 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
         <input
           type="text"
           value={draftReply}
-          onChange={(e) => setDraftReply(e.target.value)}
+          onChange={(e) => {
+            setDraftReply(e.target.value);
+            if (sendError) setSendError(null);
+          }}
           disabled={!selectedRoom || sending || selectedRoomStatus !== 'accepted' || selectedRoomBlockedByOther}
           placeholder={
             !selectedRoom

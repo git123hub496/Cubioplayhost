@@ -56,6 +56,7 @@ import {
   censorMapTitleForDisplay,
   checkMapTitleCensor,
   isCensoredMapTitle,
+  isPlaceholderOrMissingTitle,
 } from '../services/profanityFilter';
 import { lookupUserAvatarByUsername, LookedUpShareUser } from '../services/profileService';
 import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
@@ -155,6 +156,7 @@ import {
   drawTurretEnemy,
   drawSpikeballEnemy,
   drawCoinVault,
+  drawDragonEggEnemy,
 } from '../services/enemyRenderer';
 import {
   drawBlendedSkyAndScenery,
@@ -280,6 +282,7 @@ const ELEMENT_PALETTE: PaletteItem[] = [
   { type: 'turret', label: 'Plasma Turret', defaultW: 32, defaultH: 34, color: '#ea580c', desc: 'Aims & shoots plasma bolts; stomp to disable' },
   { type: 'boss', label: 'Boss Enemy', defaultW: 64, defaultH: 64, color: '#991b1b', desc: 'Armored boss (1 per map max); leaps, fires plasma & takes multiple stomps' },
   { type: 'spikeball', label: 'Saw Spikeball', defaultW: 32, defaultH: 32, color: '#f43f5e', desc: 'Fast rolling saw hazard (do not stomp!)' },
+  { type: 'dragonegg', label: 'Dragon Egg', defaultW: 38, defaultH: 44, color: '#f97316', desc: 'Hatches after a countdown into a flying dragon that breathes Ice, Fire, or Rock' },
   { type: 'flag', label: 'Checkered Flag', defaultW: 40, defaultH: 80, color: '#facc15', desc: 'The goal finish line' },
   { type: 'coinvault', label: 'Coin Vault', defaultW: 48, defaultH: 64, color: '#facc15', desc: 'Unlocks only once all coins are collected' },
   { type: 'spawn', label: 'Spawn Point', defaultW: 32, defaultH: 32, color: '#38bdf8', desc: 'Player start location' },
@@ -340,7 +343,7 @@ const CORE_PALETTE_CATEGORIES: Array<{
   {
     id: 'cat_enemies',
     label: 'Enemies',
-    types: ['chaser', 'hopper', 'flyer', 'turret', 'boss'],
+    types: ['chaser', 'hopper', 'flyer', 'turret', 'boss', 'dragonegg'],
   },
   {
     id: 'cat_interactive',
@@ -382,7 +385,7 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
     id: 'sq_enemies',
     label: 'Enemies',
     shortLabel: 'Enemies',
-    types: ['chaser', 'hopper', 'flyer', 'turret', 'boss'],
+    types: ['chaser', 'hopper', 'flyer', 'turret', 'boss', 'dragonegg'],
   },
   {
     id: 'sq_motion',
@@ -534,6 +537,27 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       createdAt: new Date().toISOString(),
     };
   });
+
+  const computeMapContentSignature = useCallback((m: GameMap): string => {
+    try {
+      return JSON.stringify({
+        title: (m.title || '').trim(),
+        description: m.description || '',
+        difficulty: m.difficulty || 'Normal',
+        theme: m.theme || 'Grassland',
+        gameMode: m.gameMode || 'classic',
+        timeLimitSec: m.timeLimitSec || 45,
+        disableBottomDeathLine: Boolean(m.disableBottomDeathLine),
+        customTheme: m.customTheme || null,
+        themeZones: m.themeZones || null,
+        music: m.music || null,
+        elements: m.elements || [],
+      });
+    } catch {
+      return `${m.id}_${m.elements?.length || 0}`;
+    }
+  }, []);
+  const initialContentSignatureRef = useRef<string>(computeMapContentSignature(map));
 
   // Keep browser URL synced to /edit/cag-{code} while editing
   useEffect(() => {
@@ -1373,9 +1397,10 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     [emitCollabOp]
   );
 
-  // Auto-save map to device and automatically sync shared 2+ player collaborative drafts to Cloud Firestore
+  // Auto-save map to device and automatically sync shared 2+ player collaborative drafts to Cloud Firestore (only when real changes were made)
   useEffect(() => {
     if (!map.id) return;
+    if (computeMapContentSignature(map) === initialContentSignatureRef.current) return;
     const prepared = prepareMapWithCollaborators(map);
     const localTimer = setTimeout(() => {
       saveLocalMap(prepared);
@@ -1396,13 +1421,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       clearTimeout(localTimer);
       if (cloudTimer !== null) window.clearTimeout(cloudTimer);
     };
-  }, [map, isSharedActive, myCreatorId, prepareMapWithCollaborators]);
+  }, [map, isSharedActive, myCreatorId, prepareMapWithCollaborators, computeMapContentSignature]);
 
   // Flush shared collaborative draft to cloud on unmount / tab close
   useEffect(() => {
     const flushCloudDraft = () => {
       const curr = mapRef.current;
       if (!curr?.id) return;
+      if (computeMapContentSignature(curr) === initialContentSignatureRef.current) return;
       const shared = Boolean(
         curr.isSharedCollab ||
           (curr.collaborators && curr.collaborators.length > 1) ||
@@ -1746,6 +1772,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       trapRecloseMs: type === 'trapdoor' ? 2000 : undefined,
       blackHoleRadius: type === 'blackhole' ? 160 : undefined,
       blackHoleStrength: type === 'blackhole' ? 420 : undefined,
+      dragonHatchSec: type === 'dragonegg' ? 4 : undefined,
+      dragonBreath: type === 'dragonegg' ? 'random' : undefined,
     };
 
     const existingSpawn = mapRef.current.elements.find((e) => e.type === 'spawn');
@@ -4155,6 +4183,10 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         const bhp = elem.bossHp ?? 120;
         drawBossEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 0, bhp, bhp, -1, Boolean(elem.hasKey));
         if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+      } else if (elem.type === 'dragonegg') {
+        drawDragonEggEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 0.25, elem.dragonBreath || 'random', 0);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+        if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
       } else if (elem.type === 'text') {
 
         ctx.save();
@@ -4673,7 +4705,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       sounds.playSpikeDeath();
       return;
     }
-    const cleanTitle = (map.title || '').trim() || 'My Platformer';
+    if (isPlaceholderOrMissingTitle(map.title, 'map')) {
+      setPendingActionAfterName('publish');
+      setNameModalInput('');
+      setNameModalError('Please enter a name for your map before publishing.');
+      setShowNameModal(true);
+      return;
+    }
+    const cleanTitle = map.title.trim();
 
     const censorCheck = checkMapTitleCensor(cleanTitle);
     if (!censorCheck.allowed) {
@@ -4752,8 +4791,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const handleConfirmMapName = (e?: React.FormEvent) => {
     e?.preventDefault();
     const clean = nameModalInput.trim();
-    if (!clean || clean.toLowerCase() === 'untitled map' || clean.toLowerCase() === 'my custom platformer') {
-      setNameModalError('Please enter a valid name for your map!');
+    if (isPlaceholderOrMissingTitle(clean, 'map')) {
+      setNameModalError('Please enter a unique name for your map!');
       sounds.playSpikeDeath();
       return;
     }
@@ -5155,14 +5194,16 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           <button
             onClick={() => {
               sounds.playClick();
-              const prepared = prepareMapWithCollaborators(map);
-              saveLocalMap(prepared);
-              if (isSharedActive) {
-                saveCollabDraftToCloud(prepared, {
-                  revision: localRevisionRef.current || 1,
-                  updatedById: myCreatorId,
-                  updatedByName: avatarRef.current.name || 'Creator',
-                }).catch(() => {});
+              if (computeMapContentSignature(map) !== initialContentSignatureRef.current) {
+                const prepared = prepareMapWithCollaborators(map);
+                saveLocalMap(prepared);
+                if (isSharedActive) {
+                  saveCollabDraftToCloud(prepared, {
+                    revision: localRevisionRef.current || 1,
+                    updatedById: myCreatorId,
+                    updatedByName: avatarRef.current.name || 'Creator',
+                  }).catch(() => {});
+                }
               }
               leaveCollabSession();
               musicPlayer.stop();
@@ -5192,7 +5233,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             className={`shrink-0 w-28 sm:w-40 font-bold text-xs text-white px-2.5 py-1.5 rounded-xl backdrop-blur-md border transition focus:outline-none ${
               isCensoredMapTitle(map.title)
                 ? 'border-rose-400/90 bg-rose-950/40 focus:border-rose-300'
-                : !map.title.trim() || map.title === 'My Custom Platformer'
+                : isPlaceholderOrMissingTitle(map.title, 'map')
                 ? 'border-amber-400/70 bg-amber-950/30 placeholder-amber-300/70'
                 : 'bg-white/10 border-white/15 focus:border-indigo-400'
             }`}
@@ -5334,7 +5375,15 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           {!map.verified && (
             <button
               onClick={() => {
-                const cleanTitle = (map.title || '').trim() || 'My Platformer';
+                if (isPlaceholderOrMissingTitle(map.title, 'map')) {
+                  sounds.playClick();
+                  setPendingActionAfterName('verify');
+                  setNameModalInput('');
+                  setNameModalError('Please name your map before verifying.');
+                  setShowNameModal(true);
+                  return;
+                }
+                const cleanTitle = map.title.trim();
                 const censorCheck = checkMapTitleCensor(cleanTitle);
                 if (!censorCheck.allowed) {
                   sounds.playSpikeDeath();
@@ -7253,6 +7302,79 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     </div>
                   )}
 
+                  {/* Dragon Egg Hatch & Elemental Breath Settings */}
+                  {selectedElement.type === 'dragonegg' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-orange-400/35 rounded-xl p-3 flex flex-col gap-3">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-orange-300 font-bold uppercase tracking-wide">
+                          Dragon Egg
+                        </span>
+                        <span className="text-[10px] font-mono text-orange-200">
+                          {selectedElement.dragonHatchSec ?? 4}s hatch
+                        </span>
+                      </div>
+
+                      <div>
+                        <div className="flex items-center justify-between text-xs mb-1">
+                          <span className="text-neutral-300">Hatch Time</span>
+                          <span className="font-mono text-orange-300 font-bold">
+                            {selectedElement.dragonHatchSec ?? 4}s
+                          </span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={20}
+                          step={1}
+                          value={selectedElement.dragonHatchSec ?? 4}
+                          onChange={(e) =>
+                            updateSelected({ dragonHatchSec: Math.max(1, Math.min(20, Number(e.target.value))) })
+                          }
+                          className="w-full accent-orange-500 cursor-pointer"
+                        />
+                      </div>
+
+                      <div>
+                        <div className="text-[11px] font-semibold text-neutral-300 mb-1.5">
+                          Breath Element
+                        </div>
+                        <div className="grid grid-cols-2 gap-1.5">
+                          {(
+                            [
+                              { id: 'random', label: 'Random' },
+                              { id: 'fire', label: 'Fire' },
+                              { id: 'ice', label: 'Ice' },
+                              { id: 'rock', label: 'Rock' },
+                            ] as const
+                          ).map((opt) => {
+                            const active = (selectedElement.dragonBreath || 'random') === opt.id;
+                            return (
+                              <button
+                                key={opt.id}
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  updateSelected({ dragonBreath: opt.id });
+                                }}
+                                className={`py-1.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                                  active
+                                    ? 'bg-orange-500/35 border-orange-300 text-white'
+                                    : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                                }`}
+                              >
+                                {opt.label}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      <div className="text-[10px] text-orange-200/85 text-center leading-relaxed">
+                        Hatches after the countdown into a winged dragon that hunts players and breathes Ice, Fire, or Rock.
+                      </div>
+                    </div>
+                  )}
+
                   {/* Portal Channel Controls */}
                   {selectedElement.type === 'portal' && (
                     <div className="backdrop-blur-md bg-white/5 border border-cyan-400/30 rounded-xl p-3 flex flex-col gap-2.5">
@@ -7963,6 +8085,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                       { id: 'turret', label: 'Plasma Turret' },
                       { id: 'spikeball', label: 'Saw Spikeball' },
                       { id: 'boss', label: 'Boss Enemy' },
+                      { id: 'dragon', label: 'Dragon (Hatched)' },
                     ];
                     const curShape = selectedElement.triggerShape || 'diamond';
                     const curEvent = selectedElement.triggerEvent || 'on_touch_trigger';
@@ -8631,6 +8754,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                       { id: 'turret', label: 'Plasma Turret' },
                       { id: 'spikeball', label: 'Saw Spikeball' },
                       { id: 'boss', label: 'Boss Enemy' },
+                      { id: 'dragon', label: 'Dragon (Hatched)' },
                     ];
                     const curMode = selectedElement.spawnerMode || 'forever';
                     const curInterval = selectedElement.spawnerIntervalSec ?? 3;

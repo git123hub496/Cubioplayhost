@@ -6069,7 +6069,8 @@ Return ONLY valid JSON with:
         const code = normalizeRoomCode(msg.code);
         const playerId = String(msg.playerId || '').trim();
         const room = wifiRooms.get(code);
-        if (!room || room.status !== 'playing') return;
+        if (!room) return;
+        if (room.status === 'waiting') return;
         const player = room.players.get(playerId);
         if (!player) return;
         const clearTimeMs = Math.max(0, Number(msg.clearTimeMs || 0));
@@ -6196,6 +6197,7 @@ Return ONLY valid JSON with:
     lastAnimalSpawnCheck: number;
     lastEntityBroadcast: number;
     lastFishCatchByPlayer: Map<string, number>;
+    chatRateLimits: Map<string, { lastAt: number; recentTs: number[]; lastText: string; lastTextAt: number }>;
     chat: SurvivalChatEntry[];
   }
 
@@ -6665,6 +6667,7 @@ Return ONLY valid JSON with:
             lastAnimalSpawnCheck: 0,
             lastEntityBroadcast: 0,
             lastFishCatchByPlayer: new Map(),
+            chatRateLimits: new Map(),
             chat: [],
           };
           survivalRooms.set(serverId, room);
@@ -6920,13 +6923,50 @@ Return ONLY valid JSON with:
         const player = room.players.get(meta.playerId);
         const rawText = stripEmojis(String(msg.text || '')).trim().slice(0, 180);
         if (!rawText) return;
+        const nowMs = Date.now();
+        if (!msg.system) {
+          const tracker = room.chatRateLimits.get(meta.playerId) || {
+            lastAt: 0,
+            recentTs: [],
+            lastText: '',
+            lastTextAt: 0,
+          };
+          const recentTs = tracker.recentTs.filter((ts) => nowMs - ts <= 8_000);
+          const norm = rawText.toLowerCase();
+          if (
+            nowMs - tracker.lastAt < 900 ||
+            recentTs.length >= 5 ||
+            (tracker.lastText === norm && nowMs - tracker.lastTextAt < 5_000)
+          ) {
+            sendWsJson(ws, {
+              type: 'survival_chat',
+              serverId: meta.serverId,
+              entry: {
+                id: `spam_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
+                playerId: 'system',
+                name: 'Anti-Spam',
+                text: 'Slow down! Wait a moment before sending another message.',
+                system: true,
+                ts: nowMs,
+              },
+            });
+            return;
+          }
+          recentTs.push(nowMs);
+          room.chatRateLimits.set(meta.playerId, {
+            lastAt: nowMs,
+            recentTs,
+            lastText: norm,
+            lastTextAt: nowMs,
+          });
+        }
         const entry: SurvivalChatEntry = {
-          id: `schat_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
+          id: `schat_${nowMs}_${Math.random().toString(36).slice(2, 6)}`,
           playerId: meta.playerId,
           name: player?.name || 'Survivor',
           text: rawText,
           system: Boolean(msg.system),
-          ts: Date.now(),
+          ts: nowMs,
         };
         room.chat.push(entry);
         if (room.chat.length > 60) {

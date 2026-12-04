@@ -31,6 +31,13 @@ function hexToRgb(hex: string): { r: number; g: number; b: number } {
   };
 }
 
+export interface SlimeWaveImpact {
+  strength: number;
+  hitX: number;
+  hitY: number;
+  edge: 'top' | 'bottom' | 'left' | 'right';
+}
+
 export function drawSlimeBlock(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -39,71 +46,128 @@ export function drawSlimeBlock(
   height: number,
   color: string | undefined,
   animSec: number,
-  wobbleStrength = 0
+  wobble: number | SlimeWaveImpact = 0
 ) {
   const baseHex = color && /^#[0-9a-f]{3,6}$/i.test(color.trim()) ? color.trim() : '#22c55e';
   const { r, g, b } = hexToRgb(baseHex);
 
-  // Jiggle/giggle elastic squish when touched
-  const jiggleWave = Math.sin(animSec * 28) * wobbleStrength;
-  const scaleX = 1 + jiggleWave * 0.14;
-  const scaleY = 1 - jiggleWave * 0.12;
-  const cx = x + width / 2;
-  const cy = y + height / 2;
+  const impact: SlimeWaveImpact | null =
+    typeof wobble === 'number'
+      ? wobble > 0.01
+        ? {
+            strength: Math.max(0, Math.min(1, wobble)),
+            hitX: x + width / 2,
+            hitY: y,
+            edge: 'top',
+          }
+        : null
+      : wobble.strength > 0.01
+      ? wobble
+      : null;
+
+  const amp = impact ? Math.min(3.5, impact.strength * 3.5) : 0;
+  const sigma = 26;
+  const twoSigmaSq = 2 * sigma * sigma;
+  const waveFreq = 0.22;
+  const wavePhase = animSec * 22;
+
+  const waveDisp = (px: number, py: number, edge: 'top' | 'bottom' | 'left' | 'right') => {
+    if (!impact || impact.edge !== edge || amp <= 0.02) return 0;
+    const dist = edge === 'top' || edge === 'bottom' ? px - impact.hitX : py - impact.hitY;
+    const bell = Math.exp(-(dist * dist) / twoSigmaSq);
+    return Math.sin(Math.abs(dist) * waveFreq - wavePhase) * bell * amp;
+  };
+
+  const buildSlimePerimeter = (inset = 0) => {
+    const left = x + inset;
+    const top = y + inset;
+    const right = x + width - inset;
+    const bottom = y + height - inset;
+    const step = 8;
+
+    ctx.beginPath();
+    ctx.moveTo(left, top + waveDisp(left, top, 'top'));
+    for (let px = left + step; px < right; px += step) {
+      ctx.lineTo(px, top + waveDisp(px, top, 'top'));
+    }
+    ctx.lineTo(right, top + waveDisp(right, top, 'top'));
+
+    for (let py = top + step; py < bottom; py += step) {
+      ctx.lineTo(right + waveDisp(right, py, 'right'), py);
+    }
+    ctx.lineTo(right + waveDisp(right, bottom, 'right'), bottom);
+
+    for (let px = right - step; px > left; px -= step) {
+      ctx.lineTo(px, bottom + waveDisp(px, bottom, 'bottom'));
+    }
+    ctx.lineTo(left, bottom + waveDisp(left, bottom, 'bottom'));
+
+    for (let py = bottom - step; py > top; py -= step) {
+      ctx.lineTo(left + waveDisp(left, py, 'left'), py);
+    }
+    ctx.closePath();
+  };
 
   ctx.save();
-  ctx.translate(cx, cy);
-  ctx.scale(scaleX, scaleY);
-  ctx.translate(-cx, -cy);
 
-  // Translucent glossy slime cube body
+  // Translucent glossy slime cube body with localized impact wave
   const grad = ctx.createLinearGradient(x, y, x, y + height);
   grad.addColorStop(0, `rgba(${Math.min(255, r + 55)}, ${Math.min(255, g + 55)}, ${Math.min(255, b + 55)}, 0.86)`);
   grad.addColorStop(0.45, `rgba(${r}, ${g}, ${b}, 0.78)`);
   grad.addColorStop(1, `rgba(${Math.max(0, r - 45)}, ${Math.max(0, g - 45)}, ${Math.max(0, b - 45)}, 0.88)`);
 
   ctx.fillStyle = grad;
-  ctx.beginPath();
-  ctx.roundRect(x, y, width, height, 6);
+  buildSlimePerimeter(0);
   ctx.fill();
 
-  // Animated interior bubbles clipped inside slime
+  // Calm stationary-column interior bubbles strictly clipped inside the slime block
   ctx.save();
   ctx.beginPath();
-  ctx.roundRect(x + 2, y + 2, Math.max(4, width - 4), Math.max(4, height - 4), 5);
+  ctx.roundRect(x + 3, y + 3, Math.max(4, width - 6), Math.max(4, height - 6), 4);
   ctx.clip();
 
-  const cols = Math.max(2, Math.floor(width / 22));
-  const rows = Math.max(2, Math.floor(height / 22));
-  for (let i = 0; i < cols * rows; i++) {
-    const seed = (i * 73 + 19) % 100;
-    const bx = x + 6 + ((seed * 1.7 + Math.sin(animSec * 1.8 + i) * 5) % Math.max(8, width - 12));
-    const speed = 10 + (seed % 9);
-    const travel = Math.max(8, height - 8);
-    const by = y + height - 4 - (((animSec * speed + seed * 3.1) % travel));
-    const br = 2.2 + (seed % 4) * 0.9;
+  const innerW = Math.max(8, width - 16);
+  const innerH = Math.max(8, height - 16);
+  const cols = Math.max(2, Math.min(8, Math.floor(width / 24)));
+  const rows = Math.max(1, Math.min(4, Math.floor(height / 24)));
+  const colW = innerW / cols;
+  const rowH = innerH / rows;
 
-    ctx.fillStyle = `rgba(255, 255, 255, ${0.28 + (seed % 3) * 0.1})`;
-    ctx.beginPath();
-    ctx.arc(bx, by, br, 0, Math.PI * 2);
-    ctx.fill();
+  for (let row = 0; row < rows; row++) {
+    for (let col = 0; col < cols; col++) {
+      const idx = row * cols + col;
+      const seed = (idx * 73 + 19) % 100;
+      const br = 2.0 + (seed % 3) * 0.75;
+      const rawBx = x + 8 + colW * (col + 0.25 + ((seed % 5) * 0.1));
+      const bx = Math.max(x + 8 + br, Math.min(x + width - 8 - br, rawBx));
+      const rawBy =
+        y +
+        8 +
+        rowH * (row + 0.5) +
+        Math.sin(animSec * 1.1 + idx * 1.37) * Math.min(1.8, rowH * 0.18);
+      const by = Math.max(y + 8 + br, Math.min(y + height - 8 - br, rawBy));
 
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
-    ctx.beginPath();
-    ctx.arc(bx - br * 0.3, by - br * 0.3, Math.max(0.8, br * 0.32), 0, Math.PI * 2);
-    ctx.fill();
+      ctx.fillStyle = `rgba(255, 255, 255, ${0.24 + (seed % 3) * 0.08})`;
+      ctx.beginPath();
+      ctx.arc(bx, by, br, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+      ctx.beginPath();
+      ctx.arc(bx - br * 0.28, by - br * 0.28, Math.max(0.7, br * 0.3), 0, Math.PI * 2);
+      ctx.fill();
+    }
   }
 
   // Top glossy sheen
-  ctx.fillStyle = 'rgba(255, 255, 255, 0.36)';
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.34)';
   ctx.fillRect(x + 4, y + 3, Math.max(4, width - 8), Math.min(7, height * 0.24));
   ctx.restore();
 
-  // Crisp translucent rim
+  // Crisp translucent rim following localized wave
   ctx.strokeStyle = `rgba(${Math.min(255, r + 95)}, ${Math.min(255, g + 95)}, ${Math.min(255, b + 95)}, 0.92)`;
   ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.roundRect(x + 1, y + 1, Math.max(2, width - 2), Math.max(2, height - 2), 6);
+  buildSlimePerimeter(1);
   ctx.stroke();
 
   ctx.restore();

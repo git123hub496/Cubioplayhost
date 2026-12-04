@@ -817,6 +817,20 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
           <circle cx="17" cy="12" r="2.8" fill="#ffffff" />
         </svg>
       )}
+
+      {type === 'dragonegg' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <ellipse cx="12" cy="19.5" rx="7" ry="2.2" fill="#475569" stroke="#94a3b8" strokeWidth="1" />
+          <path
+            d="M12 3 C16.5 4.2 18 11 16.5 18.5 Q12 20 7.5 18.5 C6 11 7.5 4.2 12 3 Z"
+            fill="#1e293b"
+            stroke="#f97316"
+            strokeWidth="1.4"
+          />
+          <polyline points="10.5,8 12.6,10.8 10.6,13.5 13.5,16" fill="none" stroke="#38bdf8" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          <circle cx="9.6" cy="12" r="1.2" fill="#f59e0b" />
+        </svg>
+      )}
     </div>
   );
 };

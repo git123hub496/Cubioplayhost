@@ -7,7 +7,7 @@ import {
   publishWorldToCloud,
 } from '../services/worldStorage';
 import { sounds } from '../services/sound';
-import { checkMapTitleCensor } from '../services/profanityFilter';
+import { checkMapTitleCensor, isPlaceholderOrMissingTitle } from '../services/profanityFilter';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import {
   Map as MapIcon,
@@ -62,7 +62,7 @@ export const WorldEditor: React.FC<WorldEditorProps> = ({
   onEditMap,
 }) => {
   const [worldId] = useState(() => initialWorld?.id || generateWorldId());
-  const [title, setTitle] = useState(initialWorld?.title || 'My Adventure World');
+  const [title, setTitle] = useState(initialWorld?.title || '');
   const [description, setDescription] = useState(initialWorld?.description || '');
   const [levels, setLevels] = useState<WorldLevelEntry[]>(initialWorld?.levels || []);
   const [myMaps, setMyMaps] = useState<GameMap[]>([]);
@@ -130,6 +130,11 @@ export const WorldEditor: React.FC<WorldEditorProps> = ({
   };
 
   const handleSaveDraft = () => {
+    if (isPlaceholderOrMissingTitle(title, 'world') && levels.length === 0) {
+      sounds.playSpikeDeath();
+      setErrorMsg('Give your World a name or add at least 1 stage before saving.');
+      return;
+    }
     const censorCheck = checkMapTitleCensor(title);
     if (!censorCheck.allowed) {
       sounds.playSpikeDeath();
@@ -154,8 +159,9 @@ export const WorldEditor: React.FC<WorldEditorProps> = ({
       setErrorMsg('Local accounts cannot publish worlds to the cloud. Make your account public in Settings first.');
       return;
     }
-    if (!title.trim()) {
-      setErrorMsg('Please enter a World title.');
+    if (isPlaceholderOrMissingTitle(title, 'world')) {
+      sounds.playSpikeDeath();
+      setErrorMsg('Please give your World a custom name before publishing.');
       return;
     }
     const censorCheck = checkMapTitleCensor(title);

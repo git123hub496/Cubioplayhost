@@ -63,6 +63,7 @@ export type ElementType =
   | 'laserbeam'
   | 'shieldorb'
   | 'cloudpad'
+  | 'dragonegg'
   | string;
 
 export type TriggerEventType =
@@ -81,7 +82,8 @@ export type SpawnableEnemyType =
   | 'flyer'
   | 'turret'
   | 'spikeball'
-  | 'boss';
+  | 'boss'
+  | 'dragon';
 
 export interface TriggerOutputAction {
   id: string;
@@ -174,6 +176,8 @@ export interface LevelElement {
   blackHoleStrength?: number;
   christmasVariant?: boolean;
   crumbleSkin?: 'classic' | 'brittle_ice';
+  dragonHatchSec?: number;
+  dragonBreath?: 'ice' | 'fire' | 'rock' | 'random';
 }
 
 export type BuiltinThemeType =

@@ -243,6 +243,9 @@ export const RoomPhoneControllerView: React.FC<RoomPhoneControllerViewProps> = (
 
   const formattedCode = formatRoomCode(party.id);
   const myFinish = party.results?.playerFinishes?.[myId];
+  const sortedFinishes = Object.values(party.results?.playerFinishes || {}).sort((a, b) => a.rank - b.rank);
+  const winnerFinish = sortedFinishes[0];
+  const totalPlayers = Object.keys(party.players || {}).length;
   const voiceActive = voiceState.enabled && !voiceState.muted;
 
   return (
@@ -349,8 +352,8 @@ export const RoomPhoneControllerView: React.FC<RoomPhoneControllerViewProps> = (
         </button>
       </div>
 
-      {(voiceState.error || suggestedFeedback || myFinish) && (
-        <div className="px-4 pt-2 flex justify-center">
+      {(voiceState.error || suggestedFeedback || myFinish || party.results?.winnerId) && (
+        <div className="px-4 pt-2 flex flex-col items-center gap-2">
           {voiceState.error && (
             <div className="px-3.5 py-1.5 rounded-2xl backdrop-blur-xl bg-rose-500/20 border border-rose-300/40 text-xs font-semibold text-rose-100">
               {voiceState.error}
@@ -362,9 +365,45 @@ export const RoomPhoneControllerView: React.FC<RoomPhoneControllerViewProps> = (
               <span>{suggestedFeedback}</span>
             </div>
           )}
-          {myFinish && !suggestedFeedback && (
-            <div className="px-3.5 py-1.5 rounded-2xl backdrop-blur-xl bg-amber-500/25 border border-amber-300/50 text-xs font-black text-amber-100">
-              Finished Rank #{myFinish.rank} ({(myFinish.finishTime / 1000).toFixed(2)}s)
+          {(myFinish || party.results?.winnerId) && !suggestedFeedback && (
+            <div className="w-full max-w-md px-4 py-2.5 rounded-3xl backdrop-blur-2xl bg-white/[0.12] border border-white/25 shadow-xl flex flex-col gap-1.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-black text-amber-200">
+                  {myFinish
+                    ? `Goal Reached - Rank #${myFinish.rank}`
+                    : party.gameMode === 'race' && winnerFinish
+                    ? `${winnerFinish.name} Finished First`
+                    : 'Level Progress'}
+                </span>
+                {myFinish ? (
+                  <span className="text-xs font-mono font-bold text-white">
+                    {(myFinish.finishTime / 1000).toFixed(2)}s
+                  </span>
+                ) : (
+                  <span className="text-[11px] font-bold text-sky-200">Reach the goal to finish</span>
+                )}
+              </div>
+              {sortedFinishes.length > 0 && (
+                <div className="flex flex-wrap gap-1.5">
+                  {sortedFinishes.slice(0, 4).map((entry) => (
+                    <span
+                      key={entry.id}
+                      className={`px-2 py-0.5 rounded-xl text-[10px] font-bold backdrop-blur-md border ${
+                        entry.id === myId
+                          ? 'bg-emerald-500/30 border-emerald-300/50 text-emerald-100'
+                          : 'bg-white/10 border-white/15 text-slate-200'
+                      }`}
+                    >
+                      #{entry.rank} {entry.name} ({(entry.finishTime / 1000).toFixed(2)}s)
+                    </span>
+                  ))}
+                </div>
+              )}
+              {myFinish && sortedFinishes.length < totalPlayers && (
+                <div className="text-[10px] font-semibold text-slate-300">
+                  Waiting for remaining players ({sortedFinishes.length}/{totalPlayers})...
+                </div>
+              )}
             </div>
           )}
         </div>

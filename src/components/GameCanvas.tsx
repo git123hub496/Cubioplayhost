@@ -83,6 +83,9 @@ import {
   drawTurretEnemy,
   drawSpikeballEnemy,
   drawCoinVault,
+  drawDragonEggEnemy,
+  drawDragonEnemy,
+  DragonBreathType,
 } from '../services/enemyRenderer';
 import {
   PartyData,
@@ -170,6 +173,7 @@ import {
   drawSpawnerBlock,
   drawStarCoin,
   drawPushableCrate,
+  SlimeWaveImpact,
 } from '../services/newMechanicsRenderer';
 import { FpsCapOption, getFpsCap, isLowRamModeActive } from '../services/fpsService';
 import {
@@ -238,7 +242,8 @@ interface LavaBubble {
 
 interface RuntimeEnemy {
   id: string;
-  kind: 'chaser' | 'hopper' | 'flyer' | 'turret' | 'spikeball' | 'boss';
+  kind: 'chaser' | 'hopper' | 'flyer' | 'turret' | 'spikeball' | 'boss' | 'dragonegg' | 'dragon';
+  initialKind?: 'chaser' | 'hopper' | 'flyer' | 'turret' | 'spikeball' | 'boss' | 'dragonegg' | 'dragon';
   initialX: number;
   initialY: number;
   x: number;
@@ -271,6 +276,10 @@ interface RuntimeEnemy {
   hitFlashTimer: number;
   hasKey: boolean;
   sourceSpawnerId?: string;
+  dragonHatchSec?: number;
+  dragonTimerSec?: number;
+  dragonBreath?: DragonBreathType;
+  dragonPreferredBreath?: 'ice' | 'fire' | 'rock' | 'random';
 }
 
 interface EnemyProjectile {
@@ -281,6 +290,8 @@ interface EnemyProjectile {
   radius: number;
   life: number;
   sourceEnemyId?: string;
+  kind?: 'plasma' | DragonBreathType;
+  bouncesLeft?: number;
 }
 
 export function drawCharacterAvatar(
@@ -1736,9 +1747,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   controlSchemeRef.current = controlScheme;
   const partyRef = useRef(party);
   partyRef.current = party;
-  // Room (Wi-Fi/local) multiplayer: players are solid and share the world.
+  // Room multiplayer (both Wi-Fi and Online playing rooms): players are solid and share world state.
   const localMpRef = useRef(false);
-  localMpRef.current = Boolean(party && party.scope === 'wifi' && party.status === 'playing');
+  localMpRef.current = Boolean(party && party.status === 'playing');
   const peerScaleRef = useRef<Record<string, number>>({});
   const peerVisRef = useRef<Record<string, { size: number; v: number; target: number }>>({});
   const mpInboxRef = useRef<Array<{ from: string; ev: WorldEvent }>>([]);
@@ -1856,10 +1867,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     if (party.players) {
       for (const p of Object.values(party.players)) {
         if (p.id !== myId && p.pos) {
-          if (!merged[p.id]) {
+          const cur = merged[p.id];
+          if (!cur || (p.pos.updatedAt || 0) >= (cur.updatedAt || 0)) {
             merged[p.id] = p.pos;
+            if (typeof p.pos.scale === 'number') peerScaleRef.current[p.id] = p.pos.scale;
+          } else if (typeof cur.scale === 'number') {
+            peerScaleRef.current[p.id] = cur.scale;
           }
-          if (typeof p.pos.scale === 'number') peerScaleRef.current[p.id] = p.pos.scale;
         }
       }
     }
@@ -2243,29 +2257,58 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   }, [mapMusicSignature, controlScheme]);
 
   const partyResultsTriggeredRef = useRef(false);
+  const victoryTimerRef = useRef<number | null>(null);
+  const [raceGraceExpired, setRaceGraceExpired] = useState(false);
 
   useEffect(() => {
+    return () => {
+      if (victoryTimerRef.current !== null) {
+        window.clearTimeout(victoryTimerRef.current);
+        victoryTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (victoryTimerRef.current !== null) {
+      window.clearTimeout(victoryTimerRef.current);
+      victoryTimerRef.current = null;
+    }
     partyResultsTriggeredRef.current = false;
     setLocalFinished(false);
     setFreeFlagBanner(false);
+    setRaceGraceExpired(false);
     setCountdown(party && party.status === 'playing' && party.gameMode === 'race' ? 3 : null);
-  }, [map.id, party?.id, party?.status, party?.roundId, party?.gameMode]);
+  }, [map.id, party?.id, party?.roundId, party?.gameMode]);
 
   useEffect(() => {
-    if (!party || party.status !== 'playing' || party.gameMode === 'free' || partyResultsTriggeredRef.current) return;
-    if (party.gameMode === 'race' && party.results?.winnerId) {
+    if (!party || party.status !== 'playing' || party.gameMode !== 'race') return;
+    if (!party.results?.winnerId || partyFinishSnapshot.allFinished) return;
+    const t = window.setTimeout(() => {
+      setRaceGraceExpired(true);
+    }, 15000);
+    return () => window.clearTimeout(t);
+  }, [party?.id, party?.roundId, party?.status, party?.gameMode, party?.results?.winnerId, partyFinishSnapshot.allFinished]);
+
+  useEffect(() => {
+    if (!party || (party.status !== 'playing' && party.status !== 'ended') || party.gameMode === 'free' || partyResultsTriggeredRef.current) return;
+    if (party.gameMode === 'race' && party.results?.winnerId && (partyFinishSnapshot.allFinished || raceGraceExpired)) {
       partyResultsTriggeredRef.current = true;
       const myFinishTime =
         party.results.playerFinishes?.[myId]?.finishTime ??
         (isHost ? party.results.hostTime : party.results.guestTime) ??
         0;
-      const t = window.setTimeout(() => {
+      if (victoryTimerRef.current !== null) {
+        window.clearTimeout(victoryTimerRef.current);
+      }
+      victoryTimerRef.current = window.setTimeout(() => {
+        victoryTimerRef.current = null;
         onVictoryRef.current(myFinishTime, deaths, {
           starCoinsCollected,
           starCoinsTotal: totalStarCoins,
         });
-      }, 800);
-      return () => window.clearTimeout(t);
+      }, 900);
+      return;
     }
     if (party.gameMode === 'coop' && partyFinishSnapshot.allFinished) {
       partyResultsTriggeredRef.current = true;
@@ -2273,15 +2316,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         party.results?.playerFinishes?.[myId]?.finishTime ??
         (isHost ? party.results?.hostTime : party.results?.guestTime) ??
         0;
-      const t = window.setTimeout(() => {
+      if (victoryTimerRef.current !== null) {
+        window.clearTimeout(victoryTimerRef.current);
+      }
+      victoryTimerRef.current = window.setTimeout(() => {
+        victoryTimerRef.current = null;
         onVictoryRef.current(myFinishTime, deaths, {
           starCoinsCollected,
           starCoinsTotal: totalStarCoins,
         });
       }, 700);
-      return () => window.clearTimeout(t);
     }
-  }, [party, isHost, myId, localFinished, partyFinishSnapshot.allFinished, deaths, starCoinsCollected, totalStarCoins]);
+  }, [party, isHost, myId, localFinished, partyFinishSnapshot.allFinished, raceGraceExpired, deaths, starCoinsCollected, totalStarCoins]);
 
   // Input states stored in refs to avoid re-rendering loop
   const inputRef = useRef({
@@ -2464,6 +2510,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       deathTimer: number;
       finished: boolean;
       finishTime?: number;
+      scale: number;
+      scaleCooldown: number;
+      gravityDir: 1 | -1;
+      gravityFlipCooldown: number;
+      portalCooldown: number;
+      shieldTimer: number;
+      invisTimer: number;
+      boostPadCooldown: number;
+      dashRingCooldown: number;
+      boostMomentumTimer: number;
+      respawnX: number;
+      respawnY: number;
     }
     const simulatedControllers = new Map<string, SimulatedControllerPlayer>();
     let lastControllerSyncTime = 0;
@@ -2608,26 +2666,53 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     });
 
-    // Enemies Simulation (Chaser, Hopper, Flyer, Turret, Spikeball, Boss) & Projectiles
+    // Enemies Simulation (Chaser, Hopper, Flyer, Turret, Spikeball, Boss, Dragon Egg) & Projectiles
     const getEnemyBaseHp = (kind: RuntimeEnemy['kind'], customHp?: number): number => {
       if (kind === 'boss') return Math.max(30, customHp ?? 120);
+      if (kind === 'dragon') return 40;
+      if (kind === 'dragonegg') return 20;
       if (kind === 'spikeball') return 36;
       if (kind === 'turret') return 26;
       if (kind === 'hopper') return 20;
       if (kind === 'chaser') return 18;
       return 14;
     };
-    const enemyTypesSet = new Set(['chaser', 'hopper', 'flyer', 'turret', 'spikeball', 'boss']);
+    const enemyTypesSet = new Set(['chaser', 'hopper', 'flyer', 'turret', 'spikeball', 'boss', 'dragonegg', 'dragon']);
     const runtimeEnemies: RuntimeEnemy[] = elements
       .filter((e) => enemyTypesSet.has(e.type))
       .map((e) => {
         const kind = e.type as RuntimeEnemy['kind'];
         const baseHp = getEnemyBaseHp(kind, e.bossHp);
-        const w = e.width || (kind === 'boss' ? 64 : kind === 'flyer' ? 34 : kind === 'turret' ? 32 : 30);
-        const h = e.height || (kind === 'boss' ? 64 : kind === 'flyer' ? 26 : kind === 'turret' ? 34 : 30);
+        const w =
+          e.width ||
+          (kind === 'boss'
+            ? 64
+            : kind === 'dragon'
+            ? 44
+            : kind === 'dragonegg'
+            ? 38
+            : kind === 'flyer'
+            ? 34
+            : kind === 'turret'
+            ? 32
+            : 30);
+        const h =
+          e.height ||
+          (kind === 'boss'
+            ? 64
+            : kind === 'dragon'
+            ? 38
+            : kind === 'dragonegg'
+            ? 44
+            : kind === 'flyer'
+            ? 26
+            : kind === 'turret'
+            ? 34
+            : 30);
         return {
           id: e.id,
           kind,
+          initialKind: kind,
           initialX: e.x,
           initialY: e.y,
           x: e.x,
@@ -2643,8 +2728,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           facing: 'left' as const,
           chaseSpeed: e.chaseSpeed || (kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : 2.4),
           patrolRange: e.patrolRange || (kind === 'boss' ? 200 : 140),
-          detectionRange: e.detectionRange || (kind === 'boss' ? 460 : 380),
-          fireIntervalMs: e.fireIntervalMs || (kind === 'boss' ? 2200 : 1800),
+          detectionRange: e.detectionRange || (kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : 380),
+          fireIntervalMs: e.fireIntervalMs || (kind === 'boss' ? 2200 : kind === 'dragonegg' || kind === 'dragon' ? 2000 : 1800),
           fireCooldownMs: 900,
           hopCooldownMs: 450,
           aimAngle: Math.PI,
@@ -2659,6 +2744,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           maxHp: baseHp,
           hitFlashTimer: 0,
           hasKey: Boolean(e.hasKey),
+          dragonHatchSec: Math.max(0.5, Number(e.dragonHatchSec ?? 4)),
+          dragonTimerSec: 0,
+          dragonPreferredBreath: e.dragonBreath || 'random',
+          dragonBreath: e.dragonBreath && e.dragonBreath !== 'random' ? e.dragonBreath : undefined,
         };
       });
 
@@ -3031,6 +3120,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
       runtimeEnemies.forEach((c) => {
+        if (c.initialKind) {
+          c.kind = c.initialKind;
+          if (c.kind === 'dragonegg') {
+            c.baseWidth = 38;
+            c.baseHeight = 44;
+            c.maxHp = 20;
+            c.dragonTimerSec = 0;
+            c.dragonBreath =
+              c.dragonPreferredBreath && c.dragonPreferredBreath !== 'random'
+                ? c.dragonPreferredBreath
+                : undefined;
+          }
+        }
         c.x = c.initialX;
         c.y = c.initialY;
         c.width = c.baseWidth;
@@ -3079,6 +3181,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const mpEnemySig = new Map<string, string>();
     let lastEnemySnapMs = 0;
     let lastEnemyDiffMs = 0;
+    let lastCrateSnapMs = 0;
     let lastCrushAt = 0;
     let lastBumpAt = 0;
     // Visual size is a spring chasing the real hitbox size, so growing/shrinking boings
@@ -3163,7 +3266,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let boostMomentumTimer = 0;
     let boostPadCooldown = 0;
     const bounceWallFlash = new Map<string, number>();
-    const slimeWobbleMap = new Map<string, number>();
+    const slimeWobbleMap = new Map<string, SlimeWaveImpact>();
     const toggledSwitchColors = new Set<string>();
     const activeSwitchStepIds = new Set<string>();
     const bumperFlashMap = new Map<string, number>();
@@ -3196,6 +3299,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         'turret',
         'spikeball',
         'boss',
+        'dragonegg',
+        'dragon',
       ];
       const kind: RuntimeEnemy['kind'] = validKinds.includes(
         kindRaw as RuntimeEnemy['kind']
@@ -3206,6 +3311,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const ew =
         kind === 'boss'
           ? 64
+          : kind === 'dragon'
+          ? 44
+          : kind === 'dragonegg'
+          ? 38
           : kind === 'flyer'
           ? 34
           : kind === 'turret'
@@ -3214,6 +3323,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const eh =
         kind === 'boss'
           ? 64
+          : kind === 'dragon'
+          ? 38
+          : kind === 'dragonegg'
+          ? 44
           : kind === 'flyer'
           ? 26
           : kind === 'turret'
@@ -3227,9 +3340,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const spreadIdx = count > 1 ? i - (count - 1) / 2 : 0;
         const sx = centerX - ew / 2 + spreadIdx * 18;
         const sy = centerY - eh / 2 - (count > 1 ? (i % 3) * 6 : 0);
+        const newId = `spawned_${spawnedEnemySeq}_${kind}`;
+        const breathPick: DragonBreathType | undefined =
+          kind === 'dragon'
+            ? (['ice', 'fire', 'rock'][Math.floor(Math.random() * 3)] as DragonBreathType)
+            : undefined;
         runtimeEnemies.push({
-          id: `spawned_${spawnedEnemySeq}_${kind}`,
+          id: newId,
           kind,
+          initialKind: kind,
           initialX: sx,
           initialY: sy,
           x: sx,
@@ -3245,8 +3364,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           facing: 'left',
           chaseSpeed: kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : 2.4,
           patrolRange: kind === 'boss' ? 200 : 140,
-          detectionRange: kind === 'boss' ? 460 : 380,
-          fireIntervalMs: kind === 'boss' ? 2200 : 1800,
+          detectionRange: kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : 380,
+          fireIntervalMs: kind === 'boss' ? 2200 : kind === 'dragonegg' || kind === 'dragon' ? 2000 : 1800,
           fireCooldownMs: 900,
           hopCooldownMs: 450,
           aimAngle: Math.PI,
@@ -3262,7 +3381,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           hitFlashTimer: 0,
           hasKey: false,
           sourceSpawnerId,
+          dragonHatchSec: kind === 'dragonegg' ? 4 : undefined,
+          dragonTimerSec: 0,
+          dragonPreferredBreath: 'random',
+          dragonBreath: breathPick,
         });
+        if (localMpRef.current && isHostRef.current) {
+          mpSend({
+            k: 'spawn_enemy',
+            id: newId,
+            kind,
+            x: Math.round(sx),
+            y: Math.round(sy),
+            sid: sourceSpawnerId || '',
+            br: breathPick || 'random',
+          });
+        }
       }
 
       for (let p = 0; p < 12; p++) {
@@ -3703,6 +3837,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     // Broadcast initial spawn position immediately so peer sees us right away
     if (partyRef.current) {
       updatePlayerPosition(partyRef.current.id, isHostRef.current, {
+        scale: playerScale,
         x: Math.round(respawnX),
         y: Math.round(respawnY),
         vx: 0,
@@ -4230,6 +4365,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const currentParty = partyRef.current;
       if (currentParty) {
         updatePlayerPosition(currentParty.id, isHostRef.current, {
+          scale: playerScale,
           x: Math.round(player.x),
           y: Math.round(player.y),
           vx: 0,
@@ -4238,6 +4374,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           isDead: true,
           finished: hasArrivedAtFlag,
           finishTime: flagFinishTimeMs,
+          isInvisible: invisTimer > 0,
           updatedAt: Date.now(),
         });
       } else if (isCollabPlaytestRef.current && liveMap.id) {
@@ -4291,8 +4428,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const triggerPartyRaceVictory = () => {
-      if (gameCleared) return;
-      gameCleared = true;
+      if (hasArrivedAtFlag || gameCleared) return;
+      hasArrivedAtFlag = true;
+      setLocalFinished(true);
       sounds.playVictory();
       confetti({
         particleCount: 140,
@@ -4301,9 +4439,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         colors: ['#facc15', '#fbbf24', '#f59e0b', '#38bdf8', '#a855f7'],
       });
       const clearTime = Math.floor(performance.now() - startTime);
+      flagFinishTimeMs = clearTime;
       const currentParty = partyRef.current;
       if (currentParty) {
         updatePlayerPosition(currentParty.id, isHostRef.current, {
+          scale: playerScale,
           x: Math.round(player.x),
           y: Math.round(player.y),
           vx: 0,
@@ -4312,6 +4452,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           isDead: false,
           finished: true,
           finishTime: clearTime,
+          isInvisible: invisTimer > 0,
           updatedAt: Date.now(),
         });
         reportPartyPlayerFinish(currentParty.id, isHostRef.current, clearTime, avatarRef.current.name || 'Player');
@@ -4334,6 +4475,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const currentParty = partyRef.current;
       if (currentParty) {
         updatePlayerPosition(currentParty.id, isHostRef.current, {
+          scale: playerScale,
           x: Math.round(player.x),
           y: Math.round(player.y),
           vx: 0,
@@ -4342,6 +4484,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           isDead: false,
           finished: true,
           finishTime: clearTime,
+          isInvisible: invisTimer > 0,
           updatedAt: Date.now(),
         });
         reportPartyPlayerFinish(currentParty.id, isHostRef.current, clearTime, avatarRef.current.name || 'Player');
@@ -4366,6 +4509,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const currentParty = partyRef.current;
       if (currentParty) {
         updatePlayerPosition(currentParty.id, isHostRef.current, {
+          scale: playerScale,
           x: Math.round(player.x),
           y: Math.round(player.y),
           vx: 0,
@@ -4374,6 +4518,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           isDead: false,
           finished: true,
           finishTime: clearTime,
+          isInvisible: invisTimer > 0,
           updatedAt: Date.now(),
         });
       }
@@ -4860,10 +5005,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (nextFlash <= 0) bounceWallFlash.delete(wallId);
         else bounceWallFlash.set(wallId, nextFlash);
       }
-      for (const [slimeId, wobbleVal] of slimeWobbleMap.entries()) {
-        const nextWobble = wobbleVal - dt * 2.2;
-        if (nextWobble <= 0) slimeWobbleMap.delete(slimeId);
-        else slimeWobbleMap.set(slimeId, nextWobble);
+      for (const [slimeId, impact] of slimeWobbleMap.entries()) {
+        const nextStrength = impact.strength - dt * 1.9;
+        if (nextStrength <= 0) slimeWobbleMap.delete(slimeId);
+        else impact.strength = nextStrength;
       }
       for (const [bId, flashVal] of bumperFlashMap.entries()) {
         const nextFlash = flashVal - dt * 4.5;
@@ -4880,6 +5025,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Smoothly interpolate all Wi-Fi party & live collab peer positions in 60fps frame loop
       for (const [pid, targetPeer] of Object.entries(peerPositionsRef.current)) {
         if (pid === myId || !targetPeer) continue;
+        if (typeof targetPeer.scale === 'number' && Number.isFinite(targetPeer.scale)) {
+          peerScaleRef.current[pid] = targetPeer.scale;
+        }
         const currentRender = peerRenderMapRef.current[pid];
         if (!currentRender) {
           peerRenderMapRef.current[pid] = {
@@ -6274,7 +6422,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 const spread = (Math.random() - 0.5) * 10.5;
                 const upVel = -(6.2 + Math.random() * 6.8);
                 chestRainCoins.push({
-                  id: `${elem.id}_rain_${i}_${Math.random()}`,
+                  id: `${elem.id}_rain_${i}`,
                   x: cx - 7,
                   y: cy - 7,
                   vx: spread,
@@ -6482,8 +6630,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
             if (elem.type === 'slime') {
               touchingSlimeNow = true;
-              if (!slimeWobbleMap.has(elem.id) || (slimeWobbleMap.get(elem.id) || 0) < 0.65) {
-                slimeWobbleMap.set(elem.id, 1.0);
+              const hitEdge: SlimeWaveImpact['edge'] = player.vx >= 0 ? 'left' : 'right';
+              const hitX = hitEdge === 'left' ? elem.x : elem.x + elem.width;
+              const hitY = Math.max(elem.y, Math.min(elem.y + elem.height, player.y + player.height / 2));
+              const prevWobble = slimeWobbleMap.get(elem.id);
+              if (!prevWobble || prevWobble.strength < 0.65) {
+                slimeWobbleMap.set(elem.id, { hitX, hitY, edge: hitEdge, strength: 1.0 });
+                mpSend({ k: 'slime', id: elem.id, hx: Math.round(hitX), hy: Math.round(hitY), edge: hitEdge });
               }
             }
             if (elem.type === 'bouncewall') {
@@ -6736,9 +6889,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + player.height > elemTopY
           ) {
             if (isClosedTrapdoor && tdState && ((gravityDir === 1 && player.vy > 0) || (gravityDir === -1 && player.vy < 0))) {
+              const sharedRoom = localMpRef.current && partyRef.current?.gameMode !== 'race';
               if (inputRef.current.down) {
                 tdState.state = 'open';
                 tdState.timerMs = elem.trapRecloseMs ?? 2000;
+                if (sharedRoom) mpSend({ k: 'plat', t: 'td', id: elem.id, st: 'open' });
                 sounds.playTrapdoorOpen();
                 continue;
               }
@@ -6747,18 +6902,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 if (delay <= 0) {
                   tdState.state = 'open';
                   tdState.timerMs = elem.trapRecloseMs ?? 2000;
+                  if (sharedRoom) mpSend({ k: 'plat', t: 'td', id: elem.id, st: 'open' });
                   sounds.playTrapdoorOpen();
                   continue;
                 }
                 tdState.state = 'rattling';
                 tdState.timerMs = delay;
+                if (sharedRoom) mpSend({ k: 'plat', t: 'td', id: elem.id, st: 'rattling' });
                 sounds.playTrapdoorLatch();
               }
             }
             if (elem.type === 'slime') {
               touchingSlimeNow = true;
-              if (!wasGrounded || Math.abs(player.vx) > 0.5) {
-                slimeWobbleMap.set(elem.id, 1.0);
+              if (!wasGrounded || Math.abs(player.vy) > 1.2 || Math.abs(player.vx) > 0.5) {
+                const hitEdge: SlimeWaveImpact['edge'] =
+                  gravityDir === 1 ? (player.vy >= 0 ? 'top' : 'bottom') : (player.vy <= 0 ? 'bottom' : 'top');
+                const hitX = Math.max(elem.x, Math.min(elem.x + elem.width, player.x + player.width / 2));
+                const hitY = hitEdge === 'top' ? elem.y : elem.y + elem.height;
+                const prevWobble = slimeWobbleMap.get(elem.id);
+                if (!prevWobble || prevWobble.strength < 0.65) {
+                  slimeWobbleMap.set(elem.id, { hitX, hitY, edge: hitEdge, strength: 1.0 });
+                  mpSend({ k: 'slime', id: elem.id, hx: Math.round(hitX), hy: Math.round(hitY), edge: hitEdge });
+                }
               }
             }
             if (gravityDir === 1) {
@@ -6781,6 +6946,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   if (dpState.collapseState === 'idle') {
                     dpState.collapseState = 'shaking';
                     dpState.stateTimerMs = elem.fallDelayMs ?? 450;
+                    if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+                      mpSend({ k: 'plat', t: 'dp', id: elem.id, st: 'shaking' });
+                    }
                   }
                 }
                 if (!wasGrounded) {
@@ -6852,6 +7020,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               if (elem.type === 'fallingplatform' && dpState.collapseState === 'idle') {
                 dpState.collapseState = 'shaking';
                 dpState.stateTimerMs = elem.fallDelayMs ?? 250;
+                if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+                  mpSend({ k: 'plat', t: 'dp', id: elem.id, st: 'shaking' });
+                }
               }
             }
             if (!wasGrounded) {
@@ -6876,6 +7047,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               if (elem.type === 'fallingplatform' && dpState.collapseState === 'idle') {
                 dpState.collapseState = 'shaking';
                 dpState.stateTimerMs = elem.fallDelayMs ?? 250;
+                if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+                  mpSend({ k: 'plat', t: 'dp', id: elem.id, st: 'shaking' });
+                }
               }
             }
             if (!wasGrounded) {
@@ -7022,6 +7196,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             if (targetScale !== playerScale) {
               applyPlayerScaleTo(targetScale);
               if (SCALE_BLOCKS_AFFECT_EVERYONE) mpSend({ k: 'scale', to: targetScale });
+              else mpSend({ k: 'scale_p', s: targetScale });
             }
           }
         }
@@ -7035,6 +7210,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + player.height > elem.y
           ) {
             collectedInvisTokens.add(elem.id);
+            if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+              mpSend({ k: 'pickup', t: 'invis', id: elem.id });
+            }
             const dur = Math.max(0.5, Math.min(300, Number(elem.invisDurationSec ?? 8)));
             invisTimer = dur;
             invisTotalSec = dur;
@@ -7069,6 +7247,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + player.height > elem.y
           ) {
             collectedShieldOrbs.add(elem.id);
+            if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+              mpSend({ k: 'pickup', t: 'shield', id: elem.id });
+            }
             shieldTimer = 20;
             sounds.playCheckpoint();
             showPluginToast('Shield Active (Blocks 1 Hit)');
@@ -7100,6 +7281,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + player.height > elem.y
           ) {
             collectedCoins.add(elem.id);
+            if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+              mpSend({ k: 'coin', id: elem.id });
+            }
             collectWalletCoin(elem.id);
             coinsEarned += 1;
             setCoinsCollected(coinsEarned);
@@ -7130,6 +7314,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + player.height > elem.y
           ) {
             collectedStarCoins.add(elem.id);
+            if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+              mpSend({ k: 'starcoin', id: elem.id });
+            }
             setStarCoinsCollected(collectedStarCoins.size);
             collectWalletCoin(elem.id, 5);
             sounds.playCheckpoint();
@@ -7171,6 +7358,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + player.height > elem.y
           ) {
             collectedCoins.add(elem.id);
+            if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+              mpSend({ k: 'coin', id: elem.id });
+            }
             collectWalletCoin(elem.id);
             coinsEarned += 1;
             setCoinsCollected(coinsEarned);
@@ -7202,6 +7392,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + player.height > elem.y
           ) {
             collectedCoins.add(elem.id);
+            if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+              mpSend({ k: 'coin', id: elem.id });
+            }
             collectWalletCoin(elem.id);
             coinsEarned += 1;
             setCoinsCollected(coinsEarned);
@@ -7234,6 +7427,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             reachedCheckpoints.add(elem.id);
             respawnX = elem.x;
             respawnY = elem.y;
+            if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+              mpSend({ k: 'cp', id: elem.id, x: elem.x, y: elem.y });
+            }
             sounds.playCheckpoint();
           }
         }
@@ -7409,6 +7605,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               player.y + player.height > elem.y
             ) {
               collectedCoins.add(elem.id);
+              if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+                mpSend({ k: 'coin', id: elem.id });
+              }
               collectWalletCoin(elem.id);
               coinsEarned += 1;
               setCoinsCollected(coinsEarned);
@@ -7595,45 +7794,47 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      // Enemy Spawners Evaluation
-      for (const elem of elements) {
-        if (elem.type !== 'spawner' || hiddenElementIds.has(elem.id)) continue;
-        let st = spawnerStateMap.get(elem.id);
-        if (!st) {
-          st = { elapsedSec: 0, timerSec: 0, spawnedCount: 0 };
-          spawnerStateMap.set(elem.id, st);
-        }
-        const mode = elem.spawnerMode || 'forever';
-        const intervalSec = Math.max(0.5, elem.spawnerIntervalSec ?? 3);
-        const maxCount = Math.max(1, Math.min(100, elem.spawnerMaxCount ?? 5));
-        const durationSec = Math.max(1, elem.spawnerDurationSec ?? 20);
+      // Enemy Spawners Evaluation (host-authoritative in rooms so all teammates see exact same spawns)
+      if (!localMpRef.current || isHostRef.current) {
+        for (const elem of elements) {
+          if (elem.type !== 'spawner' || hiddenElementIds.has(elem.id)) continue;
+          let st = spawnerStateMap.get(elem.id);
+          if (!st) {
+            st = { elapsedSec: 0, timerSec: 0, spawnedCount: 0 };
+            spawnerStateMap.set(elem.id, st);
+          }
+          const mode = elem.spawnerMode || 'forever';
+          const intervalSec = Math.max(0.5, elem.spawnerIntervalSec ?? 3);
+          const maxCount = Math.max(1, Math.min(100, elem.spawnerMaxCount ?? 5));
+          const durationSec = Math.max(1, elem.spawnerDurationSec ?? 20);
 
-        if (
-          mode === 'max_duration' &&
-          (st.spawnedCount >= maxCount || st.elapsedSec > durationSec)
-        ) {
-          continue;
-        }
-
-        st.elapsedSec += dt;
-        st.timerSec += dt;
-
-        while (st.timerSec >= intervalSec) {
           if (
             mode === 'max_duration' &&
             (st.spawnedCount >= maxCount || st.elapsedSec > durationSec)
           ) {
-            break;
+            continue;
           }
-          st.timerSec -= intervalSec;
-          st.spawnedCount += 1;
-          spawnEnemyFromSource(
-            elem.spawnEnemyType || 'chaser',
-            elem.x + elem.width / 2,
-            elem.y + elem.height / 2,
-            1,
-            elem.id
-          );
+
+          st.elapsedSec += dt;
+          st.timerSec += dt;
+
+          while (st.timerSec >= intervalSec) {
+            if (
+              mode === 'max_duration' &&
+              (st.spawnedCount >= maxCount || st.elapsedSec > durationSec)
+            ) {
+              break;
+            }
+            st.timerSec -= intervalSec;
+            st.spawnedCount += 1;
+            spawnEnemyFromSource(
+              elem.spawnEnemyType || 'chaser',
+              elem.x + elem.width / 2,
+              elem.y + elem.height / 2,
+              1,
+              elem.id
+            );
+          }
         }
       }
 
@@ -7716,6 +7917,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const simGravity = activeGameMode === 'low_gravity' ? 0.28 : 0.52;
         const simMaxFall = activeGameMode === 'low_gravity' ? 8.5 : 13.5;
         const simJumpVel = activeGameMode === 'low_gravity' ? -10.2 : -11.2;
+        const sharedRoom = activeTvParty.gameMode !== 'race';
 
         for (const p of Object.values(activeTvParty.players || {})) {
           if (!p || p.id === myId || p.deviceRole !== 'phone_controller' || p.disconnectedAt) {
@@ -7738,15 +7940,44 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               dead: false,
               deathTimer: 0,
               finished: false,
+              scale: 1,
+              scaleCooldown: 0,
+              gravityDir: 1,
+              gravityFlipCooldown: 0,
+              portalCooldown: 0,
+              shieldTimer: 0,
+              invisTimer: 0,
+              boostPadCooldown: 0,
+              dashRingCooldown: 0,
+              boostMomentumTimer: 0,
+              respawnX: initialSpawnX,
+              respawnY: initialSpawnY,
             };
             simulatedControllers.set(p.id, sim);
           }
+
+          const killSim = () => {
+            if (sim!.dead || sim!.finished) return;
+            if (sim!.shieldTimer > 0) {
+              sim!.shieldTimer = 0;
+              sim!.vy = -7.5 * sim!.gravityDir;
+              sounds.playBounceWall();
+              spawnDeathParticles(sim!.x + 15 * sim!.scale, sim!.y + 15 * sim!.scale, '#38bdf8');
+              return;
+            }
+            sim!.dead = true;
+            sim!.deathTimer = 28;
+            sounds.playSpikeDeath();
+            spawnDeathParticles(sim!.x + 15 * sim!.scale, sim!.y + 15 * sim!.scale, p.avatar?.color || '#38bdf8');
+          };
 
           const ctrlInput = controllerInputsRef.current.get(p.id);
           const resetNow = Boolean(ctrlInput?.reset);
           if (resetNow && !sim.prevReset) {
             sim.x = initialSpawnX;
             sim.y = initialSpawnY;
+            sim.respawnX = initialSpawnX;
+            sim.respawnY = initialSpawnY;
             sim.vx = 0;
             sim.vy = 0;
             sim.isGrounded = false;
@@ -7754,30 +7985,136 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             sim.deathTimer = 0;
             sim.finished = false;
             sim.finishTime = undefined;
+            sim.scale = 1;
+            sim.gravityDir = 1;
+            sim.scaleCooldown = 0;
+            sim.gravityFlipCooldown = 0;
+            sim.portalCooldown = 0;
+            sim.shieldTimer = 0;
+            sim.invisTimer = 0;
+            sim.boostPadCooldown = 0;
+            sim.dashRingCooldown = 0;
+            sim.boostMomentumTimer = 0;
           } else if (sim.dead) {
             sim.deathTimer -= 1;
             if (sim.deathTimer <= 0) {
-              sim.x = initialSpawnX;
-              sim.y = initialSpawnY;
+              const rx = activeGameMode === 'hardcore' ? initialSpawnX : sim.respawnX;
+              const ry = activeGameMode === 'hardcore' ? initialSpawnY : sim.respawnY;
+              sim.x = rx;
+              sim.y = ry;
               sim.vx = 0;
               sim.vy = 0;
               sim.isGrounded = false;
               sim.dead = false;
+              sim.scale = 1;
+              sim.gravityDir = 1;
+              sim.scaleCooldown = 0;
+              sim.gravityFlipCooldown = 0;
+              sim.portalCooldown = 0;
+              sim.shieldTimer = 0;
+              sim.invisTimer = 0;
+              sim.boostPadCooldown = 0;
+              sim.dashRingCooldown = 0;
+              sim.boostMomentumTimer = 0;
             }
           } else {
+            sim.scaleCooldown = Math.max(0, sim.scaleCooldown - dt);
+            sim.gravityFlipCooldown = Math.max(0, sim.gravityFlipCooldown - dt);
+            sim.portalCooldown = Math.max(0, sim.portalCooldown - dt);
+            sim.shieldTimer = Math.max(0, sim.shieldTimer - dt);
+            sim.invisTimer = Math.max(0, sim.invisTimer - dt);
+            sim.boostPadCooldown = Math.max(0, sim.boostPadCooldown - dt);
+            sim.dashRingCooldown = Math.max(0, sim.dashRingCooldown - dt);
+            sim.boostMomentumTimer = Math.max(0, sim.boostMomentumTimer - dt);
+
+            const pW = Math.round(30 * sim.scale);
+            const pH = Math.round(30 * sim.scale);
+
+            let simInWater = false;
+            let simOnIce = false;
+            let simOnSlime = false;
+            for (const elem of elements) {
+              if (hiddenElementIds.has(elem.id)) continue;
+              if (elem.type === 'water') {
+                if (
+                  sim.x + 4 < elem.x + elem.width &&
+                  sim.x + pW - 4 > elem.x &&
+                  sim.y + 4 < elem.y + elem.height &&
+                  sim.y + pH - 4 > elem.y
+                ) {
+                  simInWater = true;
+                }
+              } else if (elem.type === 'windfan') {
+                const wDir = elem.windDir || 'up';
+                const wz = getWindZoneRect(elem.x, elem.y, elem.width, elem.height, wDir, elem.windRange ?? 180);
+                if (
+                  sim.x + pW > wz.x &&
+                  sim.x < wz.x + wz.width &&
+                  sim.y + pH > wz.y &&
+                  sim.y < wz.y + wz.height
+                ) {
+                  const power = (elem.windStrength ?? 100) / 100;
+                  const stepScale = dt * 60;
+                  if (wDir === 'up') {
+                    sim.vy = Math.max(-9.6 * power, sim.vy - 0.88 * power * stepScale);
+                    sim.isGrounded = false;
+                  } else if (wDir === 'down') {
+                    sim.vy = Math.min(12 * power, sim.vy + 0.72 * power * stepScale);
+                  } else if (wDir === 'right') {
+                    sim.vx = Math.min(9.6 * power, sim.vx + 0.78 * power * stepScale);
+                  } else {
+                    sim.vx = Math.max(-9.6 * power, sim.vx - 0.78 * power * stepScale);
+                  }
+                }
+              } else if (elem.type === 'blackhole') {
+                const bhCx = elem.x + elem.width / 2;
+                const bhCy = elem.y + elem.height / 2;
+                const pCx = sim.x + pW / 2;
+                const pCy = sim.y + pH / 2;
+                const bdx = bhCx - pCx;
+                const bdy = bhCy - pCy;
+                const bdist = Math.hypot(bdx, bdy);
+                const coreR = Math.min(elem.width, elem.height) * 0.34 + 3;
+                if (bdist <= coreR) {
+                  killSim();
+                  break;
+                }
+                const pullR = Math.max(60, elem.blackHoleRadius ?? 160);
+                if (bdist > 3 && bdist <= pullR) {
+                  const str = Math.max(80, elem.blackHoleStrength ?? 420);
+                  const falloff = 1 - bdist / pullR;
+                  const pull = (str / 420) * 0.42 * (0.28 + 0.72 * falloff * falloff) * (dt * 60);
+                  sim.vx += (bdx / bdist) * pull;
+                  sim.vy += (bdy / bdist) * pull;
+                }
+              }
+            }
+            if (sim.dead) {
+              sim.prevJump = Boolean(ctrlInput?.jump);
+              sim.prevReset = resetNow;
+              continue;
+            }
+
             const dx = ctrlInput ? Math.max(-1, Math.min(1, ctrlInput.dx || 0)) : 0;
             const jumpNow = Boolean(ctrlInput?.jump);
             if (Math.abs(dx) > 0.14) {
-              const targetSpeed = 5.6 * Math.min(1, Math.abs(dx) * 1.15);
-              if (dx < 0) {
-                sim.vx = Math.max(sim.vx - 0.85, -targetSpeed);
-                sim.facing = 'left';
+              const targetSpeed = (simInWater ? 3.8 : 5.6 * speedScale) * Math.min(1, Math.abs(dx) * 1.15);
+              if (sim.boostMomentumTimer > 0) {
+                if (dx < 0) sim.vx = Math.min(sim.vx, Math.max(sim.vx - 0.55, -Math.max(targetSpeed, Math.abs(sim.vx))));
+                else sim.vx = Math.max(sim.vx, Math.min(sim.vx + 0.55, Math.max(targetSpeed, Math.abs(sim.vx))));
               } else {
-                sim.vx = Math.min(sim.vx + 0.85, targetSpeed);
-                sim.facing = 'right';
+                const accel = simOnIce ? 0.32 : 0.85;
+                if (dx < 0) {
+                  sim.vx = Math.max(sim.vx - accel, -targetSpeed);
+                  sim.facing = 'left';
+                } else {
+                  sim.vx = Math.min(sim.vx + accel, targetSpeed);
+                  sim.facing = 'right';
+                }
               }
             } else {
-              sim.vx *= 0.82;
+              const fric = simOnIce ? 0.96 : simOnSlime ? 0.65 : sim.boostMomentumTimer > 0 ? 0.94 : 0.82;
+              sim.vx *= fric;
               if (Math.abs(sim.vx) < 0.08) sim.vx = 0;
             }
 
@@ -7793,118 +8130,478 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               sim.jumpBufferTimer -= 1;
             }
 
-            if (!jumpNow && sim.prevJump && sim.vy < -3) {
-              sim.vy *= 0.45;
+            if (simInWater) {
+              if (jumpNow && (!sim.prevJump || sim.vy * sim.gravityDir > -1.2)) {
+                sim.vy = -5.6 * sim.gravityDir;
+                sim.isGrounded = false;
+              }
+              sim.vy = sim.gravityDir === 1
+                ? Math.min(sim.vy + simGravity * 0.34, 4.2)
+                : Math.max(sim.vy - simGravity * 0.34, -4.2);
+            } else {
+              if (!jumpNow && sim.prevJump && sim.vy * sim.gravityDir < -3) {
+                sim.vy *= 0.45;
+              }
+              if (sim.jumpBufferTimer > 0 && sim.coyoteTimer > 0) {
+                sim.vy = simJumpVel * sim.gravityDir;
+                sim.coyoteTimer = 0;
+                sim.jumpBufferTimer = 0;
+                sim.isGrounded = false;
+                sounds.playJump();
+              }
+              sim.vy = sim.gravityDir === 1
+                ? Math.min(sim.vy + simGravity, simMaxFall)
+                : Math.max(sim.vy - simGravity, -simMaxFall);
             }
-
-            if (sim.jumpBufferTimer > 0 && sim.coyoteTimer > 0) {
-              sim.vy = simJumpVel;
-              sim.coyoteTimer = 0;
-              sim.jumpBufferTimer = 0;
-              sim.isGrounded = false;
-              sounds.playJump();
-            }
-
-            sim.vy = Math.min(sim.vy + simGravity, simMaxFall);
 
             // Horizontal move & solid collision
             sim.x += sim.vx;
             for (const block of solidBlocks) {
               if (
                 sim.x < block.x + block.width &&
-                sim.x + 30 > block.x &&
+                sim.x + pW > block.x &&
                 sim.y < block.y + block.height &&
-                sim.y + 30 > block.y
+                sim.y + pH > block.y
               ) {
-                if (sim.vx > 0) sim.x = block.x - 30;
+                if (block.type === 'crate') {
+                  const crateObj = runtimeCrates.find((c) => c.id === block.id && !c.broken);
+                  if (crateObj && Math.abs(sim.vx) > 0.1) {
+                    const pushDir = sim.vx > 0 ? 1 : -1;
+                    crateObj.vx = pushDir * Math.min(3.6, Math.abs(sim.vx) * 0.85);
+                  }
+                }
+                if (sim.vx > 0) sim.x = block.x - pW;
                 else if (sim.vx < 0) sim.x = block.x + block.width;
                 sim.vx = 0;
               }
             }
 
-            // Vertical move & solid / platform / spring / hazard / flag checks
-            const prevBottom = sim.y + 30;
+            // Vertical move & solid collision
+            const prevTop = sim.y;
+            const prevBottom = sim.y + pH;
             sim.y += sim.vy;
             sim.isGrounded = false;
 
             for (const block of solidBlocks) {
               if (
                 sim.x < block.x + block.width &&
-                sim.x + 30 > block.x &&
+                sim.x + pW > block.x &&
                 sim.y < block.y + block.height &&
-                sim.y + 30 > block.y
+                sim.y + pH > block.y
               ) {
-                if (sim.vy > 0) {
-                  sim.y = block.y - 30;
-                  sim.vy = 0;
-                  sim.isGrounded = true;
-                } else if (sim.vy < 0) {
-                  sim.y = block.y + block.height;
-                  sim.vy = 0;
+                if (block.type === 'slime') {
+                  simOnSlime = true;
+                  if (Math.abs(sim.vy) > 1.2 || Math.abs(sim.vx) > 0.5) {
+                    const hitEdge: SlimeWaveImpact['edge'] =
+                      sim.gravityDir === 1 ? (sim.vy >= 0 ? 'top' : 'bottom') : (sim.vy <= 0 ? 'bottom' : 'top');
+                    const hitX = Math.max(block.x, Math.min(block.x + block.width, sim.x + pW / 2));
+                    const hitY = hitEdge === 'top' ? block.y : block.y + block.height;
+                    const prevW = slimeWobbleMap.get(block.id);
+                    if (!prevW || prevW.strength < 0.65) {
+                      slimeWobbleMap.set(block.id, { hitX, hitY, edge: hitEdge, strength: 1.0 });
+                      mpSend({ k: 'slime', id: block.id, hx: Math.round(hitX), hy: Math.round(hitY), edge: hitEdge });
+                    }
+                  }
+                }
+                if (sim.gravityDir === 1) {
+                  if (sim.vy > 0) {
+                    sim.y = block.y - pH;
+                    sim.vy = 0;
+                    sim.isGrounded = true;
+                    if (block.type === 'ice') simOnIce = true;
+                    if (block.type === 'conveyor') {
+                      sim.x += (block.boostDir === 'left' ? -1 : 1) * 2.1 * speedScale;
+                    }
+                    if (block.type === 'crumble') {
+                      const dpS = dynamicPlatformById.get(block.id);
+                      if (dpS && dpS.collapseState === 'idle') {
+                        dpS.collapseState = 'shaking';
+                        dpS.stateTimerMs = block.fallDelayMs ?? 450;
+                        if (sharedRoom) mpSend({ k: 'plat', t: 'dp', id: block.id, st: 'shaking' });
+                      }
+                    }
+                    if (block.type === 'trapdoor') {
+                      const tdS = trapdoorById.get(block.id);
+                      if (tdS && tdS.state === 'closed') {
+                        const delay = block.trapDelayMs ?? 220;
+                        if (delay <= 0) {
+                          tdS.state = 'open';
+                          tdS.timerMs = block.trapRecloseMs ?? 2000;
+                          if (sharedRoom) mpSend({ k: 'plat', t: 'td', id: block.id, st: 'open' });
+                        } else {
+                          tdS.state = 'rattling';
+                          tdS.timerMs = delay;
+                          if (sharedRoom) mpSend({ k: 'plat', t: 'td', id: block.id, st: 'rattling' });
+                        }
+                      }
+                    }
+                  } else if (sim.vy < 0) {
+                    sim.y = block.y + block.height;
+                    sim.vy = 0;
+                  }
+                } else {
+                  if (sim.vy < 0) {
+                    sim.y = block.y + block.height;
+                    sim.vy = 0;
+                    sim.isGrounded = true;
+                    if (block.type === 'ice') simOnIce = true;
+                  } else if (sim.vy > 0) {
+                    sim.y = block.y - pH;
+                    sim.vy = 0;
+                  }
                 }
               }
             }
 
+            // World elements interactions (scaling, portals, switches, collectibles, hazards, goal)
             for (const elem of elements) {
               if (hiddenElementIds.has(elem.id)) continue;
               if (
                 elem.type === 'platform' ||
                 elem.type === 'movingplatform' ||
-                elem.type === 'fallingplatform'
+                elem.type === 'fallingplatform' ||
+                elem.type === 'cloudpad'
               ) {
                 const dpState = dynamicPlatformById.get(elem.id);
                 if (dpState && dpState.collapseState === 'broken') continue;
-                if (
-                  sim.vy >= 0 &&
+                if (sim.gravityDir === 1) {
+                  if (
+                    sim.vy >= 0 &&
+                    sim.x < elem.x + elem.width &&
+                    sim.x + pW > elem.x &&
+                    prevBottom <= elem.y + 12 &&
+                    sim.y + pH >= elem.y
+                  ) {
+                    sim.y = elem.y - pH;
+                    if (elem.type === 'cloudpad') {
+                      sim.vy = -11.5;
+                      sim.isGrounded = false;
+                      sounds.playSpring();
+                    } else {
+                      sim.vy = 0;
+                      sim.isGrounded = true;
+                      if (elem.type === 'fallingplatform' && dpState && dpState.collapseState === 'idle') {
+                        dpState.collapseState = 'shaking';
+                        dpState.stateTimerMs = elem.fallDelayMs ?? 250;
+                        if (sharedRoom) mpSend({ k: 'plat', t: 'dp', id: elem.id, st: 'shaking' });
+                      }
+                    }
+                  }
+                } else if (
+                  elem.type !== 'cloudpad' &&
+                  sim.vy <= 0 &&
                   sim.x < elem.x + elem.width &&
-                  sim.x + 30 > elem.x &&
-                  prevBottom <= elem.y + 12 &&
-                  sim.y + 30 >= elem.y
+                  sim.x + pW > elem.x &&
+                  prevTop >= elem.y + elem.height - 12 &&
+                  sim.y <= elem.y + elem.height
                 ) {
-                  sim.y = elem.y - 30;
+                  sim.y = elem.y + elem.height;
                   sim.vy = 0;
                   sim.isGrounded = true;
                 }
               } else if (elem.type === 'spring') {
-                if (
-                  sim.x < elem.x + elem.width &&
-                  sim.x + 30 > elem.x &&
-                  sim.y + 30 >= elem.y &&
-                  sim.y + 30 <= elem.y + elem.height + 10 &&
-                  sim.vy > 0
-                ) {
-                  sim.vy = activeGameMode === 'low_gravity' ? -13.5 : -16.5;
+                const hitS =
+                  sim.gravityDir === 1
+                    ? sim.x < elem.x + elem.width &&
+                      sim.x + pW > elem.x &&
+                      sim.y + pH >= elem.y &&
+                      sim.y + pH <= elem.y + elem.height + 10 &&
+                      sim.vy > 0
+                    : sim.x < elem.x + elem.width &&
+                      sim.x + pW > elem.x &&
+                      sim.y <= elem.y + elem.height &&
+                      sim.y >= elem.y - 10 &&
+                      sim.vy < 0;
+                if (hitS) {
+                  sim.vy = (activeGameMode === 'low_gravity' ? -13.5 : -16.5) * sim.gravityDir;
                   sim.isGrounded = false;
                   sounds.playSpring();
+                }
+              } else if (elem.type === 'scaleblock' && sim.scaleCooldown <= 0) {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + pW > elem.x &&
+                  sim.y < elem.y + elem.height &&
+                  sim.y + pH > elem.y
+                ) {
+                  const sMode = elem.scaleMode || 'grow';
+                  const targetScale = sMode === 'shrink' ? 0.5 : sMode === 'reset' ? 1 : 2;
+                  if (targetScale !== sim.scale) {
+                    const prevScale = sim.scale;
+                    const newW = Math.round(30 * targetScale);
+                    const newH = Math.round(30 * targetScale);
+                    if (sim.gravityDir === 1) sim.y -= newH - pH;
+                    sim.x -= (newW - pW) / 2;
+                    sim.scale = targetScale;
+                    sim.scaleCooldown = 0.45;
+                    playScaleFx(prevScale, targetScale, sim.x + newW / 2, sim.y + newH / 2, {
+                      volume: 0.65,
+                      local: false,
+                    });
+                    if (SCALE_BLOCKS_AFFECT_EVERYONE) applyPlayerScaleTo(targetScale);
+                  }
+                }
+              } else if (elem.type === 'portal' && sim.portalCooldown <= 0) {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + pW > elem.x &&
+                  sim.y < elem.y + elem.height &&
+                  sim.y + pH > elem.y
+                ) {
+                  const ch = elem.portalChannel || 'A';
+                  const sameCh = elements.filter((pl) => pl.type === 'portal' && (pl.portalChannel || 'A') === ch);
+                  if (sameCh.length >= 2) {
+                    const idx = sameCh.findIndex((pl) => pl.id === elem.id);
+                    const tgt = sameCh[(idx + 1) % sameCh.length];
+                    sim.x = tgt.x + tgt.width / 2 - pW / 2;
+                    sim.y = tgt.y + tgt.height / 2 - pH / 2;
+                    sim.portalCooldown = 0.55;
+                    sounds.playPortalWarp();
+                  }
+                }
+              } else if (elem.type === 'gravityflip' && sim.gravityFlipCooldown <= 0) {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + pW > elem.x &&
+                  sim.y < elem.y + elem.height &&
+                  sim.y + pH > elem.y
+                ) {
+                  const mode = elem.flipDirection || 'toggle';
+                  const nextDir: 1 | -1 =
+                    mode === 'up' ? -1 : mode === 'down' ? 1 : sim.gravityDir === 1 ? -1 : 1;
+                  if (nextDir !== sim.gravityDir) {
+                    sim.gravityDir = nextDir;
+                    sim.gravityFlipCooldown = 0.42;
+                    sim.vy = Math.abs(sim.vy) > 2 ? sim.vy * 0.25 : 2.2 * nextDir;
+                    sim.isGrounded = false;
+                    sounds.playGravityFlip();
+                  }
+                }
+              } else if (elem.type === 'boostpad' && sim.boostPadCooldown <= 0) {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + pW > elem.x &&
+                  sim.y < elem.y + elem.height + 4 &&
+                  sim.y + pH > elem.y - 4
+                ) {
+                  const dirSign = elem.boostDir === 'left' ? -1 : 1;
+                  sim.vx = dirSign * 13.5 * speedScale;
+                  sim.facing = dirSign === 1 ? 'right' : 'left';
+                  sim.boostMomentumTimer = 0.38;
+                  sim.boostPadCooldown = 0.22;
+                  sounds.playBoost();
+                }
+              } else if (elem.type === 'dashring' && sim.dashRingCooldown <= 0) {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + pW > elem.x &&
+                  sim.y < elem.y + elem.height &&
+                  sim.y + pH > elem.y
+                ) {
+                  const dirSign = elem.boostDir === 'left' ? -1 : 1;
+                  sim.vx = dirSign * 12.2 * speedScale;
+                  sim.vy = -8.2 * sim.gravityDir;
+                  sim.isGrounded = false;
+                  sim.facing = dirSign === 1 ? 'right' : 'left';
+                  sim.boostMomentumTimer = 0.35;
+                  sim.dashRingCooldown = 0.25;
+                  sounds.playBoost();
+                }
+              } else if (elem.type === 'bumperorb' && (bumperCooldownMap.get(elem.id) || 0) <= 0) {
+                const ocx = elem.x + elem.width / 2;
+                const ocy = elem.y + elem.height / 2;
+                const orbR = Math.max(8, Math.min(elem.width, elem.height) / 2);
+                const nearX = Math.max(sim.x, Math.min(ocx, sim.x + pW));
+                const nearY = Math.max(sim.y, Math.min(ocy, sim.y + pH));
+                const bdx = nearX - ocx;
+                const bdy = nearY - ocy;
+                if (bdx * bdx + bdy * bdy <= orbR * orbR) {
+                  let nx = sim.x + pW / 2 - ocx;
+                  let ny = sim.y + pH / 2 - ocy;
+                  const len = Math.hypot(nx, ny) || 1;
+                  nx /= len;
+                  ny /= len;
+                  sim.vx = nx * 11.8;
+                  sim.vy = ny * 11.8;
+                  sim.isGrounded = false;
+                  sim.boostMomentumTimer = 0.24;
+                  bumperCooldownMap.set(elem.id, 0.16);
+                  bumperFlashMap.set(elem.id, 1);
+                  sounds.playBounceWall();
+                }
+              } else if (
+                (elem.type === 'coin' || elem.type === 'present' || elem.type === 'pumpkinpie' || elem.behavior === 'coin') &&
+                !collectedCoins.has(elem.id) &&
+                sharedRoom
+              ) {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + pW > elem.x &&
+                  sim.y < elem.y + elem.height &&
+                  sim.y + pH > elem.y
+                ) {
+                  collectedCoins.add(elem.id);
+                  mpSend({ k: 'coin', id: elem.id });
+                  collectWalletCoin(elem.id);
+                  coinsEarned += 1;
+                  setCoinsCollected(coinsEarned);
+                  sounds.playCoin();
+                }
+              } else if (elem.type === 'starcoin' && !collectedStarCoins.has(elem.id) && sharedRoom) {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + pW > elem.x &&
+                  sim.y < elem.y + elem.height &&
+                  sim.y + pH > elem.y
+                ) {
+                  collectedStarCoins.add(elem.id);
+                  mpSend({ k: 'starcoin', id: elem.id });
+                  setStarCoinsCollected(collectedStarCoins.size);
+                  collectWalletCoin(elem.id, 5);
+                  sounds.playCheckpoint();
+                  sounds.playCoin();
+                }
+              } else if (elem.type === 'key' && !collectedKeyIds.has(elem.id)) {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + pW > elem.x &&
+                  sim.y < elem.y + elem.height &&
+                  sim.y + pH > elem.y
+                ) {
+                  collectedKeyIds.add(elem.id);
+                  const kColor = resolveKeyColor(elem.keyColor);
+                  heldKeysByColor[kColor] = (heldKeysByColor[kColor] || 0) + 1;
+                  syncKeyHud();
+                  mpSend({ k: 'key', id: elem.id });
+                  sounds.playKey();
+                }
+              } else if (elem.type === 'lockeddoor' && !unlockedDoorIds.has(elem.id)) {
+                const pad = 4;
+                if (
+                  sim.x - pad < elem.x + elem.width &&
+                  sim.x + pW + pad > elem.x &&
+                  sim.y - pad < elem.y + elem.height &&
+                  sim.y + pH + pad > elem.y
+                ) {
+                  const dColor = resolveKeyColor(elem.keyColor);
+                  if ((heldKeysByColor[dColor] || 0) > 0) {
+                    heldKeysByColor[dColor] -= 1;
+                    unlockedDoorIds.add(elem.id);
+                    doorUnlockAnim.set(elem.id, 0.01);
+                    syncKeyHud();
+                    mpSend({ k: 'door', id: elem.id });
+                    sounds.playDoorUnlock();
+                  }
+                }
+              } else if (elem.type === 'chest' && !openedChestIds.has(elem.id)) {
+                const pad = 4;
+                if (
+                  sim.x - pad < elem.x + elem.width &&
+                  sim.x + pW + pad > elem.x &&
+                  sim.y - pad < elem.y + elem.height &&
+                  sim.y + pH + pad > elem.y
+                ) {
+                  if ((heldKeysByColor.treasure || 0) > 0) {
+                    heldKeysByColor.treasure -= 1;
+                    openedChestIds.add(elem.id);
+                    syncKeyHud();
+                    mpSend({ k: 'chest', id: elem.id });
+                    sounds.playDoorUnlock();
+                    const burstCount = Math.max(1, Math.min(100, elem.chestCoins ?? 15));
+                    const cx = elem.x + elem.width / 2;
+                    const cy = elem.y + elem.height * 0.3;
+                    for (let ci = 0; ci < burstCount; ci++) {
+                      chestRainCoins.push({
+                        id: `${elem.id}_rain_${ci}`,
+                        x: cx - 7,
+                        y: cy - 7,
+                        vx: (Math.random() - 0.5) * 10.5,
+                        vy: -(6.2 + Math.random() * 6.8),
+                        radius: 8,
+                        collected: false,
+                        ageSec: 0,
+                        phase: Math.random() * Math.PI * 2,
+                      });
+                    }
+                  }
+                }
+              } else if (elem.type === 'invisibilitytoken' && !collectedInvisTokens.has(elem.id)) {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + pW > elem.x &&
+                  sim.y < elem.y + elem.height &&
+                  sim.y + pH > elem.y
+                ) {
+                  collectedInvisTokens.add(elem.id);
+                  if (sharedRoom) mpSend({ k: 'pickup', t: 'invis', id: elem.id });
+                  sim.invisTimer = Math.max(0.5, Math.min(300, Number(elem.invisDurationSec ?? 8)));
+                  sounds.playInvisibility();
+                }
+              } else if (elem.type === 'shieldorb' && !collectedShieldOrbs.has(elem.id)) {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + pW > elem.x &&
+                  sim.y < elem.y + elem.height &&
+                  sim.y + pH > elem.y
+                ) {
+                  collectedShieldOrbs.add(elem.id);
+                  if (sharedRoom) mpSend({ k: 'pickup', t: 'shield', id: elem.id });
+                  sim.shieldTimer = 20;
+                  sounds.playCheckpoint();
+                }
+              } else if (elem.type === 'checkpoint' && activeGameMode !== 'hardcore' && !reachedCheckpoints.has(elem.id)) {
+                if (
+                  sim.x < elem.x + elem.width &&
+                  sim.x + pW > elem.x &&
+                  sim.y < elem.y + elem.height &&
+                  sim.y + pH > elem.y
+                ) {
+                  sim.respawnX = elem.x;
+                  sim.respawnY = elem.y;
+                  if (sharedRoom) {
+                    reachedCheckpoints.add(elem.id);
+                    respawnX = elem.x;
+                    respawnY = elem.y;
+                    mpSend({ k: 'cp', id: elem.id, x: elem.x, y: elem.y });
+                  }
+                  sounds.playCheckpoint();
                 }
               } else if (elem.type === 'spike') {
                 const pad = 4;
                 if (
                   sim.x + pad < elem.x + elem.width - pad &&
-                  sim.x + 30 - pad > elem.x + pad &&
+                  sim.x + pW - pad > elem.x + pad &&
                   sim.y + pad < elem.y + elem.height - pad &&
-                  sim.y + 30 - pad > elem.y + pad
+                  sim.y + pH - pad > elem.y + pad
                 ) {
-                  sim.dead = true;
-                  sim.deathTimer = 28;
+                  killSim();
                 }
               } else if (elem.type === 'lava') {
                 if (
                   sim.x + 3 < elem.x + elem.width - 3 &&
-                  sim.x + 27 > elem.x + 3 &&
-                  sim.y + 30 > elem.y + 6 &&
+                  sim.x + pW - 3 > elem.x + 3 &&
+                  sim.y + pH > elem.y + 6 &&
                   sim.y < elem.y + elem.height
                 ) {
-                  sim.dead = true;
-                  sim.deathTimer = 28;
+                  killSim();
                 }
               } else if (elem.type === 'sawblade') {
                 const sawCx = elem.x + elem.width / 2;
                 const sawCy = elem.y + elem.height / 2;
                 const sawRadius = Math.min(elem.width, elem.height) * 0.44;
-                if (Math.hypot(sim.x + 15 - sawCx, sim.y + 15 - sawCy) < sawRadius + 10) {
-                  sim.dead = true;
-                  sim.deathTimer = 28;
+                if (Math.hypot(sim.x + pW / 2 - sawCx, sim.y + pH / 2 - sawCy) < sawRadius + Math.max(6, 10 * sim.scale)) {
+                  killSim();
+                }
+              } else if (elem.type === 'laserbeam' && isLaserBeamActive(performance.now() * 0.001)) {
+                const beamX = elem.x + elem.width * 0.28;
+                const beamW = Math.max(6, elem.width * 0.44);
+                if (
+                  sim.x < beamX + beamW &&
+                  sim.x + pW > beamX &&
+                  sim.y < elem.y + elem.height - 8 &&
+                  sim.y + pH > elem.y + 8
+                ) {
+                  killSim();
                 }
               } else if ((elem.type === 'flag' || elem.type === 'coinvault') && !sim.finished) {
                 const actsAsVault = elem.type === 'coinvault' || activeGameMode === 'coin_hunt';
@@ -7912,9 +8609,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 if (
                   vaultOpen &&
                   sim.x < elem.x + elem.width &&
-                  sim.x + 30 > elem.x &&
+                  sim.x + pW > elem.x &&
                   sim.y < elem.y + elem.height &&
-                  sim.y + 30 > elem.y
+                  sim.y + pH > elem.y
                 ) {
                   sim.finished = true;
                   sim.finishTime = elapsed;
@@ -7932,22 +8629,106 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             }
 
+            // Phone controller chest rain coin pickup
+            if (!sim.dead && sharedRoom) {
+              for (const rc of chestRainCoins) {
+                if (rc.collected || rc.ageSec < 0.22) continue;
+                if (
+                  sim.x < rc.x + rc.radius * 2 + 2 &&
+                  sim.x + pW > rc.x - 2 &&
+                  sim.y < rc.y + rc.radius * 2 + 2 &&
+                  sim.y + pH > rc.y - 2
+                ) {
+                  rc.collected = true;
+                  mpSend({ k: 'coin', id: rc.id, rain: 1 });
+                  collectWalletCoin(rc.id);
+                  coinsEarned += 1;
+                  setCoinsCollected(coinsEarned);
+                  sounds.playCoin();
+                }
+              }
+            }
+
+            // Phone controller enemy stomp / damage & projectile hits
+            if (!sim.dead) {
+              for (const en of runtimeEnemies) {
+                if (en.isSquished) continue;
+                if (
+                  sim.x + 4 < en.x + en.width - 4 &&
+                  sim.x + pW - 4 > en.x + 4 &&
+                  sim.y < en.y + en.height &&
+                  sim.y + pH > en.y
+                ) {
+                  const stompDepth = en.kind === 'boss' || en.kind === 'dragon' ? 22 : 16;
+                  const canStomp =
+                    en.kind !== 'spikeball' &&
+                    (sim.gravityDir === 1
+                      ? sim.vy > 0 && sim.y + pH <= en.y + stompDepth
+                      : sim.vy < 0 && sim.y >= en.y + en.height - stompDepth);
+                  if (canStomp) {
+                    sim.vy = (en.kind === 'boss' || en.kind === 'dragon' ? -11.5 : -10.5) * sim.gravityDir;
+                    sim.y = sim.gravityDir === 1 ? en.y - pH - 2 : en.y + en.height + 2;
+                    sim.isGrounded = false;
+                    if (en.kind === 'boss' || en.kind === 'dragon') {
+                      const dmg = en.kind === 'boss' ? 30 : 20;
+                      en.hp = Math.max(0, en.hp - dmg);
+                      en.hitFlashTimer = 14;
+                      if (en.hp <= 0) {
+                        en.isSquished = true;
+                        en.squishTimer = 45;
+                        en.vx = 0;
+                        spawnDeathParticles(en.x + en.width / 2, en.y + en.height / 2, '#facc15');
+                      } else {
+                        sounds.playLand();
+                      }
+                    } else {
+                      en.isSquished = true;
+                      en.squishTimer = 45;
+                      en.vx = 0;
+                      sounds.playJump();
+                      spawnDeathParticles(en.x + en.width / 2, en.y + en.height / 2, '#dc2626');
+                    }
+                  } else if (en.kind !== 'dragonegg') {
+                    killSim();
+                    break;
+                  }
+                }
+              }
+            }
+            if (!sim.dead) {
+              for (let bi = enemyProjectiles.length - 1; bi >= 0; bi--) {
+                const bolt = enemyProjectiles[bi];
+                if (
+                  bolt.x + bolt.radius > sim.x + 3 &&
+                  bolt.x - bolt.radius < sim.x + pW - 3 &&
+                  bolt.y + bolt.radius > sim.y + 3 &&
+                  bolt.y - bolt.radius < sim.y + pH - 3
+                ) {
+                  enemyProjectiles.splice(bi, 1);
+                  killSim();
+                  break;
+                }
+              }
+            }
+
             if ((!liveMap.disableBottomDeathLine && sim.y > 1800) || sim.y < -2200) {
-              sim.dead = true;
-              sim.deathTimer = 28;
+              killSim();
             }
           }
 
           sim.prevJump = Boolean(ctrlInput?.jump);
           sim.prevReset = resetNow;
+          peerScaleRef.current[p.id] = sim.scale;
 
           const simPos: PlayerPosition = {
+            scale: sim.scale,
             x: Math.round(sim.x),
             y: Math.round(sim.y),
             vx: Math.round(sim.vx * 10) / 10,
             vy: Math.round(sim.vy * 10) / 10,
             faceRight: sim.facing === 'right',
             isDead: sim.dead,
+            isInvisible: sim.invisTimer > 0,
             finished: sim.finished,
             finishTime: sim.finishTime,
             updatedAt: Date.now(),
@@ -8014,6 +8795,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           player.y + player.height > rc.y - 2
         ) {
           rc.collected = true;
+          if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+            mpSend({ k: 'coin', id: rc.id, rain: 1 });
+          }
           collectWalletCoin(rc.id);
           coinsEarned += 1;
           setCoinsCollected(coinsEarned);
@@ -8051,6 +8835,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ? '#f97316'
             : enemy.kind === 'boss'
             ? '#facc15'
+            : enemy.kind === 'dragon' || enemy.kind === 'dragonegg'
+            ? '#fb7185'
             : '#dc2626';
         spawnDeathParticles(ex, ey, popColor);
         if (enemy.hasKey) {
@@ -8080,6 +8866,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (localMpRef.current) {
         const nowMp = performance.now();
         const roomPlayers = partyRef.current?.players || {};
+        const isSharedCoopMode = partyRef.current?.gameMode !== 'race';
 
         // 1) Apply what other players did.
         const inbox = mpInboxRef.current;
@@ -8087,12 +8874,97 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           mpInboxRef.current = [];
           for (const { from, ev } of inbox) {
             switch (ev.k) {
+              case 'coin': {
+                if (!isSharedCoopMode) break;
+                const id = String(ev.id);
+                if (!collectedCoins.has(id)) {
+                  collectedCoins.add(id);
+                  collectWalletCoin(id);
+                  coinsEarned += 1;
+                  setCoinsCollected(coinsEarned);
+                  sounds.playCoin();
+                }
+                if (ev.rain) {
+                  for (const rc of chestRainCoins) {
+                    if (rc.id === id) rc.collected = true;
+                  }
+                }
+                break;
+              }
+              case 'starcoin': {
+                if (!isSharedCoopMode) break;
+                const id = String(ev.id);
+                if (!collectedStarCoins.has(id)) {
+                  collectedStarCoins.add(id);
+                  setStarCoinsCollected(collectedStarCoins.size);
+                  collectWalletCoin(id, 5);
+                  sounds.playCoin();
+                }
+                break;
+              }
+              case 'cp': {
+                if (!isSharedCoopMode || activeGameMode === 'hardcore') break;
+                const id = String(ev.id);
+                if (!reachedCheckpoints.has(id)) {
+                  reachedCheckpoints.add(id);
+                  if (Number.isFinite(Number(ev.x)) && Number.isFinite(Number(ev.y))) {
+                    respawnX = Number(ev.x);
+                    respawnY = Number(ev.y);
+                  }
+                  sounds.playCheckpoint();
+                }
+                break;
+              }
+              case 'pickup': {
+                if (!isSharedCoopMode) break;
+                const id = String(ev.id);
+                if (ev.t === 'invis') collectedInvisTokens.add(id);
+                else if (ev.t === 'shield') collectedShieldOrbs.add(id);
+                break;
+              }
+              case 'plat': {
+                if (!isSharedCoopMode) break;
+                const id = String(ev.id);
+                const el = elements.find((e) => e.id === id);
+                if (ev.t === 'td') {
+                  const td = trapdoorById.get(id);
+                  if (td && td.state !== String(ev.st)) {
+                    td.state = ev.st === 'open' ? 'open' : 'rattling';
+                    td.timerMs = ev.st === 'open' ? (el?.trapRecloseMs ?? 2000) : (el?.trapDelayMs ?? 220);
+                  }
+                } else if (ev.t === 'dp') {
+                  const dp = dynamicPlatformById.get(id);
+                  if (dp && dp.collapseState === 'idle') {
+                    dp.collapseState = 'shaking';
+                    dp.stateTimerMs = el?.fallDelayMs ?? (el?.type === 'fallingplatform' ? 250 : 450);
+                  }
+                }
+                break;
+              }
+              case 'slime': {
+                const id = String(ev.id);
+                const edgeRaw = ev.edge;
+                const hitEdge: SlimeWaveImpact['edge'] =
+                  edgeRaw === 'bottom' || edgeRaw === 'left' || edgeRaw === 'right' ? edgeRaw : 'top';
+                slimeWobbleMap.set(id, {
+                  hitX: Number(ev.hx || 0),
+                  hitY: Number(ev.hy || 0),
+                  edge: hitEdge,
+                  strength: 1.0,
+                });
+                break;
+              }
               case 'key': {
                 const id = String(ev.id);
                 if (collectedKeyIds.has(id)) break;
                 collectedKeyIds.add(id);
                 const el = elements.find((e) => e.id === id);
                 if (el) {
+                  if (isSharedCoopMode) {
+                    const kCol = resolveKeyColor(el.keyColor);
+                    heldKeysByColor[kCol] = (heldKeysByColor[kCol] || 0) + 1;
+                    syncKeyHud();
+                  }
                   sounds.playKey();
                   const kPal = KEY_COLOR_PALETTE[resolveKeyColor(el.keyColor)];
                   for (let i = 0; i < 10; i++) {
@@ -8119,6 +8991,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 if (!unlockedDoorIds.has(id)) {
                   unlockedDoorIds.add(id);
                   doorUnlockAnim.set(id, 0.01);
+                  if (isSharedCoopMode) {
+                    const el = elements.find((e) => e.id === id);
+                    if (el) {
+                      const dCol = resolveKeyColor(el.keyColor);
+                      if ((heldKeysByColor[dCol] || 0) > 0) heldKeysByColor[dCol] -= 1;
+                      syncKeyHud();
+                    }
+                  }
                   sounds.playDoorUnlock();
                 }
                 break;
@@ -8127,6 +9007,29 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 const id = String(ev.id);
                 if (!openedChestIds.has(id)) {
                   openedChestIds.add(id);
+                  if (isSharedCoopMode) {
+                    if ((heldKeysByColor.treasure || 0) > 0) heldKeysByColor.treasure -= 1;
+                    syncKeyHud();
+                    const el = elements.find((e) => e.id === id);
+                    if (el) {
+                      const burstCount = Math.max(1, Math.min(100, el.chestCoins ?? 15));
+                      const cx = el.x + el.width / 2;
+                      const cy = el.y + el.height * 0.3;
+                      for (let i = 0; i < burstCount; i++) {
+                        chestRainCoins.push({
+                          id: `${el.id}_rain_${i}`,
+                          x: cx - 7,
+                          y: cy - 7,
+                          vx: ((i % 7) - 3) * 1.45,
+                          vy: -(6.4 + (i % 5) * 1.25),
+                          radius: 8,
+                          collected: false,
+                          ageSec: 0,
+                          phase: i * 0.6,
+                        });
+                      }
+                    }
+                  }
                   sounds.playDoorUnlock();
                 }
                 break;
@@ -8144,11 +9047,146 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 }
                 break;
               }
+              case 'scale_p': {
+                const sc = Number(ev.s);
+                if (sc === 0.5 || sc === 1 || sc === 2) {
+                  peerScaleRef.current[from] = sc;
+                }
+                break;
+              }
               case 'crush': {
                 if (ev.to === myId && !player.dead) {
                   showPluginToast('You got squashed!');
                   triggerDeath('spike');
                 }
+                break;
+              }
+              case 'dragon_hatch': {
+                const en = runtimeEnemies.find((e) => e.id === String(ev.id));
+                if (en && en.kind === 'dragonegg' && !en.isSquished) {
+                  const brRaw = String(ev.breath || 'fire');
+                  const breath: DragonBreathType =
+                    brRaw === 'ice' || brRaw === 'rock' ? brRaw : 'fire';
+                  const newW = Math.max(12, Math.round(44 * en.scaleFactor));
+                  const newH = Math.max(12, Math.round(38 * en.scaleFactor));
+                  en.y -= newH - en.height;
+                  en.x -= (newW - en.width) / 2;
+                  en.kind = 'dragon';
+                  en.baseWidth = 44;
+                  en.baseHeight = 38;
+                  en.width = newW;
+                  en.height = newH;
+                  en.hp = 40;
+                  en.maxHp = 40;
+                  en.dragonBreath = breath;
+                  en.vy = -4.2;
+                  en.fireCooldownMs = 1100;
+                  spawnDeathParticles(en.x + en.width / 2, en.y + en.height / 2, breath === 'ice' ? '#38bdf8' : breath === 'rock' ? '#a8a29e' : '#f97316');
+                  sounds.playPipeCrack();
+                }
+                break;
+              }
+              case 'spawn_enemy': {
+                if (from !== partyRef.current?.hostId) break;
+                const newId = String(ev.id);
+                if (runtimeEnemies.some((e) => e.id === newId) || runtimeEnemies.length >= 160) break;
+                const kindRaw = String(ev.kind || 'chaser') as RuntimeEnemy['kind'];
+                const validKinds: RuntimeEnemy['kind'][] = [
+                  'chaser',
+                  'hopper',
+                  'flyer',
+                  'turret',
+                  'spikeball',
+                  'boss',
+                  'dragonegg',
+                  'dragon',
+                ];
+                const kind = validKinds.includes(kindRaw) ? kindRaw : 'chaser';
+                const ew =
+                  kind === 'boss' ? 64 : kind === 'dragon' ? 44 : kind === 'dragonegg' ? 38 : kind === 'flyer' ? 34 : kind === 'turret' ? 32 : 30;
+                const eh =
+                  kind === 'boss' ? 64 : kind === 'dragon' ? 38 : kind === 'dragonegg' ? 44 : kind === 'flyer' ? 26 : kind === 'turret' ? 34 : 30;
+                const baseHp = getEnemyBaseHp(kind);
+                const sx = Number(ev.x || 0);
+                const sy = Number(ev.y || 0);
+                const brRaw = String(ev.br || 'random');
+                const br: DragonBreathType | undefined =
+                  brRaw === 'ice' || brRaw === 'fire' || brRaw === 'rock' ? brRaw : undefined;
+                runtimeEnemies.push({
+                  id: newId,
+                  kind,
+                  initialKind: kind,
+                  initialX: sx,
+                  initialY: sy,
+                  x: sx,
+                  y: sy,
+                  width: ew,
+                  height: eh,
+                  baseWidth: ew,
+                  baseHeight: eh,
+                  scaleFactor: 1,
+                  scaleCooldownMs: 0,
+                  vx: kind === 'spikeball' ? 2.8 : 0,
+                  vy: 0,
+                  facing: 'left',
+                  chaseSpeed: kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : 2.4,
+                  patrolRange: kind === 'boss' ? 200 : 140,
+                  detectionRange: kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : 380,
+                  fireIntervalMs: kind === 'boss' ? 2200 : kind === 'dragonegg' || kind === 'dragon' ? 2000 : 1800,
+                  fireCooldownMs: 900,
+                  hopCooldownMs: 450,
+                  aimAngle: Math.PI,
+                  spinAngle: 0,
+                  patrolStartX: sx,
+                  isAlert: false,
+                  isSquished: false,
+                  squishTimer: 0,
+                  walkTimer: 0,
+                  isGrounded: false,
+                  hp: baseHp,
+                  maxHp: baseHp,
+                  hitFlashTimer: 0,
+                  hasKey: false,
+                  sourceSpawnerId: ev.sid ? String(ev.sid) : undefined,
+                  dragonHatchSec: kind === 'dragonegg' ? 4 : undefined,
+                  dragonTimerSec: 0,
+                  dragonPreferredBreath: 'random',
+                  dragonBreath: br,
+                });
+                break;
+              }
+              case 'proj': {
+                if (from !== partyRef.current?.hostId || isHostRef.current) break;
+                const kRaw = String(ev.bk || 'plasma');
+                const bk: EnemyProjectile['kind'] =
+                  kRaw === 'fire' || kRaw === 'ice' || kRaw === 'rock' ? kRaw : 'plasma';
+                enemyProjectiles.push({
+                  x: Number(ev.x || 0),
+                  y: Number(ev.y || 0),
+                  vx: Number(ev.vx || 0),
+                  vy: Number(ev.vy || 0),
+                  radius: Math.max(4, Number(ev.r || 5)),
+                  life: Math.max(30, Number(ev.l || 165)),
+                  sourceEnemyId: ev.sid ? String(ev.sid) : undefined,
+                  kind: bk,
+                  bouncesLeft: typeof ev.b === 'number' ? ev.b : undefined,
+                });
+                break;
+              }
+              case 'enemy_hit': {
+                if (!isHostRef.current) break;
+                const en = runtimeEnemies.find((e) => e.id === String(ev.id));
+                if (!en || en.isSquished) break;
+                const dmg = Math.max(1, Number(ev.dmg || 20));
+                en.hp = Math.max(0, en.hp - dmg);
+                en.hitFlashTimer = 14;
+                if (en.hp <= 0) {
+                  onEnemyDefeated(en);
+                } else {
+                  sounds.playLand();
+                }
+                mpSend({ k: 'enemy', id: en.id, hp: en.hp, sq: en.isSquished ? 1 : 0 });
+                mpEnemySig.set(en.id, `${en.hp}|${en.isSquished ? 1 : 0}`);
                 break;
               }
               case 'enemy': {
@@ -8160,10 +9198,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   en.hitFlashTimer = 10;
                 }
                 if (ev.sq && !en.isSquished) {
+                  const hadKey = en.hasKey;
                   en.isSquished = true;
                   en.squishTimer = 45;
                   en.vx = 0;
                   spawnDeathParticles(en.x + en.width / 2, en.y + en.height / 2, '#dc2626');
+                  if (hadKey && isSharedCoopMode) {
+                    heldKeysByColor.treasure = (heldKeysByColor.treasure || 0) + 1;
+                    syncKeyHud();
+                    sounds.playKey();
+                  }
                 }
                 mpEnemySig.set(en.id, `${en.hp}|${en.isSquished ? 1 : 0}`);
                 break;
@@ -8171,15 +9215,42 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               case 'enemies': {
                 // Positions come from the host so every screen shows the same enemies in the same place.
                 if (from !== partyRef.current?.hostId || !Array.isArray(ev.l)) break;
-                for (const row of ev.l as Array<[string, number, number, number, number, number]>) {
+                for (const row of ev.l as Array<[string, number, number, number, number, number, number?, number?]>) {
                   const en = runtimeEnemies.find((e) => e.id === String(row[0]));
                   if (!en || en.isSquished) continue;
+                  const sf = typeof row[6] === 'number' && row[6] > 0 ? row[6] : en.scaleFactor;
+                  if (Math.abs(sf - en.scaleFactor) > 0.05) {
+                    en.scaleFactor = sf;
+                    en.width = Math.max(12, Math.round(en.baseWidth * sf));
+                    en.height = Math.max(12, Math.round(en.baseHeight * sf));
+                  }
                   const far = Math.abs(en.x - row[1]) > 240 || Math.abs(en.y - row[2]) > 240;
                   en.x = far ? row[1] : en.x + (row[1] - en.x) * 0.5;
                   en.y = far ? row[2] : en.y + (row[2] - en.y) * 0.5;
                   en.vx = row[3];
                   en.vy = row[4];
                   en.facing = row[5] ? 'right' : 'left';
+                  if (typeof row[7] === 'number') en.isAlert = Boolean(row[7]);
+                }
+                break;
+              }
+              case 'crates': {
+                if (from !== partyRef.current?.hostId || !Array.isArray(ev.l)) break;
+                for (const row of ev.l as Array<[string, number, number, number]>) {
+                  const cr = runtimeCrates.find((c) => c.id === String(row[0]));
+                  if (!cr) continue;
+                  const broken = Boolean(row[3]);
+                  if (broken && !cr.broken) {
+                    cr.broken = true;
+                  } else if (!broken && cr.broken) {
+                    cr.broken = false;
+                    cr.fadeInTimer = 0.25;
+                  }
+                  if (!broken) {
+                    const far = Math.abs(cr.x - row[1]) > 200 || Math.abs(cr.y - row[2]) > 200;
+                    cr.x = far ? row[1] : cr.x + (row[1] - cr.x) * 0.55;
+                    cr.y = far ? row[2] : cr.y + (row[2] - cr.y) * 0.55;
+                  }
                 }
                 break;
               }
@@ -8204,10 +9275,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // 3) The host owns enemy movement; everyone else follows its snapshots.
+        // 3) The host owns enemy movement & crate snapshots; everyone else follows its snapshots.
         if (isHostRef.current && nowMp - lastEnemySnapMs > 100) {
           lastEnemySnapMs = nowMp;
-          const rows: Array<[string, number, number, number, number, number]> = [];
+          const rows: Array<[string, number, number, number, number, number, number, number]> = [];
           for (const en of runtimeEnemies) {
             if (en.isSquished || en.kind === 'turret') continue;
             rows.push([
@@ -8217,10 +9288,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               Math.round(en.vx * 10) / 10,
               Math.round(en.vy * 10) / 10,
               en.facing === 'right' ? 1 : 0,
+              Math.round(en.scaleFactor * 100) / 100,
+              en.isAlert ? 1 : 0,
             ]);
             if (rows.length >= 70) break;
           }
           if (rows.length > 0) mpSend({ k: 'enemies', l: rows });
+        }
+        if (isHostRef.current && isSharedCoopMode && runtimeCrates.length > 0 && nowMp - lastCrateSnapMs > 120) {
+          lastCrateSnapMs = nowMp;
+          const crateRows: Array<[string, number, number, number]> = [];
+          for (const cr of runtimeCrates) {
+            crateRows.push([cr.id, Math.round(cr.x), Math.round(cr.y), cr.broken ? 1 : 0]);
+            if (crateRows.length >= 40) break;
+          }
+          if (crateRows.length > 0) mpSend({ k: 'crates', l: crateRows });
         }
 
         // 4) Players are solid: stand on heads, bump apart, and big players can crush small ones.
@@ -8293,6 +9375,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         return best;
       };
 
+      const isEnemyAuthoritative = !localMpRef.current || isHostRef.current;
+
       for (const enemy of runtimeEnemies) {
         const enemyTarget = getEnemyTarget(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2);
         if (enemy.hitFlashTimer > 0) enemy.hitFlashTimer -= 1;
@@ -8302,7 +9386,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           continue;
         }
 
-        if (enemy.scaleCooldownMs <= 0) {
+        if (!isEnemyAuthoritative) {
+          enemy.walkTimer += Math.abs(enemy.vx) * 0.12 + dt * 2;
+          enemy.spinAngle += enemy.vx * 0.14;
+          if (enemy.kind === 'dragonegg') {
+            enemy.dragonTimerSec = Math.min(enemy.dragonHatchSec ?? 4, (enemy.dragonTimerSec ?? 0) + dt);
+          }
+        }
+
+        if (isEnemyAuthoritative && enemy.scaleCooldownMs <= 0) {
           for (const sb of elements) {
             if (sb.type !== 'scaleblock' || hiddenElementIds.has(sb.id)) continue;
             if (
@@ -8334,330 +9426,467 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const dy = enemyTarget.y - enemyCenterY;
         const dist = Math.hypot(dx, dy);
 
-        if (enemy.kind === 'chaser') {
-          enemy.vy = Math.min(enemy.vy + 0.5, 9.8);
-          const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 220;
+        if (isEnemyAuthoritative) {
+          if (enemy.kind === 'chaser') {
+            enemy.vy = Math.min(enemy.vy + 0.5, 9.8);
+            const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 220;
 
-          if (seesPlayer) {
-            enemy.isAlert = true;
-            enemy.facing = dx > 0 ? 'right' : 'left';
-            const targetVx = (dx > 0 ? 1 : -1) * enemy.chaseSpeed;
-            enemy.vx += (targetVx - enemy.vx) * 0.14;
-          } else {
-            enemy.isAlert = false;
+            if (seesPlayer) {
+              enemy.isAlert = true;
+              enemy.facing = dx > 0 ? 'right' : 'left';
+              const targetVx = (dx > 0 ? 1 : -1) * enemy.chaseSpeed;
+              enemy.vx += (targetVx - enemy.vx) * 0.14;
+            } else {
+              enemy.isAlert = false;
+              const minX = enemy.patrolStartX - enemy.patrolRange / 2;
+              const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
+              if (enemy.x <= minX) enemy.facing = 'right';
+              else if (enemy.x >= maxX) enemy.facing = 'left';
+              const patrolSpeed = Math.min(1.2, enemy.chaseSpeed * 0.45);
+              enemy.vx = enemy.facing === 'right' ? patrolSpeed : -patrolSpeed;
+            }
+
+            enemy.x += enemy.vx;
+            enemy.walkTimer += Math.abs(enemy.vx) * 0.15;
+
+            for (const block of solidBlocks) {
+              if (
+                enemy.x < block.x + block.width &&
+                enemy.x + enemy.width > block.x &&
+                enemy.y < block.y + block.height &&
+                enemy.y + enemy.height > block.y
+              ) {
+                if (enemy.vx > 0) {
+                  enemy.x = block.x - enemy.width;
+                  if (enemy.isAlert && enemy.isGrounded && enemyTarget.y < enemy.y) {
+                    enemy.vy = -7.5;
+                    enemy.isGrounded = false;
+                  } else {
+                    enemy.facing = 'left';
+                  }
+                } else if (enemy.vx < 0) {
+                  enemy.x = block.x + block.width;
+                  if (enemy.isAlert && enemy.isGrounded && enemyTarget.y < enemy.y) {
+                    enemy.vy = -7.5;
+                    enemy.isGrounded = false;
+                  } else {
+                    enemy.facing = 'right';
+                  }
+                }
+                enemy.vx = 0;
+              }
+            }
+
+            enemy.y += enemy.vy;
+            enemy.isGrounded = false;
+            for (const block of solidBlocks) {
+              if (
+                enemy.x < block.x + block.width &&
+                enemy.x + enemy.width > block.x &&
+                enemy.y < block.y + block.height &&
+                enemy.y + enemy.height > block.y
+              ) {
+                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 6) {
+                  enemy.y = block.y - enemy.height;
+                  enemy.vy = 0;
+                  enemy.isGrounded = true;
+                } else if (enemy.vy < 0) {
+                  enemy.y = block.y + block.height;
+                  enemy.vy = 0;
+                }
+              }
+            }
+          } else if (enemy.kind === 'hopper') {
+            enemy.vy = Math.min(enemy.vy + 0.48, 10.5);
+            enemy.walkTimer += dt * 4;
+            const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 260;
+            enemy.isAlert = seesPlayer;
+
+            if (enemy.isGrounded) {
+              enemy.vx *= 0.72;
+              enemy.hopCooldownMs -= dtMs;
+              if (enemy.hopCooldownMs <= 0) {
+                enemy.hopCooldownMs = seesPlayer ? 360 : 620;
+                if (seesPlayer) {
+                  enemy.facing = dx >= 0 ? 'right' : 'left';
+                } else {
+                  const minX = enemy.patrolStartX - enemy.patrolRange / 2;
+                  const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
+                  if (enemy.x <= minX) enemy.facing = 'right';
+                  else if (enemy.x >= maxX) enemy.facing = 'left';
+                }
+                enemy.vy = -9.4;
+                enemy.vx = (enemy.facing === 'right' ? 1 : -1) * Math.min(4.2, enemy.chaseSpeed * 1.15);
+                enemy.isGrounded = false;
+              }
+            }
+
+            enemy.x += enemy.vx;
+            for (const block of solidBlocks) {
+              if (
+                enemy.x < block.x + block.width &&
+                enemy.x + enemy.width > block.x &&
+                enemy.y < block.y + block.height &&
+                enemy.y + enemy.height > block.y
+              ) {
+                if (enemy.vx > 0) {
+                  enemy.x = block.x - enemy.width;
+                  enemy.facing = 'left';
+                } else if (enemy.vx < 0) {
+                  enemy.x = block.x + block.width;
+                  enemy.facing = 'right';
+                }
+                enemy.vx = -enemy.vx * 0.5;
+              }
+            }
+
+            enemy.y += enemy.vy;
+            enemy.isGrounded = false;
+            for (const block of solidBlocks) {
+              if (
+                enemy.x < block.x + block.width &&
+                enemy.x + enemy.width > block.x &&
+                enemy.y < block.y + block.height &&
+                enemy.y + enemy.height > block.y
+              ) {
+                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 8) {
+                  enemy.y = block.y - enemy.height;
+                  enemy.vy = 0;
+                  enemy.isGrounded = true;
+                } else if (enemy.vy < 0) {
+                  enemy.y = block.y + block.height;
+                  enemy.vy = 0;
+                }
+              }
+            }
+          } else if (enemy.kind === 'flyer') {
+            enemy.walkTimer += dt;
+            const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange;
+            enemy.isAlert = seesPlayer;
+            if (seesPlayer && dist > 1) {
+              enemy.facing = dx >= 0 ? 'right' : 'left';
+              const speed = Math.min(3.4, enemy.chaseSpeed * 0.85);
+              const targetVx = (dx / dist) * speed;
+              const targetVy = (dy / dist) * speed;
+              enemy.vx += (targetVx - enemy.vx) * 0.1;
+              enemy.vy += (targetVy - enemy.vy) * 0.1;
+            } else {
+              const minX = enemy.patrolStartX - enemy.patrolRange / 2;
+              const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
+              if (enemy.x <= minX) enemy.facing = 'right';
+              else if (enemy.x >= maxX) enemy.facing = 'left';
+              const patrolSpeed = Math.min(1.5, enemy.chaseSpeed * 0.55);
+              enemy.vx = enemy.facing === 'right' ? patrolSpeed : -patrolSpeed;
+              const hoverTargetY = enemy.initialY + Math.sin(enemy.walkTimer * 3) * 14;
+              enemy.vy = (hoverTargetY - enemy.y) * 0.12;
+            }
+            enemy.x += enemy.vx;
+            enemy.y += enemy.vy;
+          } else if (enemy.kind === 'turret') {
+            const turretMuzzleOriginY = enemy.y + enemy.height * 0.44;
+            const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange;
+            enemy.isAlert = seesPlayer;
+            if (seesPlayer) {
+              enemy.aimAngle = Math.atan2(enemyTarget.y - turretMuzzleOriginY, enemyTarget.x - enemyCenterX);
+              enemy.fireCooldownMs -= dtMs;
+              if (enemy.fireCooldownMs <= 0) {
+                enemy.fireCooldownMs = enemy.fireIntervalMs;
+                const boltSpeed = 5.2;
+                const px = enemyCenterX + Math.cos(enemy.aimAngle) * (enemy.width * 0.55);
+                const py = turretMuzzleOriginY + Math.sin(enemy.aimAngle) * (enemy.width * 0.55);
+                const pvx = Math.cos(enemy.aimAngle) * boltSpeed;
+                const pvy = Math.sin(enemy.aimAngle) * boltSpeed;
+                enemyProjectiles.push({
+                  x: px,
+                  y: py,
+                  vx: pvx,
+                  vy: pvy,
+                  radius: 5,
+                  life: 165,
+                  sourceEnemyId: enemy.id,
+                  kind: 'plasma',
+                });
+                if (localMpRef.current && isHostRef.current) {
+                  mpSend({ k: 'proj', x: Math.round(px), y: Math.round(py), vx: Math.round(pvx * 100) / 100, vy: Math.round(pvy * 100) / 100, r: 5, l: 165, sid: enemy.id, bk: 'plasma' });
+                }
+              }
+            } else {
+              enemy.fireCooldownMs = Math.min(enemy.fireCooldownMs, 500);
+            }
+          } else if (enemy.kind === 'spikeball') {
+            enemy.vy = Math.min(enemy.vy + 0.52, 10);
             const minX = enemy.patrolStartX - enemy.patrolRange / 2;
             const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
             if (enemy.x <= minX) enemy.facing = 'right';
             else if (enemy.x >= maxX) enemy.facing = 'left';
-            const patrolSpeed = Math.min(1.2, enemy.chaseSpeed * 0.45);
-            enemy.vx = enemy.facing === 'right' ? patrolSpeed : -patrolSpeed;
-          }
+            enemy.vx = (enemy.facing === 'right' ? 1 : -1) * enemy.chaseSpeed;
+            enemy.x += enemy.vx;
+            enemy.spinAngle += enemy.vx * 0.14;
 
-          enemy.x += enemy.vx;
-          enemy.walkTimer += Math.abs(enemy.vx) * 0.15;
-
-          for (const block of solidBlocks) {
-            if (
-              enemy.x < block.x + block.width &&
-              enemy.x + enemy.width > block.x &&
-              enemy.y < block.y + block.height &&
-              enemy.y + enemy.height > block.y
-            ) {
-              if (enemy.vx > 0) {
-                enemy.x = block.x - enemy.width;
-                if (enemy.isAlert && enemy.isGrounded && enemyTarget.y < enemy.y) {
-                  enemy.vy = -7.5;
-                  enemy.isGrounded = false;
-                } else {
+            for (const block of solidBlocks) {
+              if (
+                enemy.x < block.x + block.width &&
+                enemy.x + enemy.width > block.x &&
+                enemy.y < block.y + block.height &&
+                enemy.y + enemy.height > block.y
+              ) {
+                if (enemy.vx > 0) {
+                  enemy.x = block.x - enemy.width;
                   enemy.facing = 'left';
-                }
-              } else if (enemy.vx < 0) {
-                enemy.x = block.x + block.width;
-                if (enemy.isAlert && enemy.isGrounded && enemyTarget.y < enemy.y) {
-                  enemy.vy = -7.5;
-                  enemy.isGrounded = false;
-                } else {
+                } else if (enemy.vx < 0) {
+                  enemy.x = block.x + block.width;
                   enemy.facing = 'right';
                 }
               }
-              enemy.vx = 0;
             }
-          }
 
-          enemy.y += enemy.vy;
-          enemy.isGrounded = false;
-          for (const block of solidBlocks) {
-            if (
-              enemy.x < block.x + block.width &&
-              enemy.x + enemy.width > block.x &&
-              enemy.y < block.y + block.height &&
-              enemy.y + enemy.height > block.y
-            ) {
-              if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 6) {
-                enemy.y = block.y - enemy.height;
-                enemy.vy = 0;
-                enemy.isGrounded = true;
-              } else if (enemy.vy < 0) {
-                enemy.y = block.y + block.height;
-                enemy.vy = 0;
+            enemy.y += enemy.vy;
+            enemy.isGrounded = false;
+            for (const block of solidBlocks) {
+              if (
+                enemy.x < block.x + block.width &&
+                enemy.x + enemy.width > block.x &&
+                enemy.y < block.y + block.height &&
+                enemy.y + enemy.height > block.y
+              ) {
+                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 8) {
+                  enemy.y = block.y - enemy.height;
+                  enemy.vy = 0;
+                  enemy.isGrounded = true;
+                } else if (enemy.vy < 0) {
+                  enemy.y = block.y + block.height;
+                  enemy.vy = 0;
+                }
               }
             }
-          }
-        } else if (enemy.kind === 'hopper') {
-          enemy.vy = Math.min(enemy.vy + 0.48, 10.5);
-          enemy.walkTimer += dt * 4;
-          const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 260;
-          enemy.isAlert = seesPlayer;
-
-          if (enemy.isGrounded) {
-            enemy.vx *= 0.72;
-            enemy.hopCooldownMs -= dtMs;
-            if (enemy.hopCooldownMs <= 0) {
-              enemy.hopCooldownMs = seesPlayer ? 360 : 620;
-              if (seesPlayer) {
-                enemy.facing = dx >= 0 ? 'right' : 'left';
-              } else {
-                const minX = enemy.patrolStartX - enemy.patrolRange / 2;
-                const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
-                if (enemy.x <= minX) enemy.facing = 'right';
-                else if (enemy.x >= maxX) enemy.facing = 'left';
+          } else if (enemy.kind === 'boss') {
+            enemy.vy = Math.min(enemy.vy + 0.48, 10.5);
+            enemy.walkTimer += dt * 3;
+            const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 320;
+            enemy.isAlert = seesPlayer;
+            if (seesPlayer) {
+              enemy.facing = dx >= 0 ? 'right' : 'left';
+              const targetVx = (dx > 0 ? 1 : -1) * Math.min(3.5, enemy.chaseSpeed);
+              enemy.vx += (targetVx - enemy.vx) * 0.12;
+              enemy.hopCooldownMs -= dtMs;
+              if (enemy.isGrounded && enemy.hopCooldownMs <= 0) {
+                enemy.hopCooldownMs = 1550;
+                enemy.vy = -8.6;
+                enemy.isGrounded = false;
               }
-              enemy.vy = -9.4;
-              enemy.vx = (enemy.facing === 'right' ? 1 : -1) * Math.min(4.2, enemy.chaseSpeed * 1.15);
-              enemy.isGrounded = false;
-            }
-          }
-
-          enemy.x += enemy.vx;
-          for (const block of solidBlocks) {
-            if (
-              enemy.x < block.x + block.width &&
-              enemy.x + enemy.width > block.x &&
-              enemy.y < block.y + block.height &&
-              enemy.y + enemy.height > block.y
-            ) {
-              if (enemy.vx > 0) {
-                enemy.x = block.x - enemy.width;
-                enemy.facing = 'left';
-              } else if (enemy.vx < 0) {
-                enemy.x = block.x + block.width;
-                enemy.facing = 'right';
+              enemy.fireCooldownMs -= dtMs;
+              if (enemy.fireCooldownMs <= 0) {
+                enemy.fireCooldownMs = enemy.fireIntervalMs || 2200;
+                const aim = Math.atan2(enemyTarget.y - enemyCenterY, enemyTarget.x - enemyCenterX);
+                const boltSpeed = 4.8;
+                const px = enemyCenterX + Math.cos(aim) * (enemy.width * 0.55);
+                const py = enemyCenterY + Math.sin(aim) * (enemy.height * 0.35);
+                const pvx = Math.cos(aim) * boltSpeed;
+                const pvy = Math.sin(aim) * boltSpeed;
+                enemyProjectiles.push({
+                  x: px,
+                  y: py,
+                  vx: pvx,
+                  vy: pvy,
+                  radius: 6,
+                  life: 185,
+                  sourceEnemyId: enemy.id,
+                  kind: 'plasma',
+                });
+                if (localMpRef.current && isHostRef.current) {
+                  mpSend({ k: 'proj', x: Math.round(px), y: Math.round(py), vx: Math.round(pvx * 100) / 100, vy: Math.round(pvy * 100) / 100, r: 6, l: 185, sid: enemy.id, bk: 'plasma' });
+                }
               }
-              enemy.vx = -enemy.vx * 0.5;
+            } else {
+              const minX = enemy.patrolStartX - enemy.patrolRange / 2;
+              const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
+              if (enemy.x <= minX) enemy.facing = 'right';
+              else if (enemy.x >= maxX) enemy.facing = 'left';
+              enemy.vx = (enemy.facing === 'right' ? 1 : -1) * Math.min(1.4, enemy.chaseSpeed * 0.55);
             }
-          }
 
-          enemy.y += enemy.vy;
-          enemy.isGrounded = false;
-          for (const block of solidBlocks) {
-            if (
-              enemy.x < block.x + block.width &&
-              enemy.x + enemy.width > block.x &&
-              enemy.y < block.y + block.height &&
-              enemy.y + enemy.height > block.y
-            ) {
-              if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 8) {
-                enemy.y = block.y - enemy.height;
-                enemy.vy = 0;
-                enemy.isGrounded = true;
-              } else if (enemy.vy < 0) {
-                enemy.y = block.y + block.height;
-                enemy.vy = 0;
-              }
-            }
-          }
-        } else if (enemy.kind === 'flyer') {
-          enemy.walkTimer += dt;
-          const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange;
-          enemy.isAlert = seesPlayer;
-          if (seesPlayer && dist > 1) {
-            enemy.facing = dx >= 0 ? 'right' : 'left';
-            const speed = Math.min(3.4, enemy.chaseSpeed * 0.85);
-            const targetVx = (dx / dist) * speed;
-            const targetVy = (dy / dist) * speed;
-            enemy.vx += (targetVx - enemy.vx) * 0.1;
-            enemy.vy += (targetVy - enemy.vy) * 0.1;
-          } else {
-            const minX = enemy.patrolStartX - enemy.patrolRange / 2;
-            const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
-            if (enemy.x <= minX) enemy.facing = 'right';
-            else if (enemy.x >= maxX) enemy.facing = 'left';
-            const patrolSpeed = Math.min(1.5, enemy.chaseSpeed * 0.55);
-            enemy.vx = enemy.facing === 'right' ? patrolSpeed : -patrolSpeed;
-            const hoverTargetY = enemy.initialY + Math.sin(enemy.walkTimer * 3) * 14;
-            enemy.vy = (hoverTargetY - enemy.y) * 0.12;
-          }
-          enemy.x += enemy.vx;
-          enemy.y += enemy.vy;
-        } else if (enemy.kind === 'turret') {
-          const turretMuzzleOriginY = enemy.y + enemy.height * 0.44;
-          const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange;
-          enemy.isAlert = seesPlayer;
-          if (seesPlayer) {
-            enemy.aimAngle = Math.atan2(enemyTarget.y - turretMuzzleOriginY, enemyTarget.x - enemyCenterX);
-            enemy.fireCooldownMs -= dtMs;
-            if (enemy.fireCooldownMs <= 0) {
-              enemy.fireCooldownMs = enemy.fireIntervalMs;
-              const boltSpeed = 5.2;
-              enemyProjectiles.push({
-                x: enemyCenterX + Math.cos(enemy.aimAngle) * (enemy.width * 0.55),
-                y: turretMuzzleOriginY + Math.sin(enemy.aimAngle) * (enemy.width * 0.55),
-                vx: Math.cos(enemy.aimAngle) * boltSpeed,
-                vy: Math.sin(enemy.aimAngle) * boltSpeed,
-                radius: 5,
-                life: 165,
-                sourceEnemyId: enemy.id,
-              });
-            }
-          } else {
-            enemy.fireCooldownMs = Math.min(enemy.fireCooldownMs, 500);
-          }
-        } else if (enemy.kind === 'spikeball') {
-          enemy.vy = Math.min(enemy.vy + 0.52, 10);
-          const minX = enemy.patrolStartX - enemy.patrolRange / 2;
-          const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
-          if (enemy.x <= minX) enemy.facing = 'right';
-          else if (enemy.x >= maxX) enemy.facing = 'left';
-          enemy.vx = (enemy.facing === 'right' ? 1 : -1) * enemy.chaseSpeed;
-          enemy.x += enemy.vx;
-          enemy.spinAngle += enemy.vx * 0.14;
-
-          for (const block of solidBlocks) {
-            if (
-              enemy.x < block.x + block.width &&
-              enemy.x + enemy.width > block.x &&
-              enemy.y < block.y + block.height &&
-              enemy.y + enemy.height > block.y
-            ) {
-              if (enemy.vx > 0) {
-                enemy.x = block.x - enemy.width;
-                enemy.facing = 'left';
-              } else if (enemy.vx < 0) {
-                enemy.x = block.x + block.width;
-                enemy.facing = 'right';
+            enemy.x += enemy.vx;
+            for (const block of solidBlocks) {
+              if (
+                enemy.x < block.x + block.width &&
+                enemy.x + enemy.width > block.x &&
+                enemy.y < block.y + block.height &&
+                enemy.y + enemy.height > block.y
+              ) {
+                if (enemy.vx > 0) {
+                  enemy.x = block.x - enemy.width;
+                  enemy.facing = 'left';
+                } else if (enemy.vx < 0) {
+                  enemy.x = block.x + block.width;
+                  enemy.facing = 'right';
+                }
+                enemy.vx = 0;
               }
             }
-          }
 
-          enemy.y += enemy.vy;
-          enemy.isGrounded = false;
-          for (const block of solidBlocks) {
-            if (
-              enemy.x < block.x + block.width &&
-              enemy.x + enemy.width > block.x &&
-              enemy.y < block.y + block.height &&
-              enemy.y + enemy.height > block.y
-            ) {
-              if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 8) {
-                enemy.y = block.y - enemy.height;
-                enemy.vy = 0;
-                enemy.isGrounded = true;
-              } else if (enemy.vy < 0) {
-                enemy.y = block.y + block.height;
-                enemy.vy = 0;
+            enemy.y += enemy.vy;
+            enemy.isGrounded = false;
+            for (const block of solidBlocks) {
+              if (
+                enemy.x < block.x + block.width &&
+                enemy.x + enemy.width > block.x &&
+                enemy.y < block.y + block.height &&
+                enemy.y + enemy.height > block.y
+              ) {
+                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 10) {
+                  enemy.y = block.y - enemy.height;
+                  enemy.vy = 0;
+                  enemy.isGrounded = true;
+                } else if (enemy.vy < 0) {
+                  enemy.y = block.y + block.height;
+                  enemy.vy = 0;
+                }
               }
             }
-          }
-        } else if (enemy.kind === 'boss') {
-          enemy.vy = Math.min(enemy.vy + 0.48, 10.5);
-          enemy.walkTimer += dt * 3;
-          const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 320;
-          enemy.isAlert = seesPlayer;
-          if (seesPlayer) {
-            enemy.facing = dx >= 0 ? 'right' : 'left';
-            const targetVx = (dx > 0 ? 1 : -1) * Math.min(3.5, enemy.chaseSpeed);
-            enemy.vx += (targetVx - enemy.vx) * 0.12;
-            enemy.hopCooldownMs -= dtMs;
-            if (enemy.isGrounded && enemy.hopCooldownMs <= 0) {
-              enemy.hopCooldownMs = 1550;
-              enemy.vy = -8.6;
-              enemy.isGrounded = false;
-            }
-            enemy.fireCooldownMs -= dtMs;
-            if (enemy.fireCooldownMs <= 0) {
-              enemy.fireCooldownMs = enemy.fireIntervalMs || 2200;
-              const aim = Math.atan2(enemyTarget.y - enemyCenterY, enemyTarget.x - enemyCenterX);
-              const boltSpeed = 4.8;
-              enemyProjectiles.push({
-                x: enemyCenterX + Math.cos(aim) * (enemy.width * 0.55),
-                y: enemyCenterY + Math.sin(aim) * (enemy.height * 0.35),
-                vx: Math.cos(aim) * boltSpeed,
-                vy: Math.sin(aim) * boltSpeed,
-                radius: 6,
-                life: 185,
-                sourceEnemyId: enemy.id,
-              });
-            }
-          } else {
-            const minX = enemy.patrolStartX - enemy.patrolRange / 2;
-            const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
-            if (enemy.x <= minX) enemy.facing = 'right';
-            else if (enemy.x >= maxX) enemy.facing = 'left';
-            enemy.vx = (enemy.facing === 'right' ? 1 : -1) * Math.min(1.4, enemy.chaseSpeed * 0.55);
-          }
-
-          enemy.x += enemy.vx;
-          for (const block of solidBlocks) {
-            if (
-              enemy.x < block.x + block.width &&
-              enemy.x + enemy.width > block.x &&
-              enemy.y < block.y + block.height &&
-              enemy.y + enemy.height > block.y
-            ) {
-              if (enemy.vx > 0) {
-                enemy.x = block.x - enemy.width;
-                enemy.facing = 'left';
-              } else if (enemy.vx < 0) {
-                enemy.x = block.x + block.width;
-                enemy.facing = 'right';
-              }
-              enemy.vx = 0;
-            }
-          }
-
-          enemy.y += enemy.vy;
-          enemy.isGrounded = false;
-          for (const block of solidBlocks) {
-            if (
-              enemy.x < block.x + block.width &&
-              enemy.x + enemy.width > block.x &&
-              enemy.y < block.y + block.height &&
-              enemy.y + enemy.height > block.y
-            ) {
-              if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 10) {
-                enemy.y = block.y - enemy.height;
-                enemy.vy = 0;
-                enemy.isGrounded = true;
-              } else if (enemy.vy < 0) {
-                enemy.y = block.y + block.height;
-                enemy.vy = 0;
+          } else if (enemy.kind === 'dragonegg') {
+            enemy.vy = Math.min(enemy.vy + 0.5, 10);
+            enemy.y += enemy.vy;
+            enemy.isGrounded = false;
+            for (const block of solidBlocks) {
+              if (
+                enemy.x < block.x + block.width &&
+                enemy.x + enemy.width > block.x &&
+                enemy.y < block.y + block.height &&
+                enemy.y + enemy.height > block.y
+              ) {
+                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 10) {
+                  enemy.y = block.y - enemy.height;
+                  enemy.vy = 0;
+                  enemy.isGrounded = true;
+                } else if (enemy.vy < 0) {
+                  enemy.y = block.y + block.height;
+                  enemy.vy = 0;
+                }
               }
             }
-          }
-        }
+            const hatchTarget = Math.max(0.5, enemy.dragonHatchSec ?? 4);
+            enemy.dragonTimerSec = (enemy.dragonTimerSec ?? 0) + dt;
+            if (enemy.dragonTimerSec >= hatchTarget) {
+              const pref = enemy.dragonPreferredBreath;
+              const chosen: DragonBreathType =
+                pref && pref !== 'random'
+                  ? pref
+                  : (['ice', 'fire', 'rock'][Math.floor(Math.random() * 3)] as DragonBreathType);
+              const newW = Math.max(12, Math.round(44 * enemy.scaleFactor));
+              const newH = Math.max(12, Math.round(38 * enemy.scaleFactor));
+              enemy.y -= newH - enemy.height;
+              enemy.x -= (newW - enemy.width) / 2;
+              enemy.kind = 'dragon';
+              enemy.baseWidth = 44;
+              enemy.baseHeight = 38;
+              enemy.width = newW;
+              enemy.height = newH;
+              enemy.hp = 40;
+              enemy.maxHp = 40;
+              enemy.dragonBreath = chosen;
+              enemy.vy = -4.2;
+              enemy.fireCooldownMs = 1100;
+              enemy.facing = dx >= 0 ? 'right' : 'left';
+              spawnDeathParticles(
+                enemy.x + enemy.width / 2,
+                enemy.y + enemy.height / 2,
+                chosen === 'ice' ? '#38bdf8' : chosen === 'rock' ? '#a8a29e' : '#f97316'
+              );
+              sounds.playPipeCrack();
+              if (localMpRef.current && isHostRef.current) {
+                mpSend({ k: 'dragon_hatch', id: enemy.id, breath: chosen });
+              }
+            }
+          } else if (enemy.kind === 'dragon') {
+            enemy.walkTimer += dt * 1.4;
+            const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange;
+            enemy.isAlert = seesPlayer;
+            if (seesPlayer && dist > 1) {
+              enemy.facing = dx >= 0 ? 'right' : 'left';
+              const hoverOffsetY = Math.sin(enemy.walkTimer * 2.8) * 28 - 44;
+              const aimDx = enemyTarget.x - enemyCenterX;
+              const aimDy = enemyTarget.y + hoverOffsetY - enemyCenterY;
+              const aimDist = Math.hypot(aimDx, aimDy) || 1;
+              const speed = Math.min(3.2, enemy.chaseSpeed * 0.9);
+              enemy.vx += ((aimDx / aimDist) * speed - enemy.vx) * 0.08;
+              enemy.vy += ((aimDy / aimDist) * speed - enemy.vy) * 0.08;
 
-        // Black Hole gravity pull & singularity crush on enemies
-        for (const bh of elements) {
-          if (bh.type !== 'blackhole' || hiddenElementIds.has(bh.id)) continue;
-          const bhCx = bh.x + bh.width / 2;
-          const bhCy = bh.y + bh.height / 2;
-          const eCx = enemy.x + enemy.width / 2;
-          const eCy = enemy.y + enemy.height / 2;
-          const bdx = bhCx - eCx;
-          const bdy = bhCy - eCy;
-          const bdist = Math.hypot(bdx, bdy);
-          const coreRadius = Math.min(bh.width, bh.height) * 0.34 + 4;
-          if (bdist <= coreRadius && enemy.kind !== 'boss') {
-            onEnemyDefeated(enemy);
-            break;
+              enemy.fireCooldownMs -= dtMs;
+              if (enemy.fireCooldownMs <= 0) {
+                const breath: DragonBreathType = enemy.dragonBreath || 'fire';
+                enemy.fireCooldownMs = enemy.fireIntervalMs || 2000;
+                const aim = Math.atan2(enemyTarget.y - enemyCenterY, enemyTarget.x - enemyCenterX);
+                const boltSpeed = breath === 'rock' ? 4.6 : breath === 'ice' ? 5.1 : 5.6;
+                const px = enemyCenterX + Math.cos(aim) * (enemy.width * 0.52);
+                const py = enemyCenterY + Math.sin(aim) * (enemy.height * 0.35);
+                const pvx = Math.cos(aim) * boltSpeed;
+                const pvy = breath === 'rock' ? Math.sin(aim) * boltSpeed - 2.6 : Math.sin(aim) * boltSpeed;
+                const rad = breath === 'rock' ? 7 : 6;
+                const life = breath === 'rock' ? 210 : 175;
+                const bounces = breath === 'rock' ? 2 : 0;
+                enemyProjectiles.push({
+                  x: px,
+                  y: py,
+                  vx: pvx,
+                  vy: pvy,
+                  radius: rad,
+                  life,
+                  sourceEnemyId: enemy.id,
+                  kind: breath,
+                  bouncesLeft: bounces,
+                });
+                if (localMpRef.current && isHostRef.current) {
+                  mpSend({
+                    k: 'proj',
+                    x: Math.round(px),
+                    y: Math.round(py),
+                    vx: Math.round(pvx * 100) / 100,
+                    vy: Math.round(pvy * 100) / 100,
+                    r: rad,
+                    l: life,
+                    sid: enemy.id,
+                    bk: breath,
+                    b: bounces,
+                  });
+                }
+              }
+            } else {
+              const minX = enemy.patrolStartX - enemy.patrolRange / 2;
+              const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
+              if (enemy.x <= minX) enemy.facing = 'right';
+              else if (enemy.x >= maxX) enemy.facing = 'left';
+              const patrolSpeed = Math.min(1.6, enemy.chaseSpeed * 0.6);
+              enemy.vx = enemy.facing === 'right' ? patrolSpeed : -patrolSpeed;
+              const hoverTargetY = enemy.initialY - 22 + Math.sin(enemy.walkTimer * 2.5) * 16;
+              enemy.vy = (hoverTargetY - enemy.y) * 0.12;
+            }
+            enemy.x += enemy.vx;
+            enemy.y += enemy.vy;
           }
-          const pullRadius = Math.max(60, bh.blackHoleRadius ?? 160);
-          if (bdist > 4 && bdist <= pullRadius) {
-            const strength = Math.max(80, bh.blackHoleStrength ?? 420);
-            const falloff = 1 - bdist / pullRadius;
-            const pull = (strength / 420) * 1.45 * (0.3 + 0.7 * falloff * falloff) * (dt * 60);
-            enemy.x += (bdx / bdist) * pull;
-            enemy.y += (bdy / bdist) * pull;
+
+          // Black Hole gravity pull & singularity crush on enemies
+          for (const bh of elements) {
+            if (bh.type !== 'blackhole' || hiddenElementIds.has(bh.id)) continue;
+            const bhCx = bh.x + bh.width / 2;
+            const bhCy = bh.y + bh.height / 2;
+            const eCx = enemy.x + enemy.width / 2;
+            const eCy = enemy.y + enemy.height / 2;
+            const bdx = bhCx - eCx;
+            const bdy = bhCy - eCy;
+            const bdist = Math.hypot(bdx, bdy);
+            const coreRadius = Math.min(bh.width, bh.height) * 0.34 + 4;
+            if (bdist <= coreRadius && enemy.kind !== 'boss' && enemy.kind !== 'dragon') {
+              onEnemyDefeated(enemy);
+              break;
+            }
+            const pullRadius = Math.max(60, bh.blackHoleRadius ?? 160);
+            if (bdist > 4 && bdist <= pullRadius) {
+              const strength = Math.max(80, bh.blackHoleStrength ?? 420);
+              const falloff = 1 - bdist / pullRadius;
+              const pull = (strength / 420) * 1.45 * (0.3 + 0.7 * falloff * falloff) * (dt * 60);
+              enemy.x += (bdx / bdist) * pull;
+              enemy.y += (bdy / bdist) * pull;
+            }
           }
         }
         if (enemy.isSquished) continue;
@@ -8672,7 +9901,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + player.height > enemy.y;
 
           if (overlapX && overlapY) {
-            const stompDepth = enemy.kind === 'boss' ? 22 : 16;
+            const stompDepth = enemy.kind === 'boss' || enemy.kind === 'dragon' ? 22 : 16;
             const canStomp =
               enemy.kind !== 'spikeball' &&
               (gravityDir === 1
@@ -8680,7 +9909,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 : player.vy < 0 && player.y >= enemy.y + enemy.height - stompDepth);
 
             if (canStomp) {
-              player.vy = (enemy.kind === 'boss' ? -11.5 : -10.5) * gravityDir;
+              player.vy = (enemy.kind === 'boss' || enemy.kind === 'dragon' ? -11.5 : -10.5) * gravityDir;
               if (gravityDir === 1) {
                 player.y = enemy.y - player.height - 2;
               } else {
@@ -8690,8 +9919,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               player.squashX = 1.35;
               player.squashY = 0.7;
 
-              if (enemy.kind === 'boss') {
-                const stompDmg = 30;
+              if (enemy.kind === 'boss' || enemy.kind === 'dragon') {
+                const stompDmg = enemy.kind === 'boss' ? 30 : 20;
                 enemy.hp = Math.max(0, enemy.hp - stompDmg);
                 enemy.hitFlashTimer = 14;
                 screenShake = 5;
@@ -8704,6 +9933,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   life: 0,
                   maxLife: 32,
                 });
+                if (localMpRef.current && !isHostRef.current) {
+                  mpSend({ k: 'enemy_hit', id: enemy.id, dmg: stompDmg });
+                }
                 if (enemy.hp <= 0) {
                   onEnemyDefeated(enemy);
                 } else {
@@ -8712,6 +9944,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               } else {
                 onEnemyDefeated(enemy);
               }
+            } else if (enemy.kind === 'dragonegg') {
+              if (player.x + player.width / 2 < enemy.x + enemy.width / 2) {
+                player.x = enemy.x - player.width;
+              } else {
+                player.x = enemy.x + enemy.width;
+              }
+              player.vx = 0;
             } else {
               triggerDeath(
                 'spike',
@@ -8722,9 +9961,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      // Update Turret Plasma Projectiles
+      // Update Turret & Dragon Breath Projectiles
       for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
         const bolt = enemyProjectiles[i];
+        if (bolt.kind === 'rock') {
+          bolt.vy = Math.min(bolt.vy + 0.16, 8.5);
+        }
         bolt.x += bolt.vx;
         bolt.y += bolt.vy;
         bolt.life -= 1;
@@ -8739,7 +9981,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               bolt.y + bolt.radius > block.y &&
               bolt.y - bolt.radius < block.y + block.height
             ) {
-              removeBolt = true;
+              if (bolt.kind === 'rock' && (bolt.bouncesLeft ?? 0) > 0) {
+                bolt.bouncesLeft = (bolt.bouncesLeft ?? 0) - 1;
+                bolt.y = block.y - bolt.radius - 1;
+                bolt.vy = -Math.max(4.4, Math.abs(bolt.vy) * 0.72);
+              } else {
+                removeBolt = true;
+              }
               break;
             }
           }
@@ -10442,6 +11690,35 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             enemy.facing === 'right' ? 1 : -1,
             enemy.hasKey
           );
+        } else if (enemy.kind === 'dragonegg') {
+          const hatchProg = Math.min(
+            1,
+            (enemy.dragonTimerSec ?? 0) / Math.max(0.5, enemy.dragonHatchSec ?? 4)
+          );
+          drawDragonEggEnemy(
+            ctx,
+            enemy.x,
+            enemy.y,
+            enemy.width,
+            enemy.height,
+            hatchProg,
+            enemy.dragonPreferredBreath || 'random',
+            animSec
+          );
+        } else if (enemy.kind === 'dragon') {
+          drawDragonEnemy(
+            ctx,
+            enemy.x,
+            enemy.y,
+            enemy.width,
+            enemy.height,
+            enemy.facing,
+            enemy.dragonBreath || 'fire',
+            enemy.isAlert,
+            enemy.isSquished,
+            squishRatio,
+            animSec
+          );
         }
 
         const enemySourceElem = elements.find((e) => e.id === enemy.id);
@@ -10503,21 +11780,72 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         ctx.restore();
       }
 
-      // Render Turret Plasma Bolts
+      // Render Turret & Dragon Breath Projectiles
       for (const bolt of enemyProjectiles) {
         ctx.save();
-        ctx.fillStyle = '#f97316';
-        if (!simplifyDetail) {
-          ctx.shadowColor = '#fb923c';
-          ctx.shadowBlur = 8;
+        if (bolt.kind === 'ice') {
+          ctx.fillStyle = '#38bdf8';
+          if (!simplifyDetail) {
+            ctx.shadowColor = '#bae6fd';
+            ctx.shadowBlur = 9;
+          }
+          ctx.translate(bolt.x, bolt.y);
+          ctx.rotate(animSec * 5);
+          const r = bolt.radius;
+          ctx.beginPath();
+          ctx.moveTo(0, -r * 1.25);
+          ctx.lineTo(r, 0);
+          ctx.lineTo(0, r * 1.25);
+          ctx.lineTo(-r, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#e0f2fe';
+          ctx.beginPath();
+          ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
+          ctx.fill();
+        } else if (bolt.kind === 'rock') {
+          ctx.translate(bolt.x, bolt.y);
+          ctx.rotate(animSec * 4.5);
+          const r = bolt.radius;
+          ctx.fillStyle = '#78716c';
+          ctx.beginPath();
+          ctx.moveTo(-r * 0.85, -r * 0.45);
+          ctx.lineTo(-r * 0.1, -r);
+          ctx.lineTo(r * 0.9, -r * 0.35);
+          ctx.lineTo(r * 0.65, r * 0.85);
+          ctx.lineTo(-r * 0.65, r * 0.75);
+          ctx.closePath();
+          ctx.fill();
+          ctx.strokeStyle = '#d6d3d1';
+          ctx.lineWidth = 1.2;
+          ctx.stroke();
+        } else if (bolt.kind === 'fire') {
+          ctx.fillStyle = '#ef4444';
+          if (!simplifyDetail) {
+            ctx.shadowColor = '#fb923c';
+            ctx.shadowBlur = 11;
+          }
+          ctx.beginPath();
+          ctx.arc(bolt.x, bolt.y, bolt.radius * 1.1, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#facc15';
+          ctx.beginPath();
+          ctx.arc(bolt.x, bolt.y, bolt.radius * 0.58, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.fillStyle = '#f97316';
+          if (!simplifyDetail) {
+            ctx.shadowColor = '#fb923c';
+            ctx.shadowBlur = 8;
+          }
+          ctx.beginPath();
+          ctx.arc(bolt.x, bolt.y, bolt.radius, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.arc(bolt.x, bolt.y, bolt.radius * 0.5, 0, Math.PI * 2);
+          ctx.fill();
         }
-        ctx.beginPath();
-        ctx.arc(bolt.x, bolt.y, bolt.radius, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#fef08a';
-        ctx.beginPath();
-        ctx.arc(bolt.x, bolt.y, bolt.radius * 0.5, 0, Math.PI * 2);
-        ctx.fill();
         ctx.restore();
       }
 
@@ -11830,6 +13158,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           <div className="px-5 py-2.5 rounded-2xl backdrop-blur-xl bg-black/70 border border-emerald-400/50 shadow-xl flex items-center gap-2 text-white text-xs font-bold">
             <Flag className="w-4 h-4 text-emerald-400" />
             <span>Goal reached! Keep roaming or switch maps anytime.</span>
+          </div>
+        </div>
+      )}
+
+      {/* Race Waiting / Leader HUD Banner */}
+      {party && party.gameMode === 'race' && localFinished && !partyFinishSnapshot.allFinished && !partyResultsTriggeredRef.current && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 text-center">
+          <div className="px-5 py-2.5 rounded-2xl backdrop-blur-2xl bg-white/[0.12] border border-emerald-300/35 shadow-2xl flex items-center gap-3 text-white text-xs font-bold">
+            <CheckCircle2 className="w-4 h-4 text-emerald-300 shrink-0" />
+            <span>
+              You reached the flag! Waiting for others ({partyFinishSnapshot.finishedCount}/{partyFinishSnapshot.totalConnected} finished)
+            </span>
+            <button
+              onClick={() => setRaceGraceExpired(true)}
+              className="px-2.5 py-1 rounded-xl bg-white/15 hover:bg-white/25 border border-white/20 text-[11px] font-bold transition cursor-pointer"
+            >
+              Show Results Now
+            </button>
+          </div>
+        </div>
+      )}
+      {party && party.gameMode === 'race' && !localFinished && party.results?.winnerId && (
+        <div className="absolute top-16 left-1/2 -translate-x-1/2 z-30 pointer-events-none text-center">
+          <div className="px-5 py-2.5 rounded-2xl backdrop-blur-2xl bg-white/[0.12] border border-amber-300/35 shadow-2xl flex items-center gap-2 text-white text-xs font-bold">
+            <Flag className="w-4 h-4 text-amber-300" />
+            <span>
+              {party.results.winnerName || 'A player'} reached the flag! Finish within 15s to claim your spot!
+            </span>
           </div>
         </div>
       )}

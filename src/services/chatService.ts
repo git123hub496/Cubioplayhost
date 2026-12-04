@@ -965,6 +965,19 @@ export function subscribeChatMessages(
   };
 }
 
+const CHAT_COOLDOWN_MS = 1200;
+const CHAT_BURST_WINDOW_MS = 10_000;
+const CHAT_BURST_MAX = 5;
+const CHAT_DUPLICATE_WINDOW_MS = 8_000;
+
+interface ChatRateTracker {
+  lastAt: number;
+  recentTs: number[];
+  lastText: string;
+  lastTextAt: number;
+}
+const chatRateTrackers = new Map<string, ChatRateTracker>();
+
 export async function sendChatMessage(
   roomId: string,
   params: {
@@ -996,6 +1009,48 @@ export async function sendChatMessage(
     } catch {}
   }
   const cleanText = censorMapTitleForDisplay(params.text.trim(), '...').slice(0, 500);
+  const msgType =
+    params.type === 'party_invite' ? 'party_invite' : params.type === 'map_share' ? 'map_share' : 'text';
+
+  if (msgType === 'text' && !cleanText) {
+    throw new Error('Please enter a message.');
+  }
+
+  if (msgType !== 'party_invite') {
+    const nowMs = Date.now();
+    const rateKey = `${roomId}:${senderId}`;
+    const tracker = chatRateTrackers.get(rateKey) || {
+      lastAt: 0,
+      recentTs: [],
+      lastText: '',
+      lastTextAt: 0,
+    };
+    const normalizedText = cleanText.toLowerCase();
+    const recentTs = tracker.recentTs.filter((ts) => nowMs - ts <= CHAT_BURST_WINDOW_MS);
+
+    if (nowMs - tracker.lastAt < CHAT_COOLDOWN_MS) {
+      throw new Error('Slow down! Wait a moment before sending another message.');
+    }
+    if (recentTs.length >= CHAT_BURST_MAX) {
+      throw new Error('Too many messages at once. Please wait a few seconds.');
+    }
+    if (
+      normalizedText &&
+      tracker.lastText === normalizedText &&
+      nowMs - tracker.lastTextAt < CHAT_DUPLICATE_WINDOW_MS
+    ) {
+      throw new Error('Please avoid sending duplicate messages repeatedly.');
+    }
+
+    recentTs.push(nowMs);
+    chatRateTrackers.set(rateKey, {
+      lastAt: nowMs,
+      recentTs,
+      lastText: normalizedText,
+      lastTextAt: nowMs,
+    });
+  }
+
   const nowIso = new Date().toISOString();
   const msgId = `msg_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
 
@@ -1006,8 +1061,7 @@ export async function sendChatMessage(
     senderName,
     ...(senderAvatarJson ? { senderAvatarJson } : {}),
     text: cleanText,
-    type:
-      params.type === 'party_invite' ? 'party_invite' : params.type === 'map_share' ? 'map_share' : 'text',
+    type: msgType,
     ...(params.partyCode ? { partyCode: params.partyCode } : {}),
     ...(params.partyScope ? { partyScope: params.partyScope } : {}),
     ...(params.partyMapTitle ? { partyMapTitle: params.partyMapTitle } : {}),

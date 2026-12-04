@@ -238,7 +238,9 @@ let cloudRoomUnsub: (() => void) | null = null;
 let cloudSignalUnsub: (() => void) | null = null;
 let cloudInputsUnsub: (() => void) | null = null;
 let cloudPositionsUnsub: (() => void) | null = null;
+let cloudEventsUnsub: (() => void) | null = null;
 const processedSignalIds = new Set<string>();
+const processedCloudEventIds = new Set<string>();
 
 type PartyListener = (party: PartyData | null) => void;
 type PeerPosListener = (playerId: string, pos: PlayerPosition) => void;
@@ -380,7 +382,14 @@ function cleanupCloudRoomSubscriptions() {
     } catch {}
     cloudPositionsUnsub = null;
   }
+  if (cloudEventsUnsub) {
+    try {
+      cloudEventsUnsub();
+    } catch {}
+    cloudEventsUnsub = null;
+  }
   processedSignalIds.clear();
+  processedCloudEventIds.clear();
 }
 
 function cleanupAllRtcPeers() {
@@ -1322,6 +1331,24 @@ async function attachCloudRoomListeners(cleanCode: string, ignoreInitialMissing 
       }
     }
   });
+
+  const cloudEventAttachMs = Date.now() - 500;
+  cloudEventsUnsub = onSnapshot(collection(db, 'wifi_rooms', cleanCode, 'events'), (snap) => {
+    for (const ch of snap.docChanges()) {
+      if (ch.type !== 'added') continue;
+      if (processedCloudEventIds.has(ch.doc.id)) continue;
+      processedCloudEventIds.add(ch.doc.id);
+      if (processedCloudEventIds.size > 400) {
+        const first = processedCloudEventIds.values().next().value;
+        if (first) processedCloudEventIds.delete(first);
+      }
+      const data = ch.doc.data();
+      if (!data || Number(data.createdAtMs || 0) < cloudEventAttachMs) continue;
+      const fromId = String(data.playerId || '');
+      if (!fromId || fromId === myId || !data.ev) continue;
+      dispatchWorldEvent(fromId, data.ev as WorldEvent, String(data.eventId || ch.doc.id));
+    }
+  });
 }
 
 function serializeCloudPartyJson(party: PartyData): string {
@@ -1440,11 +1467,49 @@ export function sendWorldEvent(partyCode: string, ev: WorldEvent): void {
       } catch {}
     }
   }
-  // Anyone we could not reach directly gets it through the room server (when there is one).
-  if ((peerIds.length === 0 || reached < peerIds.length) && ws && ws.readyState === WebSocket.OPEN) {
-    ws.send(JSON.stringify({ type: 'world_event', code: cleanCode, playerId: me, eventId, ev }));
+  // Anyone we could not reach directly gets it through the room server or cloud room events.
+  if (peerIds.length === 0 || reached < peerIds.length) {
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      ws.send(JSON.stringify({ type: 'world_event', code: cleanCode, playerId: me, eventId, ev }));
+    } else if (cloudRoomMode && CLOUD_DISCRETE_EVENTS.has(ev.k)) {
+      void (async () => {
+        try {
+          const [{ db }, { doc, setDoc }] = await Promise.all([
+            import('../firebase'),
+            import('firebase/firestore'),
+          ]);
+          await setDoc(doc(db, 'wifi_rooms', cleanCode, 'events', eventId), {
+            playerId: me,
+            eventId,
+            ev,
+            createdAtMs: Date.now(),
+          });
+        } catch {}
+      })();
+    }
   }
 }
+
+const CLOUD_DISCRETE_EVENTS = new Set([
+  'coin',
+  'starcoin',
+  'key',
+  'door',
+  'chest',
+  'switch',
+  'cp',
+  'pickup',
+  'plat',
+  'dragon_hatch',
+  'spawn_enemy',
+  'slime',
+  'scale',
+  'crush',
+  'proj',
+  'enemy',
+  'enemy_hit',
+  'crate_break',
+]);
 
 export function getLivePeerPositions(): Record<string, PlayerPosition> {
   return livePeerPositions;
@@ -2083,30 +2148,35 @@ export async function reportPartyPlayerFinish(
       playerName,
     });
   } else if (activeParty) {
-    const curFinishes = { ...(activeParty.results?.playerFinishes || {}) };
+    const curParty = activeParty;
+    const nowTs = Date.now();
+    const curFinishes = { ...(curParty.results?.playerFinishes || {}) };
     if (!curFinishes[subjectId]) {
-      const rank = Object.keys(curFinishes).length + 1;
       curFinishes[subjectId] = {
         id: subjectId,
         name: playerName,
         finishTime: clearTimeMs,
-        finishedAt: Date.now(),
-        rank,
+        finishedAt: nowTs,
+        rank: Object.keys(curFinishes).length + 1,
       };
     }
-    const sorted = Object.values(curFinishes).sort((a, b) => a.rank - b.rank);
+    const sorted = Object.values(curFinishes).sort((a, b) =>
+      a.finishTime !== b.finishTime ? a.finishTime - b.finishTime : a.finishedAt - b.finishedAt
+    );
+    sorted.forEach((entry, idx) => {
+      curFinishes[entry.id] = { ...entry, rank: idx + 1 };
+    });
     const winner = sorted[0];
     const updated: PartyData = {
-      ...activeParty,
-      status: activeParty.gameMode === 'race' ? 'ended' : activeParty.status,
+      ...curParty,
       results: {
-        winnerId: winner?.id || subjectId,
-        winnerName: winner?.name || playerName,
-        hostFinished: Boolean(curFinishes[activeParty.hostId]),
-        guestFinished: sorted.length > 1,
+        winnerId: curParty.gameMode === 'race' ? winner?.id || subjectId : curParty.results?.winnerId ?? null,
+        winnerName: curParty.gameMode === 'race' ? winner?.name || playerName : curParty.results?.winnerName ?? null,
+        hostFinished: Boolean(curFinishes[curParty.hostId]),
+        guestFinished: Object.keys(curFinishes).some((id) => id !== curParty.hostId),
         playerFinishes: curFinishes,
-        mode: activeParty.gameMode,
-        endedAt: Date.now(),
+        mode: curParty.gameMode,
+        endedAt: nowTs,
       },
       updatedAt: new Date().toISOString(),
     };

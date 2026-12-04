@@ -409,3 +409,229 @@ export function drawCoinVault(
 
   ctx.restore();
 }
+
+export type DragonBreathType = 'ice' | 'fire' | 'rock';
+
+function resolveEggAccent(breathKind: DragonBreathType | 'random' | undefined, animSec: number) {
+  if (breathKind === 'ice') {
+    return { glow: '#38bdf8', core: '#bae6fd', shell: '#0f172a', accent: '#0284c7' };
+  }
+  if (breathKind === 'fire') {
+    return { glow: '#f97316', core: '#fef08a', shell: '#291513', accent: '#dc2626' };
+  }
+  if (breathKind === 'rock') {
+    return { glow: '#f59e0b', core: '#fde68a', shell: '#292524', accent: '#78716c' };
+  }
+  const cycle = Math.floor(animSec * 1.4) % 3;
+  if (cycle === 0) return { glow: '#38bdf8', core: '#bae6fd', shell: '#1e1b4b', accent: '#0284c7' };
+  if (cycle === 1) return { glow: '#f97316', core: '#fef08a', shell: '#291513', accent: '#ea580c' };
+  return { glow: '#f59e0b', core: '#fde68a', shell: '#292524', accent: '#78716c' };
+}
+
+export function drawDragonEggEnemy(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  hatchProgress: number,
+  breathKind: DragonBreathType | 'random' | undefined,
+  animSec: number
+) {
+  const pal = resolveEggAccent(breathKind, animSec);
+  const progress = Math.max(0, Math.min(1, hatchProgress));
+  const shakeFreq = 8 + progress * 24;
+  const wobbleRad = progress > 0.02 ? Math.sin(animSec * shakeFreq) * (0.03 + progress * 0.11) : 0;
+  const cx = x + width / 2;
+  const baseY = y + height;
+
+  ctx.save();
+  // Stone nest base
+  ctx.fillStyle = '#475569';
+  ctx.beginPath();
+  ctx.ellipse(cx, baseY - height * 0.12, width * 0.48, height * 0.13, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#94a3b8';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+
+  ctx.translate(cx, baseY - height * 0.14);
+  ctx.rotate(wobbleRad);
+  ctx.translate(-cx, -(baseY - height * 0.14));
+
+  // Egg silhouette
+  const eggTopY = y + 2;
+  const eggMidY = y + height * 0.56;
+  const eggBotY = baseY - height * 0.08;
+  const halfW = width * 0.42;
+
+  const eggGrad = ctx.createRadialGradient(
+    cx - halfW * 0.25,
+    y + height * 0.34,
+    2,
+    cx,
+    eggMidY,
+    Math.max(width, height) * 0.65
+  );
+  eggGrad.addColorStop(0, '#475569');
+  eggGrad.addColorStop(0.55, pal.shell);
+  eggGrad.addColorStop(1, '#090d16');
+
+  ctx.fillStyle = eggGrad;
+  ctx.beginPath();
+  ctx.moveTo(cx, eggTopY);
+  ctx.bezierCurveTo(cx + halfW * 0.9, eggTopY + height * 0.1, cx + halfW, eggMidY, cx + halfW * 0.72, eggBotY);
+  ctx.quadraticCurveTo(cx, eggBotY + 4, cx - halfW * 0.72, eggBotY);
+  ctx.bezierCurveTo(cx - halfW, eggMidY, cx - halfW * 0.9, eggTopY + height * 0.1, cx, eggTopY);
+  ctx.closePath();
+  ctx.fill();
+
+  ctx.strokeStyle = pal.glow;
+  ctx.lineWidth = 1.8;
+  ctx.stroke();
+
+  // Elemental scales / spots
+  ctx.fillStyle = pal.accent;
+  ctx.globalAlpha = 0.7;
+  ctx.beginPath();
+  ctx.ellipse(cx - halfW * 0.34, y + height * 0.42, width * 0.11, height * 0.08, -0.3, 0, Math.PI * 2);
+  ctx.ellipse(cx + halfW * 0.32, y + height * 0.58, width * 0.1, height * 0.07, 0.25, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.globalAlpha = 1;
+
+  // Hatching cracks radiating glow
+  const pulse = 0.45 + 0.55 * Math.sin(animSec * 6);
+  ctx.strokeStyle = progress > 0.2 ? pal.core : pal.glow;
+  ctx.lineWidth = 1.5 + progress * 1.4;
+  ctx.globalAlpha = 0.45 + progress * 0.55 * pulse;
+  ctx.beginPath();
+  ctx.moveTo(cx - halfW * 0.15, y + height * 0.26);
+  ctx.lineTo(cx + halfW * 0.08, y + height * 0.39);
+  ctx.lineTo(cx - halfW * 0.12, y + height * 0.52);
+  ctx.lineTo(cx + halfW * 0.24, y + height * 0.65);
+  if (progress > 0.45) {
+    ctx.moveTo(cx + halfW * 0.08, y + height * 0.39);
+    ctx.lineTo(cx + halfW * 0.42, y + height * 0.33);
+    ctx.moveTo(cx - halfW * 0.12, y + height * 0.52);
+    ctx.lineTo(cx - halfW * 0.46, y + height * 0.48);
+  }
+  ctx.stroke();
+
+  ctx.restore();
+}
+
+export function drawDragonEnemy(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  facing: 'left' | 'right',
+  breathKind: DragonBreathType,
+  isAlert: boolean,
+  isSquished: boolean,
+  squishRatio: number,
+  animSec: number
+) {
+  const pal =
+    breathKind === 'ice'
+      ? { body: '#0284c7', belly: '#bae6fd', wing: '#38bdf8', eye: '#e0f2fe', horn: '#7dd3fc' }
+      : breathKind === 'rock'
+      ? { body: '#57534e', belly: '#fde68a', wing: '#a8a29e', eye: '#fbbf24', horn: '#d6d3d1' }
+      : { body: '#dc2626', belly: '#fde047', wing: '#f97316', eye: '#fef08a', horn: '#fca5a5' };
+
+  const cx = x + width / 2;
+  const by = y + height;
+
+  ctx.save();
+  ctx.translate(cx, by);
+  ctx.scale(facing === 'left' ? -1 : 1, isSquished ? Math.max(0.2, squishRatio) : 1);
+
+  const w = width;
+  const h = height;
+  const wingFlap = Math.sin(animSec * (isAlert ? 14 : 8)) * (h * 0.24);
+
+  // Back Wing
+  ctx.fillStyle = pal.wing;
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.1, -h * 0.62);
+  ctx.lineTo(-w * 0.52, -h * 0.96 + wingFlap);
+  ctx.lineTo(-w * 0.38, -h * 0.42 + wingFlap * 0.4);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  // Tail
+  ctx.fillStyle = pal.body;
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.26, -h * 0.22);
+  ctx.quadraticCurveTo(-w * 0.58, -h * 0.14, -w * 0.64, -h * 0.42);
+  ctx.lineTo(-w * 0.48, -h * 0.34);
+  ctx.quadraticCurveTo(-w * 0.42, -h * 0.26, -w * 0.22, -h * 0.34);
+  ctx.closePath();
+  ctx.fill();
+
+  // Main Dragon Body
+  ctx.fillStyle = pal.body;
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.6;
+  ctx.beginPath();
+  ctx.roundRect(-w * 0.34, -h * 0.72, w * 0.68, h * 0.62, Math.max(6, w * 0.18));
+  ctx.fill();
+  ctx.stroke();
+
+  // Belly Crest
+  ctx.fillStyle = pal.belly;
+  ctx.beginPath();
+  ctx.roundRect(-w * 0.04, -h * 0.56, w * 0.32, h * 0.36, 4);
+  ctx.fill();
+
+  // Snout / Head
+  ctx.fillStyle = pal.body;
+  ctx.beginPath();
+  ctx.roundRect(w * 0.08, -h * 0.88, w * 0.42, h * 0.36, 5);
+  ctx.fill();
+  ctx.stroke();
+
+  // Horns
+  ctx.fillStyle = pal.horn;
+  ctx.beginPath();
+  ctx.moveTo(w * 0.08, -h * 0.84);
+  ctx.lineTo(-w * 0.06, -h * 1.06);
+  ctx.lineTo(w * 0.2, -h * 0.86);
+  ctx.closePath();
+  ctx.fill();
+
+  // Eye
+  ctx.fillStyle = pal.eye;
+  ctx.beginPath();
+  ctx.arc(w * 0.29, -h * 0.73, Math.max(2.2, w * 0.065), 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#0f172a';
+  ctx.beginPath();
+  ctx.arc(w * 0.31, -h * 0.73, Math.max(1.1, w * 0.03), 0, Math.PI * 2);
+  ctx.fill();
+
+  // Mouth glow when breathing/alert
+  if (isAlert) {
+    ctx.fillStyle = pal.belly;
+    ctx.beginPath();
+    ctx.arc(w * 0.49, -h * 0.64, Math.max(2.4, w * 0.075), 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Front Wing
+  ctx.fillStyle = pal.wing;
+  ctx.beginPath();
+  ctx.moveTo(-w * 0.05, -h * 0.56);
+  ctx.lineTo(-w * 0.48, -h * 0.82 - wingFlap * 0.65);
+  ctx.lineTo(-w * 0.28, -h * 0.35 - wingFlap * 0.25);
+  ctx.closePath();
+  ctx.fill();
+  ctx.stroke();
+
+  ctx.restore();
+}
+

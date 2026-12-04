@@ -28,6 +28,7 @@ import { DEFAULT_MAPS } from './defaultMaps';
 import {
   censorMapTitleForDisplay,
   isCensoredMapTitle,
+  isPlaceholderOrMissingTitle,
 } from './profanityFilter';
 
 export function formatRecordTimeMs(ms: number): string {
@@ -675,11 +676,17 @@ export function saveLocalMap(map: GameMap) {
     }
     localStorage.setItem(LOCAL_MAPS_KEY, JSON.stringify(maps));
 
-    const rawOwned = localStorage.getItem('cag_owned_map_ids');
-    const ownedList: string[] = rawOwned ? JSON.parse(rawOwned) : [];
-    if (sanitizedMap.id && !ownedList.includes(sanitizedMap.id)) {
-      ownedList.push(sanitizedMap.id);
-      localStorage.setItem('cag_owned_map_ids', JSON.stringify(ownedList));
+    const isTrulyOwnedByCurrentUser =
+      sanitizedMap.authorId === myCreatorId ||
+      !sanitizedMap.authorId ||
+      sanitizedMap.authorId === 'unknown';
+    if (isTrulyOwnedByCurrentUser && sanitizedMap.id) {
+      const rawOwned = localStorage.getItem('cag_owned_map_ids');
+      const ownedList: string[] = rawOwned ? JSON.parse(rawOwned) : [];
+      if (!ownedList.includes(sanitizedMap.id)) {
+        ownedList.push(sanitizedMap.id);
+        localStorage.setItem('cag_owned_map_ids', JSON.stringify(ownedList));
+      }
     }
 
     invalidateMapsCloudCache();
@@ -697,6 +704,9 @@ export async function syncMapToCloud(map: GameMap): Promise<string> {
   }
   if (!map.verified) {
     return mapId;
+  }
+  if (isPlaceholderOrMissingTitle(map.title, 'map')) {
+    throw new Error('Please give your map a custom name before publishing.');
   }
   if (isCensoredMapTitle(map.title)) {
     throw new Error('Map name contains inappropriate language and cannot be published.');
@@ -789,6 +799,9 @@ export async function publishMapToCloud(map: GameMap): Promise<PublishMapResult>
     throw new Error(
       'Local accounts cannot publish maps to the cloud. Make your account public in Settings first.'
     );
+  }
+  if (isPlaceholderOrMissingTitle(map.title, 'map')) {
+    throw new Error('Please give your map a custom name before publishing.');
   }
   if (isCensoredMapTitle(map.title)) {
     throw new Error('Map name contains inappropriate language and cannot be published.');
@@ -1440,16 +1453,18 @@ export async function deleteMapFromEverywhere(mapId: string): Promise<boolean> {
 
 export function isMapOwnedByMe(map: GameMap): boolean {
   const myCreatorId = getMyCreatorId();
-  const myNameLower = (getCurrentUsername() || '').trim().toLowerCase();
-  const isLocal = getLocalMaps().some((m) => m.id === map.id);
-  return Boolean(
-    map.authorId === myCreatorId ||
-      isLocal ||
-      map.collaboratorIds?.includes(myCreatorId) ||
-      (myNameLower &&
-        (map.authorName?.trim().toLowerCase() === myNameLower ||
-          map.collaborators?.some((c) => c.name?.trim().toLowerCase() === myNameLower)))
-  );
+  if (map.collaboratorIds?.includes(myCreatorId)) return true;
+  if (map.collaborators?.some((c) => c.id === myCreatorId)) return true;
+  if (map.authorId && map.authorId !== 'unknown' && map.authorId !== 'imported') {
+    return map.authorId === myCreatorId;
+  }
+  try {
+    const raw = localStorage.getItem('cag_owned_map_ids');
+    const ownedIds: string[] = raw ? JSON.parse(raw) : [];
+    return ownedIds.includes(map.id);
+  } catch {
+    return false;
+  }
 }
 
 // Export Map as .cag file (only allowed for your own maps)

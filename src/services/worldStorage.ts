@@ -16,6 +16,7 @@ import { fetchMapById, getMyCreatorId, isLocalAccountMode } from './mapStorage';
 import {
   censorMapTitleForDisplay,
   isCensoredMapTitle,
+  isPlaceholderOrMissingTitle,
 } from './profanityFilter';
 
 const LOCAL_WORLDS_KEY = 'cag_local_worlds';
@@ -155,6 +156,9 @@ export async function publishWorldToCloud(world: GameWorld): Promise<GameWorld> 
     throw new Error(
       'Local accounts cannot publish worlds to the cloud. Make your account public in Settings first.'
     );
+  }
+  if (isPlaceholderOrMissingTitle(world.title, 'world')) {
+    throw new Error('Please give your World a custom name before publishing.');
   }
   if (isCensoredMapTitle(world.title)) {
     throw new Error('World name contains inappropriate language and cannot be published.');

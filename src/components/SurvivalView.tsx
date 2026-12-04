@@ -1047,6 +1047,12 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
   const foodRef = useRef(100);
   const wsRef = useRef<SurvivalWsClient | null>(null);
   const respawnPointRef = useRef<{ x: number; y: number } | null>(null);
+  const chatRateLimitRef = useRef<{
+    lastAt: number;
+    recentTs: number[];
+    lastText: string;
+    lastTextAt: number;
+  }>({ lastAt: 0, recentTs: [], lastText: '', lastTextAt: 0 });
 
   const playerStateRef = useRef({
     x: 8 * BLOCK_SIZE,
@@ -3249,6 +3255,36 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
         ]);
       }
     } else {
+      const now = Date.now();
+      const rl = chatRateLimitRef.current;
+      rl.recentTs = rl.recentTs.filter((ts) => now - ts < 8000);
+      const norm = text.toLowerCase();
+      let blockReason: string | null = null;
+      if (now - rl.lastAt < 1000) {
+        blockReason = 'Slow down before sending another message.';
+      } else if (rl.recentTs.length >= 4) {
+        blockReason = 'Too many messages sent quickly. Wait a few seconds.';
+      } else if (rl.lastText === norm && now - rl.lastTextAt < 6000) {
+        blockReason = 'Please avoid repeating the exact same message.';
+      }
+      if (blockReason) {
+        setChatMessages((prev) => [
+          ...prev.slice(-59),
+          {
+            id: `spam_${now}`,
+            playerId: 'system',
+            name: 'Anti-Spam',
+            text: blockReason as string,
+            system: true,
+            ts: now,
+          },
+        ]);
+        return;
+      }
+      rl.lastAt = now;
+      rl.recentTs.push(now);
+      rl.lastText = norm;
+      rl.lastTextAt = now;
       wsRef.current?.sendChat(text, false);
     }
 

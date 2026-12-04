@@ -6,7 +6,7 @@ import {
   hasLikedMap,
   exportMapToCagFile,
   getMyCreatorId,
-  getLocalMaps,
+  isMapOwnedByMe,
   deleteMapFromEverywhere,
   getLastMapsCloudError,
   formatRecordTimeMs,
@@ -335,30 +335,15 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     }
   };
 
-  const localMapIds = new Set(getLocalMaps().map((m) => m.id));
   const localWorldIds = new Set(getLocalWorlds().map((w) => w.id));
 
-  const myNameLower = (avatar.name || '').trim().toLowerCase();
-
-  const isUserMap = (mapItem: GameMap) => {
-    return (
-      mapItem.authorId === myCreatorId ||
-      localMapIds.has(mapItem.id) ||
-      Boolean(mapItem.collaboratorIds?.includes(myCreatorId)) ||
-      Boolean(
-        myNameLower &&
-          (mapItem.authorName?.toLowerCase() === myNameLower ||
-            mapItem.collaborators?.some((c) => c.name?.trim().toLowerCase() === myNameLower))
-      )
-    );
-  };
+  const isUserMap = (mapItem: GameMap) => isMapOwnedByMe(mapItem);
 
   const isUserWorld = (worldItem: GameWorld) => {
-    return (
-      worldItem.authorId === myCreatorId ||
-      localWorldIds.has(worldItem.id) ||
-      (worldItem.authorName && avatar.name && worldItem.authorName.toLowerCase() === avatar.name.toLowerCase())
-    );
+    if (worldItem.authorId && worldItem.authorId !== 'unknown' && worldItem.authorId !== 'imported') {
+      return worldItem.authorId === myCreatorId;
+    }
+    return localWorldIds.has(worldItem.id);
   };
 
   const visibleMaps = maps.filter((m) => m.verified || isUserMap(m));
