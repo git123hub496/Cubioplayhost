@@ -5,6 +5,7 @@ import {AuthGate} from './components/AuthGate.tsx';
 import {BackgroundHosts} from './components/BackgroundHosts.tsx';
 import {EmbedView, getEmbedMapCode} from './components/EmbedView.tsx';
 import {TermsView} from './components/TermsView.tsx';
+import {DownloadView} from './components/DownloadView.tsx';
 import {syncLiquidGlassRootClass} from './services/liquidGlassService.ts';
 import {GlobalSeasonalBackdrop, getThemeBackgroundClass} from './services/appTheme.ts';
 import './index.css';
@@ -61,6 +62,7 @@ function isFramedExternally(): boolean {
 const path = window.location.pathname;
 const embedCode = getEmbedMapCode(path);
 const isTerms = /^\/terms\/?$/i.test(path);
+const isDownload = /^\/download\/?$/i.test(path);
 
 registerSW({
   immediate: true,
@@ -94,6 +96,15 @@ if (embedCode) {
         </a>
       </div>
     </div>
+  );
+} else if (isDownload) {
+  // Public page: people can get the installer without making an account first.
+  root.render(
+    <DownloadView
+      onBack={() => {
+        window.location.href = '/';
+      }}
+    />
   );
 } else if (isTerms) {
   root.render(
