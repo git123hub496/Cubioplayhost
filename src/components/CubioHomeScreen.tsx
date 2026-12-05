@@ -32,6 +32,7 @@ import {
   WifiOff,
   Cloud,
   Swords,
+  Download,
   HelpCircle,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
@@ -527,6 +528,19 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       onClick: () => {
         sounds.playClick();
         onOpenMashups?.();
+      },
+    },
+    {
+      id: 'download',
+      title: 'Download',
+      subtitle: 'Get Cubio for Windows',
+      icon: Download,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        // /download is a standalone public page, so a normal page load is the right way in.
+        window.location.href = '/download';
       },
     },
     {
