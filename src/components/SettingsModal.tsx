@@ -7,12 +7,17 @@ import { TransferMapsModal } from './TransferMapsModal';
 import { AiProviderId } from '../services/gameAiService';
 import { setAdvancedPluginsEnabled, useAdvancedPluginsEnabled } from '../services/pluginService';
 import {
+  DEFAULT_GAMEPLAY_SCALE,
   FpsCapOption,
   LowRamModeOption,
+  MAX_GAMEPLAY_SCALE,
+  MIN_GAMEPLAY_SCALE,
   isDeviceLowRamHardware,
   setFpsCap,
+  setGameplayScale,
   setLowRamMode,
   useFpsCap,
+  useGameplayScale,
   useLowRamMode,
 } from '../services/fpsService';
 import { useLiquidGlass } from '../services/liquidGlassService';
@@ -43,6 +48,7 @@ import {
   Globe,
   Sparkles,
   Smartphone,
+  Maximize2,
 } from 'lucide-react';
 
 interface SettingsModalProps {
@@ -71,6 +77,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [showTransferMaps, setShowTransferMaps] = useState(false);
   const advancedPluginsEnabled = useAdvancedPluginsEnabled();
   const fpsCap = useFpsCap();
+  const gameplayScale = useGameplayScale();
   const { mode: lowRamMode, active: lowRamActive } = useLowRamMode();
   const detectedLowRamHardware = isDeviceLowRamHardware();
   const liquidGlass = useLiquidGlass();
@@ -352,6 +359,55 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   </button>
                 );
               })}
+            </div>
+          </div>
+
+          {/* Gameplay Display Scale */}
+          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="p-3 rounded-2xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shadow-sm text-sky-600 dark:text-sky-300">
+                <Maximize2 className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                  <span>Game Display Scale</span>
+                  <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-sky-500/20 text-sky-800 dark:text-sky-200 tabular-nums">
+                    {Math.round(gameplayScale * 100)}%
+                  </span>
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  Adjust how big the game appears while playing (zoomed out at 60% to zoomed in at 160%).
+                </div>
+              </div>
+            </div>
+            <div className="flex items-center gap-2.5 p-2 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
+              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums pl-1">
+                60%
+              </span>
+              <input
+                type="range"
+                aria-label="Game Display Scale"
+                min={MIN_GAMEPLAY_SCALE}
+                max={MAX_GAMEPLAY_SCALE}
+                step={0.05}
+                value={gameplayScale}
+                onChange={(e) => setGameplayScale(Number(e.target.value))}
+                className="w-28 sm:w-36 accent-sky-600 cursor-pointer"
+              />
+              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                160%
+              </span>
+              <button
+                type="button"
+                disabled={Math.abs(gameplayScale - DEFAULT_GAMEPLAY_SCALE) < 0.01}
+                onClick={() => {
+                  sounds.playClick();
+                  setGameplayScale(DEFAULT_GAMEPLAY_SCALE);
+                }}
+                className="px-2.5 py-1 rounded-xl text-xs font-bold backdrop-blur-xl bg-white/75 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 disabled:opacity-40 text-slate-800 dark:text-white border border-white/80 dark:border-white/20 transition cursor-pointer disabled:cursor-default"
+              >
+                Reset
+              </button>
             </div>
           </div>
 

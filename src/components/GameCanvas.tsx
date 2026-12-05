@@ -39,6 +39,12 @@ import {
   MicOff,
   Star,
   AlertTriangle,
+  Pause,
+  Play,
+  SlidersHorizontal,
+  Maximize2,
+  Gauge,
+  Cpu,
 } from 'lucide-react';
 import { PetDefinition } from '../types';
 import { addCoinsToWallet, getEquippedPetInstances } from '../services/petService';
@@ -133,7 +139,8 @@ import {
   useConsoleMode,
   focusFirstInActiveScope,
 } from '../services/gamepadService';
-import { useFoldableState } from '../services/foldableService';
+import { FoldableModeOption, useFoldableState } from '../services/foldableService';
+import { useLiquidGlass } from '../services/liquidGlassService';
 import {
   compileBlocksToCode,
   compilePluginCodeString,
@@ -186,7 +193,23 @@ import {
   drawPushableCrate,
   SlimeWaveImpact,
 } from '../services/newMechanicsRenderer';
-import { FpsCapOption, getFpsCap, isLowRamModeActive } from '../services/fpsService';
+import {
+  DEFAULT_GAMEPLAY_SCALE,
+  FpsCapOption,
+  LowRamModeOption,
+  MAX_GAMEPLAY_SCALE,
+  MIN_GAMEPLAY_SCALE,
+  getFpsCap,
+  getGameplayScale,
+  isDeviceLowRamHardware,
+  isLowRamModeActive,
+  setFpsCap,
+  setGameplayScale,
+  setLowRamMode,
+  useFpsCap,
+  useGameplayScale,
+  useLowRamMode,
+} from '../services/fpsService';
 import {
   getChatUnreadSnapshot,
   IncomingChatAlert,
@@ -1782,6 +1805,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const foldable = useFoldableState();
   const isFoldedLayout = foldable.isFolded && !consoleMode && !compactSplitHud;
   const [showConsolePauseMenu, setShowConsolePauseMenu] = useState(false);
+  const [pauseMenuTab, setPauseMenuTab] = useState<'main' | 'settings'>('main');
+  const fpsCapSetting = useFpsCap();
+  const gameplayScaleSetting = useGameplayScale();
+  const { mode: lowRamModeSetting, active: lowRamActiveSetting } = useLowRamMode();
+  const detectedLowRamHardware = isDeviceLowRamHardware();
+  const liquidGlassSetting = useLiquidGlass();
   const showConsolePauseMenuRef = useRef(false);
   showConsolePauseMenuRef.current = showConsolePauseMenu;
 
@@ -1826,7 +1855,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   useEffect(() => {
     const handleTogglePauseMenu = () => {
       sounds.playClick();
-      setShowConsolePauseMenu((prev) => !prev);
+      setShowConsolePauseMenu((prev) => {
+        const next = !prev;
+        if (next) setPauseMenuTab('main');
+        return next;
+      });
     };
     window.addEventListener('cag_console_menu_toggle', handleTogglePauseMenu);
     return () => {
@@ -2207,12 +2240,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       return 'left';
     }
   });
-  const [isHoldingTouchToggle, setIsHoldingTouchToggle] = useState(false);
-  const [joystickSwitchBanner, setJoystickSwitchBanner] = useState<'left' | 'right' | null>(null);
-  const touchToggleHoldTimerRef = useRef<number | null>(null);
-  const touchToggleDidHoldRef = useRef(false);
-  const joystickSwitchBannerTimerRef = useRef<number | null>(null);
-
   useEffect(() => {
     try {
       localStorage.setItem('cag_joystick_side', joystickSide);
@@ -2221,34 +2248,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     }
   }, [joystickSide]);
 
-  useEffect(() => {
-    return () => {
-      if (touchToggleHoldTimerRef.current !== null) {
-        window.clearTimeout(touchToggleHoldTimerRef.current);
-      }
-      if (joystickSwitchBannerTimerRef.current !== null) {
-        window.clearTimeout(joystickSwitchBannerTimerRef.current);
-      }
-    };
-  }, []);
-
   const [vaultLockedNotice, setVaultLockedNotice] = useState<string | null>(null);
   const [vaultJustUnlocked, setVaultJustUnlocked] = useState(false);
   const [pluginNotice, setPluginNotice] = useState<string | null>(null);
   const pluginNoticeTimerRef = useRef<number | null>(null);
   const fpsCapRef = useRef<FpsCapOption>(getFpsCap());
   const lowRamRef = useRef<boolean>(isLowRamModeActive());
+  const gameplayScaleRef = useRef<number>(getGameplayScale());
   useEffect(() => {
     const syncFps = () => {
       fpsCapRef.current = getFpsCap();
       lowRamRef.current = isLowRamModeActive();
+      gameplayScaleRef.current = getGameplayScale();
     };
     window.addEventListener('cag_fps_update', syncFps);
     window.addEventListener('cag_low_ram_update', syncFps);
+    window.addEventListener('cag_gameplay_scale_update', syncFps);
     window.addEventListener('storage', syncFps);
     return () => {
       window.removeEventListener('cag_fps_update', syncFps);
       window.removeEventListener('cag_low_ram_update', syncFps);
+      window.removeEventListener('cag_gameplay_scale_update', syncFps);
       window.removeEventListener('storage', syncFps);
     };
   }, []);
@@ -2499,10 +2519,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       deathTimer: 0,
     };
 
-    // Dynamic phone zoom-out scale so narrow mobile viewports show much more of the level
+    // Dynamic phone zoom-out scale + user gameplay display scale setting
     const getWorldScale = () => {
-      if (canvas.width >= 960 && canvas.height >= 540) return 1;
-      return Math.max(0.46, Math.min(0.82, Math.min(canvas.width / 1020, canvas.height / 580)));
+      const autoBaseScale =
+        canvas.width >= 960 && canvas.height >= 540
+          ? 1
+          : Math.max(0.46, Math.min(0.82, Math.min(canvas.width / 1020, canvas.height / 580)));
+      const userScale = gameplayScaleRef.current || 1;
+      return Math.max(0.35, Math.min(2.2, autoBaseScale * userScale));
     };
 
     // TV Room shared-screen dynamic zoom & phone controller physics simulation state
@@ -3670,7 +3694,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (!gameCleared || showConsolePauseMenuRef.current) {
             e.preventDefault();
             sounds.playClick();
-            setShowConsolePauseMenu((prev) => !prev);
+            setShowConsolePauseMenu((prev) => {
+              const next = !prev;
+              if (next) setPauseMenuTab('main');
+              return next;
+            });
           }
           return;
         }
@@ -12843,17 +12871,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       >
         <div className={isFoldedLayout ? 'flex items-center gap-1.5 flex-nowrap' : 'flex flex-wrap items-center gap-2'}>
           {splitBadge && (
-            <span className="px-2.5 py-1 rounded-2xl backdrop-blur-xl bg-white/15 border border-white/30 text-white font-black text-xs tracking-wide shadow-lg">
+            <span className="px-2.5 py-1 rounded-2xl backdrop-blur-2xl bg-slate-950/25 border border-white/25 text-white font-black text-xs tracking-wide shadow-2xl [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]">
               {splitBadge}
             </span>
           )}
           {!compactSplitHud && (
-            <span className="px-3 py-1.5 rounded-2xl bg-black/60 backdrop-blur-xl text-white font-bold text-sm tracking-wide border border-white/15 shadow-lg">
+            <span className="px-3.5 py-1.5 rounded-2xl backdrop-blur-2xl bg-slate-950/25 border border-white/25 text-white font-bold text-sm tracking-wide shadow-2xl [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]">
               {liveHudMap.title}
             </span>
           )}
           {activeGameMode !== 'classic' && (
-            <span className="px-2.5 py-1 rounded-2xl bg-black/65 backdrop-blur-xl text-xs font-extrabold tracking-wide border border-white/15 shadow-lg flex items-center gap-1.5 text-amber-300">
+            <span className="px-2.5 py-1 rounded-2xl backdrop-blur-2xl bg-slate-950/25 border border-white/25 text-xs font-extrabold tracking-wide shadow-2xl flex items-center gap-1.5 text-amber-200 [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]">
               {activeGameMode === 'coin_hunt' && <Lock className="w-3.5 h-3.5 text-amber-400" />}
               {activeGameMode === 'speed_trial' && <Timer className="w-3.5 h-3.5 text-cyan-400" />}
               {activeGameMode === 'hardcore' && <Flame className="w-3.5 h-3.5 text-rose-400" />}
@@ -13107,88 +13135,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           </div>
         )}
 
-        {/* Leader: Select New Map / Party Lobby */}
-        {party && isHost && (
-          <button
-            onClick={() => {
-              sounds.playClick();
-              returnPartyToLobby(party.id);
-              if (onSelectPartyMapRef.current) {
-                onSelectPartyMapRef.current();
-              }
-            }}
-            title="Return to Party Lobby and Pick Another Map"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-indigo-500/20 hover:bg-indigo-500/35 border border-indigo-500/40 text-indigo-200 text-xs font-bold shadow-lg transition cursor-pointer"
-          >
-            <Compass className="w-3.5 h-3.5" />
-            <span>Change Map</span>
-          </button>
-        )}
-
-        {/* Leave Party Button */}
-        {party && onLeaveParty && (
-          <button
-            onClick={() => {
-              sounds.playClick();
-              onLeaveParty();
-            }}
-            title="Leave Party"
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-red-500/20 hover:bg-red-500/35 border border-red-500/40 text-red-200 text-xs font-bold shadow-lg transition cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>Leave Party</span>
-          </button>
-        )}
-
-        {/* Play Another Random Map Button */}
-        {!compactSplitHud && !isVerificationMode && !party && onPlayAnother && (
-          <button
-            onClick={() => {
-              sounds.playClick();
-              onPlayAnother();
-            }}
-            title={consoleMode ? 'Play Another Random Map' : 'Play Another Random Map (Hotkey: K)'}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-2xl backdrop-blur-xl bg-emerald-500/90 hover:bg-emerald-400 text-black font-black text-xs shadow-lg shadow-emerald-500/25 transition transform active:scale-95 cursor-pointer"
-          >
-            <Shuffle className="w-3.5 h-3.5" />
-            <span>{consoleMode ? 'Play Another' : 'Play Another (K)'}</span>
-          </button>
-        )}
-
         {/* Timer */}
-        <div className="px-3 py-1.5 rounded-2xl bg-black/50 backdrop-blur-xl text-white font-mono font-bold text-xs sm:text-sm border border-white/15 shadow flex items-center gap-1.5 tabular-nums">
-          <Timer className="w-3.5 h-3.5 text-neutral-400" />
+        <div className="px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-slate-950/25 border border-white/25 text-white font-mono font-bold text-xs sm:text-sm shadow-2xl flex items-center gap-1.5 tabular-nums [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]">
+          <Timer className="w-3.5 h-3.5 text-white/80" />
           <span ref={timerDisplayRef}>0.00s</span>
         </div>
 
-        {/* Map World Record Target */}
-        {!isVerificationMode && map.worldRecordTimeMs && map.worldRecordTimeMs > 0 && (
-          <div
-            title={`World Record held by ${map.worldRecordHolderName || 'Player'}`}
-            className="px-3 py-1.5 rounded-2xl bg-amber-500/20 backdrop-blur-xl text-amber-200 font-mono font-bold text-xs sm:text-sm border border-amber-400/40 shadow flex items-center gap-1.5 tabular-nums"
-          >
-            <Trophy className="w-3.5 h-3.5 text-amber-300 shrink-0" />
-            <span>WR {formatRecordTimeMs(map.worldRecordTimeMs)}</span>
-          </div>
-        )}
-
-        {/* Pet World Record Target */}
-        {!isVerificationMode && map.petWorldRecordTimeMs && map.petWorldRecordTimeMs > 0 && (
-          <div
-            title={`Pet World Record held by ${map.petWorldRecordHolderName || 'Player'}${
-              map.petWorldRecordPetsLabel ? ` with ${map.petWorldRecordPetsLabel}` : ''
-            }`}
-            className="px-3 py-1.5 rounded-2xl bg-pink-500/20 backdrop-blur-xl text-pink-200 font-mono font-bold text-xs sm:text-sm border border-pink-400/40 shadow flex items-center gap-1.5 tabular-nums"
-          >
-            <Sparkles className="w-3.5 h-3.5 text-pink-300 shrink-0" />
-            <span>Pet WR {formatRecordTimeMs(map.petWorldRecordTimeMs)}</span>
-          </div>
-        )}
-
         {/* Coins if any */}
         {totalCoins > 0 && (
-          <div className="px-3 py-1.5 rounded-2xl bg-black/50 backdrop-blur-xl text-yellow-300 font-mono font-bold text-xs sm:text-sm border border-white/15 shadow flex items-center gap-1.5 tabular-nums">
-            <CircleDollarSign className="w-3.5 h-3.5 text-yellow-400" />
+          <div className="px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-slate-950/25 border border-white/25 text-yellow-200 font-mono font-bold text-xs sm:text-sm shadow-2xl flex items-center gap-1.5 tabular-nums [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]">
+            <CircleDollarSign className="w-3.5 h-3.5 text-yellow-300" />
             <span>
               {coinsCollected} / {totalCoins}
             </span>
@@ -13199,7 +13155,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         {totalStarCoins > 0 && (
           <div
             title={`Star Coins collected (${starCoinsCollected}/${totalStarCoins})`}
-            className="px-3 py-1.5 rounded-2xl bg-black/50 backdrop-blur-xl border border-amber-300/35 shadow flex items-center gap-1.5"
+            className="px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-slate-950/25 border border-amber-300/35 shadow-2xl flex items-center gap-1.5"
           >
             {Array.from({ length: totalStarCoins }).map((_, idx) => {
               const filled = idx < starCoinsCollected;
@@ -13222,7 +13178,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         {/* Held Keys Inventory Pill */}
         {Object.values(heldKeysHud).some((count) => count > 0) && (
-          <div className="px-3 py-1.5 rounded-2xl bg-black/50 backdrop-blur-xl text-white font-mono font-bold text-xs sm:text-sm border border-white/15 shadow flex items-center gap-2">
+          <div className="px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-slate-950/25 border border-white/25 text-white font-mono font-bold text-xs sm:text-sm shadow-2xl flex items-center gap-2">
             {(['gold', 'red', 'blue', 'green', 'purple', 'treasure'] as KeyColor[]).map((kc) => {
               const cnt = heldKeysHud[kc] || 0;
               if (cnt <= 0) return null;
@@ -13239,7 +13195,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         {/* Active Invisibility Status Pill */}
         {invisHud && invisHud.remaining > 0 && (
-          <div className="px-3 py-1.5 rounded-2xl bg-cyan-950/45 backdrop-blur-xl text-cyan-200 font-mono font-bold text-xs sm:text-sm border border-cyan-300/35 shadow flex items-center gap-2 tabular-nums">
+          <div className="px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-cyan-950/35 border border-cyan-300/35 text-cyan-200 font-mono font-bold text-xs sm:text-sm shadow-2xl flex items-center gap-2 tabular-nums">
             <EyeOff className="w-3.5 h-3.5 text-cyan-300" />
             <span>Invisible</span>
             <span className="text-white">{invisHud.remaining.toFixed(1)}s</span>
@@ -13269,7 +13225,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 ? `${mapChatUnread} unread chat message${mapChatUnread === 1 ? '' : 's'} (Click to open Chat)`
                 : `${mapChatUnread} unread chat message${mapChatUnread === 1 ? '' : 's'}`
             }
-            className={`px-3 py-1.5 rounded-2xl bg-sky-500/30 backdrop-blur-xl text-sky-100 font-mono font-bold text-xs sm:text-sm border border-sky-300/50 shadow flex items-center gap-1.5 tabular-nums ${
+            className={`px-3 py-1.5 rounded-2xl bg-sky-500/30 backdrop-blur-2xl text-sky-100 font-mono font-bold text-xs sm:text-sm border border-sky-300/45 shadow-2xl flex items-center gap-1.5 tabular-nums ${
               onOpenChat && !isVerificationMode ? 'hover:bg-sky-500/45 cursor-pointer' : 'cursor-default'
             }`}
           >
@@ -13279,115 +13235,41 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         )}
 
         {/* Deaths */}
-        <div className="px-3 py-1.5 rounded-2xl bg-black/50 backdrop-blur-xl text-red-300 font-mono font-bold text-xs sm:text-sm border border-white/15 shadow flex items-center gap-1.5 tabular-nums">
-          <Skull className="w-3.5 h-3.5 text-red-400" />
+        <div className="px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-slate-950/25 border border-white/25 text-rose-200 font-mono font-bold text-xs sm:text-sm shadow-2xl flex items-center gap-1.5 tabular-nums [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]">
+          <Skull className="w-3.5 h-3.5 text-rose-300" />
           <span>{deaths}</span>
         </div>
 
-        {/* Mute button */}
-        {!compactSplitHud && (
+        {/* Split Screen Local Side Restart */}
+        {compactSplitHud && (
           <button
-            onClick={handleToggleMute}
-            title={consoleMode ? 'Toggle Mute' : 'Toggle Mute (M)'}
-            className="p-2 rounded-2xl backdrop-blur-xl bg-black/50 hover:bg-black/70 text-white/90 hover:text-white border border-white/15 shadow transition cursor-pointer"
+            onClick={() => {
+              sounds.playClick();
+              if (localResetRef.current) {
+                localResetRef.current();
+              }
+            }}
+            title="Restart This Side"
+            className="p-2 rounded-2xl backdrop-blur-2xl bg-slate-950/25 hover:bg-white/20 text-white/90 hover:text-white border border-white/25 shadow-2xl transition cursor-pointer"
           >
-            {isMuted ? <VolumeX className="w-4 h-4 text-red-400" /> : <Volume2 className="w-4 h-4 text-emerald-400" />}
+            <RotateCcw className="w-4 h-4" />
           </button>
         )}
 
-        {/* Quick Restart */}
-        <button
-          onClick={() => {
-            sounds.playClick();
-            if (compactSplitHud && localResetRef.current) {
-              localResetRef.current();
-            } else {
-              window.dispatchEvent(new CustomEvent('cag_restart_level'));
-            }
-          }}
-          title={compactSplitHud ? 'Restart This Side' : consoleMode ? 'Restart Level' : 'Restart Level from Beginning (R)'}
-          className="p-2 rounded-2xl backdrop-blur-xl bg-black/50 hover:bg-black/70 text-white/90 hover:text-white border border-white/15 shadow transition cursor-pointer"
-        >
-          <RotateCcw className="w-4 h-4" />
-        </button>
-
-        {/* Toggle On-screen Controls (tap to toggle, hold to switch Left/Right side) */}
-        {!compactSplitHud && !consoleMode && (
+        {/* Pause Menu Button */}
+        {!compactSplitHud && (
           <button
             type="button"
-            onContextMenu={(e) => e.preventDefault()}
-            onPointerDown={(e) => {
-              if (e.button !== 0 && e.pointerType === 'mouse') return;
-              touchToggleDidHoldRef.current = false;
-              setIsHoldingTouchToggle(true);
-              if (touchToggleHoldTimerRef.current !== null) {
-                window.clearTimeout(touchToggleHoldTimerRef.current);
-              }
-              touchToggleHoldTimerRef.current = window.setTimeout(() => {
-                touchToggleHoldTimerRef.current = null;
-                touchToggleDidHoldRef.current = true;
-                setIsHoldingTouchToggle(false);
-                sounds.playClick();
-                setTouchEnabled(true);
-                setJoystickSide((prev) => {
-                  const nextSide = prev === 'left' ? 'right' : 'left';
-                  setJoystickSwitchBanner(nextSide);
-                  if (joystickSwitchBannerTimerRef.current !== null) {
-                    window.clearTimeout(joystickSwitchBannerTimerRef.current);
-                  }
-                  joystickSwitchBannerTimerRef.current = window.setTimeout(() => {
-                    setJoystickSwitchBanner(null);
-                  }, 1700);
-                  return nextSide;
-                });
-              }, 450);
-            }}
-            onPointerUp={() => {
-              if (touchToggleHoldTimerRef.current !== null) {
-                window.clearTimeout(touchToggleHoldTimerRef.current);
-                touchToggleHoldTimerRef.current = null;
-              }
-              setIsHoldingTouchToggle(false);
-            }}
-            onPointerCancel={() => {
-              if (touchToggleHoldTimerRef.current !== null) {
-                window.clearTimeout(touchToggleHoldTimerRef.current);
-                touchToggleHoldTimerRef.current = null;
-              }
-              setIsHoldingTouchToggle(false);
-              touchToggleDidHoldRef.current = false;
-            }}
             onClick={() => {
-              if (touchToggleDidHoldRef.current) {
-                touchToggleDidHoldRef.current = false;
-                return;
-              }
               sounds.playClick();
-              setTouchEnabled((prev) => !prev);
+              setPauseMenuTab('main');
+              setShowConsolePauseMenu(true);
             }}
-            style={{ touchAction: 'none' }}
-            title="Tap: Toggle Joystick | Hold: Switch Left/Right Side"
-            className={`relative p-2 rounded-2xl backdrop-blur-xl border shadow transition select-none cursor-pointer ${
-              isHoldingTouchToggle
-                ? 'bg-cyan-500/40 text-white border-cyan-300 ring-2 ring-cyan-300/60 scale-95'
-                : touchEnabled
-                ? 'bg-indigo-600/80 text-white border-indigo-400/70'
-                : 'bg-black/50 hover:bg-black/70 text-white/70 border-white/15'
-            }`}
+            title={consoleMode ? 'Pause Menu' : 'Pause Menu (P)'}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-slate-950/25 hover:bg-white/20 text-white font-bold text-xs sm:text-sm border border-white/25 shadow-2xl transition cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]"
           >
-            <Smartphone className="w-4 h-4" />
-          </button>
-        )}
-
-        {/* Exit back */}
-        {!compactSplitHud && (
-          <button
-            onClick={onExit}
-            title={consoleMode ? 'Exit to Menu' : 'Exit to Menu (Esc)'}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-red-600/80 hover:bg-red-600 text-white font-bold text-xs border border-red-500/50 shadow transition cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Exit</span>
+            <Pause className="w-3.5 h-3.5" />
+            <span>Pause</span>
           </button>
         )}
       </div>
@@ -13484,28 +13366,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         </div>
       )}
 
-      {/* Joystick Side Switched Glass Notification */}
-      {joystickSwitchBanner && !consoleMode && (
-        <div
-          className={`${
-            isFoldedLayout ? 'bottom-40' : 'top-16'
-          } absolute left-1/2 -translate-x-1/2 z-40 pointer-events-none`}
-        >
-          <div className="px-4 py-2 rounded-2xl backdrop-blur-2xl bg-black/55 border border-white/20 shadow-xl text-white text-xs font-bold flex items-center gap-2">
-            <Smartphone className="w-3.5 h-3.5 text-cyan-300" />
-            <span>
-              Joystick moved to {joystickSwitchBanner === 'right' ? 'Right' : 'Left'} side
-            </span>
-          </div>
-        </div>
-      )}
-
       {/* Foldable L-Shape Bottom Control Deck (Joystick + Jump Button at bottom of lower half) */}
       {isFoldedLayout && !consoleMode && (
         <div className="order-4 flex-1 min-h-0 w-full backdrop-blur-2xl bg-slate-950/65 px-5 sm:px-8 pb-5 pt-3 flex flex-col justify-end relative overflow-hidden">
           {!touchEnabled ? (
             <div className="my-auto text-center text-xs text-slate-300 font-semibold">
-              Tap the phone icon on the bar above to enable touch joystick and jump controls.
+              Open Pause to enable touch joystick and jump controls.
             </div>
           ) : (
             <div
@@ -13691,231 +13557,646 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           </div>
         </div>
       )}
-      {/* Full-Screen Console Pause / Quick Menu (Menu or Y button) */}
+      {/* Clean Blurred Transparent Glass Pause Menu */}
       {showConsolePauseMenu && (
         <div
           data-console-menu-open="true"
-          className="fixed inset-0 z-50 backdrop-blur-3xl bg-slate-950/70 p-4 sm:p-6 lg:p-8 flex items-center justify-center text-white"
+          className="fixed inset-0 z-50 backdrop-blur-3xl bg-slate-950/55 p-3.5 sm:p-6 lg:p-8 flex items-center justify-center text-white"
           onClick={() => setShowConsolePauseMenu(false)}
         >
           <div
-            className="w-full max-w-6xl max-h-[92vh] overflow-y-auto flex flex-col lg:flex-row items-stretch gap-5"
+            className="w-full max-w-5xl max-h-[92vh] overflow-y-auto flex flex-col lg:flex-row items-stretch gap-4 sm:gap-5"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="flex-1 min-w-0 space-y-5">
-            <div className="flex items-center justify-between gap-4 px-5 py-4 rounded-3xl backdrop-blur-2xl bg-white/10 border border-white/20 shadow-2xl">
-              <div className="min-w-0">
-                <h2 className="text-xl font-black tracking-tight truncate">{liveHudMap.title}</h2>
-                <p className="text-xs text-slate-300 mt-0.5">
-                  {consoleMode
-                    ? 'D-Pad / L-Stick to Select · A to Confirm · P, B, Menu, or Y to Resume'
-                    : 'Paused · Press P to Resume'}
-                </p>
-              </div>
-              <button
-                type="button"
-                aria-label="Close"
-                onClick={() => {
-                  sounds.playClick();
-                  setShowConsolePauseMenu(false);
-                }}
-                className="px-4 py-2.5 rounded-2xl backdrop-blur-md bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-black transition cursor-pointer shrink-0"
-              >
-                Resume
-              </button>
-            </div>
-
-            {equippedPets.length > 0 && controlScheme === 'all' && (
-              <div className="mb-4 p-4 rounded-3xl backdrop-blur-xl bg-white/10 border border-white/20 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                <div className="flex items-center gap-2.5">
-                  <div className="p-2 rounded-2xl backdrop-blur-md bg-sky-500/20 border border-sky-400/35 text-sky-300">
-                    <PawPrint className="w-4 h-4" />
+            <div className="flex-1 min-w-0 rounded-3xl backdrop-blur-3xl bg-white/[0.08] border border-white/20 shadow-2xl p-4 sm:p-5 space-y-4">
+              {/* Header */}
+              <div className="flex items-center justify-between gap-3 pb-3.5 border-b border-white/15">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  {pauseMenuTab === 'settings' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setPauseMenuTab('main');
+                      }}
+                      className="px-3 py-2 rounded-2xl backdrop-blur-xl bg-white/12 hover:bg-white/22 border border-white/20 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer shrink-0"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Back</span>
+                    </button>
+                  )}
+                  <div className="min-w-0">
+                    <h2 className="text-lg sm:text-xl font-black tracking-tight truncate">
+                      {pauseMenuTab === 'settings' ? 'Settings' : liveHudMap.title}
+                    </h2>
+                    <p className="text-xs text-slate-300 mt-0.5 truncate">
+                      {pauseMenuTab === 'settings'
+                        ? 'Display scale, performance, audio & layout'
+                        : consoleMode
+                        ? 'D-Pad / L-Stick to Select · A to Confirm · P, B, Menu, or Y to Resume'
+                        : 'Paused · Press P to Resume'}
+                    </p>
                   </div>
-                  <div>
-                    <div className="text-sm font-black text-white">Arrow-Key Pet Control</div>
-                    <div className="text-[11px] text-slate-300">
-                      WASD/Space move player; Arrow Keys + / or Right Shift control pet
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={handleToggleMute}
+                    title={isMuted ? 'Unmute Audio' : 'Mute Audio'}
+                    className="p-2.5 rounded-2xl backdrop-blur-xl bg-white/12 hover:bg-white/22 border border-white/20 transition cursor-pointer"
+                  >
+                    {isMuted ? (
+                      <VolumeX className="w-4 h-4 text-rose-300" />
+                    ) : (
+                      <Volume2 className="w-4 h-4 text-emerald-300" />
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Resume"
+                    onClick={() => {
+                      sounds.playClick();
+                      setShowConsolePauseMenu(false);
+                    }}
+                    className="px-4 py-2 rounded-2xl backdrop-blur-xl bg-emerald-500/80 hover:bg-emerald-400/90 border border-emerald-300/45 text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5 fill-current" />
+                    <span>Resume</span>
+                  </button>
+                </div>
+              </div>
+
+              {pauseMenuTab === 'settings' ? (
+                <div className="space-y-3">
+                  {/* Game Display Scale */}
+                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300 shrink-0">
+                        <Maximize2 className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-white flex items-center gap-2">
+                          <span>Game Display Scale</span>
+                          <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-sky-500/25 text-sky-200 tabular-nums">
+                            {Math.round(gameplayScaleSetting * 100)}%
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-300">
+                          Adjust how big the game appears (60% to 160%).
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl backdrop-blur-xl bg-white/10 border border-white/15 shrink-0">
+                      <span className="text-[10px] font-bold text-slate-300 tabular-nums">60%</span>
+                      <input
+                        type="range"
+                        aria-label="Game Display Scale"
+                        min={MIN_GAMEPLAY_SCALE}
+                        max={MAX_GAMEPLAY_SCALE}
+                        step={0.05}
+                        value={gameplayScaleSetting}
+                        onChange={(e) => setGameplayScale(Number(e.target.value))}
+                        className="w-28 sm:w-32 accent-sky-400 cursor-pointer"
+                      />
+                      <span className="text-[10px] font-bold text-slate-300 tabular-nums">160%</span>
+                      <button
+                        type="button"
+                        disabled={Math.abs(gameplayScaleSetting - DEFAULT_GAMEPLAY_SCALE) < 0.01}
+                        onClick={() => {
+                          sounds.playClick();
+                          setGameplayScale(DEFAULT_GAMEPLAY_SCALE);
+                        }}
+                        className="px-2 py-1 rounded-lg text-[11px] font-bold bg-white/15 hover:bg-white/25 disabled:opacity-40 border border-white/20 transition cursor-pointer disabled:cursor-default"
+                      >
+                        Reset
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Sound Effects */}
+                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="p-2.5 rounded-xl bg-white/10 border border-white/20 shrink-0">
+                        {isMuted ? (
+                          <VolumeX className="w-4 h-4 text-rose-300" />
+                        ) : (
+                          <Volume2 className="w-4 h-4 text-emerald-300" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-white">Sound Effects</div>
+                        <div className="text-[11px] text-slate-300">
+                          {isMuted ? 'Audio is currently muted' : 'Sound effects enabled'}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleMute}
+                      className={`px-3.5 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                        isMuted
+                          ? 'bg-rose-500/30 hover:bg-rose-500/45 border-rose-400/50 text-rose-100'
+                          : 'bg-emerald-500/30 hover:bg-emerald-500/45 border-emerald-400/50 text-emerald-100'
+                      }`}
+                    >
+                      {isMuted ? 'Unmute' : 'Enabled'}
+                    </button>
+                  </div>
+
+                  {/* Frame Rate (FPS) */}
+                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300 shrink-0">
+                        <Gauge className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-white">Frame Rate (FPS)</div>
+                        <div className="text-[11px] text-slate-300">
+                          {fpsCapSetting === 'auto'
+                            ? 'Auto display refresh rate'
+                            : `Capped at ${fpsCapSetting} FPS`}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
+                      {(['auto', 30, 60, 120] as FpsCapOption[]).map((option) => {
+                        const selected = fpsCapSetting === option;
+                        return (
+                          <button
+                            key={String(option)}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              setFpsCap(option);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                              selected
+                                ? 'bg-sky-500/80 text-white shadow-sm'
+                                : 'text-slate-200 hover:bg-white/15'
+                            }`}
+                          >
+                            {option === 'auto' ? 'Auto' : `${option} FPS`}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Chromebook & 4 GB RAM Mode */}
+                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 shrink-0">
+                        <Cpu className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-white flex flex-wrap items-center gap-2">
+                          <span>Chromebook &amp; 4 GB RAM Mode</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                              lowRamActiveSetting
+                                ? 'bg-emerald-500/25 text-emerald-200'
+                                : 'bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            {lowRamActiveSetting ? 'Active' : 'Standard'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-300">
+                          {detectedLowRamHardware
+                            ? 'Lightweight terrain culling & reduced particles'
+                            : 'Optimize rendering for lower memory devices'}
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
+                      {(['auto', 'on', 'off'] as LowRamModeOption[]).map((opt) => {
+                        const selected = lowRamModeSetting === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              setLowRamMode(opt);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                              selected
+                                ? 'bg-emerald-500/80 text-white shadow-sm'
+                                : 'text-slate-200 hover:bg-white/15'
+                            }`}
+                          >
+                            {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  {/* Liquid Glass */}
+                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300 shrink-0">
+                        <Sparkles className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-white flex flex-wrap items-center gap-2">
+                          <span>Liquid Glass</span>
+                          <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-white/10 text-slate-200">
+                            {liquidGlassSetting.active
+                              ? `Active (${liquidGlassSetting.platform})`
+                              : liquidGlassSetting.supported
+                              ? 'Disabled'
+                              : 'Fallback Glass'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-300">
+                          {liquidGlassSetting.supported
+                            ? `Toggle Liquid Glass optics for ${liquidGlassSetting.platform}`
+                            : 'Clean blurred transparent glass active'}
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        liquidGlassSetting.setEnabled(!liquidGlassSetting.enabled);
+                      }}
+                      className={`px-3.5 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                        liquidGlassSetting.enabled && liquidGlassSetting.supported
+                          ? 'bg-sky-500/40 hover:bg-sky-500/55 border-sky-300/50 text-white'
+                          : 'bg-white/10 hover:bg-white/20 border-white/20 text-slate-200'
+                      }`}
+                    >
+                      {liquidGlassSetting.enabled ? 'Enabled' : 'Disabled'}
+                    </button>
+                  </div>
+
+                  {/* Foldable L-Shape Mode */}
+                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="p-2.5 rounded-xl bg-indigo-500/20 border border-indigo-400/35 text-indigo-300 shrink-0">
+                        <Smartphone className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0">
+                        <div className="text-sm font-black text-white flex flex-wrap items-center gap-2">
+                          <span>Foldable L-Shape Mode</span>
+                          <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-white/10 text-slate-200">
+                            {foldable.isFolded ? 'L-Shape Active' : 'Standard'}
+                          </span>
+                        </div>
+                        <div className="text-[11px] text-slate-300">
+                          Split map on top half with controls on bottom half.
+                        </div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
+                      {(['auto', 'on', 'off'] as FoldableModeOption[]).map((opt) => {
+                        const selected = foldable.mode === opt;
+                        return (
+                          <button
+                            key={opt}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              foldable.setMode(opt);
+                            }}
+                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                              selected
+                                ? 'bg-indigo-500/80 text-white shadow-sm'
+                                : 'text-slate-200 hover:bg-white/15'
+                            }`}
+                          >
+                            {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
+                          </button>
+                        );
+                      })}
                     </div>
                   </div>
                 </div>
-                <div className="flex items-center flex-wrap gap-2">
-                  <button
-                    type="button"
-                    onClick={() => {
-                      sounds.playClick();
-                      setPetControlSlot(null);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition cursor-pointer backdrop-blur-md ${
-                      petControlSlot === null
-                        ? 'bg-emerald-500/30 border-emerald-400/60 text-emerald-100'
-                        : 'bg-white/10 border-white/20 text-slate-300 hover:bg-white/20'
-                    }`}
-                  >
-                    Off (AI)
-                  </button>
-                  {equippedPets.slice(0, 2).map((ep, idx) => {
-                    const slot: 0 | 1 = idx === 0 ? 0 : 1;
-                    const active = petControlSlot === slot;
+              ) : (
+                <>
+                  {/* World Records Section */}
+                  {!isVerificationMode && (() => {
+                    const wrTime = liveHudMap.worldRecordTimeMs ?? map.worldRecordTimeMs;
+                    const wrHolder = liveHudMap.worldRecordHolderName || map.worldRecordHolderName || 'Player';
+                    const petWrTime = liveHudMap.petWorldRecordTimeMs ?? map.petWorldRecordTimeMs;
+                    const petWrHolder = liveHudMap.petWorldRecordHolderName || map.petWorldRecordHolderName || 'Player';
+                    const petWrLabel = liveHudMap.petWorldRecordPetsLabel || map.petWorldRecordPetsLabel;
                     return (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                        <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-amber-500/12 border border-amber-300/30 flex items-center gap-3">
+                          <div className="p-2.5 rounded-xl bg-amber-500/20 border border-amber-300/35 text-amber-300 shrink-0">
+                            <Trophy className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-amber-200/90">
+                              World Record
+                            </div>
+                            {wrTime && wrTime > 0 ? (
+                              <>
+                                <div className="text-base font-black font-mono text-white tabular-nums">
+                                  {formatRecordTimeMs(wrTime)}
+                                </div>
+                                <div className="text-[11px] text-amber-100/80 truncate">
+                                  Held by {wrHolder}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="text-sm font-black text-white/90">Unclaimed</div>
+                                <div className="text-[11px] text-amber-100/70">
+                                  Finish the map to set a record
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-pink-500/12 border border-pink-300/30 flex items-center gap-3">
+                          <div className="p-2.5 rounded-xl bg-pink-500/20 border border-pink-300/35 text-pink-300 shrink-0">
+                            <PawPrint className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-[11px] font-bold uppercase tracking-wider text-pink-200/90">
+                              Pet World Record
+                            </div>
+                            {petWrTime && petWrTime > 0 ? (
+                              <>
+                                <div className="text-base font-black font-mono text-white tabular-nums">
+                                  {formatRecordTimeMs(petWrTime)}
+                                </div>
+                                <div className="text-[11px] text-pink-100/80 truncate">
+                                  Held by {petWrHolder}
+                                  {petWrLabel ? ` with ${petWrLabel}` : ''}
+                                </div>
+                              </>
+                            ) : (
+                              <>
+                                <div className="text-sm font-black text-white/90">Unclaimed</div>
+                                <div className="text-[11px] text-pink-100/70">
+                                  Finish with pets equipped to claim
+                                </div>
+                              </>
+                            )}
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })()}
+
+                  {/* Clean Primary Pause Actions */}
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+                    <button
+                      type="button"
+                      data-console-menu-primary="true"
+                      onClick={() => {
+                        sounds.playClick();
+                        setShowConsolePauseMenu(false);
+                      }}
+                      className="p-4 rounded-2xl backdrop-blur-xl bg-emerald-500/25 hover:bg-emerald-500/35 border border-emerald-300/40 text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px]"
+                    >
+                      <Play className="w-5 h-5 text-emerald-300 fill-current" />
+                      <div>
+                        <div className="text-sm sm:text-base font-black">Resume</div>
+                        <div className="text-[11px] text-emerald-100/85">Back to playing</div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setPauseMenuTab('settings');
+                      }}
+                      className="p-4 rounded-2xl backdrop-blur-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-300/35 text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px]"
+                    >
+                      <SlidersHorizontal className="w-5 h-5 text-sky-300" />
+                      <div>
+                        <div className="text-sm sm:text-base font-black">Settings</div>
+                        <div className="text-[11px] text-sky-100/85">Scale, FPS, RAM &amp; sound</div>
+                      </div>
+                    </button>
+
+                    {!compactSplitHud && !consoleMode && (
+                      <div
+                        role="button"
+                        tabIndex={0}
+                        onClick={() => {
+                          sounds.playClick();
+                          setTouchEnabled((prev) => !prev);
+                        }}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' || e.key === ' ') {
+                            e.preventDefault();
+                            sounds.playClick();
+                            setTouchEnabled((prev) => !prev);
+                          }
+                        }}
+                        className={`p-4 rounded-2xl backdrop-blur-xl border text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px] ${
+                          touchEnabled
+                            ? 'bg-indigo-500/28 hover:bg-indigo-500/38 border-indigo-300/50'
+                            : 'bg-white/10 hover:bg-white/18 border-white/20'
+                        }`}
+                      >
+                        <div className="flex items-center justify-between gap-2">
+                          <Smartphone className="w-5 h-5 text-indigo-300" />
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                              touchEnabled
+                                ? 'bg-indigo-400/30 text-indigo-100'
+                                : 'bg-white/10 text-slate-300'
+                            }`}
+                          >
+                            {touchEnabled ? 'On' : 'Off'}
+                          </span>
+                        </div>
+                        <div className="flex items-end justify-between gap-2">
+                          <div>
+                            <div className="text-sm sm:text-base font-black">Mobile</div>
+                            <div className="text-[11px] text-slate-300">
+                              {touchEnabled ? `Joystick: ${joystickSide === 'right' ? 'Right' : 'Left'}` : 'On-screen controls'}
+                            </div>
+                          </div>
+                          {touchEnabled && (
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                sounds.playClick();
+                                setJoystickSide((prev) => (prev === 'left' ? 'right' : 'left'));
+                              }}
+                              className="px-2 py-1 rounded-lg bg-white/15 hover:bg-white/25 border border-white/20 text-[10px] font-bold shrink-0 cursor-pointer"
+                              title="Switch Joystick Side"
+                            >
+                              Swap
+                            </button>
+                          )}
+                        </div>
+                      </div>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setShowConsolePauseMenu(false);
+                        window.dispatchEvent(new CustomEvent('cag_restart_level'));
+                      }}
+                      className="p-4 rounded-2xl backdrop-blur-xl bg-white/10 hover:bg-white/18 border border-white/20 text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px]"
+                    >
+                      <RotateCcw className="w-5 h-5 text-amber-300" />
+                      <div>
+                        <div className="text-sm sm:text-base font-black">Restart Level</div>
+                        <div className="text-[11px] text-slate-300">Reset timer and coins</div>
+                      </div>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setShowConsolePauseMenu(false);
+                        window.dispatchEvent(new CustomEvent('cag_reset_to_start'));
+                      }}
+                      className="p-4 rounded-2xl backdrop-blur-xl bg-white/10 hover:bg-white/18 border border-white/20 text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px]"
+                    >
+                      <ArrowLeft className="w-5 h-5 text-cyan-300" />
+                      <div>
+                        <div className="text-sm sm:text-base font-black">Reset to Start</div>
+                        <div className="text-[11px] text-slate-300">Return to spawn</div>
+                      </div>
+                    </button>
+
+                    {!isVerificationMode && !party && onPlayAnother && (
                       <button
-                        key={ep.instanceId}
                         type="button"
                         onClick={() => {
                           sounds.playClick();
-                          setPetControlSlot(slot);
+                          setShowConsolePauseMenu(false);
+                          onPlayAnother();
                         }}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-extrabold border transition cursor-pointer backdrop-blur-md ${
-                          active
-                            ? 'bg-sky-500/35 border-sky-400/70 text-white'
-                            : 'bg-white/10 border-white/20 text-slate-200 hover:bg-white/20'
-                        }`}
+                        className="p-4 rounded-2xl backdrop-blur-xl bg-white/10 hover:bg-white/18 border border-white/20 text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px]"
                       >
-                        Pet {idx + 1}: {ep.definition.name}
+                        <Shuffle className="w-5 h-5 text-violet-300" />
+                        <div>
+                          <div className="text-sm sm:text-base font-black">Play Another</div>
+                          <div className="text-[11px] text-slate-300">Load a random map</div>
+                        </div>
                       </button>
-                    );
-                  })}
-                </div>
-              </div>
-            )}
+                    )}
 
-            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3.5">
-              <button
-                type="button"
-                data-console-menu-primary="true"
-                onClick={() => {
-                  sounds.playClick();
-                  setShowConsolePauseMenu(false);
-                }}
-                className="p-5 rounded-3xl backdrop-blur-2xl bg-gradient-to-br from-emerald-500/90 to-teal-600/90 hover:from-emerald-400 hover:to-teal-500 border border-white/35 text-left flex flex-col justify-between gap-3 shadow-lg transition cursor-pointer min-h-[112px]"
-              >
-                <ArrowUp className="w-5 h-5 rotate-90" />
-                <div>
-                  <div className="text-base font-black">Resume</div>
-                  <div className="text-xs text-white/85">Back to playing</div>
-                </div>
-              </button>
+                    {party && isHost && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setShowConsolePauseMenu(false);
+                          returnPartyToLobby(party.id);
+                          if (onSelectPartyMapRef.current) {
+                            onSelectPartyMapRef.current();
+                          }
+                        }}
+                        className="p-4 rounded-2xl backdrop-blur-xl bg-white/10 hover:bg-white/18 border border-white/20 text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px]"
+                      >
+                        <Compass className="w-5 h-5 text-indigo-300" />
+                        <div>
+                          <div className="text-sm sm:text-base font-black">Change Map</div>
+                          <div className="text-[11px] text-slate-300">Return to party lobby</div>
+                        </div>
+                      </button>
+                    )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playClick();
-                  setShowConsolePauseMenu(false);
-                  window.dispatchEvent(new CustomEvent('cag_reset_to_start'));
-                }}
-                className="p-5 rounded-3xl backdrop-blur-2xl bg-white/12 hover:bg-white/22 border border-white/20 text-left flex flex-col justify-between gap-3 shadow-lg transition cursor-pointer min-h-[112px]"
-              >
-                <ArrowLeft className="w-5 h-5 text-sky-300" />
-                <div>
-                  <div className="text-base font-black">Reset to Start</div>
-                  <div className="text-xs text-slate-300">Return to spawn (X)</div>
-                </div>
-              </button>
+                    {party && onLeaveParty && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setShowConsolePauseMenu(false);
+                          onLeaveParty();
+                        }}
+                        className="p-4 rounded-2xl backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/35 text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px]"
+                      >
+                        <LogOut className="w-5 h-5 text-rose-300" />
+                        <div>
+                          <div className="text-sm sm:text-base font-black">Leave Party</div>
+                          <div className="text-[11px] text-rose-100/80">Disconnect from party</div>
+                        </div>
+                      </button>
+                    )}
 
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playClick();
-                  setShowConsolePauseMenu(false);
-                  window.dispatchEvent(new CustomEvent('cag_restart_level'));
-                }}
-                className="p-5 rounded-3xl backdrop-blur-2xl bg-white/12 hover:bg-white/22 border border-white/20 text-left flex flex-col justify-between gap-3 shadow-lg transition cursor-pointer min-h-[112px]"
-              >
-                <RotateCcw className="w-5 h-5 text-amber-300" />
-                <div>
-                  <div className="text-base font-black">Restart Level</div>
-                  <div className="text-xs text-slate-300">Reset timer and coins</div>
-                </div>
-              </button>
-
-              {!isVerificationMode && !party && onPlayAnother && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    sounds.playClick();
-                    setShowConsolePauseMenu(false);
-                    onPlayAnother();
-                  }}
-                  className="p-5 rounded-3xl backdrop-blur-2xl bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/40 text-left flex flex-col justify-between gap-3 shadow-lg transition cursor-pointer min-h-[112px]"
-                >
-                  <Shuffle className="w-5 h-5 text-indigo-300" />
-                  <div>
-                    <div className="text-base font-black">Play Another</div>
-                    <div className="text-xs text-indigo-200">Load a random map</div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setShowConsolePauseMenu(false);
+                        onExit();
+                      }}
+                      className="p-4 rounded-2xl backdrop-blur-xl bg-rose-600/28 hover:bg-rose-600/42 border border-rose-400/45 text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px]"
+                    >
+                      <LogOut className="w-5 h-5 text-rose-200" />
+                      <div>
+                        <div className="text-sm sm:text-base font-black">Exit</div>
+                        <div className="text-[11px] text-rose-100/85">Back to main screen</div>
+                      </div>
+                    </button>
                   </div>
-                </button>
+
+                  {/* Arrow-Key Pet Control */}
+                  {equippedPets.length > 0 && controlScheme === 'all' && (
+                    <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-white/[0.06] border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                      <div className="flex items-center gap-2.5">
+                        <div className="p-2 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300">
+                          <PawPrint className="w-4 h-4" />
+                        </div>
+                        <div>
+                          <div className="text-xs font-black text-white">Arrow-Key Pet Control</div>
+                          <div className="text-[11px] text-slate-300">
+                            WASD/Space move player; Arrow Keys + / or Right Shift control pet
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center flex-wrap gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            setPetControlSlot(null);
+                          }}
+                          className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
+                            petControlSlot === null
+                              ? 'bg-emerald-500/30 border-emerald-400/60 text-emerald-100'
+                              : 'bg-white/10 border-white/20 text-slate-300 hover:bg-white/20'
+                          }`}
+                        >
+                          Off (AI)
+                        </button>
+                        {equippedPets.slice(0, 2).map((ep, idx) => {
+                          const slot: 0 | 1 = idx === 0 ? 0 : 1;
+                          const active = petControlSlot === slot;
+                          return (
+                            <button
+                              key={ep.instanceId}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                setPetControlSlot(slot);
+                              }}
+                              className={`px-2.5 py-1 rounded-xl text-[11px] font-extrabold border transition cursor-pointer ${
+                                active
+                                  ? 'bg-sky-500/35 border-sky-400/70 text-white'
+                                  : 'bg-white/10 border-white/20 text-slate-200 hover:bg-white/20'
+                              }`}
+                            >
+                              Pet {idx + 1}: {ep.definition.name}
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </>
               )}
-
-              {party && isHost && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    sounds.playClick();
-                    setShowConsolePauseMenu(false);
-                    returnPartyToLobby(party.id);
-                    if (onSelectPartyMapRef.current) {
-                      onSelectPartyMapRef.current();
-                    }
-                  }}
-                  className="p-5 rounded-3xl backdrop-blur-2xl bg-indigo-500/25 hover:bg-indigo-500/35 border border-indigo-400/40 text-left flex flex-col justify-between gap-3 shadow-lg transition cursor-pointer min-h-[112px]"
-                >
-                  <Compass className="w-5 h-5 text-indigo-300" />
-                  <div>
-                    <div className="text-base font-black">Change Map</div>
-                    <div className="text-xs text-indigo-200">Return to party lobby</div>
-                  </div>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={handleToggleMute}
-                className="p-5 rounded-3xl backdrop-blur-2xl bg-white/12 hover:bg-white/22 border border-white/20 text-left flex flex-col justify-between gap-3 shadow-lg transition cursor-pointer min-h-[112px]"
-              >
-                {isMuted ? (
-                  <VolumeX className="w-5 h-5 text-rose-400" />
-                ) : (
-                  <Volume2 className="w-5 h-5 text-emerald-400" />
-                )}
-                <div>
-                  <div className="text-base font-black">{isMuted ? 'Sound: Off' : 'Sound: On'}</div>
-                  <div className="text-xs text-slate-300">Toggle audio</div>
-                </div>
-              </button>
-
-              {party && onLeaveParty && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    sounds.playClick();
-                    setShowConsolePauseMenu(false);
-                    onLeaveParty();
-                  }}
-                  className="p-5 rounded-3xl backdrop-blur-2xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/40 text-left flex flex-col justify-between gap-3 shadow-lg transition cursor-pointer min-h-[112px]"
-                >
-                  <LogOut className="w-5 h-5 text-rose-300" />
-                  <div>
-                    <div className="text-base font-black">Leave Party</div>
-                    <div className="text-xs text-rose-200">Disconnect from party</div>
-                  </div>
-                </button>
-              )}
-
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playClick();
-                  setShowConsolePauseMenu(false);
-                  onExit();
-                }}
-                className="p-5 rounded-3xl backdrop-blur-2xl bg-rose-600/35 hover:bg-rose-600/50 border border-rose-400/45 text-left flex flex-col justify-between gap-3 shadow-lg transition cursor-pointer min-h-[112px]"
-              >
-                <LogOut className="w-5 h-5 text-rose-200" />
-                <div>
-                  <div className="text-base font-black">Exit</div>
-                  <div className="text-xs text-rose-100">Back to main screen</div>
-                </div>
-              </button>
-            </div>
             </div>
 
             {!compactSplitHud && (

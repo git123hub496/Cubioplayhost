@@ -103,3 +103,49 @@ export function useLowRamMode(): {
   return { mode, active, hardwareDetected };
 }
 
+export const MIN_GAMEPLAY_SCALE = 0.6;
+export const MAX_GAMEPLAY_SCALE = 1.6;
+export const DEFAULT_GAMEPLAY_SCALE = 1.0;
+const GAMEPLAY_SCALE_STORAGE_KEY = 'cag_gameplay_scale';
+
+export function clampGameplayScale(value: number): number {
+  if (!Number.isFinite(value)) return DEFAULT_GAMEPLAY_SCALE;
+  const clamped = Math.max(MIN_GAMEPLAY_SCALE, Math.min(MAX_GAMEPLAY_SCALE, value));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function getGameplayScale(): number {
+  try {
+    const raw = localStorage.getItem(GAMEPLAY_SCALE_STORAGE_KEY);
+    if (!raw) return DEFAULT_GAMEPLAY_SCALE;
+    const parsed = Number(raw);
+    return clampGameplayScale(parsed);
+  } catch {
+    return DEFAULT_GAMEPLAY_SCALE;
+  }
+}
+
+export function setGameplayScale(scale: number): void {
+  try {
+    const next = clampGameplayScale(scale);
+    localStorage.setItem(GAMEPLAY_SCALE_STORAGE_KEY, String(next));
+    window.dispatchEvent(new CustomEvent('cag_gameplay_scale_update'));
+  } catch {}
+}
+
+export function useGameplayScale(): number {
+  const [scale, setScaleState] = useState<number>(() => getGameplayScale());
+
+  useEffect(() => {
+    const sync = () => setScaleState(getGameplayScale());
+    window.addEventListener('cag_gameplay_scale_update', sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener('cag_gameplay_scale_update', sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+
+  return scale;
+}
+
