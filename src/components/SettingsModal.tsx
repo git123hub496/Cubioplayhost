@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { GameAiSettingsPanel } from './GameAiSettingsPanel';
+import { ControlsRemapPanel } from './ControlsRemapPanel';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { PWAInstallButton } from './PWAInstallButton';
 import { AccountMergeModal } from './AccountMergeModal';
@@ -20,6 +21,11 @@ import {
   useGameplayScale,
   useLowRamMode,
 } from '../services/fpsService';
+import {
+  MobileControlsDefault,
+  updateGameplayPreferences,
+  useGameplayPreferences,
+} from '../services/controlsService';
 import { useLiquidGlass } from '../services/liquidGlassService';
 import { useFoldableState, FoldableModeOption } from '../services/foldableService';
 import {
@@ -49,6 +55,7 @@ import {
   Sparkles,
   Smartphone,
   Maximize2,
+  Gamepad2,
 } from 'lucide-react';
 
 interface SettingsModalProps {
@@ -72,12 +79,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onProviderChange,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'general' | 'gameai'>(initialTab);
+  const [activeTab, setActiveTab] = useState<'general' | 'controls' | 'gameai'>(initialTab);
   const [showMergeAccounts, setShowMergeAccounts] = useState(false);
   const [showTransferMaps, setShowTransferMaps] = useState(false);
   const advancedPluginsEnabled = useAdvancedPluginsEnabled();
   const fpsCap = useFpsCap();
   const gameplayScale = useGameplayScale();
+  const gameplayPrefs = useGameplayPreferences();
+  const [joystickSide, setJoystickSide] = useState<'left' | 'right'>(() => {
+    try {
+      return localStorage.getItem('cag_joystick_side') === 'right' ? 'right' : 'left';
+    } catch {
+      return 'left';
+    }
+  });
   const { mode: lowRamMode, active: lowRamActive } = useLowRamMode();
   const detectedLowRamHardware = isDeviceLowRamHardware();
   const liquidGlass = useLiquidGlass();
@@ -167,21 +182,36 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
       maxWidthClass="max-w-4xl"
     >
       {/* Segmented Tab Bar */}
-      <div className="flex items-center gap-1.5 p-1.5 rounded-2xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-md">
+      <div className="flex items-center gap-1.5 p-1.5 rounded-2xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-md overflow-x-auto">
         <button
           type="button"
           onClick={() => {
             sounds.playClick();
             setActiveTab('general');
           }}
-          className={`flex-1 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+          className={`flex-1 py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
             activeTab === 'general'
               ? 'bg-white dark:bg-white/20 text-slate-900 dark:text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
           }`}
         >
           <SlidersHorizontal className="w-4 h-4 text-sky-600 dark:text-sky-300" />
-          <span>General &amp; Account</span>
+          <span>General &amp; More</span>
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            sounds.playClick();
+            setActiveTab('controls');
+          }}
+          className={`flex-1 py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+            activeTab === 'controls'
+              ? 'bg-indigo-600 text-white shadow-sm'
+              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
+          }`}
+        >
+          <Gamepad2 className="w-4 h-4" />
+          <span>Controls &amp; Remap</span>
         </button>
         <button
           type="button"
@@ -189,14 +219,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             sounds.playClick();
             setActiveTab('gameai');
           }}
-          className={`flex-1 py-2.5 px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+          className={`flex-1 py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
             activeTab === 'gameai'
               ? 'bg-violet-600 text-white shadow-sm'
               : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
           }`}
         >
           <Bot className="w-4 h-4" />
-          <span>Cubio.ai Settings</span>
+          <span>Cubio.ai</span>
         </button>
       </div>
 
@@ -204,8 +234,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
         <div className="mt-5">
           <GameAiSettingsPanel onProviderChange={onProviderChange} />
         </div>
+      ) : activeTab === 'controls' ? (
+        <div className="mt-5">
+          <ControlsRemapPanel variant="shell" />
+        </div>
       ) : (
-        <div className="mt-5 space-y-4">
+        <div className="mt-5 space-y-5">
           {/* Make Local Account Public Card */}
           {(isLocalAcc || publicUpgradeSuccess) && (
             <form
@@ -289,293 +323,488 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           {/* Install App Card (auto-hides if already installed) */}
           <PWAInstallButton variant="full" />
 
-          {/* Sound Toggle */}
-          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="p-3 rounded-2xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shadow-sm">
-                {isMuted ? (
-                  <VolumeX className="w-5 h-5 text-rose-500 dark:text-rose-300" />
-                ) : (
-                  <Volume2 className="w-5 h-5 text-emerald-600 dark:text-emerald-300" />
-                )}
+          {/* Section 1: Clear General Settings List */}
+          <div className="rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-white/60 dark:border-white/15 bg-white/30 dark:bg-white/[0.04]">
+              <div className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                General
               </div>
-              <div className="min-w-0">
-                <div className="text-sm font-black text-slate-900 dark:text-white">Sound Effects</div>
-                <div className="text-xs text-slate-600 dark:text-slate-300">
-                  {isMuted
-                    ? 'Audio is currently muted'
-                    : 'Synthesized platformer sound effects enabled'}
-                </div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                Audio, display size, touch controls, and gameplay comfort
               </div>
             </div>
-            <button
-              type="button"
-              onClick={onToggleMute}
-              className={`px-4 py-2.5 rounded-2xl border text-xs font-bold whitespace-nowrap shrink-0 shadow-sm transition cursor-pointer ${
-                isMuted
-                  ? 'bg-rose-500 hover:bg-rose-400 border-rose-400 text-white'
-                  : 'bg-emerald-500 hover:bg-emerald-400 border-emerald-400 text-white'
-              }`}
-            >
-              {isMuted ? 'Unmute Audio' : 'Mute Audio'}
-            </button>
+
+            <div className="divide-y divide-white/50 dark:divide-white/12">
+              {/* Sound Effects */}
+              <div className="px-5 py-3.5 flex items-center justify-between gap-4">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shrink-0">
+                    {isMuted ? (
+                      <VolumeX className="w-4 h-4 text-rose-500 dark:text-rose-300" />
+                    ) : (
+                      <Volume2 className="w-4 h-4 text-emerald-600 dark:text-emerald-300" />
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-slate-900 dark:text-white">Sound Effects</div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      {isMuted ? 'Audio is currently muted' : 'Game sound effects enabled'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={onToggleMute}
+                  className={`px-4 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 shadow-sm transition cursor-pointer ${
+                    isMuted
+                      ? 'bg-rose-500 hover:bg-rose-400 border-rose-400 text-white'
+                      : 'bg-emerald-500 hover:bg-emerald-400 border-emerald-400 text-white'
+                  }`}
+                >
+                  {isMuted ? 'Muted' : 'On'}
+                </button>
+              </div>
+
+              {/* Game Display Scale */}
+              <div className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 text-sky-600 dark:text-sky-300 shrink-0">
+                    <Maximize2 className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                      <span>Game Display Scale</span>
+                      <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-sky-500/20 text-sky-800 dark:text-sky-200 tabular-nums">
+                        {Math.round(gameplayScale * 100)}%
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      How big the game appears while playing (60% to 160%)
+                    </div>
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 p-1.5 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
+                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 tabular-nums pl-1">
+                    60%
+                  </span>
+                  <input
+                    type="range"
+                    aria-label="Game Display Scale"
+                    min={MIN_GAMEPLAY_SCALE}
+                    max={MAX_GAMEPLAY_SCALE}
+                    step={0.05}
+                    value={gameplayScale}
+                    onChange={(e) => setGameplayScale(Number(e.target.value))}
+                    className="w-28 sm:w-32 accent-sky-600 cursor-pointer"
+                  />
+                  <span className="text-[10px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
+                    160%
+                  </span>
+                  <button
+                    type="button"
+                    disabled={Math.abs(gameplayScale - DEFAULT_GAMEPLAY_SCALE) < 0.01}
+                    onClick={() => {
+                      sounds.playClick();
+                      setGameplayScale(DEFAULT_GAMEPLAY_SCALE);
+                    }}
+                    className="px-2.5 py-1 rounded-lg text-xs font-bold bg-white/75 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 disabled:opacity-40 text-slate-800 dark:text-white border border-white/80 dark:border-white/20 transition cursor-pointer disabled:cursor-default"
+                  >
+                    Reset
+                  </button>
+                </div>
+              </div>
+
+              {/* Mobile Controls Default */}
+              <div className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-black text-slate-900 dark:text-white">
+                    Mobile On-Screen Controls
+                  </div>
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    Choose whether virtual joystick starts Off, Auto on touchscreens, or Always On
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 p-1 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
+                  {(['off', 'auto', 'on'] as MobileControlsDefault[]).map((opt) => {
+                    const selected = gameplayPrefs.mobileControlsDefault === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          updateGameplayPreferences({ mobileControlsDefault: opt });
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                          selected
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
+                        }`}
+                      >
+                        {opt === 'off' ? 'Off' : opt === 'auto' ? 'Auto' : 'Always On'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Mobile Joystick Side */}
+              <div className="px-5 py-3.5 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-sm font-black text-slate-900 dark:text-white">
+                    Mobile Joystick Side
+                  </div>
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    Which corner holds the touch joystick when Mobile Controls are on
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 p-1 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
+                  {(['left', 'right'] as const).map((side) => {
+                    const selected = joystickSide === side;
+                    return (
+                      <button
+                        key={side}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setJoystickSide(side);
+                          try {
+                            localStorage.setItem('cag_joystick_side', side);
+                            window.dispatchEvent(new CustomEvent('cag_joystick_side_update'));
+                          } catch {}
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize whitespace-nowrap transition cursor-pointer ${
+                          selected
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
+                        }`}
+                      >
+                        {side === 'left' ? 'Left' : 'Right'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Screen Shake */}
+              <div className="px-5 py-3.5 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-sm font-black text-slate-900 dark:text-white">
+                    Screen Shake Effects
+                  </div>
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    Camera shake on heavy impacts, explosions, and slams
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    updateGameplayPreferences({
+                      screenShakeEnabled: !gameplayPrefs.screenShakeEnabled,
+                    });
+                  }}
+                  className={`px-4 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                    gameplayPrefs.screenShakeEnabled
+                      ? 'bg-sky-600 hover:bg-sky-500 border-sky-400 text-white'
+                      : 'bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/90 dark:border-white/20 text-slate-800 dark:text-white'
+                  }`}
+                >
+                  {gameplayPrefs.screenShakeEnabled ? 'On' : 'Off'}
+                </button>
+              </div>
+
+              {/* Bottom Control Hints */}
+              <div className="px-5 py-3.5 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-sm font-black text-slate-900 dark:text-white">
+                    Keyboard Hint Bar
+                  </div>
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    Show the small keybind reminder bar at the bottom while playing
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    updateGameplayPreferences({
+                      showControlHints: !gameplayPrefs.showControlHints,
+                    });
+                  }}
+                  className={`px-4 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                    gameplayPrefs.showControlHints
+                      ? 'bg-sky-600 hover:bg-sky-500 border-sky-400 text-white'
+                      : 'bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/90 dark:border-white/20 text-slate-800 dark:text-white'
+                  }`}
+                >
+                  {gameplayPrefs.showControlHints ? 'Shown' : 'Hidden'}
+                </button>
+              </div>
+
+              {/* Particle Density */}
+              <div className="px-5 py-3.5 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <div className="text-sm font-black text-slate-900 dark:text-white">
+                    Particle Effects
+                  </div>
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    Reduce sparks, trails, and emitter particles for cleaner visuals
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    updateGameplayPreferences({
+                      reducedParticles: !gameplayPrefs.reducedParticles,
+                    });
+                  }}
+                  className={`px-4 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                    !gameplayPrefs.reducedParticles
+                      ? 'bg-sky-600 hover:bg-sky-500 border-sky-400 text-white'
+                      : 'bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/90 dark:border-white/20 text-slate-800 dark:text-white'
+                  }`}
+                >
+                  {gameplayPrefs.reducedParticles ? 'Reduced' : 'Full'}
+                </button>
+              </div>
+            </div>
           </div>
 
-          {/* Frame Rate (FPS) Toggle */}
-          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+          {/* Remap Shortcut Banner */}
+          <button
+            type="button"
+            onClick={() => {
+              sounds.playClick();
+              setActiveTab('controls');
+            }}
+            className="w-full p-5 rounded-3xl backdrop-blur-2xl bg-white/55 hover:bg-white/75 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-white/80 dark:border-white/20 shadow-lg flex items-center justify-between gap-3 text-left transition cursor-pointer group"
+          >
             <div className="flex items-center gap-3.5 min-w-0">
-              <div className="p-3 rounded-2xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shadow-sm text-sky-600 dark:text-sky-300">
-                <Gauge className="w-5 h-5" />
+              <div className="p-3 rounded-2xl bg-indigo-500/15 border border-indigo-400/35 text-indigo-600 dark:text-indigo-300">
+                <Gamepad2 className="w-5 h-5" />
               </div>
               <div className="min-w-0">
                 <div className="text-sm font-black text-slate-900 dark:text-white">
-                  Frame Rate (FPS)
+                  Controls &amp; Controller Remapping
                 </div>
                 <div className="text-xs text-slate-600 dark:text-slate-300">
-                  {fpsCap === 'auto'
-                    ? 'Auto display refresh rate · Below 60 FPS stays smooth without speeding up'
-                    : `Capped at ${fpsCap} FPS · Physics will never speed up below 60 FPS`}
+                  Remap controller buttons, stick deadzone, D-pad movement, and keyboard keys
                 </div>
               </div>
             </div>
-            <div className="flex items-center gap-1.5 p-1 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
-              {(['auto', 30, 60, 120] as FpsCapOption[]).map((option) => {
-                const selected = fpsCap === option;
-                return (
-                  <button
-                    key={String(option)}
-                    type="button"
-                    onClick={() => {
-                      sounds.playClick();
-                      setFpsCap(option);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold whitespace-nowrap transition cursor-pointer ${
-                      selected
-                        ? 'bg-sky-600 text-white shadow-sm'
-                        : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
-                    }`}
-                  >
-                    {option === 'auto' ? 'Auto' : `${option} FPS`}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
+            <ChevronRight className="w-5 h-5 text-slate-400 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-0.5 transition shrink-0" />
+          </button>
 
-          {/* Gameplay Display Scale */}
-          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="p-3 rounded-2xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shadow-sm text-sky-600 dark:text-sky-300">
-                <Maximize2 className="w-5 h-5" />
+          {/* Section 2: Display & Performance */}
+          <div className="rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg overflow-hidden">
+            <div className="px-5 py-3.5 border-b border-white/60 dark:border-white/15 bg-white/30 dark:bg-white/[0.04]">
+              <div className="text-xs font-black uppercase tracking-wider text-slate-700 dark:text-slate-200">
+                Display &amp; Performance
               </div>
-              <div className="min-w-0">
-                <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
-                  <span>Game Display Scale</span>
-                  <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-sky-500/20 text-sky-800 dark:text-sky-200 tabular-nums">
-                    {Math.round(gameplayScale * 100)}%
-                  </span>
-                </div>
-                <div className="text-xs text-slate-600 dark:text-slate-300">
-                  Adjust how big the game appears while playing (zoomed out at 60% to zoomed in at 160%).
-                </div>
+              <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                Frame rate, memory optimization, glass visuals, and foldable screen layout
               </div>
             </div>
-            <div className="flex items-center gap-2.5 p-2 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
-              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums pl-1">
-                60%
-              </span>
-              <input
-                type="range"
-                aria-label="Game Display Scale"
-                min={MIN_GAMEPLAY_SCALE}
-                max={MAX_GAMEPLAY_SCALE}
-                step={0.05}
-                value={gameplayScale}
-                onChange={(e) => setGameplayScale(Number(e.target.value))}
-                className="w-28 sm:w-36 accent-sky-600 cursor-pointer"
-              />
-              <span className="text-[11px] font-bold text-slate-600 dark:text-slate-300 tabular-nums">
-                160%
-              </span>
-              <button
-                type="button"
-                disabled={Math.abs(gameplayScale - DEFAULT_GAMEPLAY_SCALE) < 0.01}
-                onClick={() => {
-                  sounds.playClick();
-                  setGameplayScale(DEFAULT_GAMEPLAY_SCALE);
-                }}
-                className="px-2.5 py-1 rounded-xl text-xs font-bold backdrop-blur-xl bg-white/75 hover:bg-white dark:bg-white/15 dark:hover:bg-white/25 disabled:opacity-40 text-slate-800 dark:text-white border border-white/80 dark:border-white/20 transition cursor-pointer disabled:cursor-default"
-              >
-                Reset
-              </button>
-            </div>
-          </div>
 
-          {/* 4 GB RAM / Chromebook Lag Optimization */}
-          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="p-3 rounded-2xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shadow-sm text-emerald-600 dark:text-emerald-300">
-                <Cpu className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
-                  <span>Chromebook &amp; 4 GB RAM Mode</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
-                      lowRamActive
-                        ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200'
-                        : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {lowRamActive ? 'Active' : 'Standard'}
-                  </span>
+            <div className="divide-y divide-white/50 dark:divide-white/12">
+              {/* Frame Rate (FPS) */}
+              <div className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 text-sky-600 dark:text-sky-300 shrink-0">
+                    <Gauge className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-slate-900 dark:text-white">
+                      Frame Rate (FPS)
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      {fpsCap === 'auto'
+                        ? 'Auto display refresh rate'
+                        : `Capped at ${fpsCap} FPS`}
+                    </div>
+                  </div>
                 </div>
-                <div className="text-xs text-slate-600 dark:text-slate-300">
-                  {lowRamMode === 'auto'
-                    ? detectedLowRamHardware
-                      ? 'Auto-detected Chromebook / <=4 GB RAM hardware: culls off-screen tiles, simplifies terrain speckles & trims particles.'
-                      : 'Auto: enables lightweight Chromebook 4 GB RAM renderer automatically when low memory hardware is detected.'
-                    : lowRamMode === 'on'
-                    ? 'Always On: lightweight terrain drawing, viewport culling, 1x pixel scaling & reduced particles.'
-                    : 'Off: full visual detail on every block and particle effect.'}
+                <div className="flex items-center gap-1 p-1 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
+                  {(['auto', 30, 60, 120] as FpsCapOption[]).map((option) => {
+                    const selected = fpsCap === option;
+                    return (
+                      <button
+                        key={String(option)}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setFpsCap(option);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                          selected
+                            ? 'bg-sky-600 text-white shadow-sm'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
+                        }`}
+                      >
+                        {option === 'auto' ? 'Auto' : `${option} FPS`}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-            </div>
-            <div className="flex items-center gap-1.5 p-1 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
-              {(['auto', 'on', 'off'] as LowRamModeOption[]).map((opt) => {
-                const selected = lowRamMode === opt;
-                return (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => {
-                      sounds.playClick();
-                      setLowRamMode(opt);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize whitespace-nowrap transition cursor-pointer ${
-                      selected
-                        ? 'bg-emerald-600 text-white shadow-sm'
-                        : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
-                    }`}
-                  >
-                    {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
-                  </button>
-                );
-              })}
-            </div>
-          </div>
 
-          {/* Real Liquid Glass Toggle (Mac, iPad, iPhone only) */}
-          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="p-3 rounded-2xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shadow-sm text-sky-600 dark:text-sky-300">
-                <Sparkles className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
-                  <span>Liquid Glass</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
-                      liquidGlass.active
-                        ? 'bg-sky-500/20 text-sky-800 dark:text-sky-200'
-                        : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {liquidGlass.active
-                      ? `Active (${liquidGlass.platform})`
-                      : liquidGlass.supported
-                        ? 'Disabled'
-                        : 'Fallback Glass'}
-                  </span>
+              {/* 4 GB RAM / Chromebook Lag Optimization */}
+              <div className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 text-emerald-600 dark:text-emerald-300 shrink-0">
+                    <Cpu className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                      <span>Chromebook &amp; 4 GB RAM Mode</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                          lowRamActive
+                            ? 'bg-emerald-500/20 text-emerald-800 dark:text-emerald-200'
+                            : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {lowRamActive ? 'Active' : 'Standard'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      {detectedLowRamHardware
+                        ? 'Low-RAM device detected: simplifies terrain & culls off-screen blocks'
+                        : 'Auto enables lightweight rendering on low-memory devices'}
+                    </div>
+                  </div>
                 </div>
-                <div className="text-xs text-slate-600 dark:text-slate-300">
-                  {liquidGlass.supported
+                <div className="flex items-center gap-1 p-1 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
+                  {(['auto', 'on', 'off'] as LowRamModeOption[]).map((opt) => {
+                    const selected = lowRamMode === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setLowRamMode(opt);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize whitespace-nowrap transition cursor-pointer ${
+                          selected
+                            ? 'bg-emerald-600 text-white shadow-sm'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
+                        }`}
+                      >
+                        {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Liquid Glass */}
+              <div className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 text-sky-600 dark:text-sky-300 shrink-0">
+                    <Sparkles className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                      <span>Liquid Glass</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                          liquidGlass.active
+                            ? 'bg-sky-500/20 text-sky-800 dark:text-sky-200'
+                            : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {liquidGlass.active
+                          ? `Active (${liquidGlass.platform})`
+                          : liquidGlass.supported
+                            ? 'Disabled'
+                            : 'Fallback Glass'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      {liquidGlass.supported
+                        ? `Adaptive Liquid Glass optics for ${liquidGlass.platform}`
+                        : 'Clean blurred transparent glass active'}
+                    </div>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    liquidGlass.setEnabled(!liquidGlass.enabled);
+                  }}
+                  className={`px-4 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 shadow-sm transition cursor-pointer ${
+                    !liquidGlass.supported
+                      ? 'bg-white/55 dark:bg-white/10 border-white/75 dark:border-white/20 text-slate-700 dark:text-slate-200'
+                      : liquidGlass.enabled
+                        ? 'bg-sky-600 hover:bg-sky-500 border-sky-400 text-white'
+                        : 'bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/90 dark:border-white/20 text-slate-800 dark:text-white'
+                  }`}
+                >
+                  {!liquidGlass.supported
                     ? liquidGlass.enabled
-                      ? `Real Liquid Glass optics enabled for ${liquidGlass.platform}. Disable anytime for standard blurred glass.`
-                      : `Real Liquid Glass is turned off on this ${liquidGlass.platform}; using clean blurred glass fallback.`
-                    : 'Clean blurred glass fallback active. Real Liquid Glass is strictly enabled only on Mac, iPad, and iPhone.'}
-                </div>
+                      ? 'Apple Only (Auto)'
+                      : 'Apple Only (Off)'
+                    : liquidGlass.enabled
+                      ? 'Enabled'
+                      : 'Disabled'}
+                </button>
               </div>
-            </div>
-            <button
-              type="button"
-              onClick={() => {
-                sounds.playClick();
-                liquidGlass.setEnabled(!liquidGlass.enabled);
-              }}
-              className={`px-4 py-2.5 rounded-2xl border text-xs font-bold whitespace-nowrap shrink-0 shadow-sm transition cursor-pointer ${
-                !liquidGlass.supported
-                  ? 'bg-white/55 dark:bg-white/10 border-white/75 dark:border-white/20 text-slate-700 dark:text-slate-200'
-                  : liquidGlass.enabled
-                    ? 'bg-sky-600 hover:bg-sky-500 border-sky-400 text-white'
-                    : 'bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/90 dark:border-white/20 text-slate-800 dark:text-white'
-              }`}
-            >
-              {!liquidGlass.supported
-                ? liquidGlass.enabled
-                  ? 'Apple Only (Auto)'
-                  : 'Apple Only (Off)'
-                : liquidGlass.enabled
-                  ? 'Enabled (Disable)'
-                  : 'Disabled (Enable)'}
-            </button>
-          </div>
 
-          {/* Foldable L-Shape Editor Mode */}
-          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-            <div className="flex items-center gap-3.5 min-w-0">
-              <div className="p-3 rounded-2xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 shadow-sm text-indigo-600 dark:text-indigo-300">
-                <Smartphone className="w-5 h-5" />
-              </div>
-              <div className="min-w-0">
-                <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
-                  <span>Foldable L-Shape Mode</span>
-                  <span
-                    className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
-                      foldable.isFolded
-                        ? 'bg-indigo-500/20 text-indigo-800 dark:text-indigo-200'
-                        : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
-                    }`}
-                  >
-                    {foldable.isFolded ? 'L-Shape Active' : 'Standard'}
-                  </span>
+              {/* Foldable L-Shape Mode */}
+              <div className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="p-2.5 rounded-xl bg-white/75 dark:bg-white/10 border border-white/90 dark:border-white/20 text-indigo-600 dark:text-indigo-300 shrink-0">
+                    <Smartphone className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                      <span>Foldable L-Shape Mode</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                          foldable.isFolded
+                            ? 'bg-indigo-500/20 text-indigo-800 dark:text-indigo-200'
+                            : 'bg-slate-500/15 text-slate-600 dark:text-slate-300'
+                        }`}
+                      >
+                        {foldable.isFolded ? 'L-Shape Active' : 'Standard'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      Split map on top half with controls on bottom half when folded
+                    </div>
+                  </div>
                 </div>
-                <div className="text-xs text-slate-600 dark:text-slate-300">
-                  {foldable.mode === 'auto'
-                    ? foldable.hardwareFolded
-                      ? 'Folded posture detected: top half shows the map; bottom half holds the top bar and controls.'
-                      : 'Auto: switches gameplay & editor to L-shape split when folded (map on top; top bar, joystick, jump & settings below).'
-                    : foldable.mode === 'on'
-                    ? 'Always On: shows map on the top half with the top bar, joystick, jump button & editor panels below.'
-                    : 'Off: keeps standard full-screen layout even when device posture is folded.'}
+                <div className="flex items-center gap-1 p-1 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
+                  {(['auto', 'on', 'off'] as FoldableModeOption[]).map((opt) => {
+                    const selected = foldable.mode === opt;
+                    return (
+                      <button
+                        key={opt}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          foldable.setMode(opt);
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold capitalize whitespace-nowrap transition cursor-pointer ${
+                          selected
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
+                        }`}
+                      >
+                        {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
+                      </button>
+                    );
+                  })}
                 </div>
               </div>
-            </div>
-            <div className="flex items-center gap-1.5 p-1 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
-              {(['auto', 'on', 'off'] as FoldableModeOption[]).map((opt) => {
-                const selected = foldable.mode === opt;
-                return (
-                  <button
-                    key={opt}
-                    type="button"
-                    onClick={() => {
-                      sounds.playClick();
-                      foldable.setMode(opt);
-                    }}
-                    className={`px-3 py-1.5 rounded-xl text-xs font-bold capitalize whitespace-nowrap transition cursor-pointer ${
-                      selected
-                        ? 'bg-indigo-600 text-white shadow-sm'
-                        : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
-                    }`}
-                  >
-                    {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
-                  </button>
-                );
-              })}
             </div>
           </div>
 
-          {/* Advanced Plugins Toggle (Hidden by default) */}
+          {/* Section 3: Advanced & Extras */}
           <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex items-center justify-between gap-4">
             <div className="flex items-center gap-3.5 min-w-0">
               <div className="p-3 rounded-2xl bg-sky-500/15 border border-sky-400/35 text-sky-600 dark:text-sky-300 shadow-sm">

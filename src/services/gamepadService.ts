@@ -1,5 +1,6 @@
 // Global Gamepad / Controller support for spatial D-pad UI navigation, Console Mode, and gameplay controls
 import { useEffect, useState } from 'react';
+import { getControlBindings, isInputCaptureActive } from './controlsService';
 
 export type NavDirection = 'up' | 'down' | 'left' | 'right';
 
@@ -24,6 +25,7 @@ export interface GamepadSnapshot {
   dpadLeft: boolean;
   dpadRight: boolean;
   menu: boolean;
+  buttons: boolean[];
 }
 
 const STICK_DEADZONE = 0.24;
@@ -137,13 +139,14 @@ export function registerEditorCanvasCheck(check: (() => boolean) | null) {
   editorCanvasCheck = check;
 }
 
-function applyAxisDeadzone(val: number): number {
+function applyAxisDeadzone(val: number, deadzone: number): number {
   if (!Number.isFinite(val)) return 0;
-  if (Math.abs(val) < STICK_DEADZONE) return 0;
+  if (Math.abs(val) < deadzone) return 0;
   return val;
 }
 
 export function readGamepadSnapshot(): GamepadSnapshot {
+  const deadzone = getControlBindings().stickDeadzone || STICK_DEADZONE;
   const pads = navigator.getGamepads ? navigator.getGamepads() : [];
   let connected = false;
   let moveX = 0;
@@ -165,6 +168,7 @@ export function readGamepadSnapshot(): GamepadSnapshot {
   let dpadLeft = false;
   let dpadRight = false;
   let menu = false;
+  const buttons: boolean[] = new Array(24).fill(false);
 
   if (pads) {
     for (let i = 0; i < pads.length; i++) {
@@ -172,10 +176,10 @@ export function readGamepadSnapshot(): GamepadSnapshot {
       if (!pad || !pad.connected) continue;
       connected = true;
 
-      const lx = applyAxisDeadzone(pad.axes[0] ?? 0);
-      const ly = applyAxisDeadzone(pad.axes[1] ?? 0);
-      const rx = applyAxisDeadzone(pad.axes[2] ?? 0);
-      const ry = applyAxisDeadzone(pad.axes[3] ?? 0);
+      const lx = applyAxisDeadzone(pad.axes[0] ?? 0, deadzone);
+      const ly = applyAxisDeadzone(pad.axes[1] ?? 0, deadzone);
+      const rx = applyAxisDeadzone(pad.axes[2] ?? 0, deadzone);
+      const ry = applyAxisDeadzone(pad.axes[3] ?? 0, deadzone);
 
       if (Math.abs(lx) > Math.abs(leftX)) leftX = lx;
       if (Math.abs(ly) > Math.abs(leftY)) leftY = ly;
@@ -188,6 +192,11 @@ export function readGamepadSnapshot(): GamepadSnapshot {
       if (Math.abs(ry) > Math.abs(moveY)) moveY = ry;
 
       const b = pad.buttons;
+      for (let bi = 0; bi < Math.min(24, b.length); bi++) {
+        if (b[bi]?.pressed || (b[bi]?.value ?? 0) > 0.35) {
+          buttons[bi] = true;
+        }
+      }
       if (b[0]?.pressed) jumpA = true;
       if (b[1]?.pressed) backB = true;
       if (b[2]?.pressed) buttonX = true;
@@ -225,6 +234,7 @@ export function readGamepadSnapshot(): GamepadSnapshot {
     dpadLeft,
     dpadRight,
     menu,
+    buttons,
   };
 }
 
@@ -489,6 +499,7 @@ export function startGlobalGamepadNavigator(): () => void {
   let prevX = false;
   let prevY = false;
   let prevMenu = false;
+  let prevCustomPause = false;
   let activeDir: NavDirection | null = null;
   let dirHeldSince = 0;
   let lastRepeatAt = 0;
@@ -511,10 +522,28 @@ export function startGlobalGamepadNavigator(): () => void {
   const tick = (now: number) => {
     const snap = readGamepadSnapshot();
     updateControllerConnectedState(snap.connected);
+
+    if (isInputCaptureActive()) {
+      const pauseBtnIdx = getControlBindings().controller.pause;
+      prevA = snap.jumpA;
+      prevB = snap.backB;
+      prevX = snap.buttonX;
+      prevY = snap.buttonY;
+      prevMenu = snap.menu;
+      prevCustomPause = pauseBtnIdx !== null ? Boolean(snap.buttons[pauseBtnIdx]) : false;
+      activeDir = null;
+      rafId = window.requestAnimationFrame(tick);
+      return;
+    }
+
     const overlayOpen = isTopmostOverlayOpen();
     const consoleMenuOpen = Boolean(document.querySelector('[data-console-menu-open="true"]'));
     const inActiveGameplay = gameplayActiveCount > 0 && !overlayOpen;
     const inEditorCanvas = Boolean(editorCanvasCheck && !overlayOpen && editorCanvasCheck());
+    const bindings = getControlBindings();
+    const customPauseIdx = bindings.controller.pause;
+    const customPauseHeld =
+      customPauseIdx !== null ? Boolean(snap.buttons[customPauseIdx]) : false;
 
     // Clear stale focus if element left DOM
     if (currentFocusedEl && !isElementVisible(currentFocusedEl)) {
@@ -522,12 +551,21 @@ export function startGlobalGamepadNavigator(): () => void {
     }
 
     if (snap.connected) {
-      // Menu / Start button (always) or X/Y shortcuts toggle the full-screen Console Menu
+      // Menu / Start button (or custom remapped Pause button in gameplay) toggles the Pause Menu
       const menuPressed = snap.menu && !prevMenu;
+      const customPausePressed = customPauseHeld && !prevCustomPause;
       const xPressed = snap.buttonX && !prevX;
       const yPressed = snap.buttonY && !prevY;
+      const yBoundElsewhereInPlay =
+        bindings.controller.jump === 3 ||
+        bindings.controller.moveLeft === 3 ||
+        bindings.controller.moveRight === 3 ||
+        bindings.controller.moveDown === 3 ||
+        bindings.controller.restart === 3 ||
+        bindings.controller.mute === 3 ||
+        bindings.controller.nextMap === 3;
 
-      if (menuPressed && (!overlayOpen || consoleMenuOpen)) {
+      if ((inActiveGameplay ? customPausePressed : menuPressed) && (!overlayOpen || consoleMenuOpen)) {
         if (editorCanvasCheck && !overlayOpen && !hasControllerFocus()) {
           focusFirstEditorUiControl();
         } else {
@@ -535,8 +573,12 @@ export function startGlobalGamepadNavigator(): () => void {
             new CustomEvent('cag_console_menu_toggle', { detail: { button: 'menu' } })
           );
         }
+      } else if (consoleMenuOpen && customPausePressed && customPauseIdx !== 9) {
+        window.dispatchEvent(
+          new CustomEvent('cag_console_menu_toggle', { detail: { button: 'menu' } })
+        );
       } else if (!inEditorCanvas) {
-        if (inActiveGameplay && yPressed) {
+        if (inActiveGameplay && yPressed && !yBoundElsewhereInPlay) {
           window.dispatchEvent(
             new CustomEvent('cag_console_menu_toggle', { detail: { button: 'y' } })
           );
@@ -558,6 +600,7 @@ export function startGlobalGamepadNavigator(): () => void {
         prevX = snap.buttonX;
         prevY = snap.buttonY;
         prevMenu = snap.menu;
+        prevCustomPause = customPauseHeld;
         activeDir = null;
         rafId = window.requestAnimationFrame(tick);
         return;
@@ -571,20 +614,24 @@ export function startGlobalGamepadNavigator(): () => void {
         prevX = snap.buttonX;
         prevY = snap.buttonY;
         prevMenu = snap.menu;
+        prevCustomPause = customPauseHeld;
         activeDir = null;
         rafId = window.requestAnimationFrame(tick);
         return;
       }
 
       // Determine requested UI direction:
-      // - Always allow D-pad to move between on-screen buttons
+      // - In menus/overlays or when D-Pad gameplay movement is off, allow D-pad to move focus
       // - Outside active gameplay, also allow Left Joystick for menu navigation
+      const allowDpadUiNav = !inActiveGameplay || !bindings.controllerDpadMovesPlayer;
       let nextDir: NavDirection | null = null;
-      if (snap.dpadUp) nextDir = 'up';
-      else if (snap.dpadDown) nextDir = 'down';
-      else if (snap.dpadLeft) nextDir = 'left';
-      else if (snap.dpadRight) nextDir = 'right';
-      else if (!inActiveGameplay) {
+      if (allowDpadUiNav) {
+        if (snap.dpadUp) nextDir = 'up';
+        else if (snap.dpadDown) nextDir = 'down';
+        else if (snap.dpadLeft) nextDir = 'left';
+        else if (snap.dpadRight) nextDir = 'right';
+      }
+      if (!nextDir && !inActiveGameplay) {
         if (snap.moveY < -UI_STICK_THRESHOLD) nextDir = 'up';
         else if (snap.moveY > UI_STICK_THRESHOLD) nextDir = 'down';
         else if (snap.moveX < -UI_STICK_THRESHOLD) nextDir = 'left';
@@ -608,8 +655,8 @@ export function startGlobalGamepadNavigator(): () => void {
         activeDir = null;
       }
 
-      // If in gameplay and player moves joystick, clear HUD button highlight so A always jumps cleanly
-      if (inActiveGameplay && Math.abs(snap.moveX) > STICK_DEADZONE && hasControllerFocus()) {
+      // If in gameplay and player moves joystick, clear HUD button highlight so Jump always jumps cleanly
+      if (inActiveGameplay && Math.abs(snap.moveX) > bindings.stickDeadzone && hasControllerFocus()) {
         clearControllerFocus();
       }
 
@@ -648,12 +695,14 @@ export function startGlobalGamepadNavigator(): () => void {
       prevX = snap.buttonX;
       prevY = snap.buttonY;
       prevMenu = snap.menu;
+      prevCustomPause = customPauseHeld;
     } else {
       prevA = false;
       prevB = false;
       prevX = false;
       prevY = false;
       prevMenu = false;
+      prevCustomPause = false;
       activeDir = null;
     }
 

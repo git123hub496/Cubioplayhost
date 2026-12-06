@@ -45,6 +45,7 @@ import {
   Maximize2,
   Gauge,
   Cpu,
+  Gamepad2,
 } from 'lucide-react';
 import { PetDefinition } from '../types';
 import { addCoinsToWallet, getEquippedPetInstances } from '../services/petService';
@@ -217,6 +218,20 @@ import {
   subscribeIncomingChatAlerts,
 } from '../services/chatNotificationService';
 import { PauseMenuChatPanel } from './PauseMenuChatPanel';
+import { ControlsRemapPanel } from './ControlsRemapPanel';
+import {
+  ControlBindings,
+  GameplayPreferences,
+  MobileControlsDefault,
+  formatKeyList,
+  getControlBindings,
+  getGameplayPreferences,
+  isInputCaptureActive,
+  shouldEnableTouchByDefault,
+  updateGameplayPreferences,
+  useControlBindings,
+  useGameplayPreferences,
+} from '../services/controlsService';
 
 /**
  * Room local multiplayer: when true, touching a Size Block resizes EVERY player in the room.
@@ -1806,11 +1821,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const isFoldedLayout = foldable.isFolded && !consoleMode && !compactSplitHud;
   const [showConsolePauseMenu, setShowConsolePauseMenu] = useState(false);
   const [pauseMenuTab, setPauseMenuTab] = useState<'main' | 'settings'>('main');
+  const [pauseSettingsSection, setPauseSettingsSection] = useState<
+    'general' | 'controls' | 'display'
+  >('general');
   const fpsCapSetting = useFpsCap();
   const gameplayScaleSetting = useGameplayScale();
   const { mode: lowRamModeSetting, active: lowRamActiveSetting } = useLowRamMode();
   const detectedLowRamHardware = isDeviceLowRamHardware();
   const liquidGlassSetting = useLiquidGlass();
+  const controlBindings = useControlBindings();
+  const gameplayPrefs = useGameplayPreferences();
+  const controlBindingsRef = useRef<ControlBindings>(controlBindings);
+  controlBindingsRef.current = controlBindings;
+  const gameplayPrefsRef = useRef<GameplayPreferences>(gameplayPrefs);
+  gameplayPrefsRef.current = gameplayPrefs;
   const showConsolePauseMenuRef = useRef(false);
   showConsolePauseMenuRef.current = showConsolePauseMenu;
 
@@ -2231,7 +2255,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     };
   }, [compactSplitHud]);
-  const [touchEnabled, setTouchEnabled] = useState(false);
+  const [touchEnabled, setTouchEnabled] = useState<boolean>(() => shouldEnableTouchByDefault());
+  const prevMobileDefaultRef = useRef<MobileControlsDefault>(getGameplayPreferences().mobileControlsDefault);
   const [joystickSide, setJoystickSide] = useState<'left' | 'right'>(() => {
     try {
       const saved = localStorage.getItem('cag_joystick_side');
@@ -2247,6 +2272,40 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Ignore storage errors
     }
   }, [joystickSide]);
+
+  useEffect(() => {
+    const syncJoystickSide = () => {
+      try {
+        const saved = localStorage.getItem('cag_joystick_side');
+        setJoystickSide(saved === 'right' ? 'right' : 'left');
+      } catch {}
+    };
+    const syncPrefs = () => {
+      const latestPrefs = getGameplayPreferences();
+      gameplayPrefsRef.current = latestPrefs;
+      if (latestPrefs.mobileControlsDefault !== prevMobileDefaultRef.current) {
+        prevMobileDefaultRef.current = latestPrefs.mobileControlsDefault;
+        setTouchEnabled(shouldEnableTouchByDefault());
+      }
+    };
+    const syncBindings = () => {
+      controlBindingsRef.current = getControlBindings();
+    };
+    window.addEventListener('cag_joystick_side_update', syncJoystickSide);
+    window.addEventListener('cag_gameplay_prefs_update', syncPrefs);
+    window.addEventListener('cag_control_bindings_update', syncBindings);
+    window.addEventListener('storage', syncJoystickSide);
+    window.addEventListener('storage', syncPrefs);
+    window.addEventListener('storage', syncBindings);
+    return () => {
+      window.removeEventListener('cag_joystick_side_update', syncJoystickSide);
+      window.removeEventListener('cag_gameplay_prefs_update', syncPrefs);
+      window.removeEventListener('cag_control_bindings_update', syncBindings);
+      window.removeEventListener('storage', syncJoystickSide);
+      window.removeEventListener('storage', syncPrefs);
+      window.removeEventListener('storage', syncBindings);
+    };
+  }, []);
 
   const [vaultLockedNotice, setVaultLockedNotice] = useState<string | null>(null);
   const [vaultJustUnlocked, setVaultJustUnlocked] = useState(false);
@@ -3675,7 +3734,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
     window.addEventListener('cag_restart_level', handleRestartEvent);
 
-    // Keyboard handlers (supports isolated 'wasd' vs 'arrows' control schemes for 2P Split Screen)
+    // Keyboard handlers (supports custom remappings in single-screen mode and isolated 'wasd' vs 'arrows' for 2P Split Screen)
     const onKeyDown = (e: KeyboardEvent) => {
       const code = e.code;
       const scheme = controlSchemeRef.current;
@@ -3687,16 +3746,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
-      if (isTypingTarget) return;
+      if (isTypingTarget || isInputCaptureActive()) return;
 
       if (scheme === 'all') {
-        if ((code === 'KeyP' || e.key === 'p' || e.key === 'P') && !e.repeat) {
+        const kb = controlBindingsRef.current.keyboard;
+        const isPauseKey =
+          kb.pause.includes(code) ||
+          (kb.pause.includes('KeyP') && (e.key === 'p' || e.key === 'P'));
+        if (isPauseKey && !e.repeat) {
           if (!gameCleared || showConsolePauseMenuRef.current) {
             e.preventDefault();
             sounds.playClick();
             setShowConsolePauseMenu((prev) => {
               const next = !prev;
-              if (next) setPauseMenuTab('main');
+              if (next) {
+                setPauseMenuTab('main');
+                setPauseSettingsSection('general');
+              }
               return next;
             });
           }
@@ -3720,24 +3786,25 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           petControlSlotRef.current < equippedPetsRef.current.length;
 
         if (controllingPet) {
-          if (code === 'KeyA') inputRef.current.left = true;
-          if (code === 'KeyD') inputRef.current.right = true;
-          if (code === 'KeyW' || code === 'Space') {
+          const isPetArrow =
+            code === 'ArrowLeft' ||
+            code === 'ArrowRight' ||
+            code === 'ArrowUp' ||
+            code === 'ArrowDown';
+          if (isPetArrow) {
+            e.preventDefault();
+          }
+          if (!isPetArrow && kb.moveLeft.includes(code)) inputRef.current.left = true;
+          if (!isPetArrow && kb.moveRight.includes(code)) inputRef.current.right = true;
+          if (!isPetArrow && kb.jump.includes(code)) {
+            if (code === 'Space') e.preventDefault();
             if (!inputRef.current.up) {
               inputRef.current.jumpPressed = true;
             }
             inputRef.current.up = true;
           }
-          if (code === 'KeyS') inputRef.current.down = true;
+          if (!isPetArrow && kb.moveDown.includes(code)) inputRef.current.down = true;
 
-          if (
-            code === 'ArrowLeft' ||
-            code === 'ArrowRight' ||
-            code === 'ArrowUp' ||
-            code === 'ArrowDown'
-          ) {
-            e.preventDefault();
-          }
           if (code === 'ArrowLeft') petInputRef.current.left = true;
           if (code === 'ArrowRight') petInputRef.current.right = true;
           if (code === 'ArrowUp') petInputRef.current.up = true;
@@ -3746,29 +3813,51 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             petInputRef.current.attackPressed = true;
           }
         } else {
-          if (code === 'ArrowLeft' || code === 'KeyA') {
+          if (
+            code === 'ArrowLeft' ||
+            code === 'ArrowRight' ||
+            code === 'ArrowUp' ||
+            code === 'ArrowDown' ||
+            code === 'Space'
+          ) {
+            if (
+              kb.moveLeft.includes(code) ||
+              kb.moveRight.includes(code) ||
+              kb.jump.includes(code) ||
+              kb.moveDown.includes(code)
+            ) {
+              e.preventDefault();
+            }
+          }
+          if (kb.moveLeft.includes(code)) {
             inputRef.current.left = true;
           }
-          if (code === 'ArrowRight' || code === 'KeyD') {
+          if (kb.moveRight.includes(code)) {
             inputRef.current.right = true;
           }
-          if (code === 'ArrowUp' || code === 'KeyW' || code === 'Space') {
+          if (kb.jump.includes(code)) {
             if (!inputRef.current.up) {
               inputRef.current.jumpPressed = true;
             }
             inputRef.current.up = true;
           }
-          if (code === 'ArrowDown' || code === 'KeyS') {
+          if (kb.moveDown.includes(code)) {
             inputRef.current.down = true;
           }
         }
-        if (code === 'KeyR') {
+        if (kb.restart.includes(code) && !e.repeat) {
           resetToStart();
         }
-        if (code === 'KeyM') {
+        if (kb.mute.includes(code) && !e.repeat) {
           handleToggleMute();
         }
-        if (!disableKShortcut && (code === 'KeyK' || e.key === 'k' || e.key === 'K') && !isVerificationMode && onPlayAnotherRef.current) {
+        if (
+          !disableKShortcut &&
+          !e.repeat &&
+          (kb.nextMap.includes(code) || (kb.nextMap.includes('KeyK') && (e.key === 'k' || e.key === 'K'))) &&
+          !isVerificationMode &&
+          onPlayAnotherRef.current
+        ) {
           sounds.playClick();
           onPlayAnotherRef.current();
         }
@@ -3803,36 +3892,42 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const scheme = controlSchemeRef.current;
 
       if (scheme === 'all') {
+        const kb = controlBindingsRef.current.keyboard;
         const controllingPet =
           petControlSlotRef.current !== null &&
           equippedPetsRef.current.length > 0 &&
           petControlSlotRef.current < equippedPetsRef.current.length;
 
         if (controllingPet) {
-          if (code === 'KeyA') inputRef.current.left = false;
-          if (code === 'KeyD') inputRef.current.right = false;
-          if (code === 'KeyW' || code === 'Space') {
+          const isPetArrow =
+            code === 'ArrowLeft' ||
+            code === 'ArrowRight' ||
+            code === 'ArrowUp' ||
+            code === 'ArrowDown';
+          if (!isPetArrow && kb.moveLeft.includes(code)) inputRef.current.left = false;
+          if (!isPetArrow && kb.moveRight.includes(code)) inputRef.current.right = false;
+          if (!isPetArrow && kb.jump.includes(code)) {
             inputRef.current.up = false;
             if (player.vy * gravityDir < -3) {
               player.vy *= 0.45;
             }
           }
-          if (code === 'KeyS') inputRef.current.down = false;
+          if (!isPetArrow && kb.moveDown.includes(code)) inputRef.current.down = false;
 
           if (code === 'ArrowLeft') petInputRef.current.left = false;
           if (code === 'ArrowRight') petInputRef.current.right = false;
           if (code === 'ArrowUp') petInputRef.current.up = false;
           if (code === 'ArrowDown') petInputRef.current.down = false;
         } else {
-          if (code === 'ArrowLeft' || code === 'KeyA') inputRef.current.left = false;
-          if (code === 'ArrowRight' || code === 'KeyD') inputRef.current.right = false;
-          if (code === 'ArrowUp' || code === 'KeyW' || code === 'Space') {
+          if (kb.moveLeft.includes(code)) inputRef.current.left = false;
+          if (kb.moveRight.includes(code)) inputRef.current.right = false;
+          if (kb.jump.includes(code)) {
             inputRef.current.up = false;
             if (player.vy * gravityDir < -3) {
               player.vy *= 0.45;
             }
           }
-          if (code === 'ArrowDown' || code === 'KeyS') inputRef.current.down = false;
+          if (kb.moveDown.includes(code)) inputRef.current.down = false;
         }
       } else if (scheme === 'wasd') {
         if (code === 'KeyA') inputRef.current.left = false;
@@ -3936,7 +4031,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let hasArrivedAtFlag = false;
     let flagFinishTimeMs: number | undefined = undefined;
     let prevGamepadJump = false;
-    let prevGamepadX = false;
+    let prevGamepadRestart = false;
+    let prevGamepadMute = false;
+    let prevGamepadNextMap = false;
 
     // =========================================================================
     // Advanced Plugins Live Runtime Execution Engine (Coroutines & Events)
@@ -5065,7 +5162,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       advancePluginCoroutines(dt);
 
       // Step Particle Emitters (when in or near viewport and within frame particle cap)
-      const maxParticlesCap = lowRamRef.current ? 160 : 340;
+      const reducedParticlesPref = gameplayPrefsRef.current.reducedParticles;
+      const maxParticlesCap = lowRamRef.current ? 140 : reducedParticlesPref ? 110 : 340;
       if (particles.length < maxParticlesCap) {
         const activePartySim = partyRef.current;
         const isTvSim = Boolean(
@@ -5090,7 +5188,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ) {
             continue;
           }
-          const rate = Math.max(2, Math.min(45, elem.emitterRate ?? 14));
+          const rate =
+            Math.max(2, Math.min(45, elem.emitterRate ?? 14)) *
+            (reducedParticlesPref ? 0.45 : 1);
           let accum = (particleEmitterAccumMap.get(elem.id) || 0) + rate * dt;
           const kind = (elem.emitterKind || 'sparks') as ParticleEmitterKind;
           const dir = (elem.emitterDir || 'up') as ParticleEmitterDir;
@@ -5352,8 +5452,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               connected: false,
               moveX: 0,
               moveY: 0,
+              leftX: 0,
+              leftY: 0,
+              rightX: 0,
+              rightY: 0,
               jumpA: false,
-              buttonB: false,
+              backB: false,
               buttonX: false,
               buttonY: false,
               dpadUp: false,
@@ -5362,23 +5466,72 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               dpadRight: false,
               lb: false,
               rb: false,
-              start: false,
+              lt: false,
+              rt: false,
+              menu: false,
+              buttons: [],
             };
-      if (gp.connected) {
-        if (gp.buttonX && !prevGamepadX) {
-          prevGamepadX = true;
-          prevGamepadJump = gp.jumpA;
+      const gpBindings = controlBindingsRef.current;
+      const isGpBtnPressed = (btnIdx: number | null): boolean =>
+        btnIdx !== null && btnIdx >= 0 && Boolean(gp.buttons[btnIdx]);
+      const allowGpDpadBtn = (btnIdx: number | null): boolean =>
+        btnIdx !== null &&
+        (gpBindings.controllerDpadMovesPlayer || btnIdx < 12 || btnIdx > 15);
+      const ctrlJumpHeld =
+        gp.connected &&
+        allowGpDpadBtn(gpBindings.controller.jump) &&
+        isGpBtnPressed(gpBindings.controller.jump);
+      const ctrlRestartHeld = gp.connected && isGpBtnPressed(gpBindings.controller.restart);
+      const ctrlMuteHeld = gp.connected && isGpBtnPressed(gpBindings.controller.mute);
+      const ctrlNextMapHeld = gp.connected && isGpBtnPressed(gpBindings.controller.nextMap);
+      const ctrlMoveLeftBtn =
+        gp.connected &&
+        allowGpDpadBtn(gpBindings.controller.moveLeft) &&
+        isGpBtnPressed(gpBindings.controller.moveLeft);
+      const ctrlMoveRightBtn =
+        gp.connected &&
+        allowGpDpadBtn(gpBindings.controller.moveRight) &&
+        isGpBtnPressed(gpBindings.controller.moveRight);
+      const ctrlMoveDownBtn =
+        gp.connected &&
+        allowGpDpadBtn(gpBindings.controller.moveDown) &&
+        isGpBtnPressed(gpBindings.controller.moveDown);
+
+      if (gp.connected && !isInputCaptureActive()) {
+        if (ctrlRestartHeld && !prevGamepadRestart && !hasControllerFocus()) {
+          prevGamepadRestart = true;
+          prevGamepadJump = ctrlJumpHeld;
+          prevGamepadMute = ctrlMuteHeld;
+          prevGamepadNextMap = ctrlNextMapHeld;
           resetToStart();
           return;
         }
-        prevGamepadX = gp.buttonX;
+        if (ctrlMuteHeld && !prevGamepadMute && !hasControllerFocus()) {
+          handleToggleMute();
+        }
+        if (
+          !disableKShortcut &&
+          !isVerificationMode &&
+          onPlayAnotherRef.current &&
+          ctrlNextMapHeld &&
+          !prevGamepadNextMap &&
+          !hasControllerFocus()
+        ) {
+          sounds.playClick();
+          onPlayAnotherRef.current();
+        }
+        prevGamepadRestart = ctrlRestartHeld;
+        prevGamepadMute = ctrlMuteHeld;
+        prevGamepadNextMap = ctrlNextMapHeld;
       } else {
-        prevGamepadX = false;
+        prevGamepadRestart = false;
+        prevGamepadMute = false;
+        prevGamepadNextMap = false;
       }
 
       // Handle Death State & Respawn
       if (player.dead) {
-        prevGamepadJump = gp.connected ? gp.jumpA : false;
+        prevGamepadJump = ctrlJumpHeld;
         player.deathTimer -= 1;
         if (player.deathTimer <= 0) {
           player.dead = false;
@@ -6110,15 +6263,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      const stickActive = Math.abs(gp.moveX) > 0.24;
-      if (gp.connected) {
-        if (gp.jumpA && !prevGamepadJump && !hasControllerFocus()) {
+      const stickDeadzone = gpBindings.stickDeadzone || 0.24;
+      const stickActive = Math.abs(gp.moveX) > stickDeadzone;
+      if (gp.connected && !isInputCaptureActive()) {
+        if (ctrlJumpHeld && !prevGamepadJump && !hasControllerFocus()) {
           inputRef.current.jumpPressed = true;
         }
-        if (!gp.jumpA && prevGamepadJump && !inputRef.current.up && player.vy * gravityDir < -3) {
+        if (!ctrlJumpHeld && prevGamepadJump && !inputRef.current.up && player.vy * gravityDir < -3) {
           player.vy *= 0.45;
         }
-        prevGamepadJump = gp.jumpA;
+        prevGamepadJump = ctrlJumpHeld;
       } else {
         prevGamepadJump = false;
       }
@@ -6175,13 +6329,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const maxSpeed = (inWater ? 3.8 : touchingSlime ? 2.55 : standingOnIce ? 6.2 : 5.6) * speedScale;
       const friction = inWater ? 0.9 : touchingSlime ? 0.65 : standingOnIce ? 0.985 : boostMomentumTimer > 0 ? 0.965 : 0.82;
 
-      if (inputRef.current.left || (stickActive && gp.moveX < -0.24) || (joyActive && joyX < -0.16)) {
-        const analogRatio = inputRef.current.left
-          ? 1
-          : Math.max(
-              stickActive && gp.moveX < -0.24 ? Math.min(1, Math.abs(gp.moveX) * 1.15) : 0,
-              joyActive && joyX < -0.16 ? Math.min(1, Math.abs(joyX) * 1.15) : 0
-            );
+      if (
+        inputRef.current.left ||
+        ctrlMoveLeftBtn ||
+        (stickActive && gp.moveX < -stickDeadzone) ||
+        (joyActive && joyX < -0.16)
+      ) {
+        const analogRatio =
+          inputRef.current.left || ctrlMoveLeftBtn
+            ? 1
+            : Math.max(
+                stickActive && gp.moveX < -stickDeadzone
+                  ? Math.min(1, Math.abs(gp.moveX) * 1.15)
+                  : 0,
+                joyActive && joyX < -0.16 ? Math.min(1, Math.abs(joyX) * 1.15) : 0
+              );
         const targetMax = maxSpeed * analogRatio;
         if (boostMomentumTimer > 0 && player.vx < -targetMax) {
           player.vx *= 0.985;
@@ -6189,13 +6351,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           player.vx = Math.max(player.vx - accel, -targetMax);
         }
         player.facing = 'left';
-      } else if (inputRef.current.right || (stickActive && gp.moveX > 0.24) || (joyActive && joyX > 0.16)) {
-        const analogRatio = inputRef.current.right
-          ? 1
-          : Math.max(
-              stickActive && gp.moveX > 0.24 ? Math.min(1, Math.abs(gp.moveX) * 1.15) : 0,
-              joyActive && joyX > 0.16 ? Math.min(1, Math.abs(joyX) * 1.15) : 0
-            );
+      } else if (
+        inputRef.current.right ||
+        ctrlMoveRightBtn ||
+        (stickActive && gp.moveX > stickDeadzone) ||
+        (joyActive && joyX > 0.16)
+      ) {
+        const analogRatio =
+          inputRef.current.right || ctrlMoveRightBtn
+            ? 1
+            : Math.max(
+                stickActive && gp.moveX > stickDeadzone
+                  ? Math.min(1, Math.abs(gp.moveX) * 1.15)
+                  : 0,
+                joyActive && joyX > 0.16 ? Math.min(1, Math.abs(joyX) * 1.15) : 0
+              );
         const targetMax = maxSpeed * analogRatio;
         if (boostMomentumTimer > 0 && player.vx > targetMax) {
           player.vx *= 0.985;
@@ -6236,7 +6406,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const holdingSwim =
           inputRef.current.up ||
           inputRef.current.jumpPressed ||
-          (gp.connected && gp.jumpA) ||
+          ctrlJumpHeld ||
           joyUpNow ||
           touchJumpNow;
         if (holdingSwim) {
@@ -7116,7 +7286,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ) {
             if (isClosedTrapdoor && tdState && ((gravityDir === 1 && player.vy > 0) || (gravityDir === -1 && player.vy < 0))) {
               const sharedRoom = localMpRef.current && partyRef.current?.gameMode !== 'race';
-              if (inputRef.current.down) {
+              if (
+                inputRef.current.down ||
+                ctrlMoveDownBtn ||
+                (gp.connected && gp.moveY > Math.max(0.55, stickDeadzone))
+              ) {
                 tdState.state = 'open';
                 tdState.timerMs = elem.trapRecloseMs ?? 2000;
                 if (sharedRoom) mpSend({ k: 'plat', t: 'td', id: elem.id, st: 'open' });
@@ -10657,7 +10831,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       // Update Screen Shake
-      if (screenShake > 0) {
+      if (!gameplayPrefsRef.current.screenShakeEnabled) {
+        screenShake = 0;
+      } else if (screenShake > 0) {
         screenShake *= 0.85;
         if (screenShake < 0.2) screenShake = 0;
       }
@@ -13357,14 +13533,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         </div>
       )}
 
-      {/* Control Hint Banner at Bottom Center (hidden in Console Mode, Compact Split Screen, & Foldable Mode) */}
-      {!compactSplitHud && !touchEnabled && !consoleMode && !isFoldedLayout && (
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none text-center">
-          <span className="text-[11px] font-medium tracking-wide text-neutral-300 backdrop-blur-xl bg-black/60 px-4 py-1.5 rounded-2xl border border-white/15 shadow-lg">
-            WASD / Arrows to Move · Space / W to Jump · K for Next Map · R to Reset · Esc to Exit
-          </span>
-        </div>
-      )}
+      {/* Control Hint Banner at Bottom Center (hidden in Console Mode, Compact Split Screen, Foldable Mode, or when disabled) */}
+      {!compactSplitHud &&
+        !touchEnabled &&
+        !consoleMode &&
+        !isFoldedLayout &&
+        gameplayPrefs.showControlHints && (
+          <div className="absolute bottom-3 left-1/2 -translate-x-1/2 z-20 pointer-events-none text-center">
+            <span className="text-[11px] font-medium tracking-wide text-neutral-300 backdrop-blur-xl bg-black/60 px-4 py-1.5 rounded-2xl border border-white/15 shadow-lg">
+              {formatKeyList(controlBindings.keyboard.moveLeft)} /{' '}
+              {formatKeyList(controlBindings.keyboard.moveRight)} to Move ·{' '}
+              {formatKeyList(controlBindings.keyboard.jump)} to Jump ·{' '}
+              {formatKeyList(controlBindings.keyboard.pause)} to Pause ·{' '}
+              {formatKeyList(controlBindings.keyboard.restart)} to Reset · Esc to Exit
+            </span>
+          </div>
+        )}
 
       {/* Foldable L-Shape Bottom Control Deck (Joystick + Jump Button at bottom of lower half) */}
       {isFoldedLayout && !consoleMode && (
@@ -13591,10 +13775,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                     </h2>
                     <p className="text-xs text-slate-300 mt-0.5 truncate">
                       {pauseMenuTab === 'settings'
-                        ? 'Display scale, performance, audio & layout'
+                        ? 'General preferences, controller remapping & display'
                         : consoleMode
-                        ? 'D-Pad / L-Stick to Select · A to Confirm · P, B, Menu, or Y to Resume'
-                        : 'Paused · Press P to Resume'}
+                        ? 'D-Pad / L-Stick to Select · A to Confirm · Pause or B to Resume'
+                        : `Paused · Press ${formatKeyList(controlBindings.keyboard.pause)} to Resume`}
                     </p>
                   </div>
                 </div>
@@ -13628,251 +13812,487 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
               {pauseMenuTab === 'settings' ? (
                 <div className="space-y-3">
-                  {/* Game Display Scale */}
-                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300 shrink-0">
-                        <Maximize2 className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-black text-white flex items-center gap-2">
-                          <span>Game Display Scale</span>
-                          <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-sky-500/25 text-sky-200 tabular-nums">
-                            {Math.round(gameplayScaleSetting * 100)}%
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-300">
-                          Adjust how big the game appears (60% to 160%).
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl backdrop-blur-xl bg-white/10 border border-white/15 shrink-0">
-                      <span className="text-[10px] font-bold text-slate-300 tabular-nums">60%</span>
-                      <input
-                        type="range"
-                        aria-label="Game Display Scale"
-                        min={MIN_GAMEPLAY_SCALE}
-                        max={MAX_GAMEPLAY_SCALE}
-                        step={0.05}
-                        value={gameplayScaleSetting}
-                        onChange={(e) => setGameplayScale(Number(e.target.value))}
-                        className="w-28 sm:w-32 accent-sky-400 cursor-pointer"
-                      />
-                      <span className="text-[10px] font-bold text-slate-300 tabular-nums">160%</span>
-                      <button
-                        type="button"
-                        disabled={Math.abs(gameplayScaleSetting - DEFAULT_GAMEPLAY_SCALE) < 0.01}
-                        onClick={() => {
-                          sounds.playClick();
-                          setGameplayScale(DEFAULT_GAMEPLAY_SCALE);
-                        }}
-                        className="px-2 py-1 rounded-lg text-[11px] font-bold bg-white/15 hover:bg-white/25 disabled:opacity-40 border border-white/20 transition cursor-pointer disabled:cursor-default"
-                      >
-                        Reset
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* Sound Effects */}
-                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="p-2.5 rounded-xl bg-white/10 border border-white/20 shrink-0">
-                        {isMuted ? (
-                          <VolumeX className="w-4 h-4 text-rose-300" />
-                        ) : (
-                          <Volume2 className="w-4 h-4 text-emerald-300" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-black text-white">Sound Effects</div>
-                        <div className="text-[11px] text-slate-300">
-                          {isMuted ? 'Audio is currently muted' : 'Sound effects enabled'}
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={handleToggleMute}
-                      className={`px-3.5 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
-                        isMuted
-                          ? 'bg-rose-500/30 hover:bg-rose-500/45 border-rose-400/50 text-rose-100'
-                          : 'bg-emerald-500/30 hover:bg-emerald-500/45 border-emerald-400/50 text-emerald-100'
-                      }`}
-                    >
-                      {isMuted ? 'Unmute' : 'Enabled'}
-                    </button>
-                  </div>
-
-                  {/* Frame Rate (FPS) */}
-                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300 shrink-0">
-                        <Gauge className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-black text-white">Frame Rate (FPS)</div>
-                        <div className="text-[11px] text-slate-300">
-                          {fpsCapSetting === 'auto'
-                            ? 'Auto display refresh rate'
-                            : `Capped at ${fpsCapSetting} FPS`}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
-                      {(['auto', 30, 60, 120] as FpsCapOption[]).map((option) => {
-                        const selected = fpsCapSetting === option;
-                        return (
-                          <button
-                            key={String(option)}
-                            type="button"
-                            onClick={() => {
-                              sounds.playClick();
-                              setFpsCap(option);
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
-                              selected
-                                ? 'bg-sky-500/80 text-white shadow-sm'
-                                : 'text-slate-200 hover:bg-white/15'
-                            }`}
-                          >
-                            {option === 'auto' ? 'Auto' : `${option} FPS`}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Chromebook & 4 GB RAM Mode */}
-                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 shrink-0">
-                        <Cpu className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-black text-white flex flex-wrap items-center gap-2">
-                          <span>Chromebook &amp; 4 GB RAM Mode</span>
-                          <span
-                            className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
-                              lowRamActiveSetting
-                                ? 'bg-emerald-500/25 text-emerald-200'
-                                : 'bg-white/10 text-slate-300'
-                            }`}
-                          >
-                            {lowRamActiveSetting ? 'Active' : 'Standard'}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-300">
-                          {detectedLowRamHardware
-                            ? 'Lightweight terrain culling & reduced particles'
-                            : 'Optimize rendering for lower memory devices'}
-                        </div>
-                      </div>
-                    </div>
-                    <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
-                      {(['auto', 'on', 'off'] as LowRamModeOption[]).map((opt) => {
-                        const selected = lowRamModeSetting === opt;
-                        return (
-                          <button
-                            key={opt}
-                            type="button"
-                            onClick={() => {
-                              sounds.playClick();
-                              setLowRamMode(opt);
-                            }}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
-                              selected
-                                ? 'bg-emerald-500/80 text-white shadow-sm'
-                                : 'text-slate-200 hover:bg-white/15'
-                            }`}
-                          >
-                            {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
-                          </button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  {/* Liquid Glass */}
-                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300 shrink-0">
-                        <Sparkles className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-black text-white flex flex-wrap items-center gap-2">
-                          <span>Liquid Glass</span>
-                          <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-white/10 text-slate-200">
-                            {liquidGlassSetting.active
-                              ? `Active (${liquidGlassSetting.platform})`
-                              : liquidGlassSetting.supported
-                              ? 'Disabled'
-                              : 'Fallback Glass'}
-                          </span>
-                        </div>
-                        <div className="text-[11px] text-slate-300">
-                          {liquidGlassSetting.supported
-                            ? `Toggle Liquid Glass optics for ${liquidGlassSetting.platform}`
-                            : 'Clean blurred transparent glass active'}
-                        </div>
-                      </div>
-                    </div>
+                  {/* Pause Settings Sub-Tabs */}
+                  <div className="flex items-center gap-1.5 p-1 rounded-2xl backdrop-blur-xl bg-white/[0.06] border border-white/15 overflow-x-auto">
                     <button
                       type="button"
                       onClick={() => {
                         sounds.playClick();
-                        liquidGlassSetting.setEnabled(!liquidGlassSetting.enabled);
+                        setPauseSettingsSection('general');
                       }}
-                      className={`px-3.5 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
-                        liquidGlassSetting.enabled && liquidGlassSetting.supported
-                          ? 'bg-sky-500/40 hover:bg-sky-500/55 border-sky-300/50 text-white'
-                          : 'bg-white/10 hover:bg-white/20 border-white/20 text-slate-200'
+                      className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
+                        pauseSettingsSection === 'general'
+                          ? 'bg-sky-500/80 text-white shadow-sm'
+                          : 'text-slate-200 hover:bg-white/10'
                       }`}
                     >
-                      {liquidGlassSetting.enabled ? 'Enabled' : 'Disabled'}
+                      <SlidersHorizontal className="w-3.5 h-3.5" />
+                      <span>General</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setPauseSettingsSection('controls');
+                      }}
+                      className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
+                        pauseSettingsSection === 'controls'
+                          ? 'bg-indigo-500/85 text-white shadow-sm'
+                          : 'text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      <Gamepad2 className="w-3.5 h-3.5" />
+                      <span>Controls &amp; Remap</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setPauseSettingsSection('display');
+                      }}
+                      className={`flex-1 py-2 px-3 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 whitespace-nowrap transition cursor-pointer ${
+                        pauseSettingsSection === 'display'
+                          ? 'bg-emerald-500/80 text-white shadow-sm'
+                          : 'text-slate-200 hover:bg-white/10'
+                      }`}
+                    >
+                      <Maximize2 className="w-3.5 h-3.5" />
+                      <span>Display</span>
                     </button>
                   </div>
 
-                  {/* Foldable L-Shape Mode */}
-                  <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/[0.07] border border-white/15 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-                    <div className="flex items-center gap-3 min-w-0">
-                      <div className="p-2.5 rounded-xl bg-indigo-500/20 border border-indigo-400/35 text-indigo-300 shrink-0">
-                        <Smartphone className="w-4 h-4" />
-                      </div>
-                      <div className="min-w-0">
-                        <div className="text-sm font-black text-white flex flex-wrap items-center gap-2">
-                          <span>Foldable L-Shape Mode</span>
-                          <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-white/10 text-slate-200">
-                            {foldable.isFolded ? 'L-Shape Active' : 'Standard'}
-                          </span>
+                  {pauseSettingsSection === 'controls' ? (
+                    <ControlsRemapPanel variant="pause" />
+                  ) : pauseSettingsSection === 'display' ? (
+                    <div className="rounded-2xl backdrop-blur-xl bg-white/[0.06] border border-white/15 divide-y divide-white/10 overflow-hidden">
+                      {/* Frame Rate (FPS) */}
+                      <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300 shrink-0">
+                            <Gauge className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-white">Frame Rate (FPS)</div>
+                            <div className="text-[11px] text-slate-300">
+                              {fpsCapSetting === 'auto'
+                                ? 'Auto display refresh rate'
+                                : `Capped at ${fpsCapSetting} FPS`}
+                            </div>
+                          </div>
                         </div>
-                        <div className="text-[11px] text-slate-300">
-                          Split map on top half with controls on bottom half.
+                        <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
+                          {(['auto', 30, 60, 120] as FpsCapOption[]).map((option) => {
+                            const selected = fpsCapSetting === option;
+                            return (
+                              <button
+                                key={String(option)}
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  setFpsCap(option);
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                                  selected
+                                    ? 'bg-sky-500/80 text-white shadow-sm'
+                                    : 'text-slate-200 hover:bg-white/15'
+                                }`}
+                              >
+                                {option === 'auto' ? 'Auto' : `${option} FPS`}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Chromebook & 4 GB RAM Mode */}
+                      <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-emerald-300 shrink-0">
+                            <Cpu className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-white flex flex-wrap items-center gap-2">
+                              <span>Chromebook &amp; 4 GB RAM Mode</span>
+                              <span
+                                className={`px-2 py-0.5 rounded-lg text-[10px] font-black ${
+                                  lowRamActiveSetting
+                                    ? 'bg-emerald-500/25 text-emerald-200'
+                                    : 'bg-white/10 text-slate-300'
+                                }`}
+                              >
+                                {lowRamActiveSetting ? 'Active' : 'Standard'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-300">
+                              {detectedLowRamHardware
+                                ? 'Lightweight terrain culling & reduced particles'
+                                : 'Optimize rendering for lower memory devices'}
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
+                          {(['auto', 'on', 'off'] as LowRamModeOption[]).map((opt) => {
+                            const selected = lowRamModeSetting === opt;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  setLowRamMode(opt);
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                                  selected
+                                    ? 'bg-emerald-500/80 text-white shadow-sm'
+                                    : 'text-slate-200 hover:bg-white/15'
+                                }`}
+                              >
+                                {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      </div>
+
+                      {/* Liquid Glass */}
+                      <div className="p-3.5 sm:p-4 flex items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300 shrink-0">
+                            <Sparkles className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-white flex flex-wrap items-center gap-2">
+                              <span>Liquid Glass</span>
+                              <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-white/10 text-slate-200">
+                                {liquidGlassSetting.active
+                                  ? `Active (${liquidGlassSetting.platform})`
+                                  : liquidGlassSetting.supported
+                                  ? 'Disabled'
+                                  : 'Fallback Glass'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-300">
+                              {liquidGlassSetting.supported
+                                ? `Toggle Liquid Glass optics for ${liquidGlassSetting.platform}`
+                                : 'Clean blurred transparent glass active'}
+                            </div>
+                          </div>
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            liquidGlassSetting.setEnabled(!liquidGlassSetting.enabled);
+                          }}
+                          className={`px-3.5 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                            liquidGlassSetting.enabled && liquidGlassSetting.supported
+                              ? 'bg-sky-500/40 hover:bg-sky-500/55 border-sky-300/50 text-white'
+                              : 'bg-white/10 hover:bg-white/20 border-white/20 text-slate-200'
+                          }`}
+                        >
+                          {liquidGlassSetting.enabled ? 'Enabled' : 'Disabled'}
+                        </button>
+                      </div>
+
+                      {/* Foldable L-Shape Mode */}
+                      <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="p-2.5 rounded-xl bg-indigo-500/20 border border-indigo-400/35 text-indigo-300 shrink-0">
+                            <Smartphone className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-white flex flex-wrap items-center gap-2">
+                              <span>Foldable L-Shape Mode</span>
+                              <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-white/10 text-slate-200">
+                                {foldable.isFolded ? 'L-Shape Active' : 'Standard'}
+                              </span>
+                            </div>
+                            <div className="text-[11px] text-slate-300">
+                              Split map on top half with controls on bottom half.
+                            </div>
+                          </div>
+                        </div>
+                        <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
+                          {(['auto', 'on', 'off'] as FoldableModeOption[]).map((opt) => {
+                            const selected = foldable.mode === opt;
+                            return (
+                              <button
+                                key={opt}
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  foldable.setMode(opt);
+                                }}
+                                className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                                  selected
+                                    ? 'bg-indigo-500/80 text-white shadow-sm'
+                                    : 'text-slate-200 hover:bg-white/15'
+                                }`}
+                              >
+                                {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     </div>
-                    <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
-                      {(['auto', 'on', 'off'] as FoldableModeOption[]).map((opt) => {
-                        const selected = foldable.mode === opt;
-                        return (
+                  ) : (
+                    <div className="space-y-3">
+                      {/* General List Card */}
+                      <div className="rounded-2xl backdrop-blur-xl bg-white/[0.06] border border-white/15 divide-y divide-white/10 overflow-hidden">
+                        {/* Sound Effects */}
+                        <div className="p-3.5 sm:p-4 flex items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="p-2.5 rounded-xl bg-white/10 border border-white/20 shrink-0">
+                              {isMuted ? (
+                                <VolumeX className="w-4 h-4 text-rose-300" />
+                              ) : (
+                                <Volume2 className="w-4 h-4 text-emerald-300" />
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-sm font-black text-white">Sound Effects</div>
+                              <div className="text-[11px] text-slate-300">
+                                {isMuted ? 'Audio is currently muted' : 'Sound effects enabled'}
+                              </div>
+                            </div>
+                          </div>
                           <button
-                            key={opt}
+                            type="button"
+                            onClick={handleToggleMute}
+                            className={`px-3.5 py-2 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                              isMuted
+                                ? 'bg-rose-500/30 hover:bg-rose-500/45 border-rose-400/50 text-rose-100'
+                                : 'bg-emerald-500/30 hover:bg-emerald-500/45 border-emerald-400/50 text-emerald-100'
+                            }`}
+                          >
+                            {isMuted ? 'Unmute' : 'Enabled'}
+                          </button>
+                        </div>
+
+                        {/* Game Display Scale */}
+                        <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="flex items-center gap-3 min-w-0">
+                            <div className="p-2.5 rounded-xl bg-sky-500/20 border border-sky-400/35 text-sky-300 shrink-0">
+                              <Maximize2 className="w-4 h-4" />
+                            </div>
+                            <div className="min-w-0">
+                              <div className="text-sm font-black text-white flex items-center gap-2">
+                                <span>Game Display Scale</span>
+                                <span className="px-2 py-0.5 rounded-lg text-[10px] font-black bg-sky-500/25 text-sky-200 tabular-nums">
+                                  {Math.round(gameplayScaleSetting * 100)}%
+                                </span>
+                              </div>
+                              <div className="text-[11px] text-slate-300">
+                                Zoom the game view from 60% to 160%.
+                              </div>
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-2 px-2.5 py-1.5 rounded-xl backdrop-blur-xl bg-white/10 border border-white/15 shrink-0">
+                            <span className="text-[10px] font-bold text-slate-300 tabular-nums">60%</span>
+                            <input
+                              type="range"
+                              aria-label="Game Display Scale"
+                              min={MIN_GAMEPLAY_SCALE}
+                              max={MAX_GAMEPLAY_SCALE}
+                              step={0.05}
+                              value={gameplayScaleSetting}
+                              onChange={(e) => setGameplayScale(Number(e.target.value))}
+                              className="w-28 sm:w-32 accent-sky-400 cursor-pointer"
+                            />
+                            <span className="text-[10px] font-bold text-slate-300 tabular-nums">160%</span>
+                            <button
+                              type="button"
+                              disabled={Math.abs(gameplayScaleSetting - DEFAULT_GAMEPLAY_SCALE) < 0.01}
+                              onClick={() => {
+                                sounds.playClick();
+                                setGameplayScale(DEFAULT_GAMEPLAY_SCALE);
+                              }}
+                              className="px-2 py-1 rounded-lg text-[11px] font-bold bg-white/15 hover:bg-white/25 disabled:opacity-40 border border-white/20 transition cursor-pointer disabled:cursor-default"
+                            >
+                              Reset
+                            </button>
+                          </div>
+                        </div>
+
+                        {/* Mobile On-Screen Controls */}
+                        <div className="p-3.5 sm:p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-white">Mobile On-Screen Controls</div>
+                            <div className="text-[11px] text-slate-300">
+                              Choose when the touch joystick appears automatically
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
+                            {(['off', 'auto', 'on'] as MobileControlsDefault[]).map((opt) => {
+                              const selected = gameplayPrefs.mobileControlsDefault === opt;
+                              return (
+                                <button
+                                  key={opt}
+                                  type="button"
+                                  onClick={() => {
+                                    sounds.playClick();
+                                    updateGameplayPreferences({ mobileControlsDefault: opt });
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                                    selected
+                                      ? 'bg-indigo-500/80 text-white shadow-sm'
+                                      : 'text-slate-200 hover:bg-white/15'
+                                  }`}
+                                >
+                                  {opt === 'off' ? 'Off' : opt === 'auto' ? 'Auto' : 'Always On'}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Mobile Joystick Side */}
+                        <div className="p-3.5 sm:p-4 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-white">Mobile Joystick Side</div>
+                            <div className="text-[11px] text-slate-300">
+                              Side of the screen for the touch joystick
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
+                            {(['left', 'right'] as const).map((side) => {
+                              const selected = joystickSide === side;
+                              return (
+                                <button
+                                  key={side}
+                                  type="button"
+                                  onClick={() => {
+                                    sounds.playClick();
+                                    setJoystickSide(side);
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold capitalize whitespace-nowrap transition cursor-pointer ${
+                                    selected
+                                      ? 'bg-indigo-500/80 text-white shadow-sm'
+                                      : 'text-slate-200 hover:bg-white/15'
+                                  }`}
+                                >
+                                  {side}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Screen Shake Effects */}
+                        <div className="p-3.5 sm:p-4 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-white">Screen Shake Effects</div>
+                            <div className="text-[11px] text-slate-300">
+                              Camera shake on explosions, slams, and hits
+                            </div>
+                          </div>
+                          <button
                             type="button"
                             onClick={() => {
                               sounds.playClick();
-                              foldable.setMode(opt);
+                              updateGameplayPreferences({
+                                screenShakeEnabled: !gameplayPrefs.screenShakeEnabled,
+                              });
                             }}
-                            className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
-                              selected
-                                ? 'bg-indigo-500/80 text-white shadow-sm'
-                                : 'text-slate-200 hover:bg-white/15'
+                            className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                              gameplayPrefs.screenShakeEnabled
+                                ? 'bg-emerald-500/30 hover:bg-emerald-500/45 border-emerald-400/50 text-emerald-100'
+                                : 'bg-white/10 hover:bg-white/20 border-white/20 text-slate-200'
                             }`}
                           >
-                            {opt === 'auto' ? 'Auto' : opt === 'on' ? 'Always On' : 'Off'}
+                            {gameplayPrefs.screenShakeEnabled ? 'Enabled' : 'Off'}
                           </button>
-                        );
-                      })}
+                        </div>
+
+                        {/* Keyboard Hint Bar */}
+                        <div className="p-3.5 sm:p-4 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-white">Keyboard Hint Bar</div>
+                            <div className="text-[11px] text-slate-300">
+                              Show keybind reminders at the bottom of the screen
+                            </div>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateGameplayPreferences({
+                                showControlHints: !gameplayPrefs.showControlHints,
+                              });
+                            }}
+                            className={`px-3.5 py-1.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 transition cursor-pointer ${
+                              gameplayPrefs.showControlHints
+                                ? 'bg-sky-500/35 hover:bg-sky-500/50 border-sky-300/50 text-white'
+                                : 'bg-white/10 hover:bg-white/20 border-white/20 text-slate-200'
+                            }`}
+                          >
+                            {gameplayPrefs.showControlHints ? 'Shown' : 'Hidden'}
+                          </button>
+                        </div>
+
+                        {/* Particle Effects */}
+                        <div className="p-3.5 sm:p-4 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-white">Particle Effects</div>
+                            <div className="text-[11px] text-slate-300">
+                              Lower emitter density if you prefer a cleaner view
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
+                            {[
+                              { id: false, label: 'Full' },
+                              { id: true, label: 'Reduced' },
+                            ].map((opt) => {
+                              const selected = gameplayPrefs.reducedParticles === opt.id;
+                              return (
+                                <button
+                                  key={opt.label}
+                                  type="button"
+                                  onClick={() => {
+                                    sounds.playClick();
+                                    updateGameplayPreferences({ reducedParticles: opt.id });
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                                    selected
+                                      ? 'bg-sky-500/80 text-white shadow-sm'
+                                      : 'text-slate-200 hover:bg-white/15'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+                      </div>
+
+                      {/* Shortcut to Controls & Remapping */}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setPauseSettingsSection('controls');
+                        }}
+                        className="w-full p-3.5 sm:p-4 rounded-2xl backdrop-blur-xl bg-indigo-500/18 hover:bg-indigo-500/28 border border-indigo-300/35 flex items-center justify-between gap-3 text-left transition cursor-pointer"
+                      >
+                        <div className="flex items-center gap-3 min-w-0">
+                          <div className="p-2.5 rounded-xl bg-indigo-500/25 border border-indigo-300/40 text-indigo-200 shrink-0">
+                            <Gamepad2 className="w-4 h-4" />
+                          </div>
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-white">
+                              Remap Controller &amp; Keyboard
+                            </div>
+                            <div className="text-[11px] text-indigo-100/85">
+                              Change controller buttons, stick deadzone, and keybinds
+                            </div>
+                          </div>
+                        </div>
+                        <ChevronRight className="w-4 h-4 text-indigo-200 shrink-0" />
+                      </button>
                     </div>
-                  </div>
+                  )}
                 </div>
               ) : (
                 <>
@@ -13967,6 +14387,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                       type="button"
                       onClick={() => {
                         sounds.playClick();
+                        setPauseSettingsSection('general');
                         setPauseMenuTab('settings');
                       }}
                       className="p-4 rounded-2xl backdrop-blur-xl bg-sky-500/20 hover:bg-sky-500/30 border border-sky-300/35 text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px]"
@@ -13974,7 +14395,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                       <SlidersHorizontal className="w-5 h-5 text-sky-300" />
                       <div>
                         <div className="text-sm sm:text-base font-black">Settings</div>
-                        <div className="text-[11px] text-sky-100/85">Scale, FPS, RAM &amp; sound</div>
+                        <div className="text-[11px] text-sky-100/85">General, remap &amp; display</div>
                       </div>
                     </button>
 
