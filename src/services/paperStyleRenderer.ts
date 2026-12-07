@@ -23,6 +23,89 @@ export function seededRand(seed: number): number {
   return (x >>> 0) / 4294967296;
 }
 
+const MAX_PAPER_STAMPS = 150;
+const MAX_PAPER_STAMP_PIXELS = 12_000_000;
+const paperStampCache = new Map<string, { canvas: HTMLCanvasElement; pixels: number }>();
+let totalPaperStampPixels = 0;
+
+function getOrBakePaperStamp(
+  key: string,
+  w: number,
+  h: number,
+  pad: number,
+  drawFn: (octx: CanvasRenderingContext2D) => void
+): HTMLCanvasElement | null {
+  if (typeof document === 'undefined') return null;
+  if (w < 2 || h < 2 || w > 3200 || h > 900) return null;
+  const cw = Math.ceil(w + pad * 2);
+  const ch = Math.ceil(h + pad * 2);
+  const pixels = cw * ch;
+  if (pixels > 460_000) return null;
+
+  const hit = paperStampCache.get(key);
+  if (hit) {
+    // Refresh LRU order
+    paperStampCache.delete(key);
+    paperStampCache.set(key, hit);
+    return hit.canvas;
+  }
+
+  const canvas = document.createElement('canvas');
+  canvas.width = cw;
+  canvas.height = ch;
+  const octx = canvas.getContext('2d');
+  if (!octx) return null;
+
+  octx.save();
+  octx.translate(pad, pad);
+  drawFn(octx);
+  octx.restore();
+
+  while (
+    (paperStampCache.size >= MAX_PAPER_STAMPS ||
+      totalPaperStampPixels + pixels > MAX_PAPER_STAMP_PIXELS) &&
+    paperStampCache.size > 0
+  ) {
+    const oldestKey = paperStampCache.keys().next().value;
+    if (!oldestKey) break;
+    const evicted = paperStampCache.get(oldestKey);
+    paperStampCache.delete(oldestKey);
+    if (evicted) totalPaperStampPixels -= evicted.pixels;
+  }
+
+  paperStampCache.set(key, { canvas, pixels });
+  totalPaperStampPixels += pixels;
+  return canvas;
+}
+
+function appendPencilSegmentPath(
+  ctx: CanvasRenderingContext2D,
+  x1: number,
+  y1: number,
+  x2: number,
+  y2: number,
+  seed: number,
+  passIdx: number,
+  wobble: number
+) {
+  const dx = x2 - x1;
+  const dy = y2 - y1;
+  const len = Math.hypot(dx, dy);
+  if (len < 0.5) return;
+  const nx = -dy / len;
+  const ny = dx / len;
+  const segs = Math.max(2, Math.min(12, Math.ceil(len / 32)));
+  ctx.moveTo(x1, y1);
+  for (let i = 1; i < segs; i++) {
+    const t = i / segs;
+    const r = seededRand(seed + i * 97 + passIdx * 7919) - 0.5;
+    const offset = r * 2 * wobble;
+    ctx.lineTo(x1 + dx * t + nx * offset, y1 + dy * t + ny * offset);
+  }
+  const endR = (seededRand(seed + passIdx * 3571 + 19) - 0.5) * wobble * 0.6;
+  ctx.lineTo(x2 + nx * endR, y2 + ny * endR);
+}
+
 /**
  * Draws a slightly imperfect double-pass graphite pencil line segment.
  */
@@ -45,39 +128,30 @@ export function drawPencilLine(
   const wobble = opts?.wobble ?? 1.35;
   const doublePass = opts?.doublePass ?? true;
 
-  const nx = -dy / len;
-  const ny = dx / len;
-  const segs = Math.max(2, Math.min(14, Math.ceil(len / 28)));
+  const prevAlpha = ctx.globalAlpha;
+  ctx.strokeStyle = color;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
 
-  const strokePass = (passIdx: number, alpha: number, widthScale: number) => {
-    ctx.save();
-    ctx.strokeStyle = color;
-    ctx.lineWidth = Math.max(0.75, lineWidth * widthScale);
-    ctx.lineCap = 'round';
-    ctx.lineJoin = 'round';
-    ctx.globalAlpha *= alpha;
-    ctx.beginPath();
-    ctx.moveTo(x1, y1);
-    for (let i = 1; i < segs; i++) {
-      const t = i / segs;
-      const r = seededRand(seed + i * 97 + passIdx * 7919) - 0.5;
-      const offset = r * 2 * wobble;
-      ctx.lineTo(x1 + dx * t + nx * offset, y1 + dy * t + ny * offset);
-    }
-    const endR = (seededRand(seed + passIdx * 3571 + 19) - 0.5) * wobble * 0.6;
-    ctx.lineTo(x2 + nx * endR, y2 + ny * endR);
-    ctx.stroke();
-    ctx.restore();
-  };
+  ctx.lineWidth = Math.max(0.75, lineWidth);
+  ctx.globalAlpha = prevAlpha * 0.92;
+  ctx.beginPath();
+  appendPencilSegmentPath(ctx, x1, y1, x2, y2, seed, 0, wobble);
+  ctx.stroke();
 
-  strokePass(0, 0.92, 1);
   if (doublePass) {
-    strokePass(1, 0.42, 0.72);
+    ctx.lineWidth = Math.max(0.75, lineWidth * 0.72);
+    ctx.globalAlpha = prevAlpha * 0.42;
+    ctx.beginPath();
+    appendPencilSegmentPath(ctx, x1, y1, x2, y2, seed, 1, wobble);
+    ctx.stroke();
   }
+  ctx.globalAlpha = prevAlpha;
 }
 
 /**
  * Draws an imperfect hand-sketched pencil rectangle border (optional light fill & crosshatch).
+ * Batches all 4 edges per pass into 2 strokes total instead of 8 separate line calls.
  */
 export function drawPencilRect(
   ctx: CanvasRenderingContext2D,
@@ -112,10 +186,30 @@ export function drawPencilRect(
   const lw = opts?.lineWidth ?? 1.8;
   const wobble = opts?.wobble ?? Math.min(1.5, Math.max(0.6, Math.min(w, h) * 0.04));
 
-  drawPencilLine(ctx, x, y, x + w, y, s + 1, { color: stroke, lineWidth: lw, wobble });
-  drawPencilLine(ctx, x + w, y, x + w, y + h, s + 2, { color: stroke, lineWidth: lw, wobble });
-  drawPencilLine(ctx, x + w, y + h, x, y + h, s + 3, { color: stroke, lineWidth: lw, wobble });
-  drawPencilLine(ctx, x, y + h, x, y, s + 4, { color: stroke, lineWidth: lw, wobble });
+  const prevAlpha = ctx.globalAlpha;
+  ctx.strokeStyle = stroke;
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+
+  ctx.lineWidth = Math.max(0.75, lw);
+  ctx.globalAlpha = prevAlpha * 0.92;
+  ctx.beginPath();
+  appendPencilSegmentPath(ctx, x, y, x + w, y, s + 1, 0, wobble);
+  appendPencilSegmentPath(ctx, x + w, y, x + w, y + h, s + 2, 0, wobble);
+  appendPencilSegmentPath(ctx, x + w, y + h, x, y + h, s + 3, 0, wobble);
+  appendPencilSegmentPath(ctx, x, y + h, x, y, s + 4, 0, wobble);
+  ctx.stroke();
+
+  ctx.lineWidth = Math.max(0.75, lw * 0.72);
+  ctx.globalAlpha = prevAlpha * 0.42;
+  ctx.beginPath();
+  appendPencilSegmentPath(ctx, x, y, x + w, y, s + 1, 1, wobble);
+  appendPencilSegmentPath(ctx, x + w, y, x + w, y + h, s + 2, 1, wobble);
+  appendPencilSegmentPath(ctx, x + w, y + h, x, y + h, s + 3, 1, wobble);
+  appendPencilSegmentPath(ctx, x, y + h, x, y, s + 4, 1, wobble);
+  ctx.stroke();
+
+  ctx.globalAlpha = prevAlpha;
 }
 
 export function drawPencilCrosshatch(
@@ -196,6 +290,103 @@ export function drawPencilCircle(
   ctx.restore();
 }
 
+let cachedBgSkyCanvas: HTMLCanvasElement | null = null;
+let cachedBgSkyKey = '';
+let cachedCloudStamps: HTMLCanvasElement[] | null = null;
+let cachedHillPlainStamps: HTMLCanvasElement[] | null = null;
+let cachedHillTreeStamps: HTMLCanvasElement[] | null = null;
+
+function ensurePaperBgStamps() {
+  if (typeof document === 'undefined') return;
+  if (!cachedCloudStamps) {
+    cachedCloudStamps = [0, 1, 2].map((i) => {
+      const c = document.createElement('canvas');
+      c.width = 132;
+      c.height = 96;
+      const octx = c.getContext('2d');
+      if (octx) {
+        drawPencilCircle(octx, 36, 52, 24, `paper_cl_${i}_1`, {
+          fill: '#ffffff',
+          stroke: '#64748b',
+          lineWidth: 1.3,
+        });
+        drawPencilCircle(octx, 60, 44, 28, `paper_cl_${i}_2`, {
+          fill: '#ffffff',
+          stroke: '#64748b',
+          lineWidth: 1.3,
+        });
+        drawPencilCircle(octx, 84, 52, 22, `paper_cl_${i}_3`, {
+          fill: '#ffffff',
+          stroke: '#64748b',
+          lineWidth: 1.3,
+        });
+      }
+      return c;
+    });
+  }
+  if (!cachedHillPlainStamps || !cachedHillTreeStamps) {
+    cachedHillPlainStamps = [0, 1].map((odd) => {
+      const hillR = 145 + odd * 30;
+      const c = document.createElement('canvas');
+      c.width = hillR * 2 + 16;
+      c.height = hillR + 12;
+      const octx = c.getContext('2d');
+      if (octx) {
+        const cx = hillR + 8;
+        const cy = hillR + 10;
+        octx.fillStyle = '#e5e7eb';
+        octx.beginPath();
+        octx.arc(cx, cy, hillR, Math.PI, 0);
+        octx.fill();
+        octx.strokeStyle = '#475569';
+        octx.lineWidth = 1.6;
+        octx.beginPath();
+        octx.arc(cx, cy, hillR, Math.PI, 0);
+        octx.stroke();
+      }
+      return c;
+    });
+    cachedHillTreeStamps = [0, 1].map((odd) => {
+      const hillR = 145 + odd * 30;
+      const c = document.createElement('canvas');
+      c.width = hillR * 2 + 16;
+      c.height = hillR + 106;
+      const octx = c.getContext('2d');
+      if (octx) {
+        const cx = hillR + 8;
+        const cy = c.height - 2;
+        octx.fillStyle = '#e5e7eb';
+        octx.beginPath();
+        octx.arc(cx, cy, hillR, Math.PI, 0);
+        octx.fill();
+        octx.strokeStyle = '#475569';
+        octx.lineWidth = 1.6;
+        octx.beginPath();
+        octx.arc(cx, cy, hillR, Math.PI, 0);
+        octx.stroke();
+        const tx = cx + 20;
+        const baseTop = cy - hillR + 8;
+        drawPencilLine(octx, tx - 6, baseTop, tx - 3, baseTop - 52, 500 + odd * 2, {
+          color: '#334155',
+          lineWidth: 2,
+          wobble: 1.2,
+        });
+        drawPencilLine(octx, tx + 6, baseTop, tx + 3, baseTop - 52, 550 + odd * 2, {
+          color: '#334155',
+          lineWidth: 2,
+          wobble: 1.2,
+        });
+        drawPencilCircle(octx, tx, baseTop - 68, 22, `paper_bgtree_${odd * 2}`, {
+          fill: '#f1f5f9',
+          stroke: '#334155',
+          lineWidth: 1.5,
+        });
+      }
+      return c;
+    });
+  }
+}
+
 /**
  * Draws the white notebook/sketchbook background + faint pencil doodles for Paper theme.
  */
@@ -209,26 +400,67 @@ export function drawPaperBackground(
   ctx.save();
   ctx.globalAlpha = alpha;
 
-  // Crisp off-white sketchbook paper gradient
-  const grad = ctx.createLinearGradient(0, 0, 0, canvasHeight);
-  grad.addColorStop(0, '#fcfbf8');
-  grad.addColorStop(0.6, '#f6f4ee');
-  grad.addColorStop(1, '#edeae1');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+  if (typeof document !== 'undefined' && canvasWidth > 0 && canvasHeight > 0) {
+    const key = `${Math.round(canvasWidth)}x${Math.round(canvasHeight)}`;
+    if (!cachedBgSkyCanvas || cachedBgSkyKey !== key) {
+      if (!cachedBgSkyCanvas) cachedBgSkyCanvas = document.createElement('canvas');
+      cachedBgSkyCanvas.width = Math.max(1, Math.round(canvasWidth));
+      cachedBgSkyCanvas.height = Math.max(1, Math.round(canvasHeight));
+      cachedBgSkyKey = key;
+      const bctx = cachedBgSkyCanvas.getContext('2d');
+      if (bctx) {
+        const grad = bctx.createLinearGradient(0, 0, 0, canvasHeight);
+        grad.addColorStop(0, '#fcfbf8');
+        grad.addColorStop(0.6, '#f6f4ee');
+        grad.addColorStop(1, '#edeae1');
+        bctx.fillStyle = grad;
+        bctx.fillRect(0, 0, canvasWidth, canvasHeight);
 
-  // Faint horizontal sketchbook lines
-  ctx.strokeStyle = 'rgba(100, 116, 139, 0.14)';
-  ctx.lineWidth = 1;
-  ctx.beginPath();
-  for (let y = 36; y < canvasHeight; y += 36) {
-    ctx.moveTo(0, y);
-    ctx.lineTo(canvasWidth, y);
+        bctx.strokeStyle = 'rgba(100, 116, 139, 0.14)';
+        bctx.lineWidth = 1;
+        bctx.beginPath();
+        for (let y = 36; y < canvasHeight; y += 36) {
+          bctx.moveTo(0, y);
+          bctx.lineTo(canvasWidth, y);
+        }
+        bctx.stroke();
+
+        const sunX = canvasWidth * 0.8;
+        const sunY = 98;
+        drawPencilCircle(bctx, sunX, sunY, 32, 'paper_sun', {
+          fill: '#ffffff',
+          stroke: '#475569',
+          lineWidth: 1.6,
+          wobble: 1.5,
+        });
+        bctx.strokeStyle = '#64748b';
+        bctx.lineWidth = 1.3;
+        bctx.beginPath();
+        for (let i = 0; i < 8; i++) {
+          const ang = (i / 8) * Math.PI * 2;
+          appendPencilSegmentPath(
+            bctx,
+            sunX + Math.cos(ang) * 40,
+            sunY + Math.sin(ang) * 40,
+            sunX + Math.cos(ang) * 52,
+            sunY + Math.sin(ang) * 52,
+            1000 + i,
+            0,
+            0.7
+          );
+        }
+        bctx.stroke();
+      }
+    }
+    ctx.drawImage(cachedBgSkyCanvas, 0, 0, canvasWidth, canvasHeight);
+  } else {
+    ctx.fillStyle = '#f6f4ee';
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
   }
-  ctx.stroke();
 
   // Faint vertical sketch grid accents
   ctx.strokeStyle = 'rgba(100, 116, 139, 0.06)';
+  ctx.lineWidth = 1;
   ctx.beginPath();
   const gridOffset = ((parallaxX * 0.4) % 72 + 72) % 72;
   for (let x = gridOffset; x < canvasWidth; x += 72) {
@@ -237,90 +469,29 @@ export function drawPaperBackground(
   }
   ctx.stroke();
 
-  // Hand-drawn graphite sun/ring in upper right
-  const sunX = canvasWidth * 0.8;
-  const sunY = 98;
-  drawPencilCircle(ctx, sunX, sunY, 32, 'paper_sun', {
-    fill: '#ffffff',
-    stroke: '#475569',
-    lineWidth: 1.6,
-    wobble: 1.5,
-  });
-  for (let i = 0; i < 8; i++) {
-    const ang = (i / 8) * Math.PI * 2;
-    drawPencilLine(
-      ctx,
-      sunX + Math.cos(ang) * 40,
-      sunY + Math.sin(ang) * 40,
-      sunX + Math.cos(ang) * 52,
-      sunY + Math.sin(ang) * 52,
-      1000 + i,
-      { color: '#64748b', lineWidth: 1.3, wobble: 0.7, doublePass: false }
-    );
-  }
+  ensurePaperBgStamps();
 
-  // Hand-drawn sketchy clouds
-  for (let i = 0; i < 5; i++) {
-    const cx = ((parallaxX * 0.65 + i * 380) % (canvasWidth + 420)) - 90;
-    const cy = 88 + (i % 3) * 42;
-    ctx.save();
+  // Hand-drawn sketchy clouds (stamped)
+  if (cachedCloudStamps) {
     ctx.globalAlpha = 0.6 * alpha;
-    drawPencilCircle(ctx, cx, cy, 24, `paper_cl_${i}_1`, {
-      fill: '#ffffff',
-      stroke: '#64748b',
-      lineWidth: 1.3,
-    });
-    drawPencilCircle(ctx, cx + 24, cy - 8, 28, `paper_cl_${i}_2`, {
-      fill: '#ffffff',
-      stroke: '#64748b',
-      lineWidth: 1.3,
-    });
-    drawPencilCircle(ctx, cx + 48, cy, 22, `paper_cl_${i}_3`, {
-      fill: '#ffffff',
-      stroke: '#64748b',
-      lineWidth: 1.3,
-    });
-    ctx.restore();
-  }
-
-  // Sketchy background hills & wobbly pencil trees (matching the user's sketch!)
-  ctx.save();
-  ctx.globalAlpha = 0.34 * alpha;
-  for (let i = 0; i < 6; i++) {
-    const hx = ((parallaxX * 0.8 + i * 340) % (canvasWidth + 420)) - 120;
-    const hillR = 145 + (i % 2) * 30;
-    ctx.fillStyle = '#e5e7eb';
-    ctx.beginPath();
-    ctx.arc(hx, canvasHeight, hillR, Math.PI, 0);
-    ctx.fill();
-    ctx.strokeStyle = '#475569';
-    ctx.lineWidth = 1.6;
-    ctx.beginPath();
-    ctx.arc(hx, canvasHeight, hillR, Math.PI, 0);
-    ctx.stroke();
-
-    // Wobbly sketch tree every second hill
-    if (i % 2 === 0) {
-      const tx = hx + 20;
-      const baseTop = canvasHeight - hillR + 8;
-      drawPencilLine(ctx, tx - 6, baseTop, tx - 3, baseTop - 52, 500 + i, {
-        color: '#334155',
-        lineWidth: 2,
-        wobble: 1.2,
-      });
-      drawPencilLine(ctx, tx + 6, baseTop, tx + 3, baseTop - 52, 550 + i, {
-        color: '#334155',
-        lineWidth: 2,
-        wobble: 1.2,
-      });
-      drawPencilCircle(ctx, tx, baseTop - 68, 22, `paper_bgtree_${i}`, {
-        fill: '#f1f5f9',
-        stroke: '#334155',
-        lineWidth: 1.5,
-      });
+    for (let i = 0; i < 5; i++) {
+      const cx = ((((parallaxX * 0.65 + i * 380) % (canvasWidth + 420)) + (canvasWidth + 420)) % (canvasWidth + 420)) - 90;
+      const cy = 88 + (i % 3) * 42;
+      const stamp = cachedCloudStamps[i % cachedCloudStamps.length];
+      ctx.drawImage(stamp, cx - 36, cy - 52);
     }
   }
-  ctx.restore();
+
+  // Sketchy background hills & wobbly pencil trees (stamped)
+  if (cachedHillPlainStamps && cachedHillTreeStamps) {
+    ctx.globalAlpha = 0.34 * alpha;
+    for (let i = 0; i < 6; i++) {
+      const hx = ((((parallaxX * 0.8 + i * 340) % (canvasWidth + 420)) + (canvasWidth + 420)) % (canvasWidth + 420)) - 120;
+      const odd = i % 2;
+      const stamp = odd === 0 ? cachedHillTreeStamps[odd] : cachedHillPlainStamps[odd];
+      ctx.drawImage(stamp, hx - stamp.width * 0.5, canvasHeight - stamp.height + 2);
+    }
+  }
 
   ctx.restore();
 }
@@ -333,40 +504,50 @@ export function drawPaperGroundOrGrass(
   elem: LevelElement,
   simplifyDetail: boolean = false
 ) {
-  const s = hashSeed(elem.id);
-  const isGrass = elem.type === 'grass';
-  drawPencilRect(ctx, elem.x, elem.y, elem.width, elem.height, s, {
-    fill: isGrass ? '#e5e7eb' : '#d1d5db',
-    stroke: '#111827',
-    lineWidth: 2,
-    wobble: 1.4,
-    hatch: !simplifyDetail,
-    hatchSpacing: 14,
-    hatchAlpha: 0.2,
-  });
-
-  if (isGrass) {
-    // Crisp light paper turf band + hand-drawn tufts
-    const capH = Math.min(14, elem.height * 0.35);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(elem.x + 1, elem.y + 1, Math.max(2, elem.width - 2), capH);
-    drawPencilLine(ctx, elem.x, elem.y + capH, elem.x + elem.width, elem.y + capH, s + 99, {
-      color: '#1f2937',
-      lineWidth: 1.6,
-      wobble: 1.5,
+  const pad = 8;
+  const key = `gg:${elem.id}:${elem.type}:${elem.width}x${elem.height}:${simplifyDetail ? 1 : 0}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(elem.id);
+    const isGrass = elem.type === 'grass';
+    drawPencilRect(c, ox, oy, elem.width, elem.height, s, {
+      fill: isGrass ? '#e5e7eb' : '#d1d5db',
+      stroke: '#111827',
+      lineWidth: 2,
+      wobble: 1.4,
+      hatch: !simplifyDetail,
+      hatchSpacing: 14,
+      hatchAlpha: 0.2,
     });
-    if (!simplifyDetail) {
-      ctx.strokeStyle = '#1f2937';
-      ctx.lineWidth = 1.3;
-      ctx.beginPath();
-      for (let gx = elem.x + 8; gx < elem.x + elem.width - 8; gx += 18) {
-        const tilt = (seededRand(s + Math.floor(gx)) - 0.5) * 4;
-        ctx.moveTo(gx, elem.y);
-        ctx.lineTo(gx + 3 + tilt, elem.y - 5);
-        ctx.lineTo(gx + 6, elem.y);
+
+    if (isGrass) {
+      const capH = Math.min(14, elem.height * 0.35);
+      c.fillStyle = '#ffffff';
+      c.fillRect(ox + 1, oy + 1, Math.max(2, elem.width - 2), capH);
+      drawPencilLine(c, ox, oy + capH, ox + elem.width, oy + capH, s + 99, {
+        color: '#1f2937',
+        lineWidth: 1.6,
+        wobble: 1.5,
+      });
+      if (!simplifyDetail) {
+        c.strokeStyle = '#1f2937';
+        c.lineWidth = 1.3;
+        c.beginPath();
+        for (let gx = 8; gx < elem.width - 8; gx += 18) {
+          const tilt = (seededRand(s + Math.floor(elem.x + gx)) - 0.5) * 4;
+          c.moveTo(ox + gx, oy);
+          c.lineTo(ox + gx + 3 + tilt, oy - 5);
+          c.lineTo(ox + gx + 6, oy);
+        }
+        c.stroke();
       }
-      ctx.stroke();
     }
+  };
+
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) {
+    ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  } else {
+    renderRaw(ctx, elem.x, elem.y);
   }
 }
 
@@ -421,177 +602,228 @@ export function drawPaperPlatform(
   const dy = opts?.shakeY ?? 0;
   const x = elem.x + dx;
   const y = elem.y + dy;
-  ctx.save();
-  if (opts?.opacity !== undefined) ctx.globalAlpha *= opts.opacity;
+  const pad = 6;
+  const axis = opts?.axis || 'horizontal';
+  const key = `plat:${elem.id}:${elem.type}:${elem.width}x${elem.height}:${axis}:${opts?.isMoving ? 1 : 0}:${opts?.isShaking ? 1 : 0}`;
 
-  const fill =
-    elem.type === 'crumble'
-      ? opts?.isShaking
-        ? '#9ca3af'
-        : '#d1d5db'
-      : elem.type === 'fallingplatform'
-      ? '#e5e7eb'
-      : opts?.isMoving
-      ? '#f3f4f6'
-      : '#ffffff';
+  const renderBody = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const fill =
+      elem.type === 'crumble'
+        ? opts?.isShaking
+          ? '#9ca3af'
+          : '#d1d5db'
+        : elem.type === 'fallingplatform'
+        ? '#e5e7eb'
+        : opts?.isMoving
+        ? '#f3f4f6'
+        : '#ffffff';
 
-  drawPencilRect(ctx, x, y, elem.width, elem.height, elem.id, {
-    fill,
-    stroke: '#111827',
-    lineWidth: 1.8,
-    wobble: 1.2,
-    hatch: elem.type === 'crumble' || elem.type === 'fallingplatform',
-    hatchSpacing: 10,
-    hatchAlpha: 0.24,
-  });
-
-  // Top highlight band in clean paper white/light grey
-  ctx.fillStyle = elem.type === 'movingplatform' ? '#111827' : '#d1d5db';
-  ctx.fillRect(x + 2, y + 2, Math.max(2, elem.width - 4), 3.5);
-
-  if (elem.type === 'crumble') {
-    const s = hashSeed(elem.id);
-    drawPencilLine(ctx, x + elem.width * 0.45, y + 2, x + elem.width * 0.35, y + elem.height - 2, s + 8, {
-      color: '#111827',
-      lineWidth: 1.6,
-      wobble: 2.1,
-    });
-  } else if (elem.type === 'fallingplatform') {
-    const fcx = x + elem.width / 2;
-    const fcy = y + elem.height / 2 + 1;
-    drawPencilLine(ctx, fcx - 5, fcy - 2, fcx, fcy + 4, hashSeed(elem.id) + 11, {
-      color: '#111827',
+    drawPencilRect(c, ox, oy, elem.width, elem.height, elem.id, {
+      fill,
+      stroke: '#111827',
       lineWidth: 1.8,
-      wobble: 0.6,
+      wobble: 1.2,
+      hatch: elem.type === 'crumble' || elem.type === 'fallingplatform',
+      hatchSpacing: 10,
+      hatchAlpha: 0.24,
     });
-    drawPencilLine(ctx, fcx, fcy + 4, fcx + 5, fcy - 2, hashSeed(elem.id) + 12, {
-      color: '#111827',
-      lineWidth: 1.8,
-      wobble: 0.6,
-    });
-  } else if (opts?.isMoving) {
-    const midX = x + elem.width / 2;
-    const midY = y + elem.height / 2 + 1;
-    ctx.fillStyle = '#111827';
-    if ((opts.axis || 'horizontal') === 'vertical') {
-      ctx.beginPath();
-      ctx.moveTo(midX - 4, midY - 2);
-      ctx.lineTo(midX, midY - 6);
-      ctx.lineTo(midX + 4, midY - 2);
-      ctx.moveTo(midX - 4, midY + 2);
-      ctx.lineTo(midX, midY + 6);
-      ctx.lineTo(midX + 4, midY + 2);
-      ctx.fill();
-    } else {
-      ctx.beginPath();
-      ctx.moveTo(midX - 7, midY);
-      ctx.lineTo(midX - 2, midY - 4);
-      ctx.lineTo(midX - 2, midY + 4);
-      ctx.moveTo(midX + 7, midY);
-      ctx.lineTo(midX + 2, midY - 4);
-      ctx.lineTo(midX + 2, midY + 4);
-      ctx.fill();
+
+    c.fillStyle = elem.type === 'movingplatform' ? '#111827' : '#d1d5db';
+    c.fillRect(ox + 2, oy + 2, Math.max(2, elem.width - 4), 3.5);
+
+    if (elem.type === 'crumble') {
+      const s = hashSeed(elem.id);
+      drawPencilLine(c, ox + elem.width * 0.45, oy + 2, ox + elem.width * 0.35, oy + elem.height - 2, s + 8, {
+        color: '#111827',
+        lineWidth: 1.6,
+        wobble: 2.1,
+      });
+    } else if (elem.type === 'fallingplatform') {
+      const fcx = ox + elem.width / 2;
+      const fcy = oy + elem.height / 2 + 1;
+      drawPencilLine(c, fcx - 5, fcy - 2, fcx, fcy + 4, hashSeed(elem.id) + 11, {
+        color: '#111827',
+        lineWidth: 1.8,
+        wobble: 0.6,
+      });
+      drawPencilLine(c, fcx, fcy + 4, fcx + 5, fcy - 2, hashSeed(elem.id) + 12, {
+        color: '#111827',
+        lineWidth: 1.8,
+        wobble: 0.6,
+      });
+    } else if (opts?.isMoving) {
+      const midX = ox + elem.width / 2;
+      const midY = oy + elem.height / 2 + 1;
+      c.fillStyle = '#111827';
+      if (axis === 'vertical') {
+        c.beginPath();
+        c.moveTo(midX - 4, midY - 2);
+        c.lineTo(midX, midY - 6);
+        c.lineTo(midX + 4, midY - 2);
+        c.moveTo(midX - 4, midY + 2);
+        c.lineTo(midX, midY + 6);
+        c.lineTo(midX + 4, midY + 2);
+        c.fill();
+      } else {
+        c.beginPath();
+        c.moveTo(midX - 7, midY);
+        c.lineTo(midX - 2, midY - 4);
+        c.lineTo(midX - 2, midY + 4);
+        c.moveTo(midX + 7, midY);
+        c.lineTo(midX + 2, midY - 4);
+        c.lineTo(midX + 2, midY + 4);
+        c.fill();
+      }
     }
-  }
+  };
 
-  ctx.restore();
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderBody(octx, 0, 0));
+  const hasOpacity = opts?.opacity !== undefined && opts.opacity < 1;
+  const prevAlpha = ctx.globalAlpha;
+  if (hasOpacity) ctx.globalAlpha = prevAlpha * (opts?.opacity ?? 1);
+  if (stamp) {
+    ctx.drawImage(stamp, x - pad, y - pad);
+  } else {
+    renderBody(ctx, x, y);
+  }
+  if (hasOpacity) ctx.globalAlpha = prevAlpha;
 }
 
 export function drawPaperSpikes(ctx: CanvasRenderingContext2D, elem: LevelElement) {
   const dir = elem.spikeDir || 'up';
-  const spikeCount = Math.max(
-    1,
-    Math.round((dir === 'up' || dir === 'down' ? elem.width : elem.height) / 16)
-  );
-  const step = (dir === 'up' || dir === 'down' ? elem.width : elem.height) / spikeCount;
-  const baseSeed = hashSeed(elem.id);
+  const pad = 5;
+  const key = `spike:${elem.id}:${dir}:${elem.width}x${elem.height}`;
 
-  for (let i = 0; i < spikeCount; i++) {
-    let p1x = 0, p1y = 0, p2x = 0, p2y = 0, p3x = 0, p3y = 0;
-    if (dir === 'up') {
-      const sx = elem.x + i * step;
-      p1x = sx; p1y = elem.y + elem.height;
-      p2x = sx + step / 2; p2y = elem.y;
-      p3x = sx + step; p3y = elem.y + elem.height;
-    } else if (dir === 'down') {
-      const sx = elem.x + i * step;
-      p1x = sx; p1y = elem.y;
-      p2x = sx + step / 2; p2y = elem.y + elem.height;
-      p3x = sx + step; p3y = elem.y;
-    } else if (dir === 'left') {
-      const sy = elem.y + i * step;
-      p1x = elem.x + elem.width; p1y = sy;
-      p2x = elem.x; p2y = sy + step / 2;
-      p3x = elem.x + elem.width; p3y = sy + step;
-    } else {
-      const sy = elem.y + i * step;
-      p1x = elem.x; p1y = sy;
-      p2x = elem.x + elem.width; p2y = sy + step / 2;
-      p3x = elem.x; p3y = sy + step;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const spikeCount = Math.max(
+      1,
+      Math.round((dir === 'up' || dir === 'down' ? elem.width : elem.height) / 16)
+    );
+    const step = (dir === 'up' || dir === 'down' ? elem.width : elem.height) / spikeCount;
+    const baseSeed = hashSeed(elem.id);
+
+    const pts: Array<[number, number, number, number, number, number]> = [];
+    for (let i = 0; i < spikeCount; i++) {
+      let p1x = 0, p1y = 0, p2x = 0, p2y = 0, p3x = 0, p3y = 0;
+      if (dir === 'up') {
+        const sx = ox + i * step;
+        p1x = sx; p1y = oy + elem.height;
+        p2x = sx + step / 2; p2y = oy;
+        p3x = sx + step; p3y = oy + elem.height;
+      } else if (dir === 'down') {
+        const sx = ox + i * step;
+        p1x = sx; p1y = oy;
+        p2x = sx + step / 2; p2y = oy + elem.height;
+        p3x = sx + step; p3y = oy;
+      } else if (dir === 'left') {
+        const sy = oy + i * step;
+        p1x = ox + elem.width; p1y = sy;
+        p2x = ox; p2y = sy + step / 2;
+        p3x = ox + elem.width; p3y = sy + step;
+      } else {
+        const sy = oy + i * step;
+        p1x = ox; p1y = sy;
+        p2x = ox + elem.width; p2y = sy + step / 2;
+        p3x = ox; p3y = sy + step;
+      }
+      pts.push([p1x, p1y, p2x, p2y, p3x, p3y]);
     }
 
-    ctx.fillStyle = '#e5e7eb';
-    ctx.beginPath();
-    ctx.moveTo(p1x, p1y);
-    ctx.lineTo(p2x, p2y);
-    ctx.lineTo(p3x, p3y);
-    ctx.closePath();
-    ctx.fill();
+    // Batch base fills
+    c.fillStyle = '#e5e7eb';
+    c.beginPath();
+    for (const [p1x, p1y, p2x, p2y, p3x, p3y] of pts) {
+      c.moveTo(p1x, p1y);
+      c.lineTo(p2x, p2y);
+      c.lineTo(p3x, p3y);
+      c.closePath();
+    }
+    c.fill();
 
-    // Charcoal shaded half
-    ctx.fillStyle = '#9ca3af';
-    ctx.beginPath();
-    ctx.moveTo((p1x + p3x) / 2, (p1y + p3y) / 2);
-    ctx.lineTo(p2x, p2y);
-    ctx.lineTo(p3x, p3y);
-    ctx.closePath();
-    ctx.fill();
+    // Batch charcoal shaded halves
+    c.fillStyle = '#9ca3af';
+    c.beginPath();
+    for (const [p1x, p1y, p2x, p2y, p3x, p3y] of pts) {
+      c.moveTo((p1x + p3x) * 0.5, (p1y + p3y) * 0.5);
+      c.lineTo(p2x, p2y);
+      c.lineTo(p3x, p3y);
+      c.closePath();
+    }
+    c.fill();
 
-    drawPencilLine(ctx, p1x, p1y, p2x, p2y, baseSeed + i * 3 + 1, {
-      color: '#111827',
-      lineWidth: 1.6,
-      wobble: 0.9,
-    });
-    drawPencilLine(ctx, p2x, p2y, p3x, p3y, baseSeed + i * 3 + 2, {
-      color: '#111827',
-      lineWidth: 1.6,
-      wobble: 0.9,
-    });
-    drawPencilLine(ctx, p3x, p3y, p1x, p1y, baseSeed + i * 3 + 3, {
-      color: '#111827',
-      lineWidth: 1.4,
-      wobble: 0.9,
-    });
+    // Batch sketchy outlines (pass 0 + pass 1)
+    const prevA = c.globalAlpha;
+    c.strokeStyle = '#111827';
+    c.lineCap = 'round';
+    c.lineJoin = 'round';
+    c.lineWidth = 1.6;
+    c.globalAlpha = prevA * 0.92;
+    c.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const [p1x, p1y, p2x, p2y, p3x, p3y] = pts[i];
+      appendPencilSegmentPath(c, p1x, p1y, p2x, p2y, baseSeed + i * 3 + 1, 0, 0.9);
+      appendPencilSegmentPath(c, p2x, p2y, p3x, p3y, baseSeed + i * 3 + 2, 0, 0.9);
+      appendPencilSegmentPath(c, p3x, p3y, p1x, p1y, baseSeed + i * 3 + 3, 0, 0.9);
+    }
+    c.stroke();
+
+    c.lineWidth = 1.15;
+    c.globalAlpha = prevA * 0.42;
+    c.beginPath();
+    for (let i = 0; i < pts.length; i++) {
+      const [p1x, p1y, p2x, p2y, p3x, p3y] = pts[i];
+      appendPencilSegmentPath(c, p1x, p1y, p2x, p2y, baseSeed + i * 3 + 1, 1, 0.9);
+      appendPencilSegmentPath(c, p2x, p2y, p3x, p3y, baseSeed + i * 3 + 2, 1, 0.9);
+    }
+    c.stroke();
+    c.globalAlpha = prevA;
+  };
+
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) {
+    ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  } else {
+    renderRaw(ctx, elem.x, elem.y);
   }
 }
 
 export function drawPaperSpring(ctx: CanvasRenderingContext2D, elem: LevelElement) {
-  const s = hashSeed(elem.id);
-  drawPencilRect(ctx, elem.x + 2, elem.y + elem.height - 6, elem.width - 4, 6, s + 1, {
-    fill: '#9ca3af',
-    stroke: '#111827',
-    lineWidth: 1.5,
-  });
-  drawPencilLine(ctx, elem.x + 8, elem.y + elem.height - 6, elem.x + elem.width - 8, elem.y + elem.height - 12, s + 2, {
-    color: '#1f2937',
-    lineWidth: 2.2,
-    wobble: 0.8,
-  });
-  drawPencilLine(ctx, elem.x + elem.width - 8, elem.y + elem.height - 12, elem.x + 8, elem.y + elem.height - 18, s + 3, {
-    color: '#1f2937',
-    lineWidth: 2.2,
-    wobble: 0.8,
-  });
-  drawPencilLine(ctx, elem.x + 8, elem.y + elem.height - 18, elem.x + elem.width - 8, elem.y + 8, s + 4, {
-    color: '#1f2937',
-    lineWidth: 2.2,
-    wobble: 0.8,
-  });
-  drawPencilRect(ctx, elem.x + 3, elem.y + 2, elem.width - 6, 8, s + 5, {
-    fill: '#1f2937',
-    stroke: '#111827',
-    lineWidth: 1.6,
-  });
+  const pad = 5;
+  const key = `spring:${elem.id}:${elem.width}x${elem.height}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(elem.id);
+    drawPencilRect(c, ox + 2, oy + elem.height - 6, elem.width - 4, 6, s + 1, {
+      fill: '#9ca3af',
+      stroke: '#111827',
+      lineWidth: 1.5,
+    });
+    drawPencilLine(c, ox + 8, oy + elem.height - 6, ox + elem.width - 8, oy + elem.height - 12, s + 2, {
+      color: '#1f2937',
+      lineWidth: 2.2,
+      wobble: 0.8,
+    });
+    drawPencilLine(c, ox + elem.width - 8, oy + elem.height - 12, ox + 8, oy + elem.height - 18, s + 3, {
+      color: '#1f2937',
+      lineWidth: 2.2,
+      wobble: 0.8,
+    });
+    drawPencilLine(c, ox + 8, oy + elem.height - 18, ox + elem.width - 8, oy + 8, s + 4, {
+      color: '#1f2937',
+      lineWidth: 2.2,
+      wobble: 0.8,
+    });
+    drawPencilRect(c, ox + 3, oy + 2, elem.width - 6, 8, s + 5, {
+      fill: '#1f2937',
+      stroke: '#111827',
+      lineWidth: 1.6,
+    });
+  };
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) {
+    ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  } else {
+    renderRaw(ctx, elem.x, elem.y);
+  }
 }
 
 export function drawPaperCoin(
@@ -620,29 +852,39 @@ export function drawPaperCheckpoint(
   elem: LevelElement,
   isReached: boolean
 ) {
-  const s = hashSeed(elem.id);
-  drawPencilLine(ctx, elem.x + 8, elem.y, elem.x + 8, elem.y + elem.height, s + 1, {
-    color: '#111827',
-    lineWidth: 2.4,
-    wobble: 1.1,
-  });
-  ctx.fillStyle = isReached ? '#111827' : '#e5e7eb';
-  ctx.beginPath();
-  ctx.moveTo(elem.x + 10, elem.y + 4);
-  ctx.lineTo(elem.x + elem.width, elem.y + 15);
-  ctx.lineTo(elem.x + 10, elem.y + 26);
-  ctx.closePath();
-  ctx.fill();
-  drawPencilLine(ctx, elem.x + 10, elem.y + 4, elem.x + elem.width, elem.y + 15, s + 2, {
-    color: '#111827',
-    lineWidth: 1.6,
-    wobble: 0.8,
-  });
-  drawPencilLine(ctx, elem.x + elem.width, elem.y + 15, elem.x + 10, elem.y + 26, s + 3, {
-    color: '#111827',
-    lineWidth: 1.6,
-    wobble: 0.8,
-  });
+  const pad = 5;
+  const key = `cp:${elem.id}:${elem.width}x${elem.height}:${isReached ? 1 : 0}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(elem.id);
+    drawPencilLine(c, ox + 8, oy, ox + 8, oy + elem.height, s + 1, {
+      color: '#111827',
+      lineWidth: 2.4,
+      wobble: 1.1,
+    });
+    c.fillStyle = isReached ? '#111827' : '#e5e7eb';
+    c.beginPath();
+    c.moveTo(ox + 10, oy + 4);
+    c.lineTo(ox + elem.width, oy + 15);
+    c.lineTo(ox + 10, oy + 26);
+    c.closePath();
+    c.fill();
+    drawPencilLine(c, ox + 10, oy + 4, ox + elem.width, oy + 15, s + 2, {
+      color: '#111827',
+      lineWidth: 1.6,
+      wobble: 0.8,
+    });
+    drawPencilLine(c, ox + elem.width, oy + 15, ox + 10, oy + 26, s + 3, {
+      color: '#111827',
+      lineWidth: 1.6,
+      wobble: 0.8,
+    });
+  };
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) {
+    ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  } else {
+    renderRaw(ctx, elem.x, elem.y);
+  }
 }
 
 /**
@@ -1007,284 +1249,348 @@ export function drawPaperVictorySketchOverlay(
 }
 
 export function drawPaperWoodBlock(ctx: CanvasRenderingContext2D, elem: LevelElement) {
-  const s = hashSeed(elem.id);
-  drawPencilRect(ctx, elem.x, elem.y, elem.width, elem.height, s, {
-    fill: '#f5f4ef',
-    stroke: '#111827',
-    lineWidth: 1.9,
-    wobble: 1.1,
-  });
-
-  // Plank horizontal seam(s)
-  const plankRows = elem.height >= 44 ? Math.max(2, Math.round(elem.height / 20)) : 2;
-  for (let r = 1; r < plankRows; r++) {
-    const py = elem.y + (elem.height * r) / plankRows;
-    drawPencilLine(ctx, elem.x + 1, py, elem.x + elem.width - 1, py, s + r * 17, {
-      color: '#1f2937',
-      lineWidth: 1.4,
-      wobble: 0.9,
+  const pad = 5;
+  const key = `wood:${elem.id}:${elem.width}x${elem.height}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(elem.id);
+    drawPencilRect(c, ox, oy, elem.width, elem.height, s, {
+      fill: '#f5f4ef',
+      stroke: '#111827',
+      lineWidth: 1.9,
+      wobble: 1.1,
     });
-  }
 
-  // Subtle hand-drawn wood grain & graphite nail dots
-  const stepX = Math.max(28, Math.min(54, elem.width / 3));
-  for (let gx = elem.x + 12; gx < elem.x + elem.width - 14; gx += stepX) {
-    const gy = elem.y + elem.height * (0.28 + seededRand(s + Math.floor(gx)) * 0.44);
-    drawPencilLine(ctx, gx, gy, Math.min(elem.x + elem.width - 6, gx + 16), gy + (seededRand(s + Math.floor(gx) + 3) - 0.5) * 3, s + Math.floor(gx), {
-      color: '#64748b',
-      lineWidth: 1,
-      wobble: 0.8,
-      doublePass: false,
-    });
-  }
+    const plankRows = elem.height >= 44 ? Math.max(2, Math.round(elem.height / 20)) : 2;
+    c.strokeStyle = '#1f2937';
+    c.lineWidth = 1.4;
+    c.beginPath();
+    for (let r = 1; r < plankRows; r++) {
+      const py = oy + (elem.height * r) / plankRows;
+      appendPencilSegmentPath(c, ox + 1, py, ox + elem.width - 1, py, s + r * 17, 0, 0.9);
+    }
+    c.stroke();
 
-  ctx.fillStyle = '#334155';
-  const nailOffsets: Array<[number, number]> = [
-    [elem.x + 6, elem.y + 6],
-    [elem.x + elem.width - 6, elem.y + 6],
-    [elem.x + 6, elem.y + elem.height - 6],
-    [elem.x + elem.width - 6, elem.y + elem.height - 6],
-  ];
-  for (const [nx, ny] of nailOffsets) {
-    ctx.beginPath();
-    ctx.arc(nx, ny, 1.8, 0, Math.PI * 2);
-    ctx.fill();
-  }
+    const stepX = Math.max(28, Math.min(54, elem.width / 3));
+    c.strokeStyle = '#64748b';
+    c.lineWidth = 1;
+    c.beginPath();
+    for (let gx = 12; gx < elem.width - 14; gx += stepX) {
+      const worldGx = elem.x + gx;
+      const gy = oy + elem.height * (0.28 + seededRand(s + Math.floor(worldGx)) * 0.44);
+      appendPencilSegmentPath(
+        c,
+        ox + gx,
+        gy,
+        ox + Math.min(elem.width - 6, gx + 16),
+        gy + (seededRand(s + Math.floor(worldGx) + 3) - 0.5) * 3,
+        s + Math.floor(worldGx),
+        0,
+        0.8
+      );
+    }
+    c.stroke();
+
+    c.fillStyle = '#334155';
+    c.beginPath();
+    const nailOffsets: Array<[number, number]> = [
+      [ox + 6, oy + 6],
+      [ox + elem.width - 6, oy + 6],
+      [ox + 6, oy + elem.height - 6],
+      [ox + elem.width - 6, oy + elem.height - 6],
+    ];
+    for (const [nx, ny] of nailOffsets) {
+      c.moveTo(nx + 1.8, ny);
+      c.arc(nx, ny, 1.8, 0, Math.PI * 2);
+    }
+    c.fill();
+  };
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  else renderRaw(ctx, elem.x, elem.y);
 }
 
 export function drawPaperBrickBlock(ctx: CanvasRenderingContext2D, elem: LevelElement) {
-  const s = hashSeed(elem.id);
-  drawPencilRect(ctx, elem.x, elem.y, elem.width, elem.height, s, {
-    fill: '#f3f4f6',
-    stroke: '#111827',
-    lineWidth: 1.9,
-    wobble: 1.1,
-  });
+  const pad = 5;
+  const key = `brick:${elem.id}:${elem.width}x${elem.height}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(elem.id);
+    drawPencilRect(c, ox, oy, elem.width, elem.height, s, {
+      fill: '#f3f4f6',
+      stroke: '#111827',
+      lineWidth: 1.9,
+      wobble: 1.1,
+    });
 
-  const rowH = Math.max(12, Math.min(18, elem.height / Math.max(1, Math.round(elem.height / 16))));
-  const brickW = 26;
-  const rows = Math.max(1, Math.round(elem.height / rowH));
-  const actualRowH = elem.height / rows;
+    const rowH = Math.max(12, Math.min(18, elem.height / Math.max(1, Math.round(elem.height / 16))));
+    const brickW = 26;
+    const rows = Math.max(1, Math.round(elem.height / rowH));
+    const actualRowH = elem.height / rows;
 
-  ctx.save();
-  ctx.beginPath();
-  ctx.rect(elem.x + 1, elem.y + 1, Math.max(1, elem.width - 2), Math.max(1, elem.height - 2));
-  ctx.clip();
+    c.save();
+    c.beginPath();
+    c.rect(ox + 1, oy + 1, Math.max(1, elem.width - 2), Math.max(1, elem.height - 2));
+    c.clip();
 
-  for (let r = 0; r < rows; r++) {
-    const ry = elem.y + r * actualRowH;
-    const offset = r % 2 === 1 ? brickW * 0.5 : 0;
-    for (let bx = elem.x - offset; bx < elem.x + elem.width; bx += brickW) {
-      if ((r + Math.floor((bx - elem.x) / brickW)) % 2 === 0) {
-        ctx.fillStyle = '#e5e7eb';
-        ctx.fillRect(bx, ry, brickW, actualRowH);
-      }
-      if (bx > elem.x + 2) {
-        drawPencilLine(ctx, bx, ry, bx, ry + actualRowH, s + r * 31 + Math.floor(bx), {
-          color: '#334155',
-          lineWidth: 1.2,
-          wobble: 0.7,
-          doublePass: false,
-        });
+    c.fillStyle = '#e5e7eb';
+    for (let r = 0; r < rows; r++) {
+      const ry = oy + r * actualRowH;
+      const offset = r % 2 === 1 ? brickW * 0.5 : 0;
+      for (let bx = -offset; bx < elem.width; bx += brickW) {
+        if ((r + Math.floor(bx / brickW)) % 2 === 0) {
+          c.fillRect(ox + bx, ry, brickW, actualRowH);
+        }
       }
     }
-    if (r > 0) {
-      drawPencilLine(ctx, elem.x, ry, elem.x + elem.width, ry, s + r * 73, {
-        color: '#1f2937',
-        lineWidth: 1.3,
-        wobble: 0.9,
-        doublePass: false,
-      });
+
+    c.strokeStyle = '#334155';
+    c.lineWidth = 1.2;
+    c.beginPath();
+    for (let r = 0; r < rows; r++) {
+      const ry = oy + r * actualRowH;
+      const offset = r % 2 === 1 ? brickW * 0.5 : 0;
+      for (let bx = -offset; bx < elem.width; bx += brickW) {
+        if (bx > 2) {
+          appendPencilSegmentPath(c, ox + bx, ry, ox + bx, ry + actualRowH, s + r * 31 + Math.floor(elem.x + bx), 0, 0.7);
+        }
+      }
     }
-  }
-  ctx.restore();
+    c.stroke();
+
+    c.strokeStyle = '#1f2937';
+    c.lineWidth = 1.3;
+    c.beginPath();
+    for (let r = 1; r < rows; r++) {
+      const ry = oy + r * actualRowH;
+      appendPencilSegmentPath(c, ox, ry, ox + elem.width, ry, s + r * 73, 0, 0.9);
+    }
+    c.stroke();
+    c.restore();
+  };
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  else renderRaw(ctx, elem.x, elem.y);
 }
 
 export function drawPaperMetalBlock(ctx: CanvasRenderingContext2D, elem: LevelElement) {
-  const s = hashSeed(elem.id);
-  drawPencilRect(ctx, elem.x, elem.y, elem.width, elem.height, s, {
-    fill: '#e5e7eb',
-    stroke: '#111827',
-    lineWidth: 2,
-    wobble: 1.0,
-  });
+  const pad = 5;
+  const key = `metal:${elem.id}:${elem.width}x${elem.height}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(elem.id);
+    drawPencilRect(c, ox, oy, elem.width, elem.height, s, {
+      fill: '#e5e7eb',
+      stroke: '#111827',
+      lineWidth: 2,
+      wobble: 1.0,
+    });
 
-  // Paper panel grid
-  const cellSize = 24;
-  const cols = Math.max(1, Math.round(elem.width / cellSize));
-  const rows = Math.max(1, Math.round(elem.height / cellSize));
-  const cw = elem.width / cols;
-  const ch = elem.height / rows;
+    const cellSize = 24;
+    const cols = Math.max(1, Math.round(elem.width / cellSize));
+    const rows = Math.max(1, Math.round(elem.height / cellSize));
+    const cw = elem.width / cols;
+    const ch = elem.height / rows;
 
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      const px = elem.x + c * cw;
-      const py = elem.y + r * ch;
-      if ((r + c) % 2 === 0) {
-        ctx.fillStyle = '#f8fafc';
-        ctx.fillRect(px + 2, py + 2, Math.max(2, cw - 4), Math.max(2, ch - 4));
-      }
-      if (c > 0) {
-        drawPencilLine(ctx, px, elem.y + 1, px, elem.y + elem.height - 1, s + c * 41, {
-          color: '#334155',
-          lineWidth: 1.2,
-          wobble: 0.6,
-          doublePass: false,
-        });
-      }
-      if (cw >= 16 && ch >= 16) {
-        // Diagonal pencil shine & corner rivet
-        drawPencilLine(ctx, px + 4, py + ch * 0.45, px + cw * 0.45, py + 4, s + r * 19 + c, {
-          color: '#94a3b8',
-          lineWidth: 1,
-          wobble: 0.5,
-          doublePass: false,
-        });
-        ctx.fillStyle = '#334155';
-        ctx.beginPath();
-        ctx.arc(px + 4.5, py + 4.5, 1.3, 0, Math.PI * 2);
-        ctx.fill();
+    c.fillStyle = '#f8fafc';
+    for (let r = 0; r < rows; r++) {
+      for (let col = 0; col < cols; col++) {
+        if ((r + col) % 2 === 0) {
+          c.fillRect(ox + col * cw + 2, oy + r * ch + 2, Math.max(2, cw - 4), Math.max(2, ch - 4));
+        }
       }
     }
-    if (r > 0) {
-      const py = elem.y + r * ch;
-      drawPencilLine(ctx, elem.x + 1, py, elem.x + elem.width - 1, py, s + r * 59, {
-        color: '#334155',
-        lineWidth: 1.2,
-        wobble: 0.6,
-        doublePass: false,
-      });
+
+    c.strokeStyle = '#334155';
+    c.lineWidth = 1.2;
+    c.beginPath();
+    for (let col = 1; col < cols; col++) {
+      const px = ox + col * cw;
+      appendPencilSegmentPath(c, px, oy + 1, px, oy + elem.height - 1, s + col * 41, 0, 0.6);
     }
-  }
+    for (let r = 1; r < rows; r++) {
+      const py = oy + r * ch;
+      appendPencilSegmentPath(c, ox + 1, py, ox + elem.width - 1, py, s + r * 59, 0, 0.6);
+    }
+    c.stroke();
+
+    if (cw >= 16 && ch >= 16) {
+      c.strokeStyle = '#94a3b8';
+      c.lineWidth = 1;
+      c.beginPath();
+      for (let r = 0; r < rows; r++) {
+        for (let col = 0; col < cols; col++) {
+          const px = ox + col * cw;
+          const py = oy + r * ch;
+          appendPencilSegmentPath(c, px + 4, py + ch * 0.45, px + cw * 0.45, py + 4, s + r * 19 + col, 0, 0.5);
+        }
+      }
+      c.stroke();
+
+      c.fillStyle = '#334155';
+      c.beginPath();
+      for (let r = 0; r < rows; r++) {
+        for (let col = 0; col < cols; col++) {
+          const rx = ox + col * cw + 4.5;
+          const ry = oy + r * ch + 4.5;
+          c.moveTo(rx + 1.3, ry);
+          c.arc(rx, ry, 1.3, 0, Math.PI * 2);
+        }
+      }
+      c.fill();
+    }
+  };
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  else renderRaw(ctx, elem.x, elem.y);
 }
 
 export function drawPaperStoneBlock(ctx: CanvasRenderingContext2D, elem: LevelElement) {
-  const s = hashSeed(elem.id);
-  drawPencilRect(ctx, elem.x, elem.y, elem.width, elem.height, s, {
-    fill: '#e2e4e8',
-    stroke: '#111827',
-    lineWidth: 2,
-    wobble: 1.3,
-    hatch: true,
-    hatchSpacing: 14,
-    hatchAlpha: 0.16,
-  });
-  ctx.fillStyle = '#ffffff';
-  ctx.fillRect(elem.x + 2, elem.y + 2, Math.max(2, elem.width - 4), 4);
-  if (elem.width >= 24 && elem.height >= 24) {
-    drawPencilLine(
-      ctx,
-      elem.x + elem.width * 0.25,
-      elem.y + elem.height * 0.3,
-      elem.x + elem.width * 0.52,
-      elem.y + elem.height * 0.52,
-      s + 13,
-      { color: '#475569', lineWidth: 1.2, wobble: 1.2, doublePass: false }
-    );
-    drawPencilLine(
-      ctx,
-      elem.x + elem.width * 0.52,
-      elem.y + elem.height * 0.52,
-      elem.x + elem.width * 0.72,
-      elem.y + elem.height * 0.78,
-      s + 14,
-      { color: '#475569', lineWidth: 1.2, wobble: 1.2, doublePass: false }
-    );
-  }
+  const pad = 5;
+  const key = `stone:${elem.id}:${elem.width}x${elem.height}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(elem.id);
+    drawPencilRect(c, ox, oy, elem.width, elem.height, s, {
+      fill: '#e2e4e8',
+      stroke: '#111827',
+      lineWidth: 2,
+      wobble: 1.3,
+      hatch: true,
+      hatchSpacing: 14,
+      hatchAlpha: 0.16,
+    });
+    c.fillStyle = '#ffffff';
+    c.fillRect(ox + 2, oy + 2, Math.max(2, elem.width - 4), 4);
+    if (elem.width >= 24 && elem.height >= 24) {
+      drawPencilLine(
+        c,
+        ox + elem.width * 0.25,
+        oy + elem.height * 0.3,
+        ox + elem.width * 0.52,
+        oy + elem.height * 0.52,
+        s + 13,
+        { color: '#475569', lineWidth: 1.2, wobble: 1.2, doublePass: false }
+      );
+      drawPencilLine(
+        c,
+        ox + elem.width * 0.52,
+        oy + elem.height * 0.52,
+        ox + elem.width * 0.72,
+        oy + elem.height * 0.78,
+        s + 14,
+        { color: '#475569', lineWidth: 1.2, wobble: 1.2, doublePass: false }
+      );
+    }
+  };
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  else renderRaw(ctx, elem.x, elem.y);
 }
 
 export function drawPaperGirderBlock(ctx: CanvasRenderingContext2D, elem: LevelElement) {
-  const s = hashSeed(elem.id);
-  drawPencilRect(ctx, elem.x, elem.y, elem.width, elem.height, s, {
-    fill: '#f1f5f9',
-    stroke: '#111827',
-    lineWidth: 1.8,
-    wobble: 1.0,
-  });
-  const segW = Math.max(18, Math.min(34, elem.height * 1.1));
-  for (let gx = elem.x; gx < elem.x + elem.width - 6; gx += segW) {
-    const sw = Math.min(segW, elem.x + elem.width - gx);
-    drawPencilLine(ctx, gx + 2, elem.y + 3, gx + sw - 2, elem.y + elem.height - 3, s + Math.floor(gx), {
-      color: '#334155',
-      lineWidth: 1.3,
-      wobble: 0.7,
-      doublePass: false,
+  const pad = 5;
+  const key = `girder:${elem.id}:${elem.width}x${elem.height}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(elem.id);
+    drawPencilRect(c, ox, oy, elem.width, elem.height, s, {
+      fill: '#f1f5f9',
+      stroke: '#111827',
+      lineWidth: 1.8,
+      wobble: 1.0,
     });
-    drawPencilLine(ctx, gx + sw - 2, elem.y + 3, gx + 2, elem.y + elem.height - 3, s + Math.floor(gx) + 7, {
-      color: '#334155',
-      lineWidth: 1.3,
-      wobble: 0.7,
-      doublePass: false,
-    });
-  }
+    const segW = Math.max(18, Math.min(34, elem.height * 1.1));
+    c.strokeStyle = '#334155';
+    c.lineWidth = 1.3;
+    c.beginPath();
+    for (let gx = 0; gx < elem.width - 6; gx += segW) {
+      const sw = Math.min(segW, elem.width - gx);
+      appendPencilSegmentPath(c, ox + gx + 2, oy + 3, ox + gx + sw - 2, oy + elem.height - 3, s + Math.floor(elem.x + gx), 0, 0.7);
+      appendPencilSegmentPath(c, ox + gx + sw - 2, oy + 3, ox + gx + 2, oy + elem.height - 3, s + Math.floor(elem.x + gx) + 7, 0, 0.7);
+    }
+    c.stroke();
+  };
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  else renderRaw(ctx, elem.x, elem.y);
 }
 
 export function drawPaperScaffoldBlock(ctx: CanvasRenderingContext2D, elem: LevelElement) {
-  const s = hashSeed(elem.id);
-  const deckH = Math.max(6, Math.min(10, elem.height * 0.25));
-  drawPencilRect(ctx, elem.x, elem.y, elem.width, deckH, s + 1, {
-    fill: '#ffffff',
-    stroke: '#111827',
-    lineWidth: 1.7,
-    wobble: 0.9,
-  });
-  drawPencilLine(ctx, elem.x + 3, elem.y + deckH, elem.x + 3, elem.y + elem.height, s + 2, {
-    color: '#111827',
-    lineWidth: 1.8,
-    wobble: 0.9,
-  });
-  drawPencilLine(ctx, elem.x + elem.width - 3, elem.y + deckH, elem.x + elem.width - 3, elem.y + elem.height, s + 3, {
-    color: '#111827',
-    lineWidth: 1.8,
-    wobble: 0.9,
-  });
-  drawPencilLine(ctx, elem.x + 4, elem.y + deckH, elem.x + elem.width - 4, elem.y + elem.height, s + 4, {
-    color: '#475569',
-    lineWidth: 1.3,
-    wobble: 0.8,
-  });
-  drawPencilLine(ctx, elem.x + elem.width - 4, elem.y + deckH, elem.x + 4, elem.y + elem.height, s + 5, {
-    color: '#475569',
-    lineWidth: 1.3,
-    wobble: 0.8,
-  });
+  const pad = 5;
+  const key = `scaffold:${elem.id}:${elem.width}x${elem.height}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(elem.id);
+    const deckH = Math.max(6, Math.min(10, elem.height * 0.25));
+    drawPencilRect(c, ox, oy, elem.width, deckH, s + 1, {
+      fill: '#ffffff',
+      stroke: '#111827',
+      lineWidth: 1.7,
+      wobble: 0.9,
+    });
+    drawPencilLine(c, ox + 3, oy + deckH, ox + 3, oy + elem.height, s + 2, {
+      color: '#111827',
+      lineWidth: 1.8,
+      wobble: 0.9,
+    });
+    drawPencilLine(c, ox + elem.width - 3, oy + deckH, ox + elem.width - 3, oy + elem.height, s + 3, {
+      color: '#111827',
+      lineWidth: 1.8,
+      wobble: 0.9,
+    });
+    drawPencilLine(c, ox + 4, oy + deckH, ox + elem.width - 4, oy + elem.height, s + 4, {
+      color: '#475569',
+      lineWidth: 1.3,
+      wobble: 0.8,
+    });
+    drawPencilLine(c, ox + elem.width - 4, oy + deckH, ox + 4, oy + elem.height, s + 5, {
+      color: '#475569',
+      lineWidth: 1.3,
+      wobble: 0.8,
+    });
+  };
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  else renderRaw(ctx, elem.x, elem.y);
 }
 
 export function drawPaperPillarElement(ctx: CanvasRenderingContext2D, elem: LevelElement) {
-  const s = hashSeed(elem.id);
-  const capH = Math.max(6, Math.min(12, elem.height * 0.12));
-  const shaftX = elem.x + elem.width * 0.12;
-  const shaftW = elem.width * 0.76;
-  drawPencilRect(ctx, shaftX, elem.y + capH, shaftW, Math.max(4, elem.height - capH * 2), s + 1, {
-    fill: '#f8fafc',
-    stroke: '#111827',
-    lineWidth: 1.6,
-    wobble: 0.9,
-  });
-  drawPencilLine(ctx, shaftX + shaftW * 0.33, elem.y + capH + 2, shaftX + shaftW * 0.33, elem.y + elem.height - capH - 2, s + 2, {
-    color: '#64748b',
-    lineWidth: 1.1,
-    wobble: 0.7,
-    doublePass: false,
-  });
-  drawPencilLine(ctx, shaftX + shaftW * 0.66, elem.y + capH + 2, shaftX + shaftW * 0.66, elem.y + elem.height - capH - 2, s + 3, {
-    color: '#64748b',
-    lineWidth: 1.1,
-    wobble: 0.7,
-    doublePass: false,
-  });
-  drawPencilRect(ctx, elem.x, elem.y, elem.width, capH, s + 4, {
-    fill: '#e5e7eb',
-    stroke: '#111827',
-    lineWidth: 1.6,
-    wobble: 0.8,
-  });
-  drawPencilRect(ctx, elem.x, elem.y + elem.height - capH, elem.width, capH, s + 5, {
-    fill: '#e5e7eb',
-    stroke: '#111827',
-    lineWidth: 1.6,
-    wobble: 0.8,
-  });
+  const pad = 5;
+  const key = `pillar:${elem.id}:${elem.width}x${elem.height}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(elem.id);
+    const capH = Math.max(6, Math.min(12, elem.height * 0.12));
+    const shaftX = ox + elem.width * 0.12;
+    const shaftW = elem.width * 0.76;
+    drawPencilRect(c, shaftX, oy + capH, shaftW, Math.max(4, elem.height - capH * 2), s + 1, {
+      fill: '#f8fafc',
+      stroke: '#111827',
+      lineWidth: 1.6,
+      wobble: 0.9,
+    });
+    drawPencilLine(c, shaftX + shaftW * 0.33, oy + capH + 2, shaftX + shaftW * 0.33, oy + elem.height - capH - 2, s + 2, {
+      color: '#64748b',
+      lineWidth: 1.1,
+      wobble: 0.7,
+      doublePass: false,
+    });
+    drawPencilLine(c, shaftX + shaftW * 0.66, oy + capH + 2, shaftX + shaftW * 0.66, oy + elem.height - capH - 2, s + 3, {
+      color: '#64748b',
+      lineWidth: 1.1,
+      wobble: 0.7,
+      doublePass: false,
+    });
+    drawPencilRect(c, ox, oy, elem.width, capH, s + 4, {
+      fill: '#e5e7eb',
+      stroke: '#111827',
+      lineWidth: 1.6,
+      wobble: 0.8,
+    });
+    drawPencilRect(c, ox, oy + elem.height - capH, elem.width, capH, s + 5, {
+      fill: '#e5e7eb',
+      stroke: '#111827',
+      lineWidth: 1.6,
+      wobble: 0.8,
+    });
+  };
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  else renderRaw(ctx, elem.x, elem.y);
 }
 
 export function drawPaperIceOrGlassBlock(
@@ -1292,33 +1598,40 @@ export function drawPaperIceOrGlassBlock(
   elem: LevelElement,
   isIce: boolean
 ) {
-  const s = hashSeed(elem.id);
-  drawPencilRect(ctx, elem.x, elem.y, elem.width, elem.height, s, {
-    fill: isIce ? '#f8fafc' : 'rgba(255, 255, 255, 0.72)',
-    stroke: '#111827',
-    lineWidth: 1.7,
-    wobble: 0.9,
-  });
-  if (elem.width >= 16 && elem.height >= 16) {
-    drawPencilLine(
-      ctx,
-      elem.x + 5,
-      elem.y + Math.min(elem.height - 5, 18),
-      elem.x + Math.min(elem.width - 5, 18),
-      elem.y + 5,
-      s + 21,
-      { color: '#64748b', lineWidth: 1.3, wobble: 0.6, doublePass: false }
-    );
-    drawPencilLine(
-      ctx,
-      elem.x + 12,
-      elem.y + Math.min(elem.height - 5, 24),
-      elem.x + Math.min(elem.width - 5, 24),
-      elem.y + 12,
-      s + 22,
-      { color: '#94a3b8', lineWidth: 1.1, wobble: 0.6, doublePass: false }
-    );
-  }
+  const pad = 5;
+  const key = `${isIce ? 'ice' : 'glass'}:${elem.id}:${elem.width}x${elem.height}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(elem.id);
+    drawPencilRect(c, ox, oy, elem.width, elem.height, s, {
+      fill: isIce ? '#f8fafc' : 'rgba(255, 255, 255, 0.72)',
+      stroke: '#111827',
+      lineWidth: 1.7,
+      wobble: 0.9,
+    });
+    if (elem.width >= 16 && elem.height >= 16) {
+      drawPencilLine(
+        c,
+        ox + 5,
+        oy + Math.min(elem.height - 5, 18),
+        ox + Math.min(elem.width - 5, 18),
+        oy + 5,
+        s + 21,
+        { color: '#64748b', lineWidth: 1.3, wobble: 0.6, doublePass: false }
+      );
+      drawPencilLine(
+        c,
+        ox + 12,
+        oy + Math.min(elem.height - 5, 24),
+        ox + Math.min(elem.width - 5, 24),
+        oy + 12,
+        s + 22,
+        { color: '#94a3b8', lineWidth: 1.1, wobble: 0.6, doublePass: false }
+      );
+    }
+  };
+  const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => renderRaw(octx, 0, 0));
+  if (stamp) ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+  else renderRaw(ctx, elem.x, elem.y);
 }
 
 export function drawPaperSlimeBlock(
@@ -1328,7 +1641,37 @@ export function drawPaperSlimeBlock(
   wobbleAmp: number = 0
 ) {
   const s = hashSeed(elem.id);
-  const bounce = Math.sin(animSec * 14) * wobbleAmp * 3.5;
+  const bounce = wobbleAmp > 0.005 ? Math.sin(animSec * 14) * wobbleAmp * 3.5 : 0;
+  if (Math.abs(bounce) < 0.05) {
+    const pad = 5;
+    const key = `slime:${elem.id}:${elem.width}x${elem.height}`;
+    const stamp = getOrBakePaperStamp(key, elem.width, elem.height, pad, (octx) => {
+      drawPencilRect(octx, 0, 0, elem.width, elem.height, s, {
+        fill: '#e5e7eb',
+        stroke: '#111827',
+        lineWidth: 1.9,
+        wobble: 1.6,
+      });
+      octx.fillStyle = '#ffffff';
+      octx.fillRect(3, 3, Math.max(2, elem.width - 6), 4);
+      if (elem.width >= 24 && elem.height >= 18) {
+        drawPencilCircle(octx, elem.width * 0.3, elem.height * 0.55, 4, `${elem.id}_b1`, {
+          fill: '#ffffff',
+          stroke: '#334155',
+          lineWidth: 1.2,
+        });
+        drawPencilCircle(octx, elem.width * 0.68, elem.height * 0.45, 3, `${elem.id}_b2`, {
+          fill: '#ffffff',
+          stroke: '#334155',
+          lineWidth: 1.1,
+        });
+      }
+    });
+    if (stamp) {
+      ctx.drawImage(stamp, elem.x - pad, elem.y - pad);
+      return;
+    }
+  }
   drawPencilRect(ctx, elem.x, elem.y + bounce * 0.4, elem.width, elem.height - bounce * 0.4, s, {
     fill: '#e5e7eb',
     stroke: '#111827',
@@ -1360,40 +1703,55 @@ export function drawPaperCrate(
   seed: string | number,
   alpha: number = 1
 ) {
-  const s = hashSeed(seed);
-  ctx.save();
-  if (alpha < 1) ctx.globalAlpha *= alpha;
-  drawPencilRect(ctx, x, y, w, h, s, {
-    fill: '#f5f4ef',
-    stroke: '#111827',
-    lineWidth: 1.9,
-    wobble: 1.0,
-  });
-  drawPencilRect(ctx, x + 4, y + 4, Math.max(4, w - 8), Math.max(4, h - 8), s + 10, {
-    fill: '#e5e7eb',
-    stroke: '#334155',
-    lineWidth: 1.3,
-    wobble: 0.7,
-  });
-  drawPencilLine(ctx, x + 5, y + 5, x + w - 5, y + h - 5, s + 11, {
-    color: '#1f2937',
-    lineWidth: 1.5,
-    wobble: 0.8,
-  });
-  drawPencilLine(ctx, x + w - 5, y + 5, x + 5, y + h - 5, s + 12, {
-    color: '#1f2937',
-    lineWidth: 1.5,
-    wobble: 0.8,
-  });
-  ctx.restore();
+  const pad = 5;
+  const key = `crate:${seed}:${w}x${h}`;
+  const renderRaw = (c: CanvasRenderingContext2D, ox: number, oy: number) => {
+    const s = hashSeed(seed);
+    drawPencilRect(c, ox, oy, w, h, s, {
+      fill: '#f5f4ef',
+      stroke: '#111827',
+      lineWidth: 1.9,
+      wobble: 1.0,
+    });
+    drawPencilRect(c, ox + 4, oy + 4, Math.max(4, w - 8), Math.max(4, h - 8), s + 10, {
+      fill: '#e5e7eb',
+      stroke: '#334155',
+      lineWidth: 1.3,
+      wobble: 0.7,
+    });
+    drawPencilLine(c, ox + 5, oy + 5, ox + w - 5, oy + h - 5, s + 11, {
+      color: '#1f2937',
+      lineWidth: 1.5,
+      wobble: 0.8,
+    });
+    drawPencilLine(c, ox + w - 5, oy + 5, ox + 5, oy + h - 5, s + 12, {
+      color: '#1f2937',
+      lineWidth: 1.5,
+      wobble: 0.8,
+    });
+  };
+  const stamp = getOrBakePaperStamp(key, w, h, pad, (octx) => renderRaw(octx, 0, 0));
+  const prevA = ctx.globalAlpha;
+  if (alpha < 1) ctx.globalAlpha = prevA * alpha;
+  if (stamp) {
+    ctx.drawImage(stamp, x - pad, y - pad);
+  } else {
+    renderRaw(ctx, x, y);
+  }
+  if (alpha < 1) ctx.globalAlpha = prevA;
 }
 
-let cachedPaperPetCanvas: HTMLCanvasElement | null = null;
-let cachedPaperPetCtx: CanvasRenderingContext2D | null = null;
+const PAPER_PET_RES = 88;
+const PAPER_PET_BOX = 64;
+let cachedPaperPetScratch: HTMLCanvasElement | null = null;
+let cachedPaperPetScratchCtx: CanvasRenderingContext2D | null = null;
+let cachedPaperPetCopyBuf: Uint8ClampedArray | null = null;
+const paperPetSpriteCache = new Map<string, { canvas: HTMLCanvasElement; frameBucket: number }>();
 
 /**
  * Renders any pet in monochrome white/grey/black hand-drawn pencil style
  * on white sketchbook paper (stripping neon glows & crisp-inking edges).
+ * Cached per-pet with 15fps sprite updates (and 1-time bake for rolling lava_rock).
  */
 export function drawPaperPet(
   ctx: CanvasRenderingContext2D,
@@ -1406,92 +1764,144 @@ export function drawPaperPet(
   rollAngle: number = 0
 ) {
   try {
-    if (!cachedPaperPetCanvas && typeof document !== 'undefined') {
-      cachedPaperPetCanvas = document.createElement('canvas');
-      cachedPaperPetCanvas.width = 112;
-      cachedPaperPetCanvas.height = 112;
-      cachedPaperPetCtx = cachedPaperPetCanvas.getContext('2d', { willReadFrequently: true });
-    }
-    const off = cachedPaperPetCanvas;
-    const octx = cachedPaperPetCtx;
-    if (off && octx) {
-      const boxWorld = 64;
-      const scale = 112 / boxWorld;
-      octx.clearRect(0, 0, 112, 112);
-      octx.save();
-      octx.translate(56, 56);
-      octx.scale(scale, scale);
-      drawPetOnCanvas(octx, petId, 0, 0, size, facing, timeSec, rollAngle);
-      octx.restore();
+    if (typeof document !== 'undefined') {
+      const isRollingRock = petId === 'lava_rock';
+      const frameBucket = isRollingRock ? 0 : Math.floor(timeSec * 15);
+      const cacheKey = `${petId}:${Math.round(size)}`;
+      let entry = paperPetSpriteCache.get(cacheKey);
 
-      const img = octx.getImageData(0, 0, 112, 112);
-      const data = img.data;
-      const orig = new Uint8ClampedArray(data);
-      const w = 112;
-      const h = 112;
+      if (!entry || entry.frameBucket !== frameBucket) {
+        if (!cachedPaperPetScratch) {
+          cachedPaperPetScratch = document.createElement('canvas');
+          cachedPaperPetScratch.width = PAPER_PET_RES;
+          cachedPaperPetScratch.height = PAPER_PET_RES;
+          cachedPaperPetScratchCtx = cachedPaperPetScratch.getContext('2d', { willReadFrequently: true });
+          cachedPaperPetCopyBuf = new Uint8ClampedArray(PAPER_PET_RES * PAPER_PET_RES * 4);
+        }
+        const octx = cachedPaperPetScratchCtx;
+        const orig = cachedPaperPetCopyBuf;
+        if (octx && orig) {
+          const w = PAPER_PET_RES;
+          const h = PAPER_PET_RES;
+          const scale = w / PAPER_PET_BOX;
+          octx.clearRect(0, 0, w, h);
+          octx.save();
+          octx.translate(w * 0.5, h * 0.5);
+          octx.scale(scale, scale);
+          drawPetOnCanvas(octx, petId, 0, 0, size, 'right', isRollingRock ? 0 : frameBucket / 15, 0);
+          octx.restore();
 
-      const lumAt = (px: number, py: number): number => {
-        const i = (py * w + px) * 4;
-        return 0.299 * orig[i] + 0.587 * orig[i + 1] + 0.114 * orig[i + 2];
-      };
+          const img = octx.getImageData(0, 0, w, h);
+          const data = img.data;
+          orig.set(data);
 
-      for (let py = 0; py < h; py++) {
-        for (let px = 0; px < w; px++) {
-          const i = (py * w + px) * 4;
-          const a = orig[i + 3];
-          if (a < 60) {
-            data[i + 3] = 0;
-            continue;
-          }
-          const isEdge =
-            px === 0 ||
-            px === w - 1 ||
-            py === 0 ||
-            py === h - 1 ||
-            orig[(py * w + (px - 1)) * 4 + 3] < 60 ||
-            orig[(py * w + (px + 1)) * 4 + 3] < 60 ||
-            orig[((py - 1) * w + px) * 4 + 3] < 60 ||
-            orig[((py + 1) * w + px) * 4 + 3] < 60;
+          for (let py = 0; py < h; py++) {
+            const rowOff = py * w;
+            for (let px = 0; px < w; px++) {
+              const i = (rowOff + px) * 4;
+              const a = orig[i + 3];
+              if (a < 60) {
+                data[i + 3] = 0;
+                continue;
+              }
+              const isEdge =
+                px === 0 ||
+                px === w - 1 ||
+                py === 0 ||
+                py === h - 1 ||
+                orig[(rowOff + px - 1) * 4 + 3] < 60 ||
+                orig[(rowOff + px + 1) * 4 + 3] < 60 ||
+                orig[((py - 1) * w + px) * 4 + 3] < 60 ||
+                orig[((py + 1) * w + px) * 4 + 3] < 60;
 
-          if (isEdge) {
-            data[i] = 22;
-            data[i + 1] = 28;
-            data[i + 2] = 38;
-            data[i + 3] = Math.min(255, Math.round(a * 1.35));
-            continue;
-          }
+              if (isEdge) {
+                data[i] = 22;
+                data[i + 1] = 28;
+                data[i + 2] = 38;
+                data[i + 3] = a >= 189 ? 255 : Math.round(a * 1.35);
+                continue;
+              }
 
-          const L = lumAt(px, py);
-          let maxNeighborL = L;
-          for (let dy = -2; dy <= 2; dy += 2) {
-            for (let dx = -2; dx <= 2; dx += 2) {
-              const nx = px + dx;
-              const ny = py + dy;
-              if (nx >= 0 && nx < w && ny >= 0 && ny < h) {
-                if (orig[(ny * w + nx) * 4 + 3] >= 60) {
-                  const nl = lumAt(nx, ny);
+              const L = 0.299 * orig[i] + 0.587 * orig[i + 1] + 0.114 * orig[i + 2];
+              if (L < 58) {
+                // Check 4 cross neighbors at distance 2 to preserve dark eyes/pupils on light fur
+                let maxNeighborL = L;
+                if (px >= 2 && orig[(rowOff + px - 2) * 4 + 3] >= 60) {
+                  const idx = (rowOff + px - 2) * 4;
+                  const nl = 0.299 * orig[idx] + 0.587 * orig[idx + 1] + 0.114 * orig[idx + 2];
                   if (nl > maxNeighborL) maxNeighborL = nl;
                 }
+                if (px + 2 < w && orig[(rowOff + px + 2) * 4 + 3] >= 60) {
+                  const idx = (rowOff + px + 2) * 4;
+                  const nl = 0.299 * orig[idx] + 0.587 * orig[idx + 1] + 0.114 * orig[idx + 2];
+                  if (nl > maxNeighborL) maxNeighborL = nl;
+                }
+                if (py >= 2 && orig[((py - 2) * w + px) * 4 + 3] >= 60) {
+                  const idx = ((py - 2) * w + px) * 4;
+                  const nl = 0.299 * orig[idx] + 0.587 * orig[idx + 1] + 0.114 * orig[idx + 2];
+                  if (nl > maxNeighborL) maxNeighborL = nl;
+                }
+                if (py + 2 < h && orig[((py + 2) * w + px) * 4 + 3] >= 60) {
+                  const idx = ((py + 2) * w + px) * 4;
+                  const nl = 0.299 * orig[idx] + 0.587 * orig[idx + 1] + 0.114 * orig[idx + 2];
+                  if (nl > maxNeighborL) maxNeighborL = nl;
+                }
+                if (maxNeighborL > 115) {
+                  data[i] = 24;
+                  data[i + 1] = 30;
+                  data[i + 2] = 41;
+                  continue;
+                }
               }
+
+              const paperV = Math.min(255, Math.max(174, Math.round(174 + (L / 255) * 81)));
+              data[i] = paperV;
+              data[i + 1] = paperV;
+              data[i + 2] = Math.max(0, paperV - 3);
             }
           }
 
-          if (L < 58 && maxNeighborL > 115) {
-            data[i] = 24;
-            data[i + 1] = 30;
-            data[i + 2] = 41;
+          if (!entry) {
+            if (paperPetSpriteCache.size >= 24) {
+              const firstKey = paperPetSpriteCache.keys().next().value;
+              if (firstKey) paperPetSpriteCache.delete(firstKey);
+            }
+            const spriteCanvas = document.createElement('canvas');
+            spriteCanvas.width = w;
+            spriteCanvas.height = h;
+            entry = { canvas: spriteCanvas, frameBucket };
+            paperPetSpriteCache.set(cacheKey, entry);
           } else {
-            const paperV = Math.min(255, Math.max(174, Math.round(174 + (L / 255) * 81)));
-            data[i] = paperV;
-            data[i + 1] = paperV;
-            data[i + 2] = Math.max(0, paperV - 3);
+            entry.frameBucket = frameBucket;
+          }
+          const sctx = entry.canvas.getContext('2d');
+          if (sctx) {
+            sctx.putImageData(img, 0, 0);
           }
         }
       }
 
-      octx.putImageData(img, 0, 0);
-      ctx.drawImage(off, cx - boxWorld / 2, cy - boxWorld / 2, boxWorld, boxWorld);
-      return;
+      if (entry) {
+        const flipX = facing === 'left' && !isRollingRock;
+        const hasRot = isRollingRock && rollAngle !== 0;
+        if (flipX || hasRot) {
+          ctx.save();
+          ctx.translate(cx, cy);
+          if (flipX) ctx.scale(-1, 1);
+          if (hasRot) ctx.rotate(rollAngle);
+          ctx.drawImage(entry.canvas, -PAPER_PET_BOX * 0.5, -PAPER_PET_BOX * 0.5, PAPER_PET_BOX, PAPER_PET_BOX);
+          ctx.restore();
+        } else {
+          ctx.drawImage(
+            entry.canvas,
+            cx - PAPER_PET_BOX * 0.5,
+            cy - PAPER_PET_BOX * 0.5,
+            PAPER_PET_BOX,
+            PAPER_PET_BOX
+          );
+        }
+        return;
+      }
     }
   } catch {}
 

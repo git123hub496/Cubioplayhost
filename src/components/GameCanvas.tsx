@@ -11379,9 +11379,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type !== 'checkpoint' &&
           elem.type !== 'flag' &&
           elem.type !== 'text' &&
-          elem.type !== 'arrow';
-        const prevPaperFilter = ctx.filter;
+          elem.type !== 'arrow' &&
+          elem.type !== 'spawn' &&
+          elem.type !== 'water' &&
+          (elem.type !== 'particleemitter' || elem.emitterHiddenInPlay === false) &&
+          !elem.customImg;
+        let prevPaperFilter = 'none';
         if (isAuxiliaryPaperBlock && 'filter' in ctx) {
+          prevPaperFilter = ctx.filter;
           ctx.filter = 'grayscale(1) contrast(1.24) brightness(1.14)';
         }
 
@@ -12150,13 +12155,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Theme-Adaptive Pass-through Props (Trees, Bushes, Flowers, Rocks, Lanterns, Fences, Signposts)
         if (isAdaptivePropType(elem.type)) {
-          const propPal = getThemePaletteAtX(
-            theme,
-            activeCustomTheme,
-            liveMap.themeZones,
-            elem.x + elem.width * 0.5,
-            addonThemes
-          );
+          const propPal =
+            singleThemePal ||
+            getThemePaletteAtX(
+              theme,
+              activeCustomTheme,
+              liveMap.themeZones,
+              elem.x + elem.width * 0.5,
+              addonThemes
+            );
           drawAdaptiveProp(ctx, elem, propPal, animSec);
         }
 
@@ -12182,92 +12189,99 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       // Render decorative Halloween pumpkins and glowing jack-o'-lanterns on top of grass in Halloween zones (pass-through)
-      const pulse = performance.now() * 0.003;
-      for (const elem of elements) {
-        if (elem.type === 'grass' && isElemInViewport(elem)) {
-          const grassPal =
-            singleThemePal ||
-            getThemePaletteAtX(
-              theme,
-              activeCustomTheme,
-              liveMap.themeZones,
-              elem.x + elem.width * 0.5,
-              addonThemes
-            );
-          if (grassPal.name === 'Halloween') {
-            const decors = getGrassHalloweenDecorations(elem);
-            for (const dec of decors) {
-              if (dec.type === 'jackolantern') {
-                drawJackOLantern(ctx, dec.x, dec.y, 24, pulse + dec.x * 0.05);
-              } else {
-                drawPumpkin(ctx, dec.x, dec.y, 22);
+      if (hasThemeZones || singleThemePal?.name === 'Halloween') {
+        const pulse = performance.now() * 0.003;
+        for (const elem of elements) {
+          if (elem.type === 'grass' && isElemInViewport(elem)) {
+            const grassPal =
+              singleThemePal ||
+              getThemePaletteAtX(
+                theme,
+                activeCustomTheme,
+                liveMap.themeZones,
+                elem.x + elem.width * 0.5,
+                addonThemes
+              );
+            if (grassPal.name === 'Halloween') {
+              const decors = getGrassHalloweenDecorations(elem);
+              for (const dec of decors) {
+                if (dec.type === 'jackolantern') {
+                  drawJackOLantern(ctx, dec.x, dec.y, 24, pulse + dec.x * 0.05);
+                } else {
+                  drawPumpkin(ctx, dec.x, dec.y, 22);
+                }
               }
             }
           }
         }
       }
 
-      // Also render any specifically placed pumpkins or jack-o'-lanterns (pass-through)
+      // Also render any specifically placed pumpkins, jack-o'-lanterns, Christmas, Thanksgiving, or custom props
       const decorPulse = performance.now() * 0.003;
       for (const elem of elements) {
-        if (!isElemInViewport(elem)) continue;
-        const decorPaper = isPaperAtX(elem.x + elem.width * 0.5);
-        const prevDecorFilter = ctx.filter;
-        if (decorPaper && 'filter' in ctx) ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
-        if (elem.type === 'pumpkin') {
-          drawPumpkin(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
-          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
-        } else if (elem.type === 'jackolantern') {
-          drawJackOLantern(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
-          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+        const t = elem.type;
+        const isDecorOrHoliday =
+          t === 'pumpkin' ||
+          t === 'jackolantern' ||
+          t === 'snowman' ||
+          t === 'christmastree' ||
+          t === 'candycane' ||
+          t === 'present' ||
+          t === 'turkey' ||
+          t === 'cornucopia' ||
+          t === 'haybale' ||
+          t === 'pumpkinpie';
+        if (isDecorOrHoliday && isElemInViewport(elem)) {
+          if ((t === 'present' || t === 'pumpkinpie') && collectedCoins.has(elem.id)) continue;
+          const propPaper = isPaperAtX(elem.x + elem.width * 0.5);
+          let prevPropFilter = 'none';
+          if (propPaper && 'filter' in ctx) {
+            prevPropFilter = ctx.filter;
+            ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
+          }
+          if (t === 'pumpkin') {
+            drawPumpkin(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+          } else if (t === 'jackolantern') {
+            drawJackOLantern(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
+            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+          } else if (t === 'snowman') {
+            drawSnowman(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+          } else if (t === 'christmastree') {
+            drawChristmasTree(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width * 1.25);
+          } else if (t === 'candycane') {
+            drawCandyCane(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.height || 36);
+          } else if (t === 'present') {
+            const py = elem.y + elem.height + Math.sin(decorPulse) * 2;
+            drawChristmasPresent(ctx, elem.x + elem.width / 2, py, elem.width);
+          } else if (t === 'turkey') {
+            drawTurkey(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+          } else if (t === 'cornucopia') {
+            drawCornucopia(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+          } else if (t === 'haybale') {
+            drawHayBale(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+          } else if (t === 'pumpkinpie') {
+            const py = elem.y + elem.height + Math.sin(decorPulse) * 2;
+            drawPumpkinPie(ctx, elem.x + elem.width / 2, py, elem.width);
+            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, py - elem.height, elem.width);
+          }
+          if (propPaper && 'filter' in ctx) ctx.filter = prevPropFilter;
         }
-        if (decorPaper && 'filter' in ctx) ctx.filter = prevDecorFilter;
-      }
 
-      // Render specifically placed Christmas & Thanksgiving props
-      for (const elem of elements) {
-        if (!isElemInViewport(elem)) continue;
-        const holidayPaper = isPaperAtX(elem.x + elem.width * 0.5);
-        const prevHolFilter = ctx.filter;
-        if (holidayPaper && 'filter' in ctx) ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
-        if (elem.type === 'snowman') {
-          drawSnowman(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
-          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
-        } else if (elem.type === 'christmastree') {
-          drawChristmasTree(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width * 1.25);
-        } else if (elem.type === 'candycane') {
-          drawCandyCane(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.height || 36);
-        } else if (elem.type === 'present' && !collectedCoins.has(elem.id)) {
-          const presentPhase = (performance.now() * 0.003) % (Math.PI * 2);
-          const py = elem.y + elem.height + Math.sin(presentPhase) * 2;
-          drawChristmasPresent(ctx, elem.x + elem.width / 2, py, elem.width);
-        } else if (elem.type === 'turkey') {
-          drawTurkey(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
-          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
-        } else if (elem.type === 'cornucopia') {
-          drawCornucopia(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
-          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
-        } else if (elem.type === 'haybale') {
-          drawHayBale(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
-          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
-        } else if (elem.type === 'pumpkinpie' && !collectedCoins.has(elem.id)) {
-          const piePhase = (performance.now() * 0.003) % (Math.PI * 2);
-          const py = elem.y + elem.height + Math.sin(piePhase) * 2;
-          drawPumpkinPie(ctx, elem.x + elem.width / 2, py, elem.width);
-          if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, py - elem.height, elem.width);
-        }
-        if (holidayPaper && 'filter' in ctx) ctx.filter = prevHolFilter;
-      }
-
-      // Render Custom Add-on & Plugin Blocks (respecting plugin hide/show visibility)
-      for (const elem of elements) {
         if (elem.customImg && isElemInViewport(elem)) {
           if (elem.behavior === 'coin' && collectedCoins.has(elem.id)) continue;
           const pluginInst = pluginInstanceById.get(elem.id);
           if (pluginInst && !pluginInst.visible) continue;
           const addonPaper = isPaperAtX(elem.x + elem.width * 0.5);
-          const prevAddonFilter = ctx.filter;
-          if (addonPaper && 'filter' in ctx) ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
+          let prevAddonFilter = 'none';
+          if (addonPaper && 'filter' in ctx) {
+            prevAddonFilter = ctx.filter;
+            ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
+          }
           try {
             const img = getCachedImage(elem.customImg);
             if (img.complete && img.naturalWidth > 0) {
@@ -12287,10 +12301,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Render Enemies (Chaser, Hopper, Flyer, Turret, Spikeball) & Projectiles
       for (const enemy of runtimeEnemies) {
         if (enemy.isSquished && enemy.squishTimer <= 0) continue;
+        if (
+          enemy.kind !== 'boss' &&
+          (enemy.x + enemy.width < viewLeft - 120 ||
+            enemy.x > viewRight + 120 ||
+            enemy.y + enemy.height < viewTop - 120 ||
+            enemy.y > viewBottom + 120)
+        ) {
+          continue;
+        }
         const squishRatio = enemy.isSquished ? Math.max(0.15, enemy.squishTimer / 45) : 1;
         const enemyIsPaper = isPaperAtX(enemy.x + enemy.width * 0.5);
-        const prevEnFilter = ctx.filter;
+        let prevEnFilter = 'none';
         if (enemyIsPaper && 'filter' in ctx) {
+          prevEnFilter = ctx.filter;
           ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.08)';
         }
         if (enemy.kind === 'chaser') {
@@ -13049,8 +13073,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const elem of elements) {
         if (elem.type === 'water' && isElemInViewport(elem)) {
           const waterPaper = isPaperAtX(elem.x + elem.width * 0.5);
-          const prevWFilter = ctx.filter;
+          let prevWFilter = 'none';
           if (waterPaper && 'filter' in ctx) {
+            prevWFilter = ctx.filter;
             ctx.filter = 'grayscale(1) contrast(1.18) brightness(1.18)';
           }
           if (elem.christmasVariant) {
