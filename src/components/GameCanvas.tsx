@@ -255,6 +255,11 @@ import {
   useControlBindings,
   useGameplayPreferences,
 } from '../services/controlsService';
+import {
+  clearDevGameplayTelemetry,
+  isDevOverlayOpen,
+  reportDevGameplayTelemetry,
+} from '../services/devStatsService';
 
 /**
  * Room local multiplayer: when true, touching a Size Block resizes EVERY player in the room.
@@ -10975,11 +10980,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       };
 
       // 2. Render Map Elements
+      let visibleElementsCount = 0;
       for (const elem of elements) {
         if (enemyTypesSet.has(elem.type) || hiddenElementIds.has(elem.id)) continue;
         // Triggers, Fog Zones (composited later), and Crates (rendered from runtimeCrates)
         if (elem.type === 'trigger' || elem.type === 'fogzone' || elem.type === 'crate') continue;
         if (!isElemInViewport(elem)) continue;
+        visibleElementsCount += 1;
         const elemIsPaper = isPaperAtX(elem.x + elem.width * 0.5);
         if (elem.christmasVariant && !elem.pluginId && !elem.customImg) {
           if (elem.type === 'coin' && collectedCoins.has(elem.id)) continue;
@@ -13296,7 +13303,47 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           liveMap.title
         );
       }
+
+      if (isDevOverlayOpen()) {
+        const nowPerf = performance.now();
+        if (nowPerf - lastDevReportMs >= 180) {
+          lastDevReportMs = nowPerf;
+          const curElapsedMs = Math.max(
+            0,
+            Math.floor((pauseStartedAt !== null ? pauseStartedAt : nowPerf) - startTime)
+          );
+          reportDevGameplayTelemetry({
+            mapId: liveMap.id,
+            mapTitle: liveMap.title || 'Untitled Map',
+            theme: String(theme || 'classic'),
+            gameMode: activeGameMode,
+            isVerificationMode,
+            isPaused: Boolean(showConsolePauseMenuRef.current),
+            playerX: player.x,
+            playerY: player.y,
+            vx: player.vx,
+            vy: player.vy,
+            isGrounded: player.isGrounded,
+            isDead: player.dead,
+            gravityDir,
+            cameraX: camera.x,
+            cameraY: camera.y,
+            worldScale: renderWorldScale,
+            elementsTotal: elements.length,
+            elementsVisible: visibleElementsCount,
+            enemiesActive: runtimeEnemies.length,
+            particlesCount: particles.length + trailParticles.length,
+            petsActive: runtimePets.length,
+            deaths: currentDeaths,
+            elapsedMs: curElapsedMs,
+            lowRamActive,
+            updatedAt: Date.now(),
+          });
+        }
+      }
     };
+
+    let lastDevReportMs = 0;
 
     // Fixed 60Hz max simulation step so high-Hz monitors stay normal speed,
     // and below 60 FPS never bursts catch-up ticks to force 60Hz (prevents speedups)
@@ -13387,6 +13434,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       window.removeEventListener('blur', onBlur);
       window.removeEventListener('cag_restart_level', handleRestartEvent);
       window.removeEventListener('cag_reset_to_start', handleResetToStartEvent);
+      clearDevGameplayTelemetry();
     };
   }, [map.id, isVerificationMode, party?.roundId]);
 

@@ -125,6 +125,9 @@ import {
 } from './services/chatNotificationService';
 import { testConnection } from './firebase';
 import { Lock, ArrowLeft, LogIn, MessageSquare, X, Cloud } from 'lucide-react';
+import { DevOverlay } from './components/DevOverlay';
+import { toggleDevOverlay } from './services/devStatsService';
+import { isInputCaptureActive } from './services/controlsService';
 
 const AVATAR_STORAGE_KEY = 'cag_player_avatar';
 
@@ -1104,11 +1107,29 @@ export default function App() {
     goHomeScreen,
   ]);
 
-  // Keyboard shortcut: 'k' plays random map
+  // Keyboard shortcuts: "'" toggles Dev Status overlay, 'k' plays random map
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const target = e.target as HTMLElement | null;
-      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA')) {
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (
+        !e.repeat &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !isInputCaptureActive() &&
+        (e.key === "'" || (e.code === 'Quote' && !e.shiftKey))
+      ) {
+        e.preventDefault();
+        toggleDevOverlay();
         return;
       }
       if (e.key === 'k' || e.key === 'K') {
@@ -2176,6 +2197,8 @@ export default function App() {
         currentView !== 'split-screen' && (
           <WhatsNewModal items={pendingUpdates} onClose={handleDismissWhatsNew} />
         )}
+      {/* Dev Status HUD Overlay (toggled with ' key) */}
+      <DevOverlay currentView={currentView} />
       </div>
     </div>
   );

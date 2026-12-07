@@ -1914,3 +1914,17 @@ export function drawPaperPet(
   ctx.restore();
 }
 
+export function getPaperCacheStats(): {
+  stampCount: number;
+  maxStamps: number;
+  stampPixels: number;
+  petSpriteCount: number;
+} {
+  return {
+    stampCount: paperStampCache.size,
+    maxStamps: MAX_PAPER_STAMPS,
+    stampPixels: totalPaperStampPixels,
+    petSpriteCount: paperPetSpriteCache.size,
+  };
+}
+
