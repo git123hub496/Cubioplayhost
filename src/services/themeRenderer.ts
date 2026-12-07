@@ -100,7 +100,7 @@ export function resolveSingleThemePalette(
   addonThemes: CustomTheme[] = []
 ): ResolvedThemePalette {
   const matchedAddon =
-    customTheme && (customTheme.name === theme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Cosmic', 'Paper'].includes(theme))
+    customTheme && (customTheme.name === theme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Cosmic', 'New World', 'Paper'].includes(theme))
       ? customTheme
       : addonThemes.find((at) => at.name === theme);
 
@@ -277,6 +277,27 @@ export function resolveSingleThemePalette(
         particleType: 'stars',
         particleColor: '#e9d5ff',
       };
+    case 'New World':
+      return {
+        name: 'New World',
+        skyTop: '#070215',
+        skyMid: '#1c0838',
+        skyBottom: '#3a0e54',
+        cloudColor: 'rgba(236, 72, 153, 0.16)',
+        hasClouds: false,
+        groundColor: '#1e0b36',
+        grassTopColor: '#db2777',
+        grassHighlight: '#f472b6',
+        platformColor: '#6d28d9',
+        platformHighlight: '#e879f9',
+        accentColor: '#f472b6',
+        celestialType: 'ringed_planet',
+        celestialColor: '#c084fc',
+        silhouetteType: 'spires',
+        silhouetteColor: 'rgba(34, 8, 56, 0.72)',
+        particleType: 'stars',
+        particleColor: '#f5d0fe',
+      };
     case 'Paper':
       return {
         name: 'Paper',
@@ -435,7 +456,82 @@ function drawSceneryForPalette(
   const cxPos = canvasWidth * 0.78;
   const cyPos = 108;
 
-  if (pal.celestialType === 'sun' || pal.celestialType === 'moon') {
+  if (pal.name === 'New World') {
+    // Deep pink/purple cosmic nebula glow
+    ctx.globalAlpha = 0.22 * alpha;
+    const neb1 = ctx.createRadialGradient(canvasWidth * 0.28, canvasHeight * 0.3, 12, canvasWidth * 0.28, canvasHeight * 0.3, 210);
+    neb1.addColorStop(0, '#ec4899');
+    neb1.addColorStop(1, 'rgba(236, 72, 153, 0)');
+    ctx.fillStyle = neb1;
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+    const neb2 = ctx.createRadialGradient(canvasWidth * 0.74, canvasHeight * 0.24, 14, canvasWidth * 0.74, canvasHeight * 0.24, 240);
+    neb2.addColorStop(0, '#a855f7');
+    neb2.addColorStop(1, 'rgba(168, 85, 247, 0)');
+    ctx.fillStyle = neb2;
+    ctx.fillRect(0, 0, canvasWidth, canvasHeight);
+
+    // Space starfield
+    for (let i = 0; i < 48; i++) {
+      const sx = (((parallaxX * 0.22 + i * 97) % (canvasWidth + 60)) + canvasWidth + 60) % (canvasWidth + 60) - 30;
+      const sy = 14 + ((i * 61) % Math.max(90, Math.floor(canvasHeight * 0.74)));
+      const sr = i % 5 === 0 ? 2.2 : i % 2 === 0 ? 1.4 : 0.95;
+      ctx.fillStyle = i % 3 === 0 ? '#f472b6' : i % 3 === 1 ? '#e9d5ff' : '#ffffff';
+      ctx.globalAlpha = (0.38 + (i % 5) * 0.12) * alpha;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Distant Blue & Green Cubio Home World on left sky
+    const homeX = canvasWidth * 0.16;
+    const homeY = 82;
+    ctx.globalAlpha = 0.24 * alpha;
+    ctx.fillStyle = '#38bdf8';
+    ctx.beginPath();
+    ctx.arc(homeX, homeY, 26, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = 0.85 * alpha;
+    ctx.fillStyle = '#2563eb';
+    ctx.beginPath();
+    ctx.arc(homeX, homeY, 15, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.fillStyle = '#22c55e';
+    ctx.beginPath();
+    ctx.arc(homeX - 5, homeY - 4, 6, 0, Math.PI * 2);
+    ctx.arc(homeX + 5, homeY + 4, 5, 0, Math.PI * 2);
+    ctx.fill();
+
+    // Pink & Purple Ringed New World Planet on right sky
+    const nwX = canvasWidth * 0.78;
+    const nwY = 108;
+    ctx.globalAlpha = 0.26 * alpha;
+    ctx.fillStyle = '#ec4899';
+    ctx.beginPath();
+    ctx.arc(nwX, nwY, 56, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.globalAlpha = alpha;
+    const pGrad = ctx.createLinearGradient(nwX - 28, nwY - 28, nwX + 28, nwY + 28);
+    pGrad.addColorStop(0, '#f472b6');
+    pGrad.addColorStop(0.55, '#c084fc');
+    pGrad.addColorStop(1, '#7e22ce');
+    ctx.fillStyle = pGrad;
+    ctx.beginPath();
+    ctx.arc(nwX, nwY, 30, 0, Math.PI * 2);
+    ctx.fill();
+    // Planetary rings
+    ctx.strokeStyle = '#f9a8d4';
+    ctx.lineWidth = 4.5;
+    ctx.beginPath();
+    ctx.ellipse(nwX, nwY, 54, 12, -0.25, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.strokeStyle = 'rgba(192, 132, 252, 0.7)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.ellipse(nwX, nwY, 64, 15, -0.25, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.globalAlpha = alpha;
+  } else if (pal.celestialType === 'sun' || pal.celestialType === 'moon') {
     ctx.globalAlpha = 0.25 * alpha;
     ctx.fillStyle = pal.celestialColor;
     ctx.beginPath();

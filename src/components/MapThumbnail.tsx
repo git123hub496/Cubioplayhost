@@ -1,4 +1,4 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { GameMap, KeyColor, LevelElement } from '../types';
 import {
   drawBlackHoleElement,
@@ -76,9 +76,37 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
   className = '',
   compact = false,
 }) => {
+  const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [shouldRender, setShouldRender] = useState<boolean>(
+    () => typeof IntersectionObserver === 'undefined'
+  );
 
   useEffect(() => {
+    if (shouldRender) return;
+    const node = containerRef.current;
+    if (!node || typeof IntersectionObserver === 'undefined') {
+      setShouldRender(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (entry.isIntersecting) {
+            setShouldRender(true);
+            observer.disconnect();
+            break;
+          }
+        }
+      },
+      { rootMargin: '220px' }
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [shouldRender]);
+
+  useEffect(() => {
+    if (!shouldRender) return;
     const canvas = canvasRef.current;
     if (!canvas) return;
     const ctx = canvas.getContext('2d');
@@ -86,7 +114,7 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
 
     const width = compact ? 192 : 420;
     const height = compact ? 112 : 168;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const dpr = compact ? 1 : Math.min(2, window.devicePixelRatio || 1);
     canvas.width = width * dpr;
     canvas.height = height * dpr;
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -315,38 +343,23 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           ? getThemePaletteAtX(map.theme, map.customTheme, sortedZones, x)
           : startPal;
       const isPaperThumb = elPal.name === 'Paper';
-      const usesDedicatedPaperThumb =
-        el.type === 'ground' ||
-        el.type === 'grass' ||
-        el.type === 'platform' ||
-        el.type === 'movingplatform' ||
-        el.type === 'fallingplatform' ||
-        el.type === 'crumble' ||
-        el.type === 'spike' ||
-        el.type === 'flag' ||
-        el.type === 'spring' ||
-        el.type === 'coin' ||
-        el.type === 'checkpoint' ||
-        el.type === 'crate' ||
-        el.type === 'slime' ||
-        el.type === 'glassblock' ||
-        el.type === 'ice' ||
-        el.type === 'metal' ||
-        el.type === 'brick' ||
-        el.type === 'wood' ||
-        el.type === 'stone' ||
-        el.type === 'girder' ||
-        el.type === 'scaffold' ||
-        el.type === 'pillar';
-      const prevThumbFilter = ctx.filter;
-      if (isPaperThumb && !usesDedicatedPaperThumb && 'filter' in ctx) {
-        ctx.filter = 'grayscale(1) contrast(1.25) brightness(1.14)';
-      }
 
       switch (el.type) {
         case 'ground':
         case 'grass': {
           if (elPal.name === 'Paper') {
+            if (compact) {
+              ctx.fillStyle = el.type === 'grass' ? '#e5e7eb' : '#d1d5db';
+              ctx.fillRect(x, y, w, h);
+              if (el.type === 'grass') {
+                ctx.fillStyle = '#ffffff';
+                ctx.fillRect(x, y, w, Math.min(h * 0.38, Math.max(5, h * 0.2)));
+              }
+              ctx.strokeStyle = '#111827';
+              ctx.lineWidth = Math.max(minPx, 1.4);
+              ctx.strokeRect(x, y, w, h);
+              break;
+            }
             drawPaperGroundOrGrass(ctx, { ...el, width: w, height: h }, compact);
             break;
           }
@@ -364,6 +377,16 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         case 'fallingplatform':
         case 'crumble': {
           if (elPal.name === 'Paper') {
+            if (compact) {
+              ctx.fillStyle = el.type === 'crumble' ? '#d1d5db' : '#ffffff';
+              ctx.fillRect(x, y, w, h);
+              ctx.fillStyle = el.type === 'movingplatform' ? '#111827' : '#d1d5db';
+              ctx.fillRect(x, y, w, Math.max(minPx, Math.min(4, h * 0.32)));
+              ctx.strokeStyle = '#111827';
+              ctx.lineWidth = Math.max(minPx, 1.4);
+              ctx.strokeRect(x, y, w, h);
+              break;
+            }
             drawPaperPlatform(ctx, { ...el, width: w, height: h }, { isMoving: el.type === 'movingplatform' });
             break;
           }
@@ -528,6 +551,19 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         }
         case 'spike': {
           if (elPal.name === 'Paper') {
+            if (compact) {
+              const dir = el.spikeDir || 'up';
+              const count = Math.max(1, Math.min(18, Math.round((dir === 'left' || dir === 'right' ? h : w) / 22)));
+              ctx.fillStyle = '#475569';
+              if (dir === 'left' || dir === 'right') {
+                const seg = h / count;
+                for (let i = 0; i < count; i++) drawSpikeTriangle(ctx, x, y + i * seg, w, seg, dir);
+              } else {
+                const seg = w / count;
+                for (let i = 0; i < count; i++) drawSpikeTriangle(ctx, x + i * seg, y, seg, h, dir);
+              }
+              break;
+            }
             drawPaperSpikes(ctx, { ...el, width: w, height: h });
             break;
           }
@@ -550,37 +586,42 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         case 'sawblade':
         case 'spikeball': {
           const r = Math.max(minPx * 2, Math.min(w, h) / 2);
-          ctx.fillStyle = el.type === 'sawblade' ? '#e2e8f0' : '#ef4444';
+          ctx.fillStyle = isPaperThumb ? '#cbd5e1' : (el.type === 'sawblade' ? '#e2e8f0' : '#ef4444');
           ctx.beginPath();
           ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = '#ef4444';
+          ctx.fillStyle = isPaperThumb ? '#111827' : '#ef4444';
           ctx.beginPath();
           ctx.arc(x + w / 2, y + h / 2, r * 0.42, 0, Math.PI * 2);
           ctx.fill();
           break;
         }
         case 'spring': {
-          if (isPaperThumb) {
+          if (isPaperThumb && !compact) {
             drawPaperSpring(ctx, { ...el, width: w, height: h });
             break;
           }
           ctx.fillStyle = '#64748b';
           ctx.fillRect(x, y + h * 0.55, w, h * 0.45);
-          ctx.fillStyle = '#f43f5e';
+          ctx.fillStyle = isPaperThumb ? '#111827' : '#f43f5e';
           ctx.fillRect(x - w * 0.05, y, w * 1.1, Math.max(minPx * 2, h * 0.4));
           break;
         }
         case 'coin': {
-          if (isPaperThumb) {
+          if (isPaperThumb && !compact) {
             drawPaperCoin(ctx, { ...el, width: w, height: h }, 0);
             break;
           }
           const r = Math.max(minPx * 1.8, Math.min(w, h) * 0.45);
-          ctx.fillStyle = '#facc15';
+          ctx.fillStyle = isPaperThumb ? '#ffffff' : '#facc15';
           ctx.beginPath();
           ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
           ctx.fill();
+          if (isPaperThumb) {
+            ctx.strokeStyle = '#111827';
+            ctx.lineWidth = Math.max(minPx, 1.3);
+            ctx.stroke();
+          }
           break;
         }
         case 'starcoin': {
@@ -665,7 +706,20 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         }
         case 'flag': {
           if (elPal.name === 'Paper') {
-            drawPaperGoalStand(ctx, { ...el, width: w, height: h }, 0);
+            if (!compact) {
+              drawPaperGoalStand(ctx, { ...el, width: w, height: h }, 0);
+              break;
+            }
+            const poleW = Math.max(minPx * 1.6, w * 0.14);
+            ctx.fillStyle = '#111827';
+            ctx.fillRect(x + w * 0.15, y, poleW, h);
+            const fw = Math.max(minPx * 4, w * 0.72);
+            const fh = Math.max(minPx * 3, h * 0.36);
+            ctx.fillStyle = '#1f2937';
+            ctx.fillRect(x + w * 0.15 + poleW, y + 2, fw, fh);
+            ctx.fillStyle = '#ffffff';
+            ctx.fillRect(x + w * 0.15 + poleW, y + 2, fw * 0.5, fh * 0.5);
+            ctx.fillRect(x + w * 0.15 + poleW + fw * 0.5, y + 2 + fh * 0.5, fw * 0.5, fh * 0.5);
             break;
           }
           const poleW = Math.max(minPx * 1.6, w * 0.14);
@@ -903,36 +957,44 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         case 'flyer':
         case 'turret':
         case 'boss': {
-          ctx.fillStyle =
-            el.type === 'boss'
-              ? '#991b1b'
-              : el.type === 'flyer'
-              ? '#a855f7'
-              : el.type === 'hopper'
-              ? '#f97316'
-              : el.type === 'turret'
-              ? '#64748b'
-              : '#ef4444';
+          ctx.fillStyle = isPaperThumb
+            ? el.type === 'boss'
+              ? '#111827'
+              : '#475569'
+            : el.type === 'boss'
+            ? '#991b1b'
+            : el.type === 'flyer'
+            ? '#a855f7'
+            : el.type === 'hopper'
+            ? '#f97316'
+            : el.type === 'turret'
+            ? '#64748b'
+            : '#ef4444';
           ctx.fillRect(x, y, w, h);
           break;
         }
         case 'tree':
         case 'pinetree':
         case 'christmastree': {
-          ctx.fillStyle = '#78350f';
+          ctx.fillStyle = isPaperThumb ? '#334155' : '#78350f';
           ctx.fillRect(x + w * 0.38, y + h * 0.55, w * 0.24, h * 0.45);
-          ctx.fillStyle = '#15803d';
+          ctx.fillStyle = isPaperThumb ? '#e5e7eb' : '#15803d';
           ctx.beginPath();
           ctx.moveTo(x + w * 0.5, y);
           ctx.lineTo(x + w, y + h * 0.68);
           ctx.lineTo(x, y + h * 0.68);
           ctx.closePath();
           ctx.fill();
+          if (isPaperThumb) {
+            ctx.strokeStyle = '#111827';
+            ctx.lineWidth = Math.max(minPx, 1.3);
+            ctx.stroke();
+          }
           break;
         }
         case 'pumpkin':
         case 'jackolantern': {
-          ctx.fillStyle = '#f97316';
+          ctx.fillStyle = isPaperThumb ? '#cbd5e1' : '#f97316';
           ctx.beginPath();
           ctx.ellipse(x + w / 2, y + h * 0.58, w * 0.45, h * 0.38, 0, 0, Math.PI * 2);
           ctx.fill();
@@ -942,7 +1004,9 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         case 'arrow':
           break;
         default: {
-          if (el.color) {
+          if (isPaperThumb) {
+            ctx.fillStyle = el.behavior === 'hazard' ? '#334155' : '#cbd5e1';
+          } else if (el.color) {
             ctx.fillStyle = el.color;
           } else if (el.behavior === 'hazard') {
             ctx.fillStyle = '#ef4444';
@@ -957,16 +1021,14 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
       }
-      if (isPaperThumb && !usesDedicatedPaperThumb && 'filter' in ctx) {
-        ctx.filter = prevThumbFilter;
-      }
     }
 
     ctx.restore();
-  }, [map, compact]);
+  }, [map, compact, shouldRender]);
 
   return (
     <div
+      ref={containerRef}
       className={`relative overflow-hidden backdrop-blur-xl bg-slate-900/20 border border-white/60 dark:border-white/20 shadow-inner ${className}`}
     >
       <canvas

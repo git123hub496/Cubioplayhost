@@ -1,10 +1,12 @@
-import React from 'react';
+import React, { useId } from 'react';
+import { ResolvedThemePalette, lerpColor } from '../services/themeRenderer';
 
 interface ElementThumbnailProps {
   type: string;
   customImg?: string;
   size?: number;
   className?: string;
+  themePalette?: ResolvedThemePalette;
 }
 
 export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
@@ -12,18 +14,82 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
   customImg,
   size = 24,
   className = '',
+  themePalette,
 }) => {
+  const gradUid = useId().replace(/:/g, '');
+  const iceGradId = `iceGrad_${gradUid}`;
+  const lavaGradId = `lavaGrad_${gradUid}`;
+  const pal = themePalette;
+  const isPaper = pal?.name === 'Paper';
+
+  const groundFill = isPaper ? '#d1d5db' : (pal?.groundColor || '#573d2a');
+  const groundDark = isPaper ? '#6b7280' : (pal ? lerpColor(groundFill, '#090d16', 0.34) : '#382618');
+  const groundRim = isPaper ? '#f3f4f6' : (pal ? lerpColor(groundFill, '#ffffff', 0.18) : '#78553a');
+  const grassTop = isPaper ? '#ffffff' : (pal?.grassTopColor || '#22c55e');
+  const grassHi = isPaper ? '#e5e7eb' : (pal?.grassHighlight || '#4ade80');
+  const grassBorder = isPaper ? '#111827' : 'none';
+
+  const platFill = isPaper ? '#ffffff' : (pal?.platformColor || '#b45309');
+  const platHi = isPaper ? '#d1d5db' : (pal?.platformHighlight || '#d97706');
+  const platStroke = isPaper ? '#111827' : (pal ? lerpColor(platFill, '#090d16', 0.4) : '#78350f');
+
+  const themeAccent = isPaper ? '#111827' : (pal?.accentColor || '#38bdf8');
+  const movingTrack = isPaper ? '#64748b' : (pal ? lerpColor('#38bdf8', themeAccent, 0.35) : '#38bdf8');
+  const movingBody = isPaper ? '#ffffff' : (pal ? lerpColor('#0284c7', platFill, 0.25) : '#0284c7');
+  const movingStroke = isPaper ? '#111827' : (pal ? lerpColor('#7dd3fc', platHi, 0.3) : '#7dd3fc');
+  const movingHi = isPaper ? '#e5e7eb' : (pal ? lerpColor('#bae6fd', grassHi, 0.25) : '#bae6fd');
+
+  const foliageBase = isPaper ? '#e5e7eb' : (pal?.grassTopColor || '#22c55e');
+  const foliageLight = isPaper ? '#ffffff' : (pal?.grassHighlight || '#4ade80');
+  const foliageDark = isPaper ? '#9ca3af' : (pal ? lerpColor(foliageBase, '#090d16', 0.34) : '#16a34a');
+  const woodDark = isPaper ? '#1f2937' : (pal ? lerpColor(platFill, '#1c1209', 0.28) : '#78350f');
+  const woodMid = isPaper ? '#9ca3af' : (pal?.platformColor || '#b45309');
+  const woodLight = isPaper ? '#e5e7eb' : (pal?.platformHighlight || '#d97706');
+
+  const stoneFill = isPaper ? '#e5e7eb' : (pal ? lerpColor('#64748b', groundFill, 0.25) : '#64748b');
+  const stoneStroke = isPaper ? '#111827' : (pal ? lerpColor('#1e293b', groundFill, 0.35) : '#1e293b');
+  const stoneMortar = isPaper ? '#6b7280' : (pal ? lerpColor('#334155', groundFill, 0.3) : '#334155');
+  const crumbleFill = isPaper ? '#d1d5db' : (pal ? lerpColor('#78716c', groundFill, 0.32) : '#78716c');
+  const crumbleTop = isPaper ? '#ffffff' : (pal ? lerpColor('#a8a29e', groundRim, 0.3) : '#a8a29e');
+  const crumbleStroke = isPaper ? '#111827' : '#44403c';
+
+  const waterFill = isPaper ? '#e5e7eb' : (pal ? lerpColor('#0ea5e9', themeAccent, 0.16) : '#0ea5e9');
+  const waterStroke = isPaper ? '#111827' : '#7dd3fc';
+  const waterWave = isPaper ? '#374151' : '#e0f2fe';
+
+  const flowerStemA = isPaper ? '#374151' : foliageBase;
+  const flowerStemB = isPaper ? '#6b7280' : foliageLight;
+  const flowerPetalA = isPaper ? '#d1d5db' : (pal ? lerpColor('#f472b6', themeAccent, 0.45) : '#f472b6');
+  const flowerPetalB = isPaper ? '#ffffff' : (pal ? lerpColor('#38bdf8', foliageLight, 0.45) : '#38bdf8');
+  const flowerCenter = isPaper ? '#111827' : '#fef08a';
+
+  const rockBody = isPaper ? '#d1d5db' : (pal ? lerpColor('#475569', groundFill, 0.28) : '#475569');
+  const rockStroke = isPaper ? '#111827' : '#1e293b';
+
+  const thumbBackdropStyle: React.CSSProperties = {
+    width: size,
+    height: size,
+    ...(isPaper
+      ? { background: '#f6f4ee', borderColor: 'rgba(17, 24, 39, 0.28)' }
+      : pal
+      ? {
+          background: `linear-gradient(180deg, ${lerpColor(pal.skyTop, '#000000', 0.22)} 0%, ${lerpColor(pal.skyBottom, '#000000', 0.28)} 100%)`,
+          borderColor: 'rgba(255, 255, 255, 0.2)',
+        }
+      : {}),
+  };
+
   // If custom addon element with uploaded/drawn image
   if (customImg) {
     return (
       <div
         className={`relative shrink-0 rounded-md overflow-hidden bg-black/40 border border-white/20 flex items-center justify-center p-0.5 ${className}`}
-        style={{ width: size, height: size }}
+        style={thumbBackdropStyle}
       >
         <img
           src={customImg}
           alt={type}
-          className="w-full h-full object-contain"
+          className={`w-full h-full object-contain ${isPaper ? 'grayscale contrast-125 brightness-105' : ''}`}
         />
       </div>
     );
@@ -31,48 +97,48 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
 
   return (
     <div
-      className={`relative shrink-0 rounded-md overflow-hidden shadow-sm flex items-center justify-center border border-white/15 bg-black/40 ${className}`}
-      style={{ width: size, height: size }}
+      className={`relative shrink-0 rounded-md overflow-hidden shadow-sm flex items-center justify-center border border-white/15 bg-black/40 ${isPaper ? 'grayscale contrast-125' : ''} ${className}`}
+      style={thumbBackdropStyle}
     >
       {type === 'grass' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
           {/* Earth base */}
-          <rect x="1" y="7" width="22" height="16" rx="1" fill="#573d2a" />
-          <rect x="4" y="12" width="3" height="3" fill="#382618" />
-          <rect x="14" y="15" width="4" height="3" fill="#382618" />
-          <rect x="9" y="18" width="3" height="3" fill="#382618" />
+          <rect x="1" y="7" width="22" height="16" rx="1" fill={groundFill} stroke={grassBorder} strokeWidth={isPaper ? 0.9 : 0} />
+          <rect x="4" y="12" width="3" height="3" fill={groundDark} />
+          <rect x="14" y="15" width="4" height="3" fill={groundDark} />
+          <rect x="9" y="18" width="3" height="3" fill={groundDark} />
           {/* Grass top */}
-          <rect x="1" y="6" width="22" height="6" fill="#22c55e" />
+          <rect x="1" y="6" width="22" height="6" fill={grassTop} stroke={grassBorder} strokeWidth={isPaper ? 0.7 : 0} />
           {/* Grass tufts */}
-          <polygon points="1,6 4,1 7,6" fill="#4ade80" />
-          <polygon points="7,6 10,2 13,6" fill="#4ade80" />
-          <polygon points="13,6 16,1 19,6" fill="#4ade80" />
-          <polygon points="18,6 21,3 23,6" fill="#4ade80" />
+          <polygon points="1,6 4,1 7,6" fill={grassHi} stroke={grassBorder} strokeWidth={isPaper ? 0.5 : 0} />
+          <polygon points="7,6 10,2 13,6" fill={grassHi} stroke={grassBorder} strokeWidth={isPaper ? 0.5 : 0} />
+          <polygon points="13,6 16,1 19,6" fill={grassHi} stroke={grassBorder} strokeWidth={isPaper ? 0.5 : 0} />
+          <polygon points="18,6 21,3 23,6" fill={grassHi} stroke={grassBorder} strokeWidth={isPaper ? 0.5 : 0} />
         </svg>
       )}
 
       {type === 'ground' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
           {/* Dirt and stone block */}
-          <rect x="1" y="1" width="22" height="22" rx="2" fill="#573d2a" stroke="#3d2a1c" strokeWidth="1" />
-          <rect x="1" y="1" width="22" height="3" fill="#78553a" />
-          <rect x="4" y="7" width="4" height="3" rx="0.5" fill="#3d2a1c" />
-          <rect x="13" y="6" width="5" height="4" rx="0.5" fill="#3d2a1c" />
-          <rect x="6" y="14" width="6" height="4" rx="0.5" fill="#3d2a1c" />
-          <rect x="15" y="13" width="4" height="3" rx="0.5" fill="#3d2a1c" />
+          <rect x="1" y="1" width="22" height="22" rx="2" fill={groundFill} stroke={groundDark} strokeWidth="1" />
+          <rect x="1" y="1" width="22" height="3" fill={groundRim} />
+          <rect x="4" y="7" width="4" height="3" rx="0.5" fill={groundDark} />
+          <rect x="13" y="6" width="5" height="4" rx="0.5" fill={groundDark} />
+          <rect x="6" y="14" width="6" height="4" rx="0.5" fill={groundDark} />
+          <rect x="15" y="13" width="4" height="3" rx="0.5" fill={groundDark} />
         </svg>
       )}
 
       {type === 'ice' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
           <defs>
-            <linearGradient id="iceGradThumb" x1="0" y1="0" x2="1" y2="1">
+            <linearGradient id={iceGradId} x1="0" y1="0" x2="1" y2="1">
               <stop offset="0%" stopColor="#e0f2fe" />
               <stop offset="55%" stopColor="#7dd3fc" />
               <stop offset="100%" stopColor="#0284c7" />
             </linearGradient>
           </defs>
-          <rect x="1" y="1" width="22" height="22" rx="2.5" fill="url(#iceGradThumb)" stroke="#bae6fd" strokeWidth="1" />
+          <rect x="1" y="1" width="22" height="22" rx="2.5" fill={`url(#${iceGradId})`} stroke="#bae6fd" strokeWidth="1" />
           <rect x="1" y="1" width="22" height="4" rx="1.5" fill="#f0f9ff" fillOpacity="0.85" />
           <polygon points="4,19 10,6 13,6 7,19" fill="#ffffff" fillOpacity="0.45" />
           <polygon points="12,19 16,10 18,10 14,19" fill="#ffffff" fillOpacity="0.35" />
@@ -81,45 +147,45 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
 
       {type === 'platform' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
-          {/* Floating wooden platform */}
-          <rect x="1" y="8" width="22" height="8" rx="1.5" fill="#b45309" stroke="#78350f" strokeWidth="1" />
-          <rect x="1" y="8" width="22" height="2" fill="#d97706" />
-          <line x1="8" y1="10" x2="8" y2="16" stroke="#78350f" strokeWidth="1" />
-          <line x1="16" y1="10" x2="16" y2="16" stroke="#78350f" strokeWidth="1" />
+          {/* Floating platform */}
+          <rect x="1" y="8" width="22" height="8" rx="1.5" fill={platFill} stroke={platStroke} strokeWidth="1" />
+          <rect x="1" y="8" width="22" height="2" fill={platHi} />
+          <line x1="8" y1="10" x2="8" y2="16" stroke={platStroke} strokeWidth="1" />
+          <line x1="16" y1="10" x2="16" y2="16" stroke={platStroke} strokeWidth="1" />
         </svg>
       )}
 
       {type === 'movingplatform' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
           {/* Dashed track */}
-          <line x1="2" y1="12" x2="22" y2="12" stroke="#38bdf8" strokeWidth="1.2" strokeDasharray="2 2" />
+          <line x1="2" y1="12" x2="22" y2="12" stroke={movingTrack} strokeWidth="1.2" strokeDasharray="2 2" />
           {/* Moving platform bar */}
-          <rect x="4" y="8" width="16" height="7" rx="2" fill="#0284c7" stroke="#7dd3fc" strokeWidth="1" />
-          <rect x="4" y="8" width="16" height="2" fill="#bae6fd" />
+          <rect x="4" y="8" width="16" height="7" rx="2" fill={movingBody} stroke={movingStroke} strokeWidth="1" />
+          <rect x="4" y="8" width="16" height="2" fill={movingHi} />
           {/* Directional arrows */}
-          <polygon points="1,12 4,9.5 4,14.5" fill="#38bdf8" />
-          <polygon points="23,12 20,9.5 20,14.5" fill="#38bdf8" />
+          <polygon points="1,12 4,9.5 4,14.5" fill={movingTrack} />
+          <polygon points="23,12 20,9.5 20,14.5" fill={movingTrack} />
         </svg>
       )}
 
       {type === 'fallingplatform' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
           {/* Suspended amber plank */}
-          <rect x="2" y="5" width="20" height="6" rx="1.5" fill="#d97706" stroke="#fef3c7" strokeWidth="0.9" />
-          <rect x="2" y="5" width="20" height="2" fill="#fbbf24" />
+          <rect x="2" y="5" width="20" height="6" rx="1.5" fill={pal ? lerpColor('#d97706', platFill, 0.35) : '#d97706'} stroke={isPaper ? '#111827' : '#fef3c7'} strokeWidth="0.9" />
+          <rect x="2" y="5" width="20" height="2" fill={isPaper ? '#e5e7eb' : '#fbbf24'} />
           <circle cx="5.5" cy="8" r="1" fill="#78350f" />
           <circle cx="18.5" cy="8" r="1" fill="#78350f" />
           {/* Downward chevrons */}
-          <polyline points="8,14 12,17.5 16,14" fill="none" stroke="#f59e0b" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
-          <polyline points="9,18.5 12,21.5 15,18.5" fill="none" stroke="#fbbf24" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
+          <polyline points="8,14 12,17.5 16,14" fill="none" stroke={isPaper ? '#374151' : '#f59e0b'} strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+          <polyline points="9,18.5 12,21.5 15,18.5" fill="none" stroke={isPaper ? '#6b7280' : '#fbbf24'} strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
         </svg>
       )}
 
       {type === 'crumble' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
           {/* Cracked stone block */}
-          <rect x="2" y="3" width="20" height="18" rx="2" fill="#78716c" stroke="#44403c" strokeWidth="1.2" />
-          <rect x="2" y="3" width="20" height="3" fill="#a8a29e" />
+          <rect x="2" y="3" width="20" height="18" rx="2" fill={crumbleFill} stroke={crumbleStroke} strokeWidth="1.2" />
+          <rect x="2" y="3" width="20" height="3" fill={crumbleTop} />
           {/* Fracture cracks */}
           <polyline points="11,3 9,9 13,13 10,21" fill="none" stroke="#1c1917" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" />
           <polyline points="9,9 4,12" fill="none" stroke="#1c1917" strokeWidth="1.1" strokeLinecap="round" />
@@ -131,9 +197,9 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
         <svg viewBox="0 0 24 24" className="w-full h-full">
           {/* Sharp metal spikes with blood/danger tip */}
           <polygon points="3,21 7,5 11,21" fill="#cbd5e1" stroke="#475569" strokeWidth="1" />
-          <polygon points="7,5 6,10 8,10" fill="#ef4444" />
+          <polygon points="7,5 6,10 8,10" fill={isPaper ? '#111827' : '#ef4444'} />
           <polygon points="12,21 16,5 20,21" fill="#cbd5e1" stroke="#475569" strokeWidth="1" />
-          <polygon points="16,5 15,10 17,10" fill="#ef4444" />
+          <polygon points="16,5 15,10 17,10" fill={isPaper ? '#111827' : '#ef4444'} />
         </svg>
       )}
 
@@ -141,13 +207,13 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
         <svg viewBox="0 0 24 24" className="w-full h-full">
           {/* Molten bubbling lava */}
           <defs>
-            <linearGradient id="lavaGradThumb" x1="0" y1="0" x2="0" y2="1">
+            <linearGradient id={lavaGradId} x1="0" y1="0" x2="0" y2="1">
               <stop offset="0%" stopColor="#f97316" />
               <stop offset="60%" stopColor="#ea580c" />
               <stop offset="100%" stopColor="#991b1b" />
             </linearGradient>
           </defs>
-          <rect x="1" y="1" width="22" height="22" rx="2" fill="url(#lavaGradThumb)" />
+          <rect x="1" y="1" width="22" height="22" rx="2" fill={`url(#${lavaGradId})`} />
           {/* Surface wave */}
           <path d="M1,6 Q6,3 12,6 T23,6 L23,23 L1,23 Z" fill="#ea580c" />
           <circle cx="8" cy="14" r="3" fill="#facc15" />
@@ -506,11 +572,11 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
 
       {type === 'water' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
-          <path d="M2,8 Q6,5 10,8 T18,8 T22,8 L22,22 L2,22 Z" fill="#0ea5e9" fillOpacity="0.6" stroke="#7dd3fc" strokeWidth="1.3" />
-          <path d="M2,8 Q6,5 10,8 T18,8 T22,8" fill="none" stroke="#e0f2fe" strokeWidth="1.6" />
-          <circle cx="7" cy="15" r="1.5" fill="#e0f2fe" fillOpacity="0.7" />
-          <circle cx="15" cy="13" r="1.2" fill="#e0f2fe" fillOpacity="0.7" />
-          <circle cx="12" cy="18" r="1.1" fill="#e0f2fe" fillOpacity="0.6" />
+          <path d="M2,8 Q6,5 10,8 T18,8 T22,8 L22,22 L2,22 Z" fill={waterFill} fillOpacity="0.68" stroke={waterStroke} strokeWidth="1.3" />
+          <path d="M2,8 Q6,5 10,8 T18,8 T22,8" fill="none" stroke={waterWave} strokeWidth="1.6" />
+          <circle cx="7" cy="15" r="1.5" fill={waterWave} fillOpacity="0.7" />
+          <circle cx="15" cy="13" r="1.2" fill={waterWave} fillOpacity="0.7" />
+          <circle cx="12" cy="18" r="1.1" fill={waterWave} fillOpacity="0.6" />
         </svg>
       )}
 
@@ -544,51 +610,51 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
 
       {type === 'tree' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
-          <rect x="10" y="13" width="4" height="9" rx="0.8" fill="#78350f" />
-          <circle cx="8" cy="11" r="4.5" fill="#16a34a" />
-          <circle cx="16" cy="11" r="4.5" fill="#16a34a" />
-          <circle cx="12" cy="7.5" r="5" fill="#22c55e" />
-          <circle cx="10.5" cy="6.5" r="2.2" fill="#4ade80" />
+          <rect x="10" y="13" width="4" height="9" rx="0.8" fill={woodDark} />
+          <circle cx="8" cy="11" r="4.5" fill={foliageDark} />
+          <circle cx="16" cy="11" r="4.5" fill={foliageDark} />
+          <circle cx="12" cy="7.5" r="5" fill={foliageBase} />
+          <circle cx="10.5" cy="6.5" r="2.2" fill={foliageLight} />
         </svg>
       )}
 
       {type === 'pinetree' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
-          <rect x="10.2" y="17" width="3.6" height="5" fill="#78350f" />
-          <polygon points="12,10 5,18 19,18" fill="#15803d" />
-          <polygon points="12,6 6.5,13.5 17.5,13.5" fill="#16a34a" />
-          <polygon points="12,2.5 8,9 16,9" fill="#22c55e" />
-          <polygon points="12,2.5 8,9 10.5,8" fill="#4ade80" />
+          <rect x="10.2" y="17" width="3.6" height="5" fill={woodDark} />
+          <polygon points="12,10 5,18 19,18" fill={foliageDark} />
+          <polygon points="12,6 6.5,13.5 17.5,13.5" fill={foliageBase} />
+          <polygon points="12,2.5 8,9 16,9" fill={foliageBase} />
+          <polygon points="12,2.5 8,9 10.5,8" fill={foliageLight} />
         </svg>
       )}
 
       {type === 'bush' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
-          <circle cx="7.5" cy="15.5" r="4.5" fill="#16a34a" />
-          <circle cx="16.5" cy="15.5" r="4.5" fill="#16a34a" />
-          <circle cx="12" cy="12.5" r="5.5" fill="#22c55e" />
-          <circle cx="10.5" cy="10.5" r="2.2" fill="#4ade80" />
-          <circle cx="8.5" cy="14" r="1" fill="#facc15" />
-          <circle cx="15" cy="13.5" r="1" fill="#facc15" />
+          <circle cx="7.5" cy="15.5" r="4.5" fill={foliageDark} />
+          <circle cx="16.5" cy="15.5" r="4.5" fill={foliageDark} />
+          <circle cx="12" cy="12.5" r="5.5" fill={foliageBase} />
+          <circle cx="10.5" cy="10.5" r="2.2" fill={foliageLight} />
+          <circle cx="8.5" cy="14" r="1" fill={isPaper ? '#111827' : themeAccent} />
+          <circle cx="15" cy="13.5" r="1" fill={isPaper ? '#111827' : themeAccent} />
         </svg>
       )}
 
       {type === 'flower' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
-          <line x1="8" y1="21" x2="8" y2="11" stroke="#22c55e" strokeWidth="1.6" />
-          <line x1="16" y1="21" x2="16" y2="8" stroke="#4ade80" strokeWidth="1.6" />
-          <circle cx="8" cy="11" r="3" fill="#f472b6" />
-          <circle cx="8" cy="11" r="1.3" fill="#fef08a" />
-          <circle cx="16" cy="8" r="3.2" fill="#38bdf8" />
-          <circle cx="16" cy="8" r="1.4" fill="#fef08a" />
+          <line x1="8" y1="21" x2="8" y2="11" stroke={flowerStemA} strokeWidth="1.6" />
+          <line x1="16" y1="21" x2="16" y2="8" stroke={flowerStemB} strokeWidth="1.6" />
+          <circle cx="8" cy="11" r="3" fill={flowerPetalA} />
+          <circle cx="8" cy="11" r="1.3" fill={flowerCenter} />
+          <circle cx="16" cy="8" r="3.2" fill={flowerPetalB} />
+          <circle cx="16" cy="8" r="1.4" fill={flowerCenter} />
         </svg>
       )}
 
       {type === 'rock' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
-          <polygon points="3,20 5,11 11,7 18,9 21,15 20,20" fill="#475569" stroke="#1e293b" strokeWidth="1" />
-          <polygon points="5,11 11,7 18,9 14,12 8,12" fill="#22c55e" />
-          <polygon points="9,9 13,8 14,10 10,10" fill="#4ade80" />
+          <polygon points="3,20 5,11 11,7 18,9 21,15 20,20" fill={rockBody} stroke={rockStroke} strokeWidth="1" />
+          <polygon points="5,11 11,7 18,9 14,12 8,12" fill={foliageBase} />
+          <polygon points="9,9 13,8 14,10 10,10" fill={foliageLight} />
         </svg>
       )}
 
@@ -597,27 +663,27 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
           <rect x="6" y="20" width="6" height="2" fill="#334155" />
           <rect x="8" y="4" width="2" height="17" fill="#334155" />
           <path d="M9,5 Q14,2 16,6" fill="none" stroke="#475569" strokeWidth="1.8" />
-          <rect x="13.5" y="7" width="5" height="6" rx="1" fill="#fde047" stroke="#1e293b" strokeWidth="1" />
+          <rect x="13.5" y="7" width="5" height="6" rx="1" fill={isPaper ? '#f3f4f6' : (pal ? lerpColor('#fde047', themeAccent, 0.35) : '#fde047')} stroke="#1e293b" strokeWidth="1" />
           <polygon points="12.5,7 16,4.5 19.5,7" fill="#0f172a" />
         </svg>
       )}
 
       {type === 'fence' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
-          <rect x="2" y="10" width="20" height="2.2" fill="#78350f" />
-          <rect x="2" y="16" width="20" height="2.2" fill="#78350f" />
-          <polygon points="4,21 4,7 6,4.5 8,7 8,21" fill="#b45309" />
-          <polygon points="10,21 10,7 12,4.5 14,7 14,21" fill="#b45309" />
-          <polygon points="16,21 16,7 18,4.5 20,7 20,21" fill="#b45309" />
+          <rect x="2" y="10" width="20" height="2.2" fill={woodDark} />
+          <rect x="2" y="16" width="20" height="2.2" fill={woodDark} />
+          <polygon points="4,21 4,7 6,4.5 8,7 8,21" fill={woodMid} stroke={woodDark} strokeWidth={isPaper ? 0.6 : 0} />
+          <polygon points="10,21 10,7 12,4.5 14,7 14,21" fill={woodMid} stroke={woodDark} strokeWidth={isPaper ? 0.6 : 0} />
+          <polygon points="16,21 16,7 18,4.5 20,7 20,21" fill={woodMid} stroke={woodDark} strokeWidth={isPaper ? 0.6 : 0} />
         </svg>
       )}
 
       {type === 'signpost' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
-          <rect x="10.5" y="12" width="3" height="10" fill="#78350f" />
-          <rect x="4" y="5" width="16" height="9" rx="1.5" fill="#b45309" stroke="#78350f" strokeWidth="1" />
-          <line x1="7" y1="8.2" x2="17" y2="8.2" stroke="#fef3c7" strokeWidth="1.4" />
-          <line x1="8.5" y1="11" x2="15.5" y2="11" stroke="#fef3c7" strokeWidth="1.4" />
+          <rect x="10.5" y="12" width="3" height="10" fill={woodDark} />
+          <rect x="4" y="5" width="16" height="9" rx="1.5" fill={woodMid} stroke={woodDark} strokeWidth="1" />
+          <line x1="7" y1="8.2" x2="17" y2="8.2" stroke={isPaper ? '#111827' : '#fef3c7'} strokeWidth="1.4" />
+          <line x1="8.5" y1="11" x2="15.5" y2="11" stroke={isPaper ? '#111827' : '#fef3c7'} strokeWidth="1.4" />
         </svg>
       )}
 
@@ -869,11 +935,11 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
 
       {type === 'stone' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
-          <rect x="2.5" y="4" width="19" height="16" rx="1.2" fill="#64748b" stroke="#1e293b" strokeWidth="1.2" />
-          <line x1="2.5" y1="12" x2="21.5" y2="12" stroke="#334155" strokeWidth="1.4" />
-          <line x1="14" y1="4" x2="14" y2="12" stroke="#334155" strokeWidth="1.4" />
-          <line x1="9" y1="12" x2="9" y2="20" stroke="#334155" strokeWidth="1.4" />
-          <line x1="3.5" y1="5.2" x2="20.5" y2="5.2" stroke="#cbd5e1" strokeOpacity="0.6" strokeWidth="1.2" />
+          <rect x="2.5" y="4" width="19" height="16" rx="1.2" fill={stoneFill} stroke={stoneStroke} strokeWidth="1.2" />
+          <line x1="2.5" y1="12" x2="21.5" y2="12" stroke={stoneMortar} strokeWidth="1.4" />
+          <line x1="14" y1="4" x2="14" y2="12" stroke={stoneMortar} strokeWidth="1.4" />
+          <line x1="9" y1="12" x2="9" y2="20" stroke={stoneMortar} strokeWidth="1.4" />
+          <line x1="3.5" y1="5.2" x2="20.5" y2="5.2" stroke={isPaper ? '#ffffff' : '#cbd5e1'} strokeOpacity={isPaper ? 0.9 : 0.6} strokeWidth="1.2" />
         </svg>
       )}
 

@@ -112,6 +112,9 @@ import {
   drawPaperStoneBlock,
   drawPaperVictorySketchOverlay,
   drawPaperWoodBlock,
+  drawWithPaperMonoSprite,
+  drawPaperWaterZone,
+  drawPaperLavaZone,
 } from '../services/paperStyleRenderer';
 import {
   drawBrittleIceCrumble,
@@ -2716,6 +2719,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       'Christmas',
       'Thanksgiving',
       'Cosmic',
+      'New World',
       'Paper',
     ];
     let theme = liveMap.theme || 'Grassland';
@@ -4115,6 +4119,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const pluginInstances: PluginInstance[] = [];
     const pluginInstanceById = new Map<string, PluginInstance>();
+    const elementById = new Map<string, LevelElement>();
+    for (const el of elements) {
+      elementById.set(el.id, el);
+    }
+    const xmasPaperHandledMap = new Map<string, boolean>();
 
     const showPluginToast = (msg: string) => {
       const clean = String(msg || '').trim();
@@ -10995,37 +11004,53 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (elem.type === 'invisibilitytoken' && collectedInvisTokens.has(elem.id)) continue;
           if (elem.type === 'lockeddoor' && unlockedDoorIds.has(elem.id) && !doorUnlockAnim.has(elem.id)) continue;
           const dpC = dynamicPlatformById.get(elem.id);
-          const prevXmasFilter = ctx.filter;
-          if (elemIsPaper && 'filter' in ctx) {
-            ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.14)';
-          }
-          const drewXmas = drawChristmasVariantElement(ctx, elem, {
-              animSec,
-              collapseState: dpC?.collapseState,
-              shakeOffsetX: dpC?.shakeOffsetX,
-              shakeOffsetY: dpC?.shakeOffsetY,
-              opacity: dpC?.opacity,
-              initialX: dpC?.initialX,
-              initialY: dpC?.initialY,
-              isMovingPlat: elem.type === 'movingplatform' || Boolean(elem.moving),
-              isSolid:
-                elem.type === 'beatblock'
-                  ? isBeatBlockSolid(elem.beatColor, beatSec)
-                  : elem.type === 'bridgeblock'
-                  ? isBridgeBlockSolid(elem)
-                  : true,
-              isReached: reachedCheckpoints.has(elem.id),
-              isCollected:
-                collectedCoins.has(elem.id) ||
-                collectedStarCoins.has(elem.id) ||
-                collectedKeyIds.has(elem.id) ||
-                collectedInvisTokens.has(elem.id),
-              isOpened: openedChestIds.has(elem.id),
-              totalCoins: coinCount,
-              collectedCoins: collectedCoins.size,
-            });
-          if (elemIsPaper && 'filter' in ctx) {
-            ctx.filter = prevXmasFilter;
+          const xmasDrawOpts = {
+            animSec,
+            collapseState: dpC?.collapseState,
+            shakeOffsetX: dpC?.shakeOffsetX,
+            shakeOffsetY: dpC?.shakeOffsetY,
+            opacity: dpC?.opacity,
+            initialX: dpC?.initialX,
+            initialY: dpC?.initialY,
+            isMovingPlat: elem.type === 'movingplatform' || Boolean(elem.moving),
+            isSolid:
+              elem.type === 'beatblock'
+                ? isBeatBlockSolid(elem.beatColor, beatSec)
+                : elem.type === 'bridgeblock'
+                ? isBridgeBlockSolid(elem)
+                : true,
+            isReached: reachedCheckpoints.has(elem.id),
+            isCollected:
+              collectedCoins.has(elem.id) ||
+              collectedStarCoins.has(elem.id) ||
+              collectedKeyIds.has(elem.id) ||
+              collectedInvisTokens.has(elem.id),
+            isOpened: openedChestIds.has(elem.id),
+            totalCoins: coinCount,
+            collectedCoins: collectedCoins.size,
+          };
+          let drewXmas = false;
+          if (elemIsPaper) {
+            const xKey = `xmas:${elem.id}:${Math.round(elem.width)}x${Math.round(elem.height)}:${xmasDrawOpts.isSolid ? 1 : 0}:${xmasDrawOpts.isReached ? 1 : 0}:${xmasDrawOpts.isOpened ? 1 : 0}:${dpC?.collapseState || 's'}`;
+            const xAnimated = elem.type === 'coin' || elem.type === 'starcoin' || elem.type === 'key' || elem.type === 'flag' || elem.type === 'checkpoint';
+            const xBucket = xAnimated ? Math.floor(animSec * 12) : 0;
+            const cachedSprite = drawWithPaperMonoSprite(
+              ctx,
+              xKey,
+              elem.x,
+              elem.y,
+              elem.width,
+              elem.height,
+              8,
+              xBucket,
+              (octx) => {
+                const ok = drawChristmasVariantElement(octx, elem, xmasDrawOpts);
+                xmasPaperHandledMap.set(elem.id, ok);
+              }
+            );
+            drewXmas = cachedSprite ? (xmasPaperHandledMap.get(elem.id) ?? true) : drawChristmasVariantElement(ctx, elem, xmasDrawOpts);
+          } else {
+            drewXmas = drawChristmasVariantElement(ctx, elem, xmasDrawOpts);
           }
           if (drewXmas) {
             continue;
@@ -11381,6 +11406,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type !== 'glassblock' &&
           elem.type !== 'slime' &&
           elem.type !== 'spike' &&
+          elem.type !== 'lava' &&
           elem.type !== 'spring' &&
           elem.type !== 'coin' &&
           elem.type !== 'checkpoint' &&
@@ -11389,12 +11415,366 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type !== 'arrow' &&
           elem.type !== 'spawn' &&
           elem.type !== 'water' &&
+          !isAdaptivePropType(elem.type) &&
           (elem.type !== 'particleemitter' || elem.emitterHiddenInPlay === false) &&
           !elem.customImg;
-        let prevPaperFilter = 'none';
-        if (isAuxiliaryPaperBlock && 'filter' in ctx) {
-          prevPaperFilter = ctx.filter;
-          ctx.filter = 'grayscale(1) contrast(1.24) brightness(1.14)';
+
+        const auxBlockTypes =
+          elem.type === 'gravitypipe' ||
+          elem.type === 'trapdoor' ||
+          elem.type === 'conveyor' ||
+          elem.type === 'particleemitter' ||
+          elem.type === 'dashring' ||
+          elem.type === 'laserbeam' ||
+          elem.type === 'shieldorb' ||
+          elem.type === 'cloudpad' ||
+          elem.type === 'beatblock' ||
+          elem.type === 'bouncewall' ||
+          elem.type === 'boostpad' ||
+          elem.type === 'windfan' ||
+          elem.type === 'bumperorb' ||
+          elem.type === 'switchblock' ||
+          elem.type === 'bridgeblock' ||
+          elem.type === 'spawner' ||
+          elem.type === 'sawblade' ||
+          elem.type === 'blackhole' ||
+          elem.type === 'key' ||
+          elem.type === 'lockeddoor' ||
+          elem.type === 'chest' ||
+          elem.type === 'portal' ||
+          elem.type === 'gravityflip' ||
+          elem.type === 'scaleblock' ||
+          elem.type === 'invisibilitytoken';
+
+        if (isAuxiliaryPaperBlock && auxBlockTypes) {
+          // Fast zero-ctx.filter rendering for Paper auxiliary elements
+          if (elem.type === 'sawblade') {
+            const sb = sawbladeById.get(elem.id);
+            const initX = sb ? sb.initialX : elem.x;
+            const initY = sb ? sb.initialY : elem.y;
+            const axis = elem.moveAxis || 'horizontal';
+            const range = elem.moveRange ?? 120;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(71, 85, 105, 0.55)';
+            ctx.lineWidth = 2;
+            ctx.setLineDash([5, 5]);
+            ctx.beginPath();
+            if (axis === 'vertical') {
+              ctx.moveTo(initX + elem.width / 2, initY + elem.height / 2);
+              ctx.lineTo(initX + elem.width / 2, initY + elem.height / 2 + range);
+            } else {
+              ctx.moveTo(initX + elem.width / 2, initY + elem.height / 2);
+              ctx.lineTo(initX + elem.width / 2 + range, initY + elem.height / 2);
+            }
+            ctx.stroke();
+            ctx.restore();
+            const drewSaw = drawWithPaperMonoSprite(
+              ctx,
+              `saw:${elem.id}`,
+              elem.x,
+              elem.y,
+              elem.width,
+              elem.height,
+              8,
+              Math.floor(animSec * 12),
+              (octx) => {
+                drawSawblade(
+                  octx,
+                  elem.x,
+                  elem.y,
+                  elem.width,
+                  elem.height,
+                  sb ? sb.spinAngle : animSec * 5,
+                  elem.x,
+                  elem.y,
+                  'horizontal',
+                  0,
+                  false
+                );
+              }
+            );
+            if (!drewSaw) {
+              drawSawblade(
+                ctx,
+                elem.x,
+                elem.y,
+                elem.width,
+                elem.height,
+                sb ? sb.spinAngle : animSec * 5,
+                initX,
+                initY,
+                axis,
+                range,
+                false
+              );
+            }
+            continue;
+          }
+          if (elem.type === 'blackhole') {
+            const bhPad = 36;
+            const drewBh = drawWithPaperMonoSprite(
+              ctx,
+              `bh:${elem.id}`,
+              elem.x,
+              elem.y,
+              elem.width,
+              elem.height,
+              bhPad,
+              Math.floor(animSec * 12),
+              (octx) => {
+                drawBlackHoleElement(octx, elem.x, elem.y, elem.width, elem.height, elem.blackHoleRadius ?? 160, animSec, false);
+              }
+            );
+            if (!drewBh) {
+              drawBlackHoleElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.blackHoleRadius ?? 160, animSec, false);
+            }
+            if (Math.random() < 0.16) {
+              const ang = Math.random() * Math.PI * 2;
+              const pullR = Math.max(40, Math.min(240, (elem.blackHoleRadius ?? 160) * 0.72));
+              particles.push({
+                x: elem.x + elem.width / 2 + Math.cos(ang) * pullR,
+                y: elem.y + elem.height / 2 + Math.sin(ang) * pullR,
+                vx: -Math.cos(ang) * 2.4,
+                vy: -Math.sin(ang) * 2.4,
+                color: Math.random() > 0.45 ? '#64748b' : '#1e293b',
+                size: 1.8 + Math.random() * 1.5,
+                alpha: 0.85,
+                life: 0,
+                maxLife: 22,
+                shape: 'circle',
+              });
+            }
+            continue;
+          }
+          if (elem.type === 'windfan') {
+            const wDir = elem.windDir || 'up';
+            const wRange = elem.windRange ?? 180;
+            ctx.save();
+            ctx.strokeStyle = 'rgba(71, 85, 105, 0.45)';
+            ctx.lineWidth = 1.4;
+            ctx.setLineDash([8, 8]);
+            const streamOffset = (animSec * 70) % 24;
+            for (let wi = 0; wi < 3; wi++) {
+              ctx.beginPath();
+              if (wDir === 'up' || wDir === 'down') {
+                const lx = elem.x + ((wi + 0.5) / 3) * elem.width;
+                const sy = wDir === 'up' ? elem.y - streamOffset : elem.y + elem.height + streamOffset;
+                const ey = wDir === 'up' ? elem.y - wRange : elem.y + elem.height + wRange;
+                ctx.moveTo(lx, sy);
+                ctx.lineTo(lx, ey);
+              } else {
+                const ly = elem.y + ((wi + 0.5) / 3) * elem.height;
+                const sx = wDir === 'left' ? elem.x - streamOffset : elem.x + elem.width + streamOffset;
+                const ex = wDir === 'left' ? elem.x - wRange : elem.x + elem.width + wRange;
+                ctx.moveTo(sx, ly);
+                ctx.lineTo(ex, ly);
+              }
+              ctx.stroke();
+            }
+            ctx.restore();
+            drawWithPaperMonoSprite(
+              ctx,
+              `fan:${elem.id}`,
+              elem.x,
+              elem.y,
+              elem.width,
+              elem.height,
+              4,
+              Math.floor(animSec * 12),
+              (octx) => {
+                drawWindFan(octx, elem.x, elem.y, elem.width, elem.height, wDir, 0, animSec, true);
+              }
+            );
+            continue;
+          }
+          if (elem.width > 340 || elem.height > 340) {
+            // Large wide auxiliary element (e.g. wide conveyor, bridgeblock, laserbeam): native monochrome drawing
+            ctx.save();
+            if (elem.type === 'bridgeblock') {
+              const solid = isBridgeBlockSolid(elem);
+              ctx.fillStyle = solid ? '#cbd5e1' : 'rgba(226, 232, 240, 0.25)';
+              ctx.strokeStyle = '#1e293b';
+              ctx.lineWidth = 1.6;
+              if (!solid) ctx.setLineDash([6, 4]);
+              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+              ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+            } else if (elem.type === 'conveyor') {
+              ctx.fillStyle = '#e2e8f0';
+              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+              ctx.strokeStyle = '#0f172a';
+              ctx.lineWidth = 1.8;
+              ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+              const dirSign = elem.boostDir === 'left' ? -1 : 1;
+              const offset = ((animSec * 45 * dirSign) % 24 + 24) % 24;
+              ctx.strokeStyle = '#334155';
+              for (let cx = elem.x + offset; cx < elem.x + elem.width - 6; cx += 24) {
+                const midY = elem.y + elem.height / 2;
+                ctx.beginPath();
+                ctx.moveTo(cx - 4 * dirSign, midY - 4);
+                ctx.lineTo(cx + 4 * dirSign, midY);
+                ctx.lineTo(cx - 4 * dirSign, midY + 4);
+                ctx.stroke();
+              }
+            } else if (elem.type === 'laserbeam') {
+              ctx.fillStyle = '#0f172a';
+              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+              ctx.fillStyle = '#f8fafc';
+              ctx.fillRect(elem.x + 2, elem.y + elem.height * 0.28, Math.max(2, elem.width - 4), Math.max(2, elem.height * 0.44));
+            } else {
+              ctx.fillStyle = '#cbd5e1';
+              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+              ctx.strokeStyle = '#0f172a';
+              ctx.lineWidth = 1.6;
+              ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+            }
+            ctx.restore();
+            continue;
+          }
+
+          if (elem.type === 'shieldorb' && collectedShieldOrbs.has(elem.id)) continue;
+          if (elem.type === 'key' && collectedKeyIds.has(elem.id)) continue;
+          if (elem.type === 'lockeddoor' && unlockedDoorIds.has(elem.id) && !doorUnlockAnim.has(elem.id)) continue;
+          if (elem.type === 'invisibilitytoken' && collectedInvisTokens.has(elem.id)) continue;
+
+          const auxStatic =
+            elem.type === 'lockeddoor' ||
+            elem.type === 'switchblock' ||
+            elem.type === 'bridgeblock' ||
+            elem.type === 'chest';
+          const auxStateSig =
+            elem.type === 'beatblock'
+              ? (isBeatBlockSolid(elem.beatColor, beatSec) ? '1' : '0')
+              : elem.type === 'switchblock'
+              ? (toggledSwitchColors.has(resolveBeatColor(elem.switchColor)) ? '1' : '0')
+              : elem.type === 'bridgeblock'
+              ? (isBridgeBlockSolid(elem) ? '1' : '0')
+              : elem.type === 'chest'
+              ? (openedChestIds.has(elem.id) ? '1' : '0')
+              : elem.type === 'lockeddoor'
+              ? (unlockedDoorIds.has(elem.id) ? 'u' : 'l')
+              : elem.type === 'gravitypipe'
+              ? (gravityPipeById.get(elem.id)?.collapsed ? 'c' : String(Math.round((gravityPipeById.get(elem.id)?.crackProgress || 0) * 5)))
+              : elem.type === 'trapdoor'
+              ? String(Math.round((trapdoorById.get(elem.id)?.openAngle || 0) * 10))
+              : '';
+          const auxKey = `aux:${elem.id}:${elem.type}:${Math.round(elem.width)}x${Math.round(elem.height)}:${auxStateSig}`;
+          const auxBucket = auxStatic ? 0 : Math.floor(animSec * 12);
+
+          drawWithPaperMonoSprite(
+            ctx,
+            auxKey,
+            elem.x,
+            elem.y,
+            elem.width,
+            elem.height,
+            10,
+            auxBucket,
+            (octx) => {
+              if (elem.type === 'gravitypipe') {
+                const gpState = gravityPipeById.get(elem.id);
+                if (gpState?.collapsed) {
+                  octx.strokeStyle = '#64748b';
+                  octx.lineWidth = 1.5;
+                  octx.setLineDash([5, 5]);
+                  octx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+                } else {
+                  octx.fillStyle = '#94a3b8';
+                  octx.fillRect(elem.x + 2, elem.y + 2, elem.width - 4, elem.height - 4);
+                  octx.strokeStyle = '#0f172a';
+                  octx.lineWidth = 1.6;
+                  octx.strokeRect(elem.x + 2, elem.y + 2, elem.width - 4, elem.height - 4);
+                }
+              } else if (elem.type === 'trapdoor') {
+                const openRatio = trapdoorById.get(elem.id)?.openAngle ?? 0;
+                const halfW = elem.width / 2;
+                const ang = openRatio * (Math.PI * 0.46);
+                octx.save();
+                octx.translate(elem.x + 2, elem.y + elem.height / 2);
+                octx.rotate(-ang);
+                octx.fillStyle = '#94a3b8';
+                octx.fillRect(-2, -elem.height / 2, halfW, elem.height);
+                octx.strokeStyle = '#0f172a';
+                octx.lineWidth = 1.4;
+                octx.strokeRect(-2, -elem.height / 2, halfW, elem.height);
+                octx.restore();
+                octx.save();
+                octx.translate(elem.x + elem.width - 2, elem.y + elem.height / 2);
+                octx.rotate(ang);
+                octx.fillStyle = '#94a3b8';
+                octx.fillRect(-halfW + 2, -elem.height / 2, halfW, elem.height);
+                octx.strokeStyle = '#0f172a';
+                octx.lineWidth = 1.4;
+                octx.strokeRect(-halfW + 2, -elem.height / 2, halfW, elem.height);
+                octx.restore();
+              } else if (elem.type === 'conveyor') {
+                drawConveyorBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec);
+              } else if (elem.type === 'particleemitter') {
+                drawParticleEmitterElement(octx, elem.x, elem.y, elem.width, elem.height, {
+                  kind: elem.emitterKind || 'sparks',
+                  dir: elem.emitterDir || 'up',
+                  color: elem.emitterColor || getDefaultEmitterColor((elem.emitterKind || 'sparks') as ParticleEmitterKind),
+                  animSec,
+                  isEditor: false,
+                });
+              } else if (elem.type === 'dashring') {
+                drawDashRing(octx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec, dashRingCooldown > 0);
+              } else if (elem.type === 'laserbeam') {
+                drawLaserBeamBlock(octx, elem.x, elem.y, elem.width, elem.height, animSec, false);
+              } else if (elem.type === 'shieldorb') {
+                drawShieldOrb(octx, elem.x, elem.y, elem.width, elem.height, animSec);
+              } else if (elem.type === 'cloudpad') {
+                drawCloudPad(octx, elem.x, elem.y, elem.width, elem.height, animSec);
+              } else if (elem.type === 'beatblock') {
+                drawBeatBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.beatColor, isBeatBlockSolid(elem.beatColor, beatSec), beatSec);
+              } else if (elem.type === 'bouncewall') {
+                drawBounceWall(octx, elem.x, elem.y, elem.width, elem.height, animSec, bounceWallFlash.get(elem.id) || 0);
+              } else if (elem.type === 'boostpad') {
+                drawBoostPad(octx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec);
+              } else if (elem.type === 'bumperorb') {
+                drawBumperOrb(octx, elem.x, elem.y, elem.width, elem.height, animSec, bumperFlashMap.get(elem.id) || 0);
+              } else if (elem.type === 'switchblock') {
+                drawSwitchBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.switchColor, toggledSwitchColors.has(resolveBeatColor(elem.switchColor)), animSec);
+              } else if (elem.type === 'bridgeblock') {
+                drawBridgeBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.switchColor, isBridgeBlockSolid(elem), animSec);
+              } else if (elem.type === 'spawner') {
+                const spSt = spawnerStateMap.get(elem.id);
+                const spMode = elem.spawnerMode || 'forever';
+                const spMax = Math.max(1, Math.min(100, elem.spawnerMaxCount ?? 5));
+                const spDur = Math.max(1, elem.spawnerDurationSec ?? 20);
+                const spActive = spMode === 'forever' || !spSt || (spSt.spawnedCount < spMax && spSt.elapsedSec <= spDur);
+                drawSpawnerBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.spawnEnemyType || 'chaser', animSec, spActive);
+              } else if (elem.type === 'key') {
+                drawKeyElement(octx, elem.x, elem.y, elem.width, elem.height, elem.keyColor, animSec);
+              } else if (elem.type === 'lockeddoor') {
+                drawLockedDoorElement(octx, elem.x, elem.y, elem.width, elem.height, elem.keyColor, doorUnlockAnim.get(elem.id) || 0, animSec);
+              } else if (elem.type === 'chest') {
+                drawTreasureChest(octx, elem.x, elem.y, elem.width, elem.height, openedChestIds.has(elem.id), animSec, elem.chestCoins ?? 15);
+              } else if (elem.type === 'portal') {
+                drawPortalElement(octx, elem.x, elem.y, elem.width, elem.height, elem.portalChannel || 'A', animSec);
+              } else if (elem.type === 'gravityflip') {
+                drawGravityFlipElement(octx, elem.x, elem.y, elem.width, elem.height, elem.flipDirection || 'toggle', animSec);
+              } else if (elem.type === 'scaleblock') {
+                drawScaleBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.scaleMode || 'grow', animSec);
+              } else if (elem.type === 'invisibilitytoken') {
+                drawInvisibilityToken(octx, elem.x, elem.y, elem.width, elem.height, elem.invisDurationSec ?? 8, animSec, false);
+              }
+            }
+          );
+          if (
+            elem.type === 'conveyor' ||
+            elem.type === 'beatblock' ||
+            elem.type === 'bridgeblock' ||
+            elem.type === 'bouncewall' ||
+            elem.type === 'boostpad' ||
+            elem.type === 'lockeddoor' ||
+            elem.type === 'gravitypipe' ||
+            elem.type === 'trapdoor' ||
+            elem.type === 'spawner' ||
+            elem.type === 'chest'
+          ) {
+            drawPaperContourOverlay(ctx, elem.x, elem.y, elem.width, elem.height, elem.id);
+          }
+          continue;
         }
 
         // Gravity Pipe
@@ -11928,27 +12308,31 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Lava
         if (elem.type === 'lava') {
-          const lavaPal = getLavaPalette(elem.color);
-          const lavaGrad = ctx.createLinearGradient(elem.x, elem.y, elem.x, elem.y + elem.height);
-          lavaGrad.addColorStop(0, lavaPal.top);
-          lavaGrad.addColorStop(0.3, lavaPal.mid);
-          lavaGrad.addColorStop(1, lavaPal.bottom);
-          ctx.fillStyle = lavaGrad;
-          ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+          if (elemIsPaper) {
+            drawPaperLavaZone(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
+          } else {
+            const lavaPal = getLavaPalette(elem.color);
+            const lavaGrad = ctx.createLinearGradient(elem.x, elem.y, elem.x, elem.y + elem.height);
+            lavaGrad.addColorStop(0, lavaPal.top);
+            lavaGrad.addColorStop(0.3, lavaPal.mid);
+            lavaGrad.addColorStop(1, lavaPal.bottom);
+            ctx.fillStyle = lavaGrad;
+            ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
 
-          // Animated boiling wavy surface
-          const time = performance.now() * 0.005;
-          ctx.fillStyle = lavaPal.surface;
-          ctx.beginPath();
-          ctx.moveTo(elem.x, elem.y);
-          for (let lx = 0; lx <= elem.width; lx += 12) {
-            const waveY = elem.y + Math.sin(lx * 0.08 + time) * 3;
-            ctx.lineTo(elem.x + lx, waveY);
+            // Animated boiling wavy surface
+            const time = animSec * 5;
+            ctx.fillStyle = lavaPal.surface;
+            ctx.beginPath();
+            ctx.moveTo(elem.x, elem.y);
+            for (let lx = 0; lx <= elem.width; lx += 12) {
+              const waveY = elem.y + Math.sin(lx * 0.08 + time) * 3;
+              ctx.lineTo(elem.x + lx, waveY);
+            }
+            ctx.lineTo(elem.x + elem.width, elem.y + 6);
+            ctx.lineTo(elem.x, elem.y + 6);
+            ctx.closePath();
+            ctx.fill();
           }
-          ctx.lineTo(elem.x + elem.width, elem.y + 6);
-          ctx.lineTo(elem.x, elem.y + 6);
-          ctx.closePath();
-          ctx.fill();
         }
 
         // Springs
@@ -12023,15 +12407,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Big Star Coins
         if (elem.type === 'starcoin' && !collectedStarCoins.has(elem.id)) {
           const starNum = orderedStarCoinIds.indexOf(elem.id);
-          drawStarCoin(
-            ctx,
-            elem.x,
-            elem.y,
-            elem.width,
-            elem.height,
-            animSec,
-            starNum >= 0 ? starNum + 1 : undefined
-          );
+          const drawStar = (tCtx: CanvasRenderingContext2D) => {
+            drawStarCoin(
+              tCtx,
+              elem.x,
+              elem.y,
+              elem.width,
+              elem.height,
+              animSec,
+              starNum >= 0 ? starNum + 1 : undefined
+            );
+          };
+          if (elemIsPaper) {
+            const drewStar = drawWithPaperMonoSprite(
+              ctx,
+              `star:${elem.id}:${starNum}`,
+              elem.x,
+              elem.y,
+              elem.width,
+              elem.height,
+              8,
+              Math.floor(animSec * 12),
+              drawStar
+            );
+            if (!drewStar) drawStar(ctx);
+          } else {
+            drawStar(ctx);
+          }
         }
 
         // Checkpoint Flag (hidden/locked style in hardcore mode)
@@ -12062,17 +12464,35 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             const vw = elem.type === 'flag' ? 48 : elem.width;
             const vh = elem.type === 'flag' ? 64 : elem.height;
             const vaultOpen = coinCount === 0 || collectedCoins.size >= coinCount;
-            drawCoinVault(
-              ctx,
-              vx,
-              vy,
-              vw,
-              vh,
-              collectedCoins.size,
-              coinCount,
-              vaultOpen,
-              performance.now() * 0.001
-            );
+            const drawVault = (tCtx: CanvasRenderingContext2D) => {
+              drawCoinVault(
+                tCtx,
+                vx,
+                vy,
+                vw,
+                vh,
+                collectedCoins.size,
+                coinCount,
+                vaultOpen,
+                animSec
+              );
+            };
+            if (elemIsPaper) {
+              const drewV = drawWithPaperMonoSprite(
+                ctx,
+                `vault:${elem.id}:${collectedCoins.size}:${vaultOpen ? 1 : 0}`,
+                vx,
+                vy,
+                vw,
+                vh,
+                8,
+                Math.floor(animSec * 8),
+                drawVault
+              );
+              if (!drewV) drawVault(ctx);
+            } else {
+              drawVault(ctx);
+            }
           } else if (elemIsPaper) {
             drawPaperGoalStand(ctx, elem, animSec);
           } else {
@@ -12173,26 +12593,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             );
           drawAdaptiveProp(ctx, elem, propPal, animSec);
         }
-
-        if (isAuxiliaryPaperBlock) {
-          if ('filter' in ctx) {
-            ctx.filter = prevPaperFilter;
-          }
-          if (
-            elem.type === 'conveyor' ||
-            elem.type === 'beatblock' ||
-            elem.type === 'bridgeblock' ||
-            elem.type === 'bouncewall' ||
-            elem.type === 'boostpad' ||
-            elem.type === 'lockeddoor' ||
-            elem.type === 'gravitypipe' ||
-            elem.type === 'trapdoor' ||
-            elem.type === 'spawner' ||
-            elem.type === 'chest'
-          ) {
-            drawPaperContourOverlay(ctx, elem.x, elem.y, elem.width, elem.height, elem.id);
-          }
-        }
       }
 
       // Render decorative Halloween pumpkins and glowing jack-o'-lanterns on top of grass in Halloween zones (pass-through)
@@ -12241,42 +12641,55 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (isDecorOrHoliday && isElemInViewport(elem)) {
           if ((t === 'present' || t === 'pumpkinpie') && collectedCoins.has(elem.id)) continue;
           const propPaper = isPaperAtX(elem.x + elem.width * 0.5);
-          let prevPropFilter = 'none';
-          if (propPaper && 'filter' in ctx) {
-            prevPropFilter = ctx.filter;
-            ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
+          const renderDecor = (tCtx: CanvasRenderingContext2D) => {
+            if (t === 'pumpkin') {
+              drawPumpkin(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+              if (elem.christmasVariant) drawSantaHatOverlay(tCtx, elem.x + elem.width / 2, elem.y, elem.width);
+            } else if (t === 'jackolantern') {
+              drawJackOLantern(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
+              if (elem.christmasVariant) drawSantaHatOverlay(tCtx, elem.x + elem.width / 2, elem.y, elem.width);
+            } else if (t === 'snowman') {
+              drawSnowman(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+              if (elem.christmasVariant) drawSantaHatOverlay(tCtx, elem.x + elem.width / 2, elem.y, elem.width);
+            } else if (t === 'christmastree') {
+              drawChristmasTree(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width * 1.25);
+            } else if (t === 'candycane') {
+              drawCandyCane(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.height || 36);
+            } else if (t === 'present') {
+              const py = elem.y + elem.height + Math.sin(decorPulse) * 2;
+              drawChristmasPresent(tCtx, elem.x + elem.width / 2, py, elem.width);
+            } else if (t === 'turkey') {
+              drawTurkey(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+              if (elem.christmasVariant) drawSantaHatOverlay(tCtx, elem.x + elem.width / 2, elem.y, elem.width);
+            } else if (t === 'cornucopia') {
+              drawCornucopia(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
+              if (elem.christmasVariant) drawSantaHatOverlay(tCtx, elem.x + elem.width / 2, elem.y, elem.width);
+            } else if (t === 'haybale') {
+              drawHayBale(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+              if (elem.christmasVariant) drawSantaHatOverlay(tCtx, elem.x + elem.width / 2, elem.y, elem.width);
+            } else if (t === 'pumpkinpie') {
+              const py = elem.y + elem.height + Math.sin(decorPulse) * 2;
+              drawPumpkinPie(tCtx, elem.x + elem.width / 2, py, elem.width);
+              if (elem.christmasVariant) drawSantaHatOverlay(tCtx, elem.x + elem.width / 2, py - elem.height, elem.width);
+            }
+          };
+          if (propPaper) {
+            const dAnim = t === 'jackolantern' || t === 'present' || t === 'pumpkinpie';
+            const drewDecor = drawWithPaperMonoSprite(
+              ctx,
+              `decor:${elem.id}:${elem.christmasVariant ? 1 : 0}`,
+              elem.x - elem.width * 0.2,
+              elem.y - elem.height * 0.25,
+              elem.width * 1.4,
+              elem.height * 1.35,
+              8,
+              dAnim ? Math.floor(animSec * 10) : 0,
+              renderDecor
+            );
+            if (!drewDecor) renderDecor(ctx);
+          } else {
+            renderDecor(ctx);
           }
-          if (t === 'pumpkin') {
-            drawPumpkin(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
-            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
-          } else if (t === 'jackolantern') {
-            drawJackOLantern(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
-            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
-          } else if (t === 'snowman') {
-            drawSnowman(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
-            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
-          } else if (t === 'christmastree') {
-            drawChristmasTree(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width * 1.25);
-          } else if (t === 'candycane') {
-            drawCandyCane(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.height || 36);
-          } else if (t === 'present') {
-            const py = elem.y + elem.height + Math.sin(decorPulse) * 2;
-            drawChristmasPresent(ctx, elem.x + elem.width / 2, py, elem.width);
-          } else if (t === 'turkey') {
-            drawTurkey(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
-            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
-          } else if (t === 'cornucopia') {
-            drawCornucopia(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
-            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
-          } else if (t === 'haybale') {
-            drawHayBale(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
-            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
-          } else if (t === 'pumpkinpie') {
-            const py = elem.y + elem.height + Math.sin(decorPulse) * 2;
-            drawPumpkinPie(ctx, elem.x + elem.width / 2, py, elem.width);
-            if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, py - elem.height, elem.width);
-          }
-          if (propPaper && 'filter' in ctx) ctx.filter = prevPropFilter;
         }
 
         if (elem.customImg && isElemInViewport(elem)) {
@@ -12284,22 +12697,35 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const pluginInst = pluginInstanceById.get(elem.id);
           if (pluginInst && !pluginInst.visible) continue;
           const addonPaper = isPaperAtX(elem.x + elem.width * 0.5);
-          let prevAddonFilter = 'none';
-          if (addonPaper && 'filter' in ctx) {
-            prevAddonFilter = ctx.filter;
-            ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
-          }
           try {
             const img = getCachedImage(elem.customImg);
             if (img.complete && img.naturalWidth > 0) {
-              ctx.drawImage(img, elem.x, elem.y, elem.width, elem.height);
+              if (addonPaper) {
+                const drewCImg = drawWithPaperMonoSprite(
+                  ctx,
+                  `cimg:${elem.id}`,
+                  elem.x,
+                  elem.y,
+                  elem.width,
+                  elem.height,
+                  4,
+                  0,
+                  (octx) => {
+                    octx.drawImage(img, elem.x, elem.y, elem.width, elem.height);
+                  }
+                );
+                if (!drewCImg) {
+                  ctx.drawImage(img, elem.x, elem.y, elem.width, elem.height);
+                }
+              } else {
+                ctx.drawImage(img, elem.x, elem.y, elem.width, elem.height);
+              }
             } else {
-              ctx.fillStyle = elem.pluginId ? '#38bdf8' : '#a855f7';
+              ctx.fillStyle = addonPaper ? '#cbd5e1' : elem.pluginId ? '#38bdf8' : '#a855f7';
               ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
             }
           } catch {}
-          if (addonPaper && 'filter' in ctx) {
-            ctx.filter = prevAddonFilter;
+          if (addonPaper) {
             drawPaperContourOverlay(ctx, elem.x, elem.y, elem.width, elem.height, elem.id);
           }
         }
@@ -12319,119 +12745,139 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         const squishRatio = enemy.isSquished ? Math.max(0.15, enemy.squishTimer / 45) : 1;
         const enemyIsPaper = isPaperAtX(enemy.x + enemy.width * 0.5);
-        let prevEnFilter = 'none';
-        if (enemyIsPaper && 'filter' in ctx) {
-          prevEnFilter = ctx.filter;
-          ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.08)';
-        }
-        if (enemy.kind === 'chaser') {
-          drawChaserEnemy(
-            ctx,
-            enemy.x,
-            enemy.y,
-            enemy.width,
-            enemy.height,
-            enemy.facing,
-            enemy.isAlert,
-            enemy.isSquished,
-            squishRatio,
-            enemy.walkTimer
-          );
-        } else if (enemy.kind === 'hopper') {
-          drawHopperEnemy(
-            ctx,
-            enemy.x,
-            enemy.y,
-            enemy.width,
-            enemy.height,
-            enemy.facing,
-            !enemy.isGrounded,
-            enemy.isSquished,
-            squishRatio,
-            animSec
-          );
-        } else if (enemy.kind === 'flyer') {
-          drawFlyerEnemy(
-            ctx,
-            enemy.x,
-            enemy.y,
-            enemy.width,
-            enemy.height,
-            enemy.facing,
-            enemy.isAlert,
-            enemy.isSquished,
-            squishRatio,
-            animSec
-          );
-        } else if (enemy.kind === 'turret') {
-          const isCharging = enemy.isAlert && enemy.fireCooldownMs < 350;
-          drawTurretEnemy(
-            ctx,
-            enemy.x,
-            enemy.y,
-            enemy.width,
-            enemy.height,
-            enemy.aimAngle,
-            isCharging,
-            enemy.isSquished,
-            squishRatio
-          );
-        } else if (enemy.kind === 'spikeball') {
-          drawSpikeballEnemy(
-            ctx,
-            enemy.x,
-            enemy.y,
-            enemy.width,
-            enemy.height,
-            enemy.spinAngle
-          );
-        } else if (enemy.kind === 'boss') {
-          drawBossEnemy(
-            ctx,
-            enemy.x,
-            enemy.y,
-            enemy.width,
-            enemy.height,
-            animSec,
-            enemy.hp,
-            enemy.maxHp,
-            enemy.facing === 'right' ? 1 : -1,
-            enemy.hasKey
-          );
-        } else if (enemy.kind === 'dragonegg') {
-          const hatchProg = Math.min(
-            1,
-            (enemy.dragonTimerSec ?? 0) / Math.max(0.5, enemy.dragonHatchSec ?? 4)
-          );
-          drawDragonEggEnemy(
-            ctx,
-            enemy.x,
-            enemy.y,
-            enemy.width,
-            enemy.height,
-            hatchProg,
-            enemy.dragonPreferredBreath || 'random',
-            animSec
-          );
-        } else if (enemy.kind === 'dragon') {
-          drawDragonEnemy(
-            ctx,
-            enemy.x,
-            enemy.y,
-            enemy.width,
-            enemy.height,
-            enemy.facing,
-            enemy.dragonBreath || 'fire',
-            enemy.isAlert,
-            enemy.isSquished,
-            squishRatio,
-            animSec
-          );
-        }
+        const enemySourceElem = elementById.get(enemy.id);
 
-        const enemySourceElem = elements.find((e) => e.id === enemy.id);
-        if (enemySourceElem?.christmasVariant && !enemy.isSquished) {
-          drawSantaHatOverlay(ctx, enemy.x + enemy.width / 2, enemy.y, enemy.width);
+        const renderEnemyBody = (tCtx: CanvasRenderingContext2D) => {
+          if (enemy.kind === 'chaser') {
+            drawChaserEnemy(
+              tCtx,
+              enemy.x,
+              enemy.y,
+              enemy.width,
+              enemy.height,
+              enemy.facing,
+              enemy.isAlert,
+              enemy.isSquished,
+              squishRatio,
+              enemy.walkTimer
+            );
+          } else if (enemy.kind === 'hopper') {
+            drawHopperEnemy(
+              tCtx,
+              enemy.x,
+              enemy.y,
+              enemy.width,
+              enemy.height,
+              enemy.facing,
+              !enemy.isGrounded,
+              enemy.isSquished,
+              squishRatio,
+              animSec
+            );
+          } else if (enemy.kind === 'flyer') {
+            drawFlyerEnemy(
+              tCtx,
+              enemy.x,
+              enemy.y,
+              enemy.width,
+              enemy.height,
+              enemy.facing,
+              enemy.isAlert,
+              enemy.isSquished,
+              squishRatio,
+              animSec
+            );
+          } else if (enemy.kind === 'turret') {
+            const isCharging = enemy.isAlert && enemy.fireCooldownMs < 350;
+            drawTurretEnemy(
+              tCtx,
+              enemy.x,
+              enemy.y,
+              enemy.width,
+              enemy.height,
+              enemy.aimAngle,
+              isCharging,
+              enemy.isSquished,
+              squishRatio
+            );
+          } else if (enemy.kind === 'spikeball') {
+            drawSpikeballEnemy(
+              tCtx,
+              enemy.x,
+              enemy.y,
+              enemy.width,
+              enemy.height,
+              enemy.spinAngle
+            );
+          } else if (enemy.kind === 'boss') {
+            drawBossEnemy(
+              tCtx,
+              enemy.x,
+              enemy.y,
+              enemy.width,
+              enemy.height,
+              animSec,
+              enemy.hp,
+              enemy.maxHp,
+              enemy.facing === 'right' ? 1 : -1,
+              enemy.hasKey
+            );
+          } else if (enemy.kind === 'dragonegg') {
+            const hatchProg = Math.min(
+              1,
+              (enemy.dragonTimerSec ?? 0) / Math.max(0.5, enemy.dragonHatchSec ?? 4)
+            );
+            drawDragonEggEnemy(
+              tCtx,
+              enemy.x,
+              enemy.y,
+              enemy.width,
+              enemy.height,
+              hatchProg,
+              enemy.dragonPreferredBreath || 'random',
+              animSec
+            );
+          } else if (enemy.kind === 'dragon') {
+            drawDragonEnemy(
+              tCtx,
+              enemy.x,
+              enemy.y,
+              enemy.width,
+              enemy.height,
+              enemy.facing,
+              enemy.dragonBreath || 'fire',
+              enemy.isAlert,
+              enemy.isSquished,
+              squishRatio,
+              animSec
+            );
+          }
+
+          if (enemySourceElem?.christmasVariant && !enemy.isSquished) {
+            drawSantaHatOverlay(tCtx, enemy.x + enemy.width / 2, enemy.y, enemy.width);
+          }
+        };
+
+        if (enemyIsPaper) {
+          const bossHpTag = enemy.kind === 'boss' ? `:${Math.round(enemy.hp)}` : '';
+          const enKey = `en:${enemy.id}:${enemy.kind}:${enemy.facing}:${enemy.isSquished ? 1 : 0}:${enemy.isAlert ? 1 : 0}${bossHpTag}`;
+          const enBucket = enemy.isSquished ? 0 : Math.floor(animSec * 12);
+          const drewEn = drawWithPaperMonoSprite(
+            ctx,
+            enKey,
+            enemy.x,
+            enemy.y,
+            enemy.width,
+            enemy.height,
+            26,
+            enBucket,
+            renderEnemyBody
+          );
+          if (!drewEn) {
+            renderEnemyBody(ctx);
+          }
+        } else {
+          renderEnemyBody(ctx);
         }
 
         if (enemy.hitFlashTimer > 0) {
@@ -12453,7 +12899,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.beginPath();
           ctx.roundRect(barX, barY, barW, 5, 2.5);
           ctx.fill();
-          ctx.fillStyle = pct > 0.5 ? '#4ade80' : pct > 0.25 ? '#facc15' : '#f87171';
+          ctx.fillStyle = enemyIsPaper
+            ? pct > 0.5
+              ? '#e2e8f0'
+              : pct > 0.25
+              ? '#94a3b8'
+              : '#475569'
+            : pct > 0.5
+            ? '#4ade80'
+            : pct > 0.25
+            ? '#facc15'
+            : '#f87171';
           ctx.beginPath();
           ctx.roundRect(barX + 0.5, barY + 0.5, Math.max(2, (barW - 1) * pct), 4, 2);
           ctx.fill();
@@ -12462,15 +12918,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         if (enemy.kind !== 'boss' && !enemy.isSquished && enemy.hasKey) {
           const keyY = enemy.y - (enemy.hp < enemy.maxHp ? 21 : 12);
-          drawPirateTreasureKey(ctx, enemy.x + enemy.width / 2, keyY, 0.72, animSec);
+          if (enemyIsPaper) {
+            drawWithPaperMonoSprite(
+              ctx,
+              `ekey:${enemy.id}`,
+              enemy.x + enemy.width / 2 - 12,
+              keyY - 12,
+              24,
+              24,
+              4,
+              Math.floor(animSec * 10),
+              (octx) => drawPirateTreasureKey(octx, enemy.x + enemy.width / 2, keyY, 0.72, animSec)
+            );
+          } else {
+            drawPirateTreasureKey(ctx, enemy.x + enemy.width / 2, keyY, 0.72, animSec);
+          }
         }
-        if (enemyIsPaper) {
-          if ('filter' in ctx) {
-            ctx.filter = prevEnFilter;
-          }
-          if (!enemy.isSquished) {
-            drawPaperContourOverlay(ctx, enemy.x, enemy.y, enemy.width, enemy.height, enemy.id);
-          }
+        if (enemyIsPaper && !enemy.isSquished) {
+          drawPaperContourOverlay(ctx, enemy.x, enemy.y, enemy.width, enemy.height, enemy.id);
         }
       }
 
@@ -12509,12 +12974,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const bolt of enemyProjectiles) {
         const boltPaper = isPaperAtX(bolt.x);
         ctx.save();
-        if (boltPaper && 'filter' in ctx) {
-          ctx.filter = 'grayscale(1) contrast(1.25) brightness(1.1)';
-        }
         if (bolt.kind === 'ice') {
-          ctx.fillStyle = '#38bdf8';
-          if (!simplifyDetail) {
+          ctx.fillStyle = boltPaper ? '#e2e8f0' : '#38bdf8';
+          if (!simplifyDetail && !boltPaper) {
             ctx.shadowColor = '#bae6fd';
             ctx.shadowBlur = 9;
           }
@@ -12528,7 +12990,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.lineTo(-r, 0);
           ctx.closePath();
           ctx.fill();
-          ctx.fillStyle = '#e0f2fe';
+          if (boltPaper) {
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          }
+          ctx.fillStyle = boltPaper ? '#ffffff' : '#e0f2fe';
           ctx.beginPath();
           ctx.arc(0, 0, r * 0.42, 0, Math.PI * 2);
           ctx.fill();
@@ -12536,7 +13003,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.translate(bolt.x, bolt.y);
           ctx.rotate(animSec * 4.5);
           const r = bolt.radius;
-          ctx.fillStyle = '#78716c';
+          ctx.fillStyle = boltPaper ? '#94a3b8' : '#78716c';
           ctx.beginPath();
           ctx.moveTo(-r * 0.85, -r * 0.45);
           ctx.lineTo(-r * 0.1, -r);
@@ -12545,32 +13012,42 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.lineTo(-r * 0.65, r * 0.75);
           ctx.closePath();
           ctx.fill();
-          ctx.strokeStyle = '#d6d3d1';
-          ctx.lineWidth = 1.2;
+          ctx.strokeStyle = boltPaper ? '#0f172a' : '#d6d3d1';
+          ctx.lineWidth = 1.3;
           ctx.stroke();
         } else if (bolt.kind === 'fire') {
-          ctx.fillStyle = '#ef4444';
-          if (!simplifyDetail) {
+          ctx.fillStyle = boltPaper ? '#475569' : '#ef4444';
+          if (!simplifyDetail && !boltPaper) {
             ctx.shadowColor = '#fb923c';
             ctx.shadowBlur = 11;
           }
           ctx.beginPath();
           ctx.arc(bolt.x, bolt.y, bolt.radius * 1.1, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = '#facc15';
+          if (boltPaper) {
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          }
+          ctx.fillStyle = boltPaper ? '#ffffff' : '#facc15';
           ctx.beginPath();
           ctx.arc(bolt.x, bolt.y, bolt.radius * 0.58, 0, Math.PI * 2);
           ctx.fill();
         } else {
-          ctx.fillStyle = '#f97316';
-          if (!simplifyDetail) {
+          ctx.fillStyle = boltPaper ? '#334155' : '#f97316';
+          if (!simplifyDetail && !boltPaper) {
             ctx.shadowColor = '#fb923c';
             ctx.shadowBlur = 8;
           }
           ctx.beginPath();
           ctx.arc(bolt.x, bolt.y, bolt.radius, 0, Math.PI * 2);
           ctx.fill();
-          ctx.fillStyle = '#fef08a';
+          if (boltPaper) {
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          }
+          ctx.fillStyle = boltPaper ? '#f8fafc' : '#fef08a';
           ctx.beginPath();
           ctx.arc(bolt.x, bolt.y, bolt.radius * 0.5, 0, Math.PI * 2);
           ctx.fill();
@@ -13055,14 +13532,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             respawnAlpha > 0 ? 0.35 + respawnAlpha * 0.65 : 1
           );
         } else if (crate.elem.christmasVariant) {
-          const prevCFilter = ctx.filter;
-          if (cratePaper && 'filter' in ctx) ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
-          drawChristmasVariantElement(
-            ctx,
-            { ...crate.elem, x: crate.x, y: crate.y, width: crate.width, height: crate.height },
-            { animSec }
-          );
-          if (cratePaper && 'filter' in ctx) ctx.filter = prevCFilter;
+          const drawXCrate = (tCtx: CanvasRenderingContext2D) =>
+            drawChristmasVariantElement(
+              tCtx,
+              { ...crate.elem, x: crate.x, y: crate.y, width: crate.width, height: crate.height },
+              { animSec }
+            );
+          if (cratePaper) {
+            const drewXC = drawWithPaperMonoSprite(
+              ctx,
+              `xcrate:${crate.id}`,
+              crate.x,
+              crate.y,
+              crate.width,
+              crate.height,
+              6,
+              0,
+              drawXCrate
+            );
+            if (!drewXC) drawXCrate(ctx);
+          } else {
+            drawXCrate(ctx);
+          }
         } else {
           drawPushableCrate(
             ctx,
@@ -13080,18 +13571,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const elem of elements) {
         if (elem.type === 'water' && isElemInViewport(elem)) {
           const waterPaper = isPaperAtX(elem.x + elem.width * 0.5);
-          let prevWFilter = 'none';
-          if (waterPaper && 'filter' in ctx) {
-            prevWFilter = ctx.filter;
-            ctx.filter = 'grayscale(1) contrast(1.18) brightness(1.18)';
-          }
-          if (elem.christmasVariant) {
+          if (waterPaper) {
+            drawPaperWaterZone(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
+          } else if (elem.christmasVariant) {
             drawChristmasVariantElement(ctx, elem, { animSec });
           } else {
             drawWaterZone(ctx, elem.x, elem.y, elem.width, elem.height, animSec, elem.color);
-          }
-          if (waterPaper && 'filter' in ctx) {
-            ctx.filter = prevWFilter;
           }
         }
       }

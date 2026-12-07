@@ -36,6 +36,8 @@ import {
   HelpCircle,
   ArrowLeft,
   Check,
+  Rocket,
+  Film,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -85,6 +87,13 @@ import {
   getPaperWhiteLevels,
   getPaperWhiteProgress,
 } from '../services/paperWhiteCampaign';
+import {
+  NEWWORLD_CHAPTERS,
+  NEWWORLD_TOTAL_LEVELS,
+  getNewWorldLevels,
+  getNewWorldProgress,
+} from '../services/newWorldCampaign';
+import { CampaignCutsceneModal, CampaignCutsceneMode } from './CampaignCutsceneModal';
 import { getPetWallet, subscribePetWallet } from '../services/petService';
 import {
   PINNED_HOME_OPTIONS,
@@ -175,10 +184,14 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const [loadingRandomMaps, setLoadingRandomMaps] = useState(false);
 
   const [showLevelPicker, setShowLevelPicker] = useState(false);
-  const [levelPickerView, setLevelPickerView] = useState<'choice' | 'cubio' | 'paperwhite'>('choice');
+  const [levelPickerView, setLevelPickerView] = useState<'choice' | 'cubio' | 'paperwhite' | 'newworld'>('choice');
   const [pwRange, setPwRange] = useState<'all' | '1-20' | '21-40' | '41-60' | '61-80' | '81-100' | 'bosses'>('all');
   const [pwSearch, setPwSearch] = useState('');
   const [pwProgress, setPwProgress] = useState(() => getPaperWhiteProgress());
+  const [nwRange, setNwRange] = useState<'all' | 'ch1' | 'ch2' | 'ch3' | 'ch4' | 'ch5' | 'bosses'>('all');
+  const [nwSearch, setNwSearch] = useState('');
+  const [nwProgress, setNwProgress] = useState(() => getNewWorldProgress());
+  const [activeCutscene, setActiveCutscene] = useState<CampaignCutsceneMode | null>(null);
   const [showCreatePicker, setShowCreatePicker] = useState(false);
   const [showEditorChoice, setShowEditorChoice] = useState(false);
   const [editorInitialView, setEditorInitialView] = useState<'choice' | 'open' | 'gameai' | 'ai-options'>('choice');
@@ -206,13 +219,16 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     const syncEvent = () => setCubiomasCompleted(hasCompletedCubiomas2026());
     const syncFest = () => setCubiofestStatus(getCubiofestStatus());
     const syncPw = () => setPwProgress(getPaperWhiteProgress());
+    const syncNw = () => setNwProgress(getNewWorldProgress());
     window.addEventListener('cag_cubiomas_update', syncEvent);
     window.addEventListener('cag_cubiofest_update', syncFest);
     window.addEventListener('cag_paperwhite_progress_updated', syncPw);
+    window.addEventListener('cag_newworld_progress_updated', syncNw);
     return () => {
       window.removeEventListener('cag_cubiomas_update', syncEvent);
       window.removeEventListener('cag_cubiofest_update', syncFest);
       window.removeEventListener('cag_paperwhite_progress_updated', syncPw);
+      window.removeEventListener('cag_newworld_progress_updated', syncNw);
     };
   }, []);
 
@@ -412,6 +428,37 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       );
     });
   }, [paperWhiteLevels, pwRange, pwSearch]);
+
+  const newWorldLevels = useMemo(() => getNewWorldLevels(), []);
+  const newWorldClearedCount = useMemo(
+    () => Object.keys(nwProgress.clearedLevels).length,
+    [nwProgress]
+  );
+  const nextNewWorldLevel = useMemo(() => {
+    for (let i = 1; i <= NEWWORLD_TOTAL_LEVELS; i++) {
+      if (!nwProgress.clearedLevels[i]) return newWorldLevels[i - 1];
+    }
+    return newWorldLevels[0];
+  }, [nwProgress, newWorldLevels]);
+
+  const filteredNewWorldLevels = useMemo(() => {
+    const q = nwSearch.trim().toLowerCase();
+    return newWorldLevels.filter((m, idx) => {
+      const lvlNum = idx + 1;
+      if (nwRange === 'bosses' && lvlNum % 10 !== 0) return false;
+      if (nwRange === 'ch1' && (lvlNum < 1 || lvlNum > 10)) return false;
+      if (nwRange === 'ch2' && (lvlNum < 11 || lvlNum > 20)) return false;
+      if (nwRange === 'ch3' && (lvlNum < 21 || lvlNum > 30)) return false;
+      if (nwRange === 'ch4' && (lvlNum < 31 || lvlNum > 40)) return false;
+      if (nwRange === 'ch5' && (lvlNum < 41 || lvlNum > 50)) return false;
+      if (!q) return true;
+      return (
+        String(lvlNum).includes(q) ||
+        (m.title || '').toLowerCase().includes(q) ||
+        (m.description || '').toLowerCase().includes(q)
+      );
+    });
+  }, [newWorldLevels, nwRange, nwSearch]);
 
   const currentPinLabel = useMemo(
     () => PINNED_HOME_OPTIONS.find((opt) => opt.id === pinnedHome)?.label || 'Cubio Home',
@@ -1424,10 +1471,14 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         <div className="fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-xl bg-[#1a0901]/65">
           <div
             className={`w-full ${
-              levelPickerView === 'paperwhite' ? 'max-w-5xl' : 'max-w-3xl'
+              levelPickerView === 'paperwhite' || levelPickerView === 'newworld' || levelPickerView === 'choice'
+                ? 'max-w-5xl'
+                : 'max-w-3xl'
             } max-h-[86vh] overflow-y-auto rounded-3xl backdrop-blur-3xl ${
               levelPickerView === 'paperwhite'
                 ? 'bg-white/75 dark:bg-zinc-900/75 border border-zinc-300/70 dark:border-zinc-700/70 text-zinc-900 dark:text-zinc-100'
+                : levelPickerView === 'newworld'
+                ? 'bg-fuchsia-950/75 border border-pink-400/45 text-white'
                 : 'bg-[#ffd9b3]/80 dark:bg-[#291002]/80 border border-[#ffaa55]/65 dark:border-[#9e4708]/60'
             } p-5 sm:p-6 shadow-2xl space-y-5`}
           >
@@ -1438,7 +1489,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     <DancingAvatar avatar={cubioAvatar} size={38} />
                     <div>
                       <h2 className="text-lg font-bold">Play Cubio</h2>
-                      <p className="text-xs opacity-75">Choose between classic Cubio or Cubio PaperWhite</p>
+                      <p className="text-xs opacity-75">Choose Cubio, Cubio PaperWhite, or Cubio New World</p>
                     </div>
                   </div>
                   <button
@@ -1450,7 +1501,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <button
                     type="button"
                     onClick={() => {
@@ -1471,7 +1522,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     <div className="space-y-1">
                       <h3 className="text-xl font-black tracking-tight">Cubio</h3>
                       <p className="text-xs opacity-75 leading-relaxed">
-                        Featured colorful Cubio showcase levels and official favorites.
+                        Featured colorful Cubio showcase levels on the classic Blue and Green world.
                       </p>
                     </div>
 
@@ -1488,13 +1539,26 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     type="button"
                     onClick={() => {
                       sounds.playClick();
-                      setLevelPickerView('paperwhite');
+                      let seenPwIntro = false;
+                      try {
+                        seenPwIntro = localStorage.getItem('cag_paperwhite_intro_seen_v1') === '1';
+                      } catch {}
+                      if (!seenPwIntro) {
+                        setActiveCutscene('paperwhite_intro');
+                      } else {
+                        setLevelPickerView('paperwhite');
+                      }
                     }}
                     className="group rounded-3xl backdrop-blur-2xl bg-white/75 hover:bg-white/95 dark:bg-zinc-900/70 dark:hover:bg-zinc-800/85 border border-zinc-400/60 dark:border-zinc-600/60 text-zinc-900 dark:text-zinc-100 p-5 flex flex-col justify-between gap-4 text-left shadow-sm transition cursor-pointer"
                   >
                     <div className="flex items-start justify-between gap-3">
                       <div className="p-3 rounded-2xl backdrop-blur-xl bg-zinc-100/85 dark:bg-zinc-800/85 border border-zinc-400/70 dark:border-zinc-600/70 flex items-center justify-center w-[70px] h-[70px]">
-                        <Pencil className="w-7 h-7 text-zinc-800 dark:text-zinc-100" />
+                        <svg viewBox="0 0 36 36" className="w-10 h-10">
+                          <rect x="6" y="7" width="24" height="24" rx="4" fill="#ffffff" stroke="#111827" strokeWidth="2.4" />
+                          <rect x="12" y="13" width="3.5" height="6.5" rx="1" fill="#111827" />
+                          <rect x="20.5" y="13" width="3.5" height="6.5" rx="1" fill="#111827" />
+                          <path d="M12.5 23.5 Q18 27 23.5 23.5" fill="none" stroke="#111827" strokeWidth="2.2" strokeLinecap="round" />
+                        </svg>
                       </div>
                       <span className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-zinc-900/10 dark:bg-white/10 border border-zinc-500/40 text-[11px] font-bold">
                         {paperWhiteClearedCount} / {PAPERWHITE_TOTAL_LEVELS} Cleared
@@ -1502,17 +1566,67 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     </div>
 
                     <div className="space-y-1">
-                      <h3 className="text-xl font-black tracking-tight">PaperWhite</h3>
+                      <h3 className="text-xl font-black tracking-tight">Cubio PaperWhite</h3>
                       <p className="text-xs opacity-75 leading-relaxed">
-                        100 hand-drawn monochrome white, grey, and black pencil levels with bosses and obstacles.
+                        100 monochrome white, grey, and charcoal pencil levels with a setup intro and 10 bosses.
                       </p>
                     </div>
 
                     <div className="flex items-center justify-between pt-2 border-t border-zinc-400/40 dark:border-zinc-600/40">
                       <span className="text-xs font-bold opacity-80">100 Levels · 10 Bosses</span>
                       <span className="px-3 py-1.5 rounded-xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 text-xs font-bold flex items-center gap-1.5">
-                        <span>All 100</span>
+                        <span>Open</span>
                         <ArrowRight className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      let seenNwIntro = false;
+                      try {
+                        seenNwIntro = localStorage.getItem('cag_newworld_intro_seen_v1') === '1';
+                      } catch {}
+                      if (!seenNwIntro) {
+                        setActiveCutscene('newworld_intro');
+                      } else {
+                        setLevelPickerView('newworld');
+                      }
+                    }}
+                    className="group rounded-3xl backdrop-blur-2xl bg-gradient-to-br from-fuchsia-950/80 via-purple-950/80 to-slate-950/85 hover:from-fuchsia-900/85 hover:to-purple-900/85 border border-pink-400/45 text-white p-5 flex flex-col justify-between gap-4 text-left shadow-sm transition cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="p-2.5 rounded-2xl backdrop-blur-xl bg-pink-500/20 border border-pink-300/45 flex items-center justify-center w-[70px] h-[70px]">
+                        <svg viewBox="0 0 40 40" className="w-12 h-12">
+                          <defs>
+                            <linearGradient id="nwCardPlanet" x1="0" y1="0" x2="1" y2="1">
+                              <stop offset="0%" stopColor="#f472b6" />
+                              <stop offset="100%" stopColor="#9333ea" />
+                            </linearGradient>
+                          </defs>
+                          <circle cx="20" cy="20" r="10.5" fill="url(#nwCardPlanet)" />
+                          <ellipse cx="20" cy="20" rx="18" ry="5" transform="rotate(-20 20 20)" fill="none" stroke="#f9a8d4" strokeWidth="2.4" />
+                        </svg>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-pink-500/25 border border-pink-300/40 text-[11px] font-bold text-pink-100">
+                        {newWorldClearedCount} / {NEWWORLD_TOTAL_LEVELS} Cleared
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h3 className="text-xl font-black tracking-tight text-pink-100">Cubio New World</h3>
+                      <p className="text-xs text-pink-100/80 leading-relaxed">
+                        Takeoff in a spaceship from home world through deep space to the Pink and Purple ringed planet.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-pink-400/30">
+                      <span className="text-xs font-bold text-pink-200/90">50 Levels · 5 Bosses</span>
+                      <span className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 text-white text-xs font-bold flex items-center gap-1.5">
+                        <span>Launch</span>
+                        <Rocket className="w-3.5 h-3.5" />
                       </span>
                     </div>
                   </button>
@@ -1607,6 +1721,17 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   </div>
 
                   <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setActiveCutscene('paperwhite_intro');
+                      }}
+                      className="px-3 py-2 rounded-2xl backdrop-blur-xl bg-white/65 hover:bg-white/90 dark:bg-zinc-800/75 dark:hover:bg-zinc-700/85 border border-zinc-400/50 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Film className="w-3.5 h-3.5" />
+                      <span>Watch Intro</span>
+                    </button>
                     {nextPaperWhiteLevel && (
                       <button
                         type="button"
@@ -1732,8 +1857,207 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                 </div>
               </>
             )}
+
+            {levelPickerView === 'newworld' && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setLevelPickerView('choice');
+                      }}
+                      className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-white/10 hover:bg-white/20 border border-pink-300/35 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Back</span>
+                    </button>
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 rounded-2xl backdrop-blur-xl bg-pink-500/20 border border-pink-300/40">
+                        <Rocket className="w-4 h-4 text-pink-300" />
+                      </div>
+                      <div>
+                        <h2 className="text-lg font-black tracking-tight">Cubio New World</h2>
+                        <p className="text-xs text-pink-100/75">
+                          {newWorldClearedCount} / {NEWWORLD_TOTAL_LEVELS} Cleared · Pink &amp; Purple Space Universe
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setActiveCutscene('newworld_intro');
+                      }}
+                      className="px-3 py-2 rounded-2xl backdrop-blur-xl bg-white/10 hover:bg-white/20 border border-pink-300/35 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Film className="w-3.5 h-3.5 text-pink-300" />
+                      <span>Watch Intro</span>
+                    </button>
+                    {nextNewWorldLevel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setShowLevelPicker(false);
+                          onPlayMap(nextNewWorldLevel);
+                        }}
+                        className="px-3.5 py-2 rounded-2xl bg-gradient-to-r from-pink-500 to-purple-600 hover:from-pink-400 hover:to-purple-500 text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>
+                          {newWorldClearedCount > 0 ? 'Continue' : 'Launch'} ({nextNewWorldLevel.id.replace('NEWWORLD-', 'Level ')})
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowLevelPicker(false)}
+                      className="p-2 rounded-2xl backdrop-blur-xl bg-white/10 hover:bg-white/20 border border-pink-300/35 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: 'All 50' },
+                        { id: 'ch1', label: `1: ${NEWWORLD_CHAPTERS[0].title}` },
+                        { id: 'ch2', label: `2: ${NEWWORLD_CHAPTERS[1].title}` },
+                        { id: 'ch3', label: `3: ${NEWWORLD_CHAPTERS[2].title}` },
+                        { id: 'ch4', label: `4: ${NEWWORLD_CHAPTERS[3].title}` },
+                        { id: 'ch5', label: `5: ${NEWWORLD_CHAPTERS[4].title}` },
+                        { id: 'bosses', label: 'Bosses (5)' },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setNwRange(tab.id);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          nwRange === tab.id
+                            ? 'bg-pink-500 text-white border-pink-300'
+                            : 'backdrop-blur-xl bg-white/10 hover:bg-white/20 border-pink-300/30 text-pink-100'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative sm:w-56">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-pink-200/70" />
+                    <input
+                      type="text"
+                      value={nwSearch}
+                      onChange={(e) => setNwSearch(e.target.value)}
+                      placeholder="Search stage # or name..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/10 border border-pink-300/35 text-xs text-white placeholder:text-pink-200/60 focus:outline-none focus:ring-2 focus:ring-pink-400/50"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[54vh] overflow-y-auto pr-1">
+                  {filteredNewWorldLevels.map((m) => {
+                    const lvlNum = Number(m.id.replace('NEWWORLD-', ''));
+                    const isBoss = lvlNum % 10 === 0;
+                    const cleared = nwProgress.clearedLevels[lvlNum];
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setShowLevelPicker(false);
+                          onPlayMap(m);
+                        }}
+                        className="rounded-2xl backdrop-blur-xl bg-white/10 hover:bg-white/20 border border-pink-300/35 p-3 flex items-center gap-3 text-left transition shadow-sm cursor-pointer"
+                      >
+                        <div className="w-20 h-14 rounded-xl overflow-hidden shrink-0 border border-pink-300/40 bg-[#070215]">
+                          <MapThumbnail map={m} compact className="w-full h-full object-cover" />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="px-1.5 py-0.5 rounded-md bg-pink-500/30 text-[10px] font-black tabular-nums">
+                              #{lvlNum}
+                            </span>
+                            {isBoss && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-gradient-to-r from-pink-500 to-purple-600 text-white text-[10px] font-bold">
+                                <Swords className="w-2.5 h-2.5" />
+                                <span>Boss</span>
+                              </span>
+                            )}
+                            {cleared && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-emerald-400/25 text-emerald-100 text-[10px] font-bold">
+                                <Check className="w-2.5 h-2.5" />
+                                <span>{formatRecordTimeMs(cleared.bestTimeMs)}</span>
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-bold truncate">
+                            {m.title.replace(/^New World \d+:\s*/, '')}
+                          </p>
+                          <p className="text-[10px] text-pink-200/75">{m.difficulty}</p>
+                        </div>
+                        <span className="p-2 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 text-white shrink-0">
+                          <Play className="w-3 h-3 fill-current" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {filteredNewWorldLevels.length === 0 && (
+                    <div className="col-span-full py-10 text-center text-xs text-pink-100/75">
+                      No New World levels matched your search.
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
+      )}
+
+      {activeCutscene && (
+        <CampaignCutsceneModal
+          mode={activeCutscene}
+          onComplete={() => {
+            try {
+              if (activeCutscene === 'paperwhite_intro') {
+                localStorage.setItem('cag_paperwhite_intro_seen_v1', '1');
+                setActiveCutscene(null);
+                setLevelPickerView('paperwhite');
+              } else {
+                localStorage.setItem('cag_newworld_intro_seen_v1', '1');
+                setActiveCutscene(null);
+                setLevelPickerView('newworld');
+              }
+            } catch {
+              setActiveCutscene(null);
+            }
+          }}
+          onClose={() => {
+            try {
+              if (activeCutscene === 'paperwhite_intro') {
+                localStorage.setItem('cag_paperwhite_intro_seen_v1', '1');
+                setLevelPickerView('paperwhite');
+              } else {
+                localStorage.setItem('cag_newworld_intro_seen_v1', '1');
+                setLevelPickerView('newworld');
+              }
+            } catch {}
+            setActiveCutscene(null);
+          }}
+        />
       )}
 
       {showCreatePicker && (

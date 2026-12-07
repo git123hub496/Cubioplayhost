@@ -76,6 +76,17 @@ import {
   markPaperWhiteLevelCleared,
 } from './services/paperWhiteCampaign';
 import {
+  NEWWORLD_TOTAL_LEVELS,
+  NewWorldChapterInfo,
+  getNewWorldChapterForLevel,
+  getNewWorldLevelNumber,
+  getNewWorldMapByLevel,
+  getNewWorldProgress,
+  isNewWorldMapId,
+  markNewWorldLevelCleared,
+} from './services/newWorldCampaign';
+import { CampaignCutsceneModal, CampaignCutsceneMode } from './components/CampaignCutsceneModal';
+import {
   fetchMapById,
   fetchMapForEdit,
   incrementMapPlays,
@@ -199,6 +210,11 @@ export default function App() {
     worldRecordResult?: WorldRecordClaimResult | null;
     petsEquippedBlockedWr?: boolean;
     localAccountBlockedWr?: boolean;
+  } | null>(null);
+  const [nwCutsceneState, setNwCutsceneState] = useState<{
+    mode: CampaignCutsceneMode;
+    chapterInfo?: NewWorldChapterInfo | null;
+    nextMap?: GameMap | null;
   } | null>(null);
 
   // Authentication & Password Enforcement State
@@ -1174,10 +1190,12 @@ export default function App() {
         : '';
       const localAccountBlockedWr = isLocalAccountMode() || Boolean(targetMap.localOnly);
       const isPaperWhite = isPaperWhiteMapId(targetMap.id);
+      const isNewWorld = isNewWorldMapId(targetMap.id);
       const canClaimWorldRecord =
         !isVerificationMode &&
         !localAccountBlockedWr &&
         !isPaperWhite &&
+        !isNewWorld &&
         clearTimeMs > 0 &&
         Boolean(targetMap.verified);
 
@@ -1195,6 +1213,13 @@ export default function App() {
         const pwLevel = getPaperWhiteLevelNumber(targetMap.id);
         if (pwLevel !== null) {
           markPaperWhiteLevelCleared(pwLevel, clearTimeMs);
+        }
+        const nwLevel = getNewWorldLevelNumber(targetMap.id);
+        if (nwLevel !== null) {
+          markNewWorldLevelCleared(nwLevel, clearTimeMs);
+          if (nwLevel === NEWWORLD_TOTAL_LEVELS) {
+            setNwCutsceneState({ mode: 'newworld_finale', nextMap: null });
+          }
         }
         if (activeParty && activeParty.gameMode !== 'free') {
           incrementProfileStat('partiesPlayed');
@@ -1868,6 +1893,13 @@ export default function App() {
           pwLevelNum !== null && pwLevelNum < PAPERWHITE_TOTAL_LEVELS
             ? getPaperWhiteMapByLevel(pwLevelNum + 1)
             : null;
+        const nwLevelNum = !activeParty && worldStageIndex === null ? getNewWorldLevelNumber(activeMap.id) : null;
+        const nwProgress = nwLevelNum !== null ? getNewWorldProgress() : null;
+        const nwChapter = nwLevelNum !== null ? getNewWorldChapterForLevel(nwLevelNum) : null;
+        const nwNextMap =
+          nwLevelNum !== null && nwLevelNum < NEWWORLD_TOTAL_LEVELS
+            ? getNewWorldMapByLevel(nwLevelNum + 1)
+            : null;
         return (
         <VictoryModal
           map={activeMap}
@@ -1938,6 +1970,34 @@ export default function App() {
                 }
               : undefined
           }
+          newWorldInfo={
+            nwLevelNum !== null && nwChapter
+              ? {
+                  levelNumber: nwLevelNum,
+                  totalLevels: NEWWORLD_TOTAL_LEVELS,
+                  chapterTitle: nwChapter.title,
+                  hasNextLevel: nwLevelNum < NEWWORLD_TOTAL_LEVELS,
+                  bestTimeMs: nwProgress?.clearedLevels[nwLevelNum]?.bestTimeMs,
+                }
+              : null
+          }
+          onNextNewWorldLevel={
+            nwNextMap && nwLevelNum !== null
+              ? () => {
+                  setVictoryData(null);
+                  if (nwLevelNum % 10 === 0) {
+                    const nextChap = getNewWorldChapterForLevel(nwLevelNum + 1);
+                    setNwCutsceneState({
+                      mode: 'newworld_chapter',
+                      chapterInfo: nextChap,
+                      nextMap: nwNextMap,
+                    });
+                  } else {
+                    handlePlayMap(nwNextMap);
+                  }
+                }
+              : undefined
+          }
           onReplay={() => {
             if (activeParty && activeParty.hostId === getPartyPlayerId()) {
               setVictoryData(null);
@@ -1952,7 +2012,7 @@ export default function App() {
             }
           }}
           onPlayAnother={
-            worldStageIndex === null && !activeParty && pwLevelNum === null
+            worldStageIndex === null && !activeParty && pwLevelNum === null && nwLevelNum === null
               ? () => {
                   setVictoryData(null);
                   handlePlayRandomMap(activeMap.id);
@@ -1960,7 +2020,7 @@ export default function App() {
               : undefined
           }
           onSeeCubioMaps={
-            !isVerificationMode && pwLevelNum === null
+            !isVerificationMode && pwLevelNum === null && nwLevelNum === null
               ? () => {
                   setVictoryData(null);
                   setWorldStageIndex(null);
@@ -1979,7 +2039,7 @@ export default function App() {
             } else if (worldStageIndex !== null && activeWorld) {
               setWorldStageIndex(null);
               navigateTo('world-play', `#/world/${activeWorld.id}`);
-            } else if (pwLevelNum !== null) {
+            } else if (pwLevelNum !== null || nwLevelNum !== null) {
               goHomeScreen();
             } else {
               navigateTo('explore', '/explore');
@@ -1993,6 +2053,29 @@ export default function App() {
         />
         );
       })()}
+
+      {nwCutsceneState && (
+        <CampaignCutsceneModal
+          mode={nwCutsceneState.mode}
+          chapterInfo={nwCutsceneState.chapterInfo}
+          onComplete={() => {
+            const nextM = nwCutsceneState.nextMap;
+            setNwCutsceneState(null);
+            if (nextM) {
+              setVictoryData(null);
+              handlePlayMap(nextM);
+            }
+          }}
+          onClose={() => {
+            const nextM = nwCutsceneState.nextMap;
+            setNwCutsceneState(null);
+            if (nextM) {
+              setVictoryData(null);
+              handlePlayMap(nextM);
+            }
+          }}
+        />
+      )}
 
       {/* Required Addon Intercept Modal */}
       {requiredAddonMap && (

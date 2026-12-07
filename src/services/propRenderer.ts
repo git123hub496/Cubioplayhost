@@ -1,5 +1,6 @@
 import { LevelElement } from '../types';
 import { ResolvedThemePalette, lerpColor } from './themeRenderer';
+import { getOrBakePaperStamp } from './paperStyleRenderer';
 
 export const ADAPTIVE_PROP_TYPES = new Set([
   'tree',
@@ -29,13 +30,42 @@ export function drawAdaptiveProp(
   const { x, y, width: w, height: h, type } = elem;
   if (!ADAPTIVE_PROP_TYPES.has(type)) return false;
 
-  const foliageBase = pal.grassTopColor || '#22c55e';
-  const foliageLight = pal.grassHighlight || '#4ade80';
-  const foliageDark = lerpColor(foliageBase, '#090d16', 0.34);
-  const woodDark = lerpColor(pal.platformColor || '#78350f', '#1c1209', 0.25);
-  const woodMid = pal.platformColor || '#92400e';
-  const woodLight = pal.platformHighlight || '#d97706';
-  const accent = pal.accentColor || '#facc15';
+  const isPaper = pal.name === 'Paper';
+  if (isPaper && type !== 'flower' && type !== 'lantern') {
+    const pad = 6;
+    const stamp = getOrBakePaperStamp(
+      `paperprop:${type}:${elem.id}:${Math.round(w)}x${Math.round(h)}`,
+      w,
+      h,
+      pad,
+      (octx) => {
+        drawAdaptivePropRaw(octx, { ...elem, x: 0, y: 0 }, pal, 0, true);
+      }
+    );
+    if (stamp) {
+      ctx.drawImage(stamp, x - pad, y - pad);
+      return true;
+    }
+  }
+  return drawAdaptivePropRaw(ctx, elem, pal, animSec, isPaper);
+}
+
+function drawAdaptivePropRaw(
+  ctx: CanvasRenderingContext2D,
+  elem: LevelElement,
+  pal: ResolvedThemePalette,
+  animSec: number,
+  isPaper: boolean
+): boolean {
+  const { x, y, width: w, height: h, type } = elem;
+
+  const foliageBase = isPaper ? '#e5e7eb' : (pal.grassTopColor || '#22c55e');
+  const foliageLight = isPaper ? '#ffffff' : (pal.grassHighlight || '#4ade80');
+  const foliageDark = isPaper ? '#9ca3af' : lerpColor(foliageBase, '#090d16', 0.34);
+  const woodDark = isPaper ? '#1f2937' : lerpColor(pal.platformColor || '#78350f', '#1c1209', 0.25);
+  const woodMid = isPaper ? '#9ca3af' : (pal.platformColor || '#92400e');
+  const woodLight = isPaper ? '#e5e7eb' : (pal.platformHighlight || '#d97706');
+  const accent = isPaper ? '#334155' : (pal.accentColor || '#facc15');
 
   ctx.save();
 
@@ -261,7 +291,7 @@ export function drawAdaptiveProp(
         ctx.fill();
       }
       // Center
-      ctx.fillStyle = '#fef08a';
+      ctx.fillStyle = isPaper ? '#1f2937' : '#fef08a';
       ctx.beginPath();
       ctx.arc(fl.fx, fl.fy, fl.r * 0.45, 0, Math.PI * 2);
       ctx.fill();
@@ -338,7 +368,7 @@ export function drawAdaptiveProp(
     // Warm/theme radial aura around lamp
     const glowR = Math.max(w * 0.9, 26);
     const rad = ctx.createRadialGradient(headX, headY + 4, 2, headX, headY + 4, glowR);
-    rad.addColorStop(0, lerpColor(accent, '#fef08a', 0.55));
+    rad.addColorStop(0, isPaper ? 'rgba(226, 232, 240, 0.7)' : lerpColor(accent, '#fef08a', 0.55));
     rad.addColorStop(1, 'rgba(0,0,0,0)');
     ctx.globalAlpha = glowPulse * 2.1;
     ctx.fillStyle = rad;
@@ -364,7 +394,7 @@ export function drawAdaptiveProp(
     // Lamp housing
     const lampW = Math.max(10, w * 0.38);
     const lampH = Math.max(14, h * 0.22);
-    ctx.fillStyle = lerpColor(accent, '#fef9c3', 0.45);
+    ctx.fillStyle = isPaper ? '#e2e8f0' : lerpColor(accent, '#fef9c3', 0.45);
     ctx.beginPath();
     ctx.roundRect(headX - lampW / 2, headY - 2, lampW, lampH, 3);
     ctx.fill();

@@ -79,6 +79,7 @@ const THEME_OPTIONS: Array<{ value: ThemeType | 'Auto' | 'Custom'; label: string
   { value: 'Christmas', label: 'Christmas' },
   { value: 'Thanksgiving', label: 'Thanksgiving' },
   { value: 'Cosmic', label: 'Cosmic' },
+  { value: 'New World', label: 'New World (Pink & Purple Space)' },
   { value: 'Paper', label: 'Paper (Pencil Sketch)' },
 ];
 

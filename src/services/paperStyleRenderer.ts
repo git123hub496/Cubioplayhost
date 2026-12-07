@@ -23,12 +23,12 @@ export function seededRand(seed: number): number {
   return (x >>> 0) / 4294967296;
 }
 
-const MAX_PAPER_STAMPS = 150;
-const MAX_PAPER_STAMP_PIXELS = 12_000_000;
+const MAX_PAPER_STAMPS = 460;
+const MAX_PAPER_STAMP_PIXELS = 28_000_000;
 const paperStampCache = new Map<string, { canvas: HTMLCanvasElement; pixels: number }>();
 let totalPaperStampPixels = 0;
 
-function getOrBakePaperStamp(
+export function getOrBakePaperStamp(
   key: string,
   w: number,
   h: number,
@@ -40,7 +40,7 @@ function getOrBakePaperStamp(
   const cw = Math.ceil(w + pad * 2);
   const ch = Math.ceil(h + pad * 2);
   const pixels = cw * ch;
-  if (pixels > 460_000) return null;
+  if (pixels > 520_000) return null;
 
   const hit = paperStampCache.get(key);
   if (hit) {
@@ -290,8 +290,7 @@ export function drawPencilCircle(
   ctx.restore();
 }
 
-let cachedBgSkyCanvas: HTMLCanvasElement | null = null;
-let cachedBgSkyKey = '';
+const bgSkyCanvasMap = new Map<string, HTMLCanvasElement>();
 let cachedCloudStamps: HTMLCanvasElement[] | null = null;
 let cachedHillPlainStamps: HTMLCanvasElement[] | null = null;
 let cachedHillTreeStamps: HTMLCanvasElement[] | null = null;
@@ -402,12 +401,16 @@ export function drawPaperBackground(
 
   if (typeof document !== 'undefined' && canvasWidth > 0 && canvasHeight > 0) {
     const key = `${Math.round(canvasWidth)}x${Math.round(canvasHeight)}`;
-    if (!cachedBgSkyCanvas || cachedBgSkyKey !== key) {
-      if (!cachedBgSkyCanvas) cachedBgSkyCanvas = document.createElement('canvas');
-      cachedBgSkyCanvas.width = Math.max(1, Math.round(canvasWidth));
-      cachedBgSkyCanvas.height = Math.max(1, Math.round(canvasHeight));
-      cachedBgSkyKey = key;
-      const bctx = cachedBgSkyCanvas.getContext('2d');
+    let bgSkyCanvas = bgSkyCanvasMap.get(key);
+    if (!bgSkyCanvas) {
+      if (bgSkyCanvasMap.size >= 4) {
+        const oldestBg = bgSkyCanvasMap.keys().next().value;
+        if (oldestBg) bgSkyCanvasMap.delete(oldestBg);
+      }
+      bgSkyCanvas = document.createElement('canvas');
+      bgSkyCanvas.width = Math.max(1, Math.round(canvasWidth));
+      bgSkyCanvas.height = Math.max(1, Math.round(canvasHeight));
+      const bctx = bgSkyCanvas.getContext('2d');
       if (bctx) {
         const grad = bctx.createLinearGradient(0, 0, 0, canvasHeight);
         grad.addColorStop(0, '#fcfbf8');
@@ -451,8 +454,9 @@ export function drawPaperBackground(
         }
         bctx.stroke();
       }
+      bgSkyCanvasMap.set(key, bgSkyCanvas);
     }
-    ctx.drawImage(cachedBgSkyCanvas, 0, 0, canvasWidth, canvasHeight);
+    ctx.drawImage(bgSkyCanvas, 0, 0, canvasWidth, canvasHeight);
   } else {
     ctx.fillStyle = '#f6f4ee';
     ctx.fillRect(0, 0, canvasWidth, canvasHeight);
@@ -834,6 +838,27 @@ export function drawPaperCoin(
   const cx = elem.x + elem.width / 2;
   const cy = elem.y + elem.height / 2 + Math.sin(animSec * 4 + elem.x * 0.02) * 2.5;
   const r = Math.max(6, Math.min(elem.width, elem.height) / 2);
+  const rKey = Math.round(r * 2);
+  const pad = 4;
+  const size = rKey + 2;
+  const stamp = getOrBakePaperStamp(`coin:${rKey}`, size, size, pad, (octx) => {
+    const oc = size * 0.5;
+    drawPencilCircle(octx, oc, oc, r, `coin_${rKey}`, {
+      fill: '#ffffff',
+      stroke: '#111827',
+      lineWidth: 1.8,
+      wobble: 0.9,
+    });
+    drawPencilLine(octx, oc, oc - r * 0.45, oc, oc + r * 0.45, 55 + rKey, {
+      color: '#111827',
+      lineWidth: 1.8,
+      wobble: 0.6,
+    });
+  });
+  if (stamp) {
+    ctx.drawImage(stamp, cx - stamp.width * 0.5, cy - stamp.height * 0.5);
+    return;
+  }
   drawPencilCircle(ctx, cx, cy, r, elem.id, {
     fill: '#ffffff',
     stroke: '#111827',
@@ -899,81 +924,97 @@ export function drawPaperGoalStand(
   const s = hashSeed(elem.id);
   const poleX = elem.x + 8;
 
-  // Small sketchbook easel at the base
-  const boardW = Math.max(22, elem.width * 0.65);
-  const boardH = 16;
-  const boardX = elem.x + 2;
-  const boardY = elem.y + elem.height - 20;
-  drawPencilLine(ctx, boardX + 4, boardY + boardH, boardX + 1, elem.y + elem.height, s + 20, {
-    color: '#111827',
-    lineWidth: 1.8,
-    wobble: 0.7,
-  });
-  drawPencilLine(ctx, boardX + boardW - 4, boardY + boardH, boardX + boardW - 1, elem.y + elem.height, s + 21, {
-    color: '#111827',
-    lineWidth: 1.8,
-    wobble: 0.7,
-  });
-  drawPencilRect(ctx, boardX, boardY, boardW, boardH, s + 22, {
-    fill: '#ffffff',
-    stroke: '#111827',
-    lineWidth: 1.6,
-    wobble: 0.8,
-  });
-  drawPencilLine(ctx, boardX + 4, boardY + 6, boardX + boardW - 5, boardY + 6, s + 23, {
-    color: '#475569',
-    lineWidth: 1.2,
-    wobble: 0.6,
-  });
-  drawPencilLine(ctx, boardX + 4, boardY + 10, boardX + boardW - 8, boardY + 11, s + 24, {
-    color: '#475569',
-    lineWidth: 1.2,
-    wobble: 0.6,
-  });
+  // Baked static easel base + pencil flagpole
+  const basePad = 6;
+  const baseStamp = getOrBakePaperStamp(
+    `goalbase:${elem.id}:${elem.width}x${elem.height}`,
+    elem.width,
+    elem.height,
+    basePad,
+    (octx) => {
+      const boardW = Math.max(22, elem.width * 0.65);
+      const boardH = 16;
+      const boardX = 2;
+      const boardY = elem.height - 20;
+      drawPencilLine(octx, boardX + 4, boardY + boardH, boardX + 1, elem.height, s + 20, {
+        color: '#111827',
+        lineWidth: 1.8,
+        wobble: 0.7,
+      });
+      drawPencilLine(octx, boardX + boardW - 4, boardY + boardH, boardX + boardW - 1, elem.height, s + 21, {
+        color: '#111827',
+        lineWidth: 1.8,
+        wobble: 0.7,
+      });
+      drawPencilRect(octx, boardX, boardY, boardW, boardH, s + 22, {
+        fill: '#ffffff',
+        stroke: '#111827',
+        lineWidth: 1.6,
+        wobble: 0.8,
+      });
+      drawPencilLine(octx, boardX + 4, boardY + 6, boardX + boardW - 5, boardY + 6, s + 23, {
+        color: '#475569',
+        lineWidth: 1.2,
+        wobble: 0.6,
+      });
+      drawPencilLine(octx, boardX + 4, boardY + 10, boardX + boardW - 8, boardY + 11, s + 24, {
+        color: '#475569',
+        lineWidth: 1.2,
+        wobble: 0.6,
+      });
 
-  // Tall pencil-shaped flagpole
-  drawPencilRect(ctx, poleX - 2, elem.y + 8, 5, elem.height - 8, s + 1, {
-    fill: '#e5e7eb',
-    stroke: '#111827',
-    lineWidth: 1.5,
-    wobble: 0.9,
-  });
-  // Pencil tip at the top
-  ctx.fillStyle = '#ffffff';
-  ctx.beginPath();
-  ctx.moveTo(poleX - 3, elem.y + 8);
-  ctx.lineTo(poleX + 0.5, elem.y - 2);
-  ctx.lineTo(poleX + 4, elem.y + 8);
-  ctx.closePath();
-  ctx.fill();
-  ctx.fillStyle = '#111827';
-  ctx.beginPath();
-  ctx.moveTo(poleX - 1, elem.y + 3);
-  ctx.lineTo(poleX + 0.5, elem.y - 2);
-  ctx.lineTo(poleX + 2, elem.y + 3);
-  ctx.closePath();
-  ctx.fill();
+      drawPencilRect(octx, 6, 8, 5, elem.height - 8, s + 1, {
+        fill: '#e5e7eb',
+        stroke: '#111827',
+        lineWidth: 1.5,
+        wobble: 0.9,
+      });
+      octx.fillStyle = '#ffffff';
+      octx.beginPath();
+      octx.moveTo(5, 8);
+      octx.lineTo(8.5, -2);
+      octx.lineTo(12, 8);
+      octx.closePath();
+      octx.fill();
+      octx.fillStyle = '#111827';
+      octx.beginPath();
+      octx.moveTo(7, 3);
+      octx.lineTo(8.5, -2);
+      octx.lineTo(10, 3);
+      octx.closePath();
+      octx.fill();
+    }
+  );
+  if (baseStamp) {
+    ctx.drawImage(baseStamp, elem.x - basePad, elem.y - basePad);
+  }
 
-  // Checkered monochrome flag fluttering slightly
+  // Baked checkered banner (gentle vertical bob)
   const fw = Math.max(24, elem.width - 8);
   const fh = 30;
   const fx = poleX + 3;
   const fy = elem.y + 10 + Math.sin(animSec * 3.5) * 1.2;
-  const cols = 4;
-  const rows = 3;
-  const cw = fw / cols;
-  const ch = fh / rows;
-  for (let r = 0; r < rows; r++) {
-    for (let c = 0; c < cols; c++) {
-      ctx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#1f2937';
-      ctx.fillRect(fx + c * cw, fy + r * ch, cw, ch);
+  const flagPad = 4;
+  const flagStamp = getOrBakePaperStamp(`goalflag:${elem.id}:${Math.round(fw)}`, fw, fh, flagPad, (octx) => {
+    const cols = 4;
+    const rows = 3;
+    const cw = fw / cols;
+    const ch = fh / rows;
+    for (let r = 0; r < rows; r++) {
+      for (let c = 0; c < cols; c++) {
+        octx.fillStyle = (r + c) % 2 === 0 ? '#ffffff' : '#1f2937';
+        octx.fillRect(c * cw, r * ch, cw, ch);
+      }
     }
-  }
-  drawPencilRect(ctx, fx, fy, fw, fh, s + 9, {
-    stroke: '#111827',
-    lineWidth: 1.8,
-    wobble: 1.1,
+    drawPencilRect(octx, 0, 0, fw, fh, s + 9, {
+      stroke: '#111827',
+      lineWidth: 1.8,
+      wobble: 1.1,
+    });
   });
+  if (flagStamp) {
+    ctx.drawImage(flagStamp, fx - flagPad, fy - flagPad);
+  }
 }
 
 /**
@@ -999,25 +1040,40 @@ export function drawPaperAvatar(
 
   const hw = width / 2;
   const hh = height / 2;
-
-  // Soft pencil shadow bevel under cube
-  ctx.fillStyle = '#d1d5db';
-  ctx.fillRect(-hw + 1, -hh + height * 0.78, width - 2, height * 0.22);
-
-  // Crisp paper-white cube body + imperfect double-pass graphite outline
-  drawPencilRect(ctx, -hw, -hh, width, height, avatarConfig.name || 'player_cube', {
-    fill: '#ffffff',
-    stroke: '#111827',
-    lineWidth: 2,
-    wobble: 1.0,
+  const rw = Math.max(4, Math.round(width));
+  const rh = Math.max(4, Math.round(height));
+  const pad = 4;
+  const cubeName = avatarConfig.name || 'player_cube';
+  const bodyStamp = getOrBakePaperStamp(`avatar:${cubeName}:${rw}x${rh}`, rw, rh, pad, (octx) => {
+    octx.fillStyle = '#d1d5db';
+    octx.fillRect(1, rh * 0.78, rw - 2, rh * 0.22);
+    drawPencilRect(octx, 0, 0, rw, rh, cubeName, {
+      fill: '#ffffff',
+      stroke: '#111827',
+      lineWidth: 2,
+      wobble: 1.0,
+    });
+    drawPencilCrosshatch(octx, 2, rh * 0.74, rw - 4, rh * 0.22, 404, {
+      spacing: 5,
+      color: '#475569',
+      alpha: 0.35,
+    });
   });
-  drawPencilCrosshatch(ctx, -hw + 2, -hh + height * 0.74, width - 4, height * 0.22, 404, {
-    spacing: 5,
-    color: '#475569',
-    alpha: 0.35,
-  });
 
-  // Hand-drawn eyes & happy smile (matching the "your cube" sketch!)
+  if (bodyStamp) {
+    ctx.drawImage(bodyStamp, -hw - pad, -hh - pad);
+  } else {
+    ctx.fillStyle = '#d1d5db';
+    ctx.fillRect(-hw + 1, -hh + height * 0.78, width - 2, height * 0.22);
+    drawPencilRect(ctx, -hw, -hh, width, height, cubeName, {
+      fill: '#ffffff',
+      stroke: '#111827',
+      lineWidth: 2,
+      wobble: 1.0,
+    });
+  }
+
+  // Hand-drawn eyes & happy smile
   ctx.strokeStyle = '#111827';
   ctx.fillStyle = '#111827';
   ctx.lineWidth = Math.max(1.5, width * 0.075);
@@ -1921,10 +1977,167 @@ export function getPaperCacheStats(): {
   petSpriteCount: number;
 } {
   return {
-    stampCount: paperStampCache.size,
+    stampCount: paperStampCache.size + paperMonoSpriteCache.size,
     maxStamps: MAX_PAPER_STAMPS,
     stampPixels: totalPaperStampPixels,
     petSpriteCount: paperPetSpriteCache.size,
   };
+}
+
+interface MonoSpriteEntry {
+  canvas: HTMLCanvasElement;
+  frameBucket: number;
+  w: number;
+  h: number;
+}
+
+const MAX_MONO_SPRITES = 160;
+const paperMonoSpriteCache = new Map<string, MonoSpriteEntry>();
+let monoScratchCanvas: HTMLCanvasElement | null = null;
+let monoScratchCtx: CanvasRenderingContext2D | null = null;
+
+/**
+ * Renders any colored canvas drawing routine into an offscreen cached monochrome
+ * white/grey/charcoal pencil sprite WITHOUT calling slow Canvas2D ctx.filter.
+ * Supports static sprites (fps = 0) or smooth throttled sprites (e.g. 12fps).
+ */
+export function drawWithPaperMonoSprite(
+  ctx: CanvasRenderingContext2D,
+  cacheKey: string,
+  drawX: number,
+  drawY: number,
+  w: number,
+  h: number,
+  pad: number,
+  frameBucket: number,
+  drawSourceFn: (octx: CanvasRenderingContext2D) => void
+): boolean {
+  if (typeof document === 'undefined') return false;
+  const cw = Math.ceil(w + pad * 2);
+  const ch = Math.ceil(h + pad * 2);
+  if (cw < 4 || ch < 4 || cw > 380 || ch > 380) return false;
+
+  let entry = paperMonoSpriteCache.get(cacheKey);
+  if (entry) {
+    paperMonoSpriteCache.delete(cacheKey);
+    paperMonoSpriteCache.set(cacheKey, entry);
+  }
+
+  if (!entry || entry.frameBucket !== frameBucket || entry.w !== cw || entry.h !== ch) {
+    if (!monoScratchCanvas) {
+      monoScratchCanvas = document.createElement('canvas');
+      monoScratchCanvas.width = 256;
+      monoScratchCanvas.height = 256;
+      monoScratchCtx = monoScratchCanvas.getContext('2d', { willReadFrequently: true });
+    }
+    if (!monoScratchCanvas || !monoScratchCtx) return false;
+    if (monoScratchCanvas.width < cw) monoScratchCanvas.width = Math.min(380, Math.max(256, cw));
+    if (monoScratchCanvas.height < ch) monoScratchCanvas.height = Math.min(380, Math.max(256, ch));
+
+    const octx = monoScratchCtx;
+    octx.clearRect(0, 0, cw, ch);
+    octx.save();
+    octx.translate(pad - drawX, pad - drawY);
+    drawSourceFn(octx);
+    octx.restore();
+
+    const img = octx.getImageData(0, 0, cw, ch);
+    const data = img.data;
+    const len = data.length;
+    for (let i = 0; i < len; i += 4) {
+      const a = data[i + 3];
+      if (a < 16) {
+        data[i + 3] = 0;
+        continue;
+      }
+      const luma = (77 * data[i] + 150 * data[i + 1] + 29 * data[i + 2]) >> 8;
+      // High-contrast crisp paper grayscale curve
+      const boosted = Math.min(255, Math.max(0, Math.round((luma - 128) * 1.22 + 152)));
+      data[i] = boosted;
+      data[i + 1] = boosted;
+      data[i + 2] = Math.max(0, boosted - 2);
+    }
+
+    if (!entry) {
+      if (paperMonoSpriteCache.size >= MAX_MONO_SPRITES) {
+        const oldest = paperMonoSpriteCache.keys().next().value;
+        if (oldest) paperMonoSpriteCache.delete(oldest);
+      }
+      const c = document.createElement('canvas');
+      c.width = cw;
+      c.height = ch;
+      entry = { canvas: c, frameBucket, w: cw, h: ch };
+      paperMonoSpriteCache.set(cacheKey, entry);
+    } else {
+      entry.frameBucket = frameBucket;
+      if (entry.canvas.width !== cw || entry.canvas.height !== ch) {
+        entry.canvas.width = cw;
+        entry.canvas.height = ch;
+        entry.w = cw;
+        entry.h = ch;
+      }
+    }
+    const sctx = entry.canvas.getContext('2d');
+    if (sctx) {
+      sctx.putImageData(img, 0, 0);
+    }
+  }
+
+  ctx.drawImage(entry.canvas, drawX - pad, drawY - pad);
+  return true;
+}
+
+export function drawPaperWaterZone(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  animSec: number
+) {
+  ctx.save();
+  ctx.fillStyle = 'rgba(203, 213, 225, 0.56)';
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  for (let wx = 0; wx <= w; wx += 14) {
+    ctx.lineTo(x + wx, y + Math.sin(wx * 0.07 + animSec * 3.2) * 2.5);
+  }
+  ctx.lineTo(x + w, y + 6);
+  ctx.lineTo(x, y + 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.4;
+  ctx.strokeRect(x, y, w, h);
+  ctx.restore();
+}
+
+export function drawPaperLavaZone(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  animSec: number
+) {
+  ctx.save();
+  ctx.fillStyle = '#475569';
+  ctx.fillRect(x, y, w, h);
+  ctx.fillStyle = '#e2e8f0';
+  ctx.beginPath();
+  ctx.moveTo(x, y);
+  for (let lx = 0; lx <= w; lx += 14) {
+    ctx.lineTo(x + lx, y + Math.sin(lx * 0.08 + animSec * 4.5) * 3);
+  }
+  ctx.lineTo(x + w, y + 6);
+  ctx.lineTo(x, y + 6);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#0f172a';
+  ctx.lineWidth = 1.5;
+  ctx.strokeRect(x, y, w, h);
+  ctx.restore();
 }
 

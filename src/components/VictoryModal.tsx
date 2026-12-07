@@ -20,6 +20,7 @@ import {
   Compass,
   Star,
   Pencil,
+  Rocket,
 } from 'lucide-react';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { PartyData, getPartyPlayerId } from '../services/partyService';
@@ -52,6 +53,14 @@ interface VictoryModalProps {
     bestTimeMs?: number;
   } | null;
   onNextPaperWhiteLevel?: () => void;
+  newWorldInfo?: {
+    levelNumber: number;
+    totalLevels: number;
+    chapterTitle: string;
+    hasNextLevel: boolean;
+    bestTimeMs?: number;
+  } | null;
+  onNextNewWorldLevel?: () => void;
   onReplay: () => void;
   onPlayAnother?: () => void;
   onSeeCubioMaps?: () => void;
@@ -77,6 +86,8 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   onReturnToWorldTimeline,
   paperWhiteInfo = null,
   onNextPaperWhiteLevel,
+  newWorldInfo = null,
+  onNextNewWorldLevel,
   onReplay,
   onPlayAnother,
   onSeeCubioMaps,
@@ -173,6 +184,10 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
     ? 'PaperWhite Complete!'
     : paperWhiteInfo
     ? `PaperWhite Level ${paperWhiteInfo.levelNumber} Clear!`
+    : newWorldInfo && !newWorldInfo.hasNextLevel
+    ? 'New World Conquered!'
+    : newWorldInfo
+    ? `New World Level ${newWorldInfo.levelNumber} Clear!`
     : 'Course Clear!';
 
   const activeWrTimeMs = isPetWrRun
@@ -211,7 +226,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           ? 'Party Lobby'
           : worldProgress
           ? 'World Timeline'
-          : paperWhiteInfo
+          : paperWhiteInfo || newWorldInfo
           ? 'Cubio Home'
           : 'Explore Maps'
       }
@@ -258,6 +273,10 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               ? `You conquered all ${paperWhiteInfo.totalLevels} levels of Cubio PaperWhite!`
               : paperWhiteInfo
               ? `Cleared Stage ${paperWhiteInfo.levelNumber} of ${paperWhiteInfo.totalLevels} in Cubio PaperWhite.`
+              : newWorldInfo && !newWorldInfo.hasNextLevel
+              ? `You conquered all ${newWorldInfo.totalLevels} stages of Cubio New World!`
+              : newWorldInfo
+              ? `Cleared Stage ${newWorldInfo.levelNumber} of ${newWorldInfo.totalLevels} · ${newWorldInfo.chapterTitle}.`
               : `You conquered "${map.title}" made by ${formatMapAuthors(map)}`}
           </p>
         </div>
@@ -377,8 +396,25 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           </div>
         )}
 
+        {/* New World Campaign Status Bar */}
+        {!isVerificationMode && newWorldInfo && (
+          <div className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-fuchsia-500/15 dark:bg-fuchsia-950/55 border border-pink-400/50 flex items-center justify-between gap-3 text-xs shadow-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <Rocket className="w-4 h-4 text-pink-500 dark:text-pink-300 shrink-0" />
+              <span className="font-bold text-slate-800 dark:text-pink-100 truncate">
+                Cubio New World · Level {newWorldInfo.levelNumber} of {newWorldInfo.totalLevels}
+              </span>
+            </div>
+            {typeof newWorldInfo.bestTimeMs === 'number' && newWorldInfo.bestTimeMs > 0 && (
+              <span className="font-mono font-black text-pink-700 dark:text-pink-200 shrink-0">
+                Best {formattedTime(newWorldInfo.bestTimeMs)}
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Map World Record / Pet WR Status Bar (when not won, still checking, or blocked for local accounts) */}
-        {!isVerificationMode && !paperWhiteInfo && !wonWorldRecord && (checkingWorldRecord || activeWrTimeMs > 0 || localAccountBlockedWr) && (
+        {!isVerificationMode && !paperWhiteInfo && !newWorldInfo && !wonWorldRecord && (checkingWorldRecord || activeWrTimeMs > 0 || localAccountBlockedWr) && (
           <div className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/[0.07] border border-white/80 dark:border-white/15 flex items-center justify-between gap-3 text-xs shadow-sm">
             {localAccountBlockedWr ? (
               <div className="w-full flex items-center justify-center gap-2 text-slate-700 dark:text-slate-200 font-bold">
@@ -671,6 +707,42 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
                 type="button"
                 onClick={onBackToMenu}
                 className="flex-1 py-2.5 rounded-2xl bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow cursor-pointer"
+              >
+                <span>Cubio Home</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ) : newWorldInfo ? (
+          <div className="flex flex-col gap-3">
+            {newWorldInfo.hasNextLevel && onNextNewWorldLevel && (
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  onNextNewWorldLevel();
+                }}
+                className="w-full py-3.5 rounded-2xl backdrop-blur-xl bg-gradient-to-r from-pink-500 to-purple-600 hover:from-pink-400 hover:to-purple-500 text-white border border-pink-300/50 font-black text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span>Next New World Level (Level {newWorldInfo.levelNumber + 1})</span>
+              </button>
+            )}
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onReplay}
+                className="flex-1 py-2.5 rounded-2xl bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-white/90 dark:border-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Replay Level</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onBackToMenu}
+                className="flex-1 py-2.5 rounded-2xl bg-purple-700 hover:bg-purple-600 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow cursor-pointer"
               >
                 <span>Cubio Home</span>
                 <ArrowRight className="w-3.5 h-3.5" />

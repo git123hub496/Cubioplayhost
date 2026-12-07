@@ -202,6 +202,7 @@ export type BuiltinThemeType =
   | 'Christmas'
   | 'Thanksgiving'
   | 'Cosmic'
+  | 'New World'
   | 'Paper';
 
 export type ThemeType = BuiltinThemeType | string;

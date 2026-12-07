@@ -1,4 +1,4 @@
-import React, { useState, useRef, useEffect, useCallback } from 'react';
+import React, { useState, useRef, useEffect, useCallback, useMemo } from 'react';
 import {
   GameMap,
   LevelElement,
@@ -178,6 +178,7 @@ import {
   drawGravityFlipElement,
   drawBlackHoleElement,
   PORTAL_CHANNEL_COLORS,
+  resolveSingleThemePalette,
 } from '../services/themeRenderer';
 import { drawAdaptiveProp, isAdaptivePropType } from '../services/propRenderer';
 import {
@@ -474,6 +475,7 @@ const BUILTIN_THEME_NAMES = [
   'Christmas',
   'Thanksgiving',
   'Cosmic',
+  'New World',
   'Paper',
 ] as const;
 
@@ -887,6 +889,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const [gameAiAllowCustomProps, setGameAiAllowCustomProps] = useState(false);
   const [isApplyingGameAi, setIsApplyingGameAi] = useState(false);
   const [gameAiEditError, setGameAiEditError] = useState<string | null>(null);
+  const triggerThemeFlipRef = useRef<(nextThemeName: string, nextCustomTheme?: CustomTheme) => void>(() => {});
 
   const handleApplyGameAiEdit = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -910,6 +913,12 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         selectedAddons: enabledAddons,
         allowCustomProps: gameAiAllowCustomProps,
       });
+      if (
+        res.map.theme !== mapRef.current.theme ||
+        res.map.customTheme?.name !== mapRef.current.customTheme?.name
+      ) {
+        triggerThemeFlipRef.current(res.map.theme || 'Grassland', res.map.customTheme);
+      }
       pushUndoSnapshot();
       setMap(res.map);
       emitFullSync(res.map);
@@ -1207,6 +1216,116 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   mapRef.current = map;
   const avatarRef = useRef<AvatarConfig>(avatar);
   avatarRef.current = avatar;
+
+  const activeEditorThemePalette = useMemo(() => {
+    const themeName = map.theme || 'Grassland';
+    const activeCustom =
+      map.customTheme &&
+      (!(BUILTIN_THEME_NAMES as readonly string[]).includes(themeName) ||
+        themeName === map.customTheme.name)
+        ? map.customTheme
+        : undefined;
+    return resolveSingleThemePalette(themeName, activeCustom, addonThemes);
+  }, [map.theme, map.customTheme, addonThemes]);
+
+  const [themeFlipOverlay, setThemeFlipOverlay] = useState<{
+    id: number;
+    cols: number;
+    rows: number;
+    dataUrl: string | null;
+    fallbackBg: string;
+    accentColor: string;
+    flipping: boolean;
+  } | null>(null);
+  const themeFlipTimerRef = useRef<number | null>(null);
+  const themeFlipRaf1Ref = useRef<number | null>(null);
+  const themeFlipRaf2Ref = useRef<number | null>(null);
+
+  const clearThemeFlipTimers = useCallback(() => {
+    if (themeFlipTimerRef.current !== null) {
+      window.clearTimeout(themeFlipTimerRef.current);
+      themeFlipTimerRef.current = null;
+    }
+    if (themeFlipRaf1Ref.current !== null) {
+      window.cancelAnimationFrame(themeFlipRaf1Ref.current);
+      themeFlipRaf1Ref.current = null;
+    }
+    if (themeFlipRaf2Ref.current !== null) {
+      window.cancelAnimationFrame(themeFlipRaf2Ref.current);
+      themeFlipRaf2Ref.current = null;
+    }
+  }, []);
+
+  useEffect(() => clearThemeFlipTimers, [clearThemeFlipTimers]);
+
+  const triggerThemeFlipTransition = useCallback(
+    (nextThemeName: string, nextCustomTheme?: CustomTheme) => {
+      if (
+        typeof window !== 'undefined' &&
+        window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
+      ) {
+        return;
+      }
+      const curTheme = mapRef.current.theme || 'Grassland';
+      const curCustom = mapRef.current.customTheme;
+      if (curTheme === nextThemeName && curCustom?.name === nextCustomTheme?.name) {
+        return;
+      }
+      const canvas = canvasRef.current;
+      if (!canvas || canvas.width <= 0 || canvas.height <= 0) return;
+
+      clearThemeFlipTimers();
+
+      let dataUrl: string | null = null;
+      try {
+        dataUrl = canvas.toDataURL('image/png');
+      } catch {
+        dataUrl = null;
+      }
+
+      const prevPal = resolveSingleThemePalette(curTheme, curCustom, addonThemes);
+      const nextPal = resolveSingleThemePalette(
+        nextThemeName as ThemeType,
+        nextCustomTheme || curCustom,
+        addonThemes
+      );
+
+      const cellTarget = Math.max(
+        72,
+        Math.min(116, Math.round(Math.min(canvas.width, canvas.height) / 5.5))
+      );
+      const cols = Math.max(6, Math.min(12, Math.round(canvas.width / cellTarget)));
+      const rows = Math.max(4, Math.min(8, Math.round(canvas.height / cellTarget)));
+      const flipId = Date.now() + Math.random();
+
+      setThemeFlipOverlay({
+        id: flipId,
+        cols,
+        rows,
+        dataUrl,
+        fallbackBg: `linear-gradient(180deg, ${prevPal.skyTop}, ${prevPal.skyBottom})`,
+        accentColor: nextPal.accentColor || '#38bdf8',
+        flipping: false,
+      });
+
+      themeFlipRaf1Ref.current = window.requestAnimationFrame(() => {
+        themeFlipRaf2Ref.current = window.requestAnimationFrame(() => {
+          setThemeFlipOverlay((prev) =>
+            prev && prev.id === flipId ? { ...prev, flipping: true } : prev
+          );
+        });
+      });
+
+      const totalMs = (cols + rows - 2) * 28 + 440;
+      themeFlipTimerRef.current = window.setTimeout(() => {
+        setThemeFlipOverlay((prev) => (prev && prev.id === flipId ? null : prev));
+        themeFlipTimerRef.current = null;
+      }, totalMs);
+    },
+    [addonThemes, clearThemeFlipTimers]
+  );
+
+  triggerThemeFlipRef.current = triggerThemeFlipTransition;
 
   const selectedElement = map.elements.find((e) => e.id === selectedElemId);
   const selectedElemIdRef = useRef<string | null>(selectedElemId);
@@ -5235,6 +5354,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     { name: 'Cyber', color: '#22d3ee' },
     { name: 'Underground', color: '#a8a29e' },
     { name: 'Cosmic', color: '#a855f7' },
+    { name: 'New World', color: '#ec4899' },
     { name: 'Paper', color: '#cbd5e1' },
   ];
 
@@ -5245,12 +5365,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     sounds.playClick();
     const isBuiltin = (BUILTIN_THEME_NAMES as readonly string[]).includes(chosen);
     if (isBuiltin) {
+      triggerThemeFlipTransition(chosen, undefined);
       setMap((prev) => ({ ...prev, theme: chosen as ThemeType, customTheme: undefined }));
       emitMetaPatch({ theme: chosen as ThemeType, customTheme: undefined });
     } else {
       const matchedAddonTheme = addonThemes.find((at) => at.name === chosen);
       const resolvedCustom =
         matchedAddonTheme || (mapRef.current.customTheme?.name === chosen ? mapRef.current.customTheme : undefined);
+      triggerThemeFlipTransition(chosen, resolvedCustom);
       setMap((prev) => ({
         ...prev,
         theme: chosen as ThemeType,
@@ -6130,7 +6252,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                 : 'border-white/12 bg-white/[0.06] hover:bg-white/[0.14]'
                             }`}
                           >
-                            <ElementThumbnail type={item.type} customImg={item.customImg} size={28} />
+                            <ElementThumbnail type={item.type} customImg={item.customImg} size={28} themePalette={activeEditorThemePalette} />
                           </button>
                         );
                       })}
@@ -6170,7 +6292,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                   : 'border-white/12 bg-white/[0.06] hover:bg-white/[0.14]'
                               }`}
                             >
-                              <ElementThumbnail type={item.type} customImg={item.customImg} size={28} />
+                              <ElementThumbnail type={item.type} customImg={item.customImg} size={28} themePalette={activeEditorThemePalette} />
                             </button>
                           );
                         })}
@@ -6209,7 +6331,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                 : 'border-white/12 bg-white/[0.06] hover:bg-white/[0.14]'
                             }`}
                           >
-                            <ElementThumbnail type={item.type} customImg={item.customImg} size={26} />
+                            <ElementThumbnail type={item.type} customImg={item.customImg} size={26} themePalette={activeEditorThemePalette} />
                           </button>
                         );
                       })}
@@ -6246,7 +6368,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                   : 'border-white/12 bg-white/[0.06] hover:bg-white/[0.14]'
                               }`}
                             >
-                              <ElementThumbnail type={item.type} customImg={item.customImg} size={26} />
+                              <ElementThumbnail type={item.type} customImg={item.customImg} size={26} themePalette={activeEditorThemePalette} />
                             </button>
                           );
                         })}
@@ -6389,7 +6511,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                     : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.1] text-neutral-200'
                                 }`}
                               >
-                                <ElementThumbnail type={item.type} customImg={item.customImg} size={22} />
+                                <ElementThumbnail type={item.type} customImg={item.customImg} size={22} themePalette={activeEditorThemePalette} />
                                 <div className="flex-1 min-w-0">
                                   <div className="text-[11px] font-bold truncate">{item.label}</div>
                                 </div>
@@ -6471,7 +6593,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                               : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.1] text-neutral-200'
                                           }`}
                                         >
-                                          <ElementThumbnail type={item.type} customImg={item.customImg} size={20} />
+                                          <ElementThumbnail type={item.type} customImg={item.customImg} size={20} themePalette={activeEditorThemePalette} />
                                           <div className="flex-1 min-w-0">
                                             <div className="text-[11px] font-bold truncate">{item.label}</div>
                                           </div>
@@ -6565,7 +6687,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                                 : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.1] text-neutral-200'
                                             }`}
                                           >
-                                            <ElementThumbnail type={item.type} customImg={item.customImg} size={20} />
+                                            <ElementThumbnail type={item.type} customImg={item.customImg} size={20} themePalette={activeEditorThemePalette} />
                                             <div className="flex-1 min-w-0">
                                               <div className="text-[11px] font-bold truncate">{item.label}</div>
                                             </div>
@@ -6746,7 +6868,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                 <>
                   <div className="flex items-center justify-between pb-2 border-b border-neutral-800">
                     <span className="text-xs font-bold text-white uppercase tracking-wider flex items-center gap-2">
-                      <ElementThumbnail type={selectedElement.type} customImg={selectedElement.customImg} size={22} />
+                      <ElementThumbnail type={selectedElement.type} customImg={selectedElement.customImg} size={22} themePalette={activeEditorThemePalette} />
                       <span>{selectedElement.customName || selectedElement.type}</span>
                     </span>
                     <button
@@ -9620,12 +9742,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     const chosen = e.target.value;
                     const isBuiltin = (BUILTIN_THEME_NAMES as readonly string[]).includes(chosen);
                     if (isBuiltin) {
+                      triggerThemeFlipTransition(chosen, undefined);
                       setMap((prev) => ({ ...prev, theme: chosen as ThemeType, customTheme: undefined }));
                       emitMetaPatch({ theme: chosen as ThemeType, customTheme: undefined });
                     } else {
                       const matchedAddonTheme = addonThemes.find((at) => at.name === chosen);
                       const resolvedCustom =
                         matchedAddonTheme || (mapRef.current.customTheme?.name === chosen ? mapRef.current.customTheme : undefined);
+                      triggerThemeFlipTransition(chosen, resolvedCustom);
                       setMap((prev) => ({
                         ...prev,
                         theme: chosen as ThemeType,
@@ -9644,6 +9768,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   <option value="Halloween">Halloween (Spooky Midnight & Harvest Moon)</option>
                   <option value="Christmas">Christmas (Snowy Winter & Pine Forest)</option>
                   <option value="Cosmic">Cosmic (Nebula Sky & Twinkling Stars)</option>
+                  <option value="New World">New World (Cosmic Pink & Purple Planet)</option>
                   <option value="Paper">Paper (Sketchbook & Pencil Art)</option>
                   {map.customTheme &&
                     !(BUILTIN_THEME_NAMES as readonly string[]).includes(map.customTheme.name) && (
@@ -10422,6 +10547,67 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             style={{ cursor: cursorPickMode ? 'crosshair' : canvasCursor, touchAction: 'none' }}
             className="w-full h-full block touch-none focus:outline-none"
           />
+
+          {themeFlipOverlay && (
+            <div
+              key={themeFlipOverlay.id}
+              aria-hidden="true"
+              style={{
+                display: 'grid',
+                gridTemplateColumns: `repeat(${themeFlipOverlay.cols}, 1fr)`,
+                gridTemplateRows: `repeat(${themeFlipOverlay.rows}, 1fr)`,
+                perspective: '900px',
+              }}
+              className="absolute inset-0 pointer-events-none z-25 overflow-hidden"
+            >
+              {Array.from(
+                { length: themeFlipOverlay.rows * themeFlipOverlay.cols },
+                (_, idx) => {
+                  const r = Math.floor(idx / themeFlipOverlay.cols);
+                  const c = idx % themeFlipOverlay.cols;
+                  const delayMs = (r + c) * 28;
+                  const bgPosX =
+                    themeFlipOverlay.cols > 1
+                      ? `${(c / (themeFlipOverlay.cols - 1)) * 100}%`
+                      : '0%';
+                  const bgPosY =
+                    themeFlipOverlay.rows > 1
+                      ? `${(r / (themeFlipOverlay.rows - 1)) * 100}%`
+                      : '0%';
+                  return (
+                    <div
+                      key={`${r}_${c}`}
+                      style={{
+                        transformStyle: 'preserve-3d',
+                        transformOrigin: 'center center',
+                        transitionProperty: 'transform, opacity',
+                        transitionDuration: '380ms',
+                        transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',
+                        transitionDelay: `${delayMs}ms`,
+                        transform: themeFlipOverlay.flipping
+                          ? 'rotateY(98deg) rotateX(-12deg) scale(0.84)'
+                          : 'rotateY(0deg) rotateX(0deg) scale(1)',
+                        opacity: themeFlipOverlay.flipping ? 0 : 1,
+                        backgroundImage: themeFlipOverlay.dataUrl
+                          ? `url(${themeFlipOverlay.dataUrl})`
+                          : themeFlipOverlay.fallbackBg,
+                        backgroundSize: themeFlipOverlay.dataUrl
+                          ? `${themeFlipOverlay.cols * 100}% ${themeFlipOverlay.rows * 100}%`
+                          : '100% 100%',
+                        backgroundPosition: themeFlipOverlay.dataUrl
+                          ? `${bgPosX} ${bgPosY}`
+                          : '0% 0%',
+                        backgroundRepeat: 'no-repeat',
+                        boxShadow: themeFlipOverlay.flipping
+                          ? `inset 0 0 14px ${themeFlipOverlay.accentColor}55`
+                          : 'inset 0 0 0 1px rgba(255,255,255,0.12)',
+                      }}
+                    />
+                  );
+                }
+              )}
+            </div>
+          )}
 
           {cursorPickMode && (
             <div className="pointer-events-auto absolute top-4 left-1/2 -translate-x-1/2 z-30 flex items-center gap-3 px-4 py-2 rounded-2xl backdrop-blur-2xl bg-slate-950/55 border border-sky-300/45 shadow-2xl text-xs font-bold text-white">
@@ -11498,6 +11684,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                       type={targetElem.type}
                       customImg={targetElem.customImg || targetPreset?.customImg}
                       size={18}
+                      themePalette={activeEditorThemePalette}
                     />
                     <span className="text-xs font-black text-white truncate">
                       {targetElem.customName || targetPreset?.label || targetElem.type}
