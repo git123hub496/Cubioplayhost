@@ -1,3 +1,4 @@
 public/downloads/*.bat -text
 public/downloads/*.sh text eol=lf
 public/downloads/*.command text eol=lf
+
