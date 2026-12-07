@@ -399,6 +399,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     { name: 'Halloween', dot: '#f97316' },
     { name: 'Christmas', dot: '#38bdf8' },
     { name: 'Cosmic', dot: '#a855f7' },
+    { name: 'Paper', dot: '#cbd5e1' },
   ];
 
   const isCustomMapTheme = (m: GameMap) =>

@@ -25,6 +25,7 @@ import {
   WorldRecordClaimResult,
 } from '../types';
 import { DEFAULT_MAPS } from './defaultMaps';
+import { getPaperWhiteLevelNumber, getPaperWhiteMapByLevel } from './paperWhiteCampaign';
 import {
   censorMapTitleForDisplay,
   isCensoredMapTitle,
@@ -1107,6 +1108,11 @@ export async function fetchMapForEdit(id: string): Promise<EditAccessResult> {
 export async function fetchMapById(id: string, _allowCollabAccess = false): Promise<GameMap | null> {
   const candidatesIds = getMapIdCandidates(id);
   const cleanId = candidatesIds[0] || id;
+  const pwLevel = getPaperWhiteLevelNumber(cleanId);
+  if (pwLevel !== null) {
+    const pwMap = getPaperWhiteMapByLevel(pwLevel);
+    if (pwMap) return pwMap;
+  }
   const targetCodeLower = extractMapCode(cleanId).toLowerCase();
   const matchesMapId = (m: GameMap) =>
     m.id.toLowerCase() === cleanId.toLowerCase() ||

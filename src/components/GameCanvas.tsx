@@ -91,6 +91,29 @@ import {
   ParticleEmitterDir,
 } from '../services/extraElementsRenderer';
 import {
+  drawPaperAvatar,
+  drawPaperBrickBlock,
+  drawPaperCheckpoint,
+  drawPaperCoin,
+  drawPaperContourOverlay,
+  drawPaperCrate,
+  drawPaperGirderBlock,
+  drawPaperGoalStand,
+  drawPaperGroundOrGrass,
+  drawPaperIceOrGlassBlock,
+  drawPaperMetalBlock,
+  drawPaperPet,
+  drawPaperPillarElement,
+  drawPaperPlatform,
+  drawPaperScaffoldBlock,
+  drawPaperSlimeBlock,
+  drawPaperSpikes,
+  drawPaperSpring,
+  drawPaperStoneBlock,
+  drawPaperVictorySketchOverlay,
+  drawPaperWoodBlock,
+} from '../services/paperStyleRenderer';
+import {
   drawBrittleIceCrumble,
   drawSantaHatOverlay,
   drawChristmasVariantElement,
@@ -2688,6 +2711,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       'Christmas',
       'Thanksgiving',
       'Cosmic',
+      'Paper',
     ];
     let theme = liveMap.theme || 'Grassland';
     let activeCustomTheme =
@@ -3261,6 +3285,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let lastTime: number | null = null;
     let currentDeaths = 0;
     let gameCleared = false;
+    let paperVictorySketch: { active: boolean; startMs: number; durationMs: number } = {
+      active: false,
+      startMs: 0,
+      durationMs: 1450,
+    };
     let timeSinceSpawnSec = 0;
     let respawnGraceTimer = 0;
     const spawnCampingKills = new Map<string, number>();
@@ -4541,12 +4570,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       gameCleared = true;
       sounds.playVictory();
 
-      // Confetti burst
+      const winPalette = getThemePaletteAtX(
+        theme,
+        activeCustomTheme,
+        liveMap.themeZones,
+        player.x + player.width * 0.5,
+        addonThemes
+      );
+      const isPaperWin = winPalette.name === 'Paper';
+
+      // Confetti burst (monochrome paper scraps in Paper theme)
       confetti({
         particleCount: 120,
         spread: 80,
         origin: { y: 0.6 },
-        colors: ['#38bdf8', '#4ade80', '#facc15', '#fb923c', '#f43f5e', '#a855f7'],
+        colors: isPaperWin
+          ? ['#ffffff', '#e5e7eb', '#9ca3af', '#4b5563', '#111827']
+          : ['#38bdf8', '#4ade80', '#facc15', '#fb923c', '#f43f5e', '#a855f7'],
       });
 
       const clearTime = Math.floor(performance.now() - startTime);
@@ -4558,12 +4598,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ts: Date.now(),
         });
       }
+
+      if (isPaperWin) {
+        paperVictorySketch = {
+          active: true,
+          startMs: performance.now(),
+          durationMs: 1450,
+        };
+      }
+
       setTimeout(() => {
         onVictoryRef.current(clearTime, currentDeaths, {
           starCoinsCollected: collectedStarCoins.size,
           starCoinsTotal: starCoinTotal,
         });
-      }, 700);
+      }, isPaperWin ? 1520 : 700);
     };
 
     const triggerPartyRaceVictory = () => {
@@ -5527,6 +5576,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         prevGamepadRestart = false;
         prevGamepadMute = false;
         prevGamepadNextMap = false;
+      }
+
+      if (paperVictorySketch.active) {
+        return;
       }
 
       // Handle Death State & Respawn
@@ -10908,12 +10961,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       ctx.translate(-Math.round(camera.x), -Math.round(camera.y));
 
+      const isPaperAtX = (worldX: number): boolean => {
+        if (singleThemePal) return singleThemePal.name === 'Paper';
+        return (
+          getThemePaletteAtX(
+            theme,
+            activeCustomTheme,
+            liveMap.themeZones,
+            worldX,
+            addonThemes
+          ).name === 'Paper'
+        );
+      };
+
       // 2. Render Map Elements
       for (const elem of elements) {
         if (enemyTypesSet.has(elem.type) || hiddenElementIds.has(elem.id)) continue;
         // Triggers, Fog Zones (composited later), and Crates (rendered from runtimeCrates)
         if (elem.type === 'trigger' || elem.type === 'fogzone' || elem.type === 'crate') continue;
         if (!isElemInViewport(elem)) continue;
+        const elemIsPaper = isPaperAtX(elem.x + elem.width * 0.5);
         if (elem.christmasVariant && !elem.pluginId && !elem.customImg) {
           if (elem.type === 'coin' && collectedCoins.has(elem.id)) continue;
           if (elem.type === 'starcoin' && collectedStarCoins.has(elem.id)) continue;
@@ -10921,8 +10988,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (elem.type === 'invisibilitytoken' && collectedInvisTokens.has(elem.id)) continue;
           if (elem.type === 'lockeddoor' && unlockedDoorIds.has(elem.id) && !doorUnlockAnim.has(elem.id)) continue;
           const dpC = dynamicPlatformById.get(elem.id);
-          if (
-            drawChristmasVariantElement(ctx, elem, {
+          const prevXmasFilter = ctx.filter;
+          if (elemIsPaper && 'filter' in ctx) {
+            ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.14)';
+          }
+          const drewXmas = drawChristmasVariantElement(ctx, elem, {
               animSec,
               collapseState: dpC?.collapseState,
               shakeOffsetX: dpC?.shakeOffsetX,
@@ -10946,13 +11016,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               isOpened: openedChestIds.has(elem.id),
               totalCoins: coinCount,
               collectedCoins: collectedCoins.size,
-            })
-          ) {
+            });
+          if (elemIsPaper && 'filter' in ctx) {
+            ctx.filter = prevXmasFilter;
+          }
+          if (drewXmas) {
             continue;
           }
         }
         // Ground & Grass (smoothly blended across multi-theme fade zones, fast-pathed when single theme)
         if (elem.type === 'ground' || elem.type === 'grass') {
+          if (elemIsPaper) {
+            drawPaperGroundOrGrass(ctx, elem, simplifyDetail);
+            continue;
+          }
           ctx.fillStyle = singleThemePal
             ? singleThemePal.groundColor
             : getBlendedHorizontalFill(
@@ -11052,6 +11129,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (elem.type === 'platform' || elem.type === 'movingplatform') {
           const dpState = dynamicPlatformById.get(elem.id);
           const isMovingPlat = elem.type === 'movingplatform' || Boolean(elem.moving);
+          if (elemIsPaper) {
+            drawPaperPlatform(ctx, elem, {
+              isMoving: isMovingPlat,
+              axis: elem.moveAxis || 'horizontal',
+              range: elem.moveRange,
+              initialX: dpState?.initialX,
+              initialY: dpState?.initialY,
+            });
+            continue;
+          }
           if (isMovingPlat && dpState) {
             const range = Math.max(16, elem.moveRange ?? 120);
             const axis = elem.moveAxis || 'horizontal';
@@ -11154,6 +11241,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Falling Platform
         if (elem.type === 'fallingplatform') {
           const dpState = dynamicPlatformById.get(elem.id);
+          if (elemIsPaper) {
+            drawPaperPlatform(ctx, elem, {
+              isBroken: dpState?.collapseState === 'broken',
+              isShaking: dpState?.collapseState === 'shaking',
+              initialX: dpState?.initialX,
+              initialY: dpState?.initialY,
+              shakeX: dpState?.shakeOffsetX,
+              shakeY: dpState?.shakeOffsetY,
+              opacity: dpState?.opacity,
+            });
+            continue;
+          }
           if (dpState && dpState.collapseState === 'broken') {
             ctx.save();
             ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)';
@@ -11194,6 +11293,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Crumble Tile
         if (elem.type === 'crumble') {
           const dpState = dynamicPlatformById.get(elem.id);
+          if (elemIsPaper && elem.crumbleSkin !== 'brittle_ice') {
+            drawPaperPlatform(ctx, elem, {
+              isBroken: dpState?.collapseState === 'broken',
+              isShaking: dpState?.collapseState === 'shaking',
+              initialX: dpState?.initialX,
+              initialY: dpState?.initialY,
+              shakeX: dpState?.shakeOffsetX,
+              shakeY: dpState?.shakeOffsetY,
+            });
+            continue;
+          }
           if (elem.crumbleSkin === 'brittle_ice') {
             drawBrittleIceCrumble(
               ctx,
@@ -11243,6 +11353,36 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.strokeRect(elem.x + dxS, elem.y + dyS, elem.width, elem.height);
             ctx.restore();
           }
+        }
+
+        const isAuxiliaryPaperBlock =
+          elemIsPaper &&
+          elem.type !== 'ground' &&
+          elem.type !== 'grass' &&
+          elem.type !== 'platform' &&
+          elem.type !== 'movingplatform' &&
+          elem.type !== 'fallingplatform' &&
+          elem.type !== 'crumble' &&
+          elem.type !== 'wood' &&
+          elem.type !== 'brick' &&
+          elem.type !== 'metal' &&
+          elem.type !== 'stone' &&
+          elem.type !== 'girder' &&
+          elem.type !== 'scaffold' &&
+          elem.type !== 'pillar' &&
+          elem.type !== 'ice' &&
+          elem.type !== 'glassblock' &&
+          elem.type !== 'slime' &&
+          elem.type !== 'spike' &&
+          elem.type !== 'spring' &&
+          elem.type !== 'coin' &&
+          elem.type !== 'checkpoint' &&
+          elem.type !== 'flag' &&
+          elem.type !== 'text' &&
+          elem.type !== 'arrow';
+        const prevPaperFilter = ctx.filter;
+        if (isAuxiliaryPaperBlock && 'filter' in ctx) {
+          ctx.filter = 'grayscale(1) contrast(1.24) brightness(1.14)';
         }
 
         // Gravity Pipe
@@ -11376,7 +11516,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Ice Block
         if (elem.type === 'ice') {
-          drawIceBlock(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
+          if (elemIsPaper) {
+            drawPaperIceOrGlassBlock(ctx, elem, true);
+          } else {
+            drawIceBlock(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
+          }
         }
 
         // Extra Base Built-In Elements
@@ -11384,28 +11528,60 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           drawConveyorBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec);
         }
         if (elem.type === 'glassblock') {
-          drawGlassBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          if (elemIsPaper) {
+            drawPaperIceOrGlassBlock(ctx, elem, false);
+          } else {
+            drawGlassBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          }
         }
         if (elem.type === 'metal') {
-          drawMetalBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          if (elemIsPaper) {
+            drawPaperMetalBlock(ctx, elem);
+          } else {
+            drawMetalBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          }
         }
         if (elem.type === 'brick') {
-          drawBrickBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          if (elemIsPaper) {
+            drawPaperBrickBlock(ctx, elem);
+          } else {
+            drawBrickBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          }
         }
         if (elem.type === 'wood') {
-          drawWoodBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          if (elemIsPaper) {
+            drawPaperWoodBlock(ctx, elem);
+          } else {
+            drawWoodBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          }
         }
         if (elem.type === 'stone') {
-          drawStoneBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          if (elemIsPaper) {
+            drawPaperStoneBlock(ctx, elem);
+          } else {
+            drawStoneBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          }
         }
         if (elem.type === 'girder') {
-          drawGirderBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          if (elemIsPaper) {
+            drawPaperGirderBlock(ctx, elem);
+          } else {
+            drawGirderBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          }
         }
         if (elem.type === 'scaffold') {
-          drawScaffoldBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          if (elemIsPaper) {
+            drawPaperScaffoldBlock(ctx, elem);
+          } else {
+            drawScaffoldBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          }
         }
         if (elem.type === 'pillar') {
-          drawPillarElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          if (elemIsPaper) {
+            drawPaperPillarElement(ctx, elem);
+          } else {
+            drawPillarElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
+          }
         }
         if (elem.type === 'particleemitter' && elem.emitterHiddenInPlay === false) {
           drawParticleEmitterElement(ctx, elem.x, elem.y, elem.width, elem.height, {
@@ -11431,16 +11607,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Slime Block
         if (elem.type === 'slime') {
-          drawSlimeBlock(
-            ctx,
-            elem.x,
-            elem.y,
-            elem.width,
-            elem.height,
-            elem.color,
-            animSec,
-            slimeWobbleMap.get(elem.id) || 0
-          );
+          if (elemIsPaper) {
+            drawPaperSlimeBlock(ctx, elem, animSec, slimeWobbleMap.get(elem.id)?.strength ?? 0);
+          } else {
+            drawSlimeBlock(
+              ctx,
+              elem.x,
+              elem.y,
+              elem.width,
+              elem.height,
+              elem.color,
+              animSec,
+              slimeWobbleMap.get(elem.id) || 0
+            );
+          }
         }
 
         // Beat Block
@@ -11680,6 +11860,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Spikes
         if (elem.type === 'spike') {
+          if (elemIsPaper) {
+            drawPaperSpikes(ctx, elem);
+          } else {
           const dir = elem.spikeDir || 'up';
           const spikeCount = Math.max(1, Math.round(dir === 'up' || dir === 'down' ? elem.width / 16 : elem.height / 16));
           const step = (dir === 'up' || dir === 'down' ? elem.width : elem.height) / spikeCount;
@@ -11728,6 +11911,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.fill();
             ctx.fillStyle = '#cbd5e1';
           }
+          }
         }
 
         // Lava
@@ -11757,27 +11941,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Springs
         if (elem.type === 'spring') {
-          // Metal base plate
-          ctx.fillStyle = '#475569';
-          ctx.fillRect(elem.x + 2, elem.y + elem.height - 6, elem.width - 4, 6);
+          if (elemIsPaper) {
+            drawPaperSpring(ctx, elem);
+          } else {
+            // Metal base plate
+            ctx.fillStyle = '#475569';
+            ctx.fillRect(elem.x + 2, elem.y + elem.height - 6, elem.width - 4, 6);
 
-          // Coiled spring
-          ctx.strokeStyle = '#e2e8f0';
-          ctx.lineWidth = 3;
-          ctx.beginPath();
-          ctx.moveTo(elem.x + 8, elem.y + elem.height - 6);
-          ctx.lineTo(elem.x + elem.width - 8, elem.y + elem.height - 12);
-          ctx.lineTo(elem.x + 8, elem.y + elem.height - 18);
-          ctx.lineTo(elem.x + elem.width - 8, elem.y + 8);
-          ctx.stroke();
+            // Coiled spring
+            ctx.strokeStyle = '#e2e8f0';
+            ctx.lineWidth = 3;
+            ctx.beginPath();
+            ctx.moveTo(elem.x + 8, elem.y + elem.height - 6);
+            ctx.lineTo(elem.x + elem.width - 8, elem.y + elem.height - 12);
+            ctx.lineTo(elem.x + 8, elem.y + elem.height - 18);
+            ctx.lineTo(elem.x + elem.width - 8, elem.y + 8);
+            ctx.stroke();
 
-          // Red bouncy pad top
-          ctx.fillStyle = '#ef4444';
-          ctx.fillRect(elem.x + 4, elem.y + 2, elem.width - 8, 8);
+            // Red bouncy pad top
+            ctx.fillStyle = '#ef4444';
+            ctx.fillRect(elem.x + 4, elem.y + 2, elem.width - 8, 8);
+          }
         }
 
         // Coins (Rotating Star)
         if (elem.type === 'coin' && !collectedCoins.has(elem.id)) {
+          if (elemIsPaper) {
+            drawPaperCoin(ctx, elem, animSec);
+          } else {
           const coinPhase = (performance.now() * 0.004) % (Math.PI * 2);
           const cx = elem.x + elem.width / 2;
           const cy = elem.y + elem.height / 2 + Math.sin(coinPhase * 2) * 3;
@@ -11814,6 +12005,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.fill();
 
           ctx.restore();
+          }
         }
 
         // Big Star Coins
@@ -11833,16 +12025,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Checkpoint Flag (hidden/locked style in hardcore mode)
         if (elem.type === 'checkpoint') {
           const isReached = reachedCheckpoints.has(elem.id);
-          ctx.fillStyle = activeGameMode === 'hardcore' ? '#475569' : '#64748b';
-          ctx.fillRect(elem.x + 6, elem.y, 4, elem.height);
-          ctx.fillStyle =
-            activeGameMode === 'hardcore' ? '#334155' : isReached ? '#22c55e' : '#94a3b8';
-          ctx.beginPath();
-          ctx.moveTo(elem.x + 10, elem.y + 4);
-          ctx.lineTo(elem.x + elem.width, elem.y + 16);
-          ctx.lineTo(elem.x + 10, elem.y + 28);
-          ctx.closePath();
-          ctx.fill();
+          if (elemIsPaper) {
+            drawPaperCheckpoint(ctx, elem, isReached);
+          } else {
+            ctx.fillStyle = activeGameMode === 'hardcore' ? '#475569' : '#64748b';
+            ctx.fillRect(elem.x + 6, elem.y, 4, elem.height);
+            ctx.fillStyle =
+              activeGameMode === 'hardcore' ? '#334155' : isReached ? '#22c55e' : '#94a3b8';
+            ctx.beginPath();
+            ctx.moveTo(elem.x + 10, elem.y + 4);
+            ctx.lineTo(elem.x + elem.width, elem.y + 16);
+            ctx.lineTo(elem.x + 10, elem.y + 28);
+            ctx.closePath();
+            ctx.fill();
+          }
         }
 
         // Checkered Flag (Or Coin Vault in coin_hunt mode) / Explicit Coin Vault
@@ -11865,6 +12061,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               vaultOpen,
               performance.now() * 0.001
             );
+          } else if (elemIsPaper) {
+            drawPaperGoalStand(ctx, elem, animSec);
           } else {
             // Silver flagpole
             ctx.fillStyle = '#e2e8f0';
@@ -11961,6 +12159,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           );
           drawAdaptiveProp(ctx, elem, propPal, animSec);
         }
+
+        if (isAuxiliaryPaperBlock) {
+          if ('filter' in ctx) {
+            ctx.filter = prevPaperFilter;
+          }
+          if (
+            elem.type === 'conveyor' ||
+            elem.type === 'beatblock' ||
+            elem.type === 'bridgeblock' ||
+            elem.type === 'bouncewall' ||
+            elem.type === 'boostpad' ||
+            elem.type === 'lockeddoor' ||
+            elem.type === 'gravitypipe' ||
+            elem.type === 'trapdoor' ||
+            elem.type === 'spawner' ||
+            elem.type === 'chest'
+          ) {
+            drawPaperContourOverlay(ctx, elem.x, elem.y, elem.width, elem.height, elem.id);
+          }
+        }
       }
 
       // Render decorative Halloween pumpkins and glowing jack-o'-lanterns on top of grass in Halloween zones (pass-through)
@@ -11993,6 +12211,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const decorPulse = performance.now() * 0.003;
       for (const elem of elements) {
         if (!isElemInViewport(elem)) continue;
+        const decorPaper = isPaperAtX(elem.x + elem.width * 0.5);
+        const prevDecorFilter = ctx.filter;
+        if (decorPaper && 'filter' in ctx) ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
         if (elem.type === 'pumpkin') {
           drawPumpkin(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
           if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
@@ -12000,11 +12221,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           drawJackOLantern(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
           if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         }
+        if (decorPaper && 'filter' in ctx) ctx.filter = prevDecorFilter;
       }
 
       // Render specifically placed Christmas & Thanksgiving props
       for (const elem of elements) {
         if (!isElemInViewport(elem)) continue;
+        const holidayPaper = isPaperAtX(elem.x + elem.width * 0.5);
+        const prevHolFilter = ctx.filter;
+        if (holidayPaper && 'filter' in ctx) ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
         if (elem.type === 'snowman') {
           drawSnowman(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
           if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
@@ -12031,6 +12256,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           drawPumpkinPie(ctx, elem.x + elem.width / 2, py, elem.width);
           if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, py - elem.height, elem.width);
         }
+        if (holidayPaper && 'filter' in ctx) ctx.filter = prevHolFilter;
       }
 
       // Render Custom Add-on & Plugin Blocks (respecting plugin hide/show visibility)
@@ -12039,6 +12265,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (elem.behavior === 'coin' && collectedCoins.has(elem.id)) continue;
           const pluginInst = pluginInstanceById.get(elem.id);
           if (pluginInst && !pluginInst.visible) continue;
+          const addonPaper = isPaperAtX(elem.x + elem.width * 0.5);
+          const prevAddonFilter = ctx.filter;
+          if (addonPaper && 'filter' in ctx) ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
           try {
             const img = getCachedImage(elem.customImg);
             if (img.complete && img.naturalWidth > 0) {
@@ -12048,6 +12277,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
             }
           } catch {}
+          if (addonPaper && 'filter' in ctx) {
+            ctx.filter = prevAddonFilter;
+            drawPaperContourOverlay(ctx, elem.x, elem.y, elem.width, elem.height, elem.id);
+          }
         }
       }
 
@@ -12055,6 +12288,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const enemy of runtimeEnemies) {
         if (enemy.isSquished && enemy.squishTimer <= 0) continue;
         const squishRatio = enemy.isSquished ? Math.max(0.15, enemy.squishTimer / 45) : 1;
+        const enemyIsPaper = isPaperAtX(enemy.x + enemy.width * 0.5);
+        const prevEnFilter = ctx.filter;
+        if (enemyIsPaper && 'filter' in ctx) {
+          ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.08)';
+        }
         if (enemy.kind === 'chaser') {
           drawChaserEnemy(
             ctx,
@@ -12195,6 +12433,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const keyY = enemy.y - (enemy.hp < enemy.maxHp ? 21 : 12);
           drawPirateTreasureKey(ctx, enemy.x + enemy.width / 2, keyY, 0.72, animSec);
         }
+        if (enemyIsPaper) {
+          if ('filter' in ctx) {
+            ctx.filter = prevEnFilter;
+          }
+          if (!enemy.isSquished) {
+            drawPaperContourOverlay(ctx, enemy.x, enemy.y, enemy.width, enemy.height, enemy.id);
+          }
+        }
       }
 
       // Render Chest Raining Collectible Coins
@@ -12203,25 +12449,38 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const spin = Math.abs(Math.cos(animSec * 5 + rc.phase));
         const cx = rc.x + rc.radius;
         const cy = rc.y + rc.radius;
+        const rcPaper = isPaperAtX(cx);
         ctx.save();
         ctx.translate(cx, cy);
         ctx.scale(Math.max(0.25, spin), 1);
-        ctx.fillStyle = '#eab308';
+        ctx.fillStyle = rcPaper ? '#ffffff' : '#eab308';
         ctx.beginPath();
         ctx.arc(0, 0, rc.radius, 0, Math.PI * 2);
         ctx.fill();
-        ctx.fillStyle = '#fef08a';
-        ctx.beginPath();
-        ctx.arc(0, 0, rc.radius - 2.5, 0, Math.PI * 2);
-        ctx.fill();
-        ctx.fillStyle = '#ca8a04';
-        ctx.fillRect(-1.5, -3.5, 3, 7);
+        if (rcPaper) {
+          ctx.strokeStyle = '#111827';
+          ctx.lineWidth = 1.6;
+          ctx.stroke();
+          ctx.fillStyle = '#111827';
+          ctx.fillRect(-1.2, -3.5, 2.4, 7);
+        } else {
+          ctx.fillStyle = '#fef08a';
+          ctx.beginPath();
+          ctx.arc(0, 0, rc.radius - 2.5, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#ca8a04';
+          ctx.fillRect(-1.5, -3.5, 3, 7);
+        }
         ctx.restore();
       }
 
       // Render Turret & Dragon Breath Projectiles
       for (const bolt of enemyProjectiles) {
+        const boltPaper = isPaperAtX(bolt.x);
         ctx.save();
+        if (boltPaper && 'filter' in ctx) {
+          ctx.filter = 'grayscale(1) contrast(1.25) brightness(1.1)';
+        }
         if (bolt.kind === 'ice') {
           ctx.fillStyle = '#38bdf8';
           if (!simplifyDetail) {
@@ -12290,24 +12549,31 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       // Render Lava Bubbles
       for (const b of lavaBubbles) {
-        ctx.fillStyle = b.color || '#fef08a';
+        const bPaper = isPaperAtX(b.x);
+        ctx.fillStyle = bPaper ? '#e5e7eb' : (b.color || '#fef08a');
         ctx.beginPath();
         ctx.arc(b.x, b.y, b.radius, 0, Math.PI * 2);
         ctx.fill();
+        if (bPaper) {
+          ctx.strokeStyle = '#1f2937';
+          ctx.lineWidth = 1;
+          ctx.stroke();
+        }
       }
 
       // 3. Render Trail Particles
       for (let i = trailParticles.length - 1; i >= 0; i--) {
         const p = trailParticles[i];
+        const pPaper = isPaperAtX(p.x);
         ctx.save();
         ctx.globalAlpha = p.alpha;
-        ctx.fillStyle = p.color;
+        ctx.fillStyle = pPaper ? '#64748b' : p.color;
         if (p.shape === 'bubble') {
-          ctx.strokeStyle = p.color;
+          ctx.strokeStyle = pPaper ? '#1f2937' : p.color;
           ctx.lineWidth = 1.4;
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.size * 0.7, 0, Math.PI * 2);
-          ctx.fillStyle = 'rgba(224, 242, 254, 0.35)';
+          ctx.fillStyle = pPaper ? 'rgba(255, 255, 255, 0.55)' : 'rgba(224, 242, 254, 0.35)';
           ctx.fill();
           ctx.stroke();
         } else if (p.shape === 'heart') {
@@ -12345,11 +12611,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // 4. Render Active Particles
       for (let i = particles.length - 1; i >= 0; i--) {
         const p = particles[i];
+        const pPaper = isPaperAtX(p.x);
         ctx.save();
         ctx.globalAlpha = p.alpha;
-        ctx.fillStyle = p.color;
+        ctx.fillStyle = pPaper ? '#475569' : p.color;
         if (p.shape === 'bubble') {
-          ctx.strokeStyle = p.color;
+          ctx.strokeStyle = pPaper ? '#1f2937' : p.color;
           ctx.lineWidth = 1.4;
           ctx.beginPath();
           ctx.arc(p.x, p.y, p.size, 0, Math.PI * 2);
@@ -12407,21 +12674,37 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const drawSize = visSquare ? Math.max(4, scaleVisSize) : player.width;
         const drawW = visSquare ? drawSize : player.width;
         const drawH = visSquare ? drawSize : player.height;
-        drawCharacterAvatar(
-          ctx,
-          player.x + (player.width - drawW) / 2,
-          gravityDir === 1 ? player.y + player.height - drawH : player.y,
-          drawW,
-          drawH,
-          player.facing,
-          player.squashX,
-          player.squashY,
-          avatar,
-          undefined,
-          undefined,
-          gravityDir,
-          Boolean(partyRef.current || isCollabPlaytestRef.current)
-        );
+        const playerIsPaper = isPaperAtX(player.x + player.width * 0.5);
+        if (playerIsPaper) {
+          drawPaperAvatar(
+            ctx,
+            player.x + (player.width - drawW) / 2,
+            gravityDir === 1 ? player.y + player.height - drawH : player.y,
+            drawW,
+            drawH,
+            player.facing,
+            player.squashX,
+            player.squashY,
+            avatar,
+            gravityDir
+          );
+        } else {
+          drawCharacterAvatar(
+            ctx,
+            player.x + (player.width - drawW) / 2,
+            gravityDir === 1 ? player.y + player.height - drawH : player.y,
+            drawW,
+            drawH,
+            player.facing,
+            player.squashX,
+            player.squashY,
+            avatar,
+            undefined,
+            undefined,
+            gravityDir,
+            Boolean(partyRef.current || isCollabPlaytestRef.current)
+          );
+        }
         ctx.restore();
         if (invisTimer > 0) {
           ctx.save();
@@ -12439,32 +12722,46 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const pet of runtimePets) {
         const pcx = pet.x + pet.width / 2;
         const pcy = pet.y + pet.height / 2;
+        const petIsPaper = isPaperAtX(pcx);
         ctx.save();
         if (pet.recoverTimerMs > 0) {
           ctx.globalAlpha = 0.42;
         } else if (pet.hitFlashTimer > 0 && pet.hitFlashTimer % 4 < 2) {
           ctx.globalAlpha = 0.72;
         }
-        drawPetOnCanvas(
-          ctx,
-          pet.definition.id,
-          pcx,
-          pcy,
-          34,
-          pet.facing,
-          animSec,
-          pet.rollAngle
-        );
+        if (petIsPaper) {
+          drawPaperPet(
+            ctx,
+            pet.definition.id,
+            pcx,
+            pcy,
+            34,
+            pet.facing,
+            animSec,
+            pet.rollAngle
+          );
+        } else {
+          drawPetOnCanvas(
+            ctx,
+            pet.definition.id,
+            pcx,
+            pcy,
+            34,
+            pet.facing,
+            animSec,
+            pet.rollAngle
+          );
+        }
         ctx.restore();
 
         if (pet.recoverTimerMs > 0) {
           const pct = 1 - Math.min(1, pet.recoverTimerMs / 4000);
           ctx.save();
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.75)';
+          ctx.fillStyle = petIsPaper ? '#e5e7eb' : 'rgba(15, 23, 42, 0.75)';
           ctx.beginPath();
           ctx.roundRect(pcx - 14, pet.y - 10, 28, 4, 2);
           ctx.fill();
-          ctx.fillStyle = '#38bdf8';
+          ctx.fillStyle = petIsPaper ? '#1f2937' : '#38bdf8';
           ctx.beginPath();
           ctx.roundRect(pcx - 13.5, pet.y - 9.5, Math.max(2, 27 * pct), 3, 1.5);
           ctx.fill();
@@ -12472,11 +12769,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else if (pet.hp < pet.maxHp) {
           const pct = Math.max(0, Math.min(1, pet.hp / pet.maxHp));
           ctx.save();
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+          ctx.fillStyle = petIsPaper ? '#e5e7eb' : 'rgba(15, 23, 42, 0.78)';
           ctx.beginPath();
           ctx.roundRect(pcx - 14, pet.y - 10, 28, 4.5, 2);
           ctx.fill();
-          ctx.fillStyle = pct > 0.5 ? '#34d399' : pct > 0.25 ? '#facc15' : '#f87171';
+          ctx.fillStyle = petIsPaper
+            ? '#1f2937'
+            : pct > 0.5
+            ? '#34d399'
+            : pct > 0.25
+            ? '#facc15'
+            : '#f87171';
           ctx.beginPath();
           ctx.roundRect(pcx - 13.5, pet.y - 9.5, Math.max(2, 27 * pct), 3.5, 1.5);
           ctx.fill();
@@ -12486,14 +12789,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (controlSchemeRef.current === 'all' && petControlSlotRef.current === pet.slotIndex) {
           const tagY = pet.y - (pet.hp < pet.maxHp || pet.recoverTimerMs > 0 ? 18 : 11);
           ctx.save();
-          ctx.fillStyle = 'rgba(15, 23, 42, 0.76)';
-          ctx.strokeStyle = 'rgba(56, 189, 248, 0.7)';
+          ctx.fillStyle = petIsPaper ? '#ffffff' : 'rgba(15, 23, 42, 0.76)';
+          ctx.strokeStyle = petIsPaper ? '#111827' : 'rgba(56, 189, 248, 0.7)';
           ctx.lineWidth = 1;
           ctx.beginPath();
           ctx.roundRect(pcx - 13, tagY - 10, 26, 13, 5);
           ctx.fill();
           ctx.stroke();
-          ctx.fillStyle = '#e0f2fe';
+          ctx.fillStyle = petIsPaper ? '#111827' : '#e0f2fe';
           ctx.font = 'bold 9px sans-serif';
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
@@ -12555,21 +12858,36 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           pv.size += pv.v;
           const peerDraw = Math.max(4, pv.size);
           if (!peerDead && !peerInvisible) {
-            drawCharacterAvatar(
-              ctx,
-              peerX + (peerSize - peerDraw) / 2,
-              peerY + (peerSize - peerDraw),
-              peerDraw,
-              peerDraw,
-              peerFacing,
-              1,
-              1,
-              activePeerAvatar,
-              p.name || 'Player',
-              peerDone,
-              1,
-              true
-            );
+            if (isPaperAtX(peerX + peerSize * 0.5)) {
+              drawPaperAvatar(
+                ctx,
+                peerX + (peerSize - peerDraw) / 2,
+                peerY + (peerSize - peerDraw),
+                peerDraw,
+                peerDraw,
+                peerFacing,
+                1,
+                1,
+                activePeerAvatar,
+                1
+              );
+            } else {
+              drawCharacterAvatar(
+                ctx,
+                peerX + (peerSize - peerDraw) / 2,
+                peerY + (peerSize - peerDraw),
+                peerDraw,
+                peerDraw,
+                peerFacing,
+                1,
+                1,
+                activePeerAvatar,
+                p.name || 'Player',
+                peerDone,
+                1,
+                true
+              );
+            }
           }
         }
       }
@@ -12578,19 +12896,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const splitPeer = splitPeerRefHolder.current?.current;
       const splitMeta = splitPeerMetaRef.current;
       if (splitPeer && splitMeta && !splitPeer.isDead && !splitPeer.isInvisible) {
-        drawCharacterAvatar(
-          ctx,
-          splitPeer.x,
-          splitPeer.y,
-          30,
-          30,
-          splitPeer.faceRight ? 'right' : 'left',
-          1,
-          1,
-          splitMeta.avatar,
-          splitMeta.name,
-          splitPeer.finished
-        );
+        if (isPaperAtX(splitPeer.x + 15)) {
+          drawPaperAvatar(
+            ctx,
+            splitPeer.x,
+            splitPeer.y,
+            30,
+            30,
+            splitPeer.faceRight ? 'right' : 'left',
+            1,
+            1,
+            splitMeta.avatar,
+            1
+          );
+        } else {
+          drawCharacterAvatar(
+            ctx,
+            splitPeer.x,
+            splitPeer.y,
+            30,
+            30,
+            splitPeer.faceRight ? 'right' : 'left',
+            1,
+            1,
+            splitMeta.avatar,
+            splitMeta.name,
+            splitPeer.finished
+          );
+        }
       }
 
       // 6b. Render Live Collaborative Verifying Players & Editor Cursors
@@ -12612,21 +12945,25 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
           if (rc.mode === 'verifying') {
             if (!rDead) {
-              drawCharacterAvatar(
-                ctx,
-                rx,
-                ry,
-                30,
-                30,
-                rFacing,
-                1,
-                1,
-                peerAvatar,
-                `${rc.name || 'Player'} · Verifying`,
-                false,
-                1,
-                true
-              );
+              if (isPaperAtX(rx + 15)) {
+                drawPaperAvatar(ctx, rx, ry, 30, 30, rFacing, 1, 1, peerAvatar, 1);
+              } else {
+                drawCharacterAvatar(
+                  ctx,
+                  rx,
+                  ry,
+                  30,
+                  30,
+                  rFacing,
+                  1,
+                  1,
+                  peerAvatar,
+                  `${rc.name || 'Player'} · Verifying`,
+                  false,
+                  1,
+                  true
+                );
+              }
             }
           } else {
             // Editor cursor pointer & translucent blurred-style tag in world space
@@ -12675,12 +13012,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           continue;
         }
         const respawnAlpha = crate.fadeInTimer > 0 ? 1 - crate.fadeInTimer / 0.35 : 0;
-        if (crate.elem.christmasVariant) {
+        const cratePaper = isPaperAtX(crate.x + crate.width * 0.5);
+        if (cratePaper && !crate.elem.christmasVariant) {
+          drawPaperCrate(
+            ctx,
+            crate.x,
+            crate.y,
+            crate.width,
+            crate.height,
+            crate.id,
+            respawnAlpha > 0 ? 0.35 + respawnAlpha * 0.65 : 1
+          );
+        } else if (crate.elem.christmasVariant) {
+          const prevCFilter = ctx.filter;
+          if (cratePaper && 'filter' in ctx) ctx.filter = 'grayscale(1) contrast(1.22) brightness(1.12)';
           drawChristmasVariantElement(
             ctx,
             { ...crate.elem, x: crate.x, y: crate.y, width: crate.width, height: crate.height },
             { animSec }
           );
+          if (cratePaper && 'filter' in ctx) ctx.filter = prevCFilter;
         } else {
           drawPushableCrate(
             ctx,
@@ -12697,10 +13048,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // 7. Render Translucent Water / Swim Zones over submerged entities
       for (const elem of elements) {
         if (elem.type === 'water' && isElemInViewport(elem)) {
+          const waterPaper = isPaperAtX(elem.x + elem.width * 0.5);
+          const prevWFilter = ctx.filter;
+          if (waterPaper && 'filter' in ctx) {
+            ctx.filter = 'grayscale(1) contrast(1.18) brightness(1.18)';
+          }
           if (elem.christmasVariant) {
             drawChristmasVariantElement(ctx, elem, { animSec });
           } else {
             drawWaterZone(ctx, elem.x, elem.y, elem.width, elem.height, animSec, elem.color);
+          }
+          if (waterPaper && 'filter' in ctx) {
+            ctx.filter = prevWFilter;
           }
         }
       }
@@ -12898,6 +13257,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
           ctx.restore();
         }
+      }
+
+      if (paperVictorySketch.active) {
+        const elapsedMs = performance.now() - paperVictorySketch.startMs;
+        const progress = Math.min(1, elapsedMs / Math.max(1, paperVictorySketch.durationMs));
+        drawPaperVictorySketchOverlay(
+          ctx,
+          canvas.width,
+          canvas.height,
+          elements,
+          progress,
+          liveMap.title
+        );
       }
     };
 

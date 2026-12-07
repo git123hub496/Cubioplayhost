@@ -201,7 +201,8 @@ export type BuiltinThemeType =
   | 'Halloween'
   | 'Christmas'
   | 'Thanksgiving'
-  | 'Cosmic';
+  | 'Cosmic'
+  | 'Paper';
 
 export type ThemeType = BuiltinThemeType | string;
 export type DifficultyType = 'Easy' | 'Normal' | 'Hard' | 'Insane';

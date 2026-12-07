@@ -34,6 +34,8 @@ import {
   Swords,
   Download,
   HelpCircle,
+  ArrowLeft,
+  Check,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -78,6 +80,11 @@ import {
   isOnlineNow,
 } from '../services/mapStorage';
 import { DEFAULT_MAPS } from '../services/defaultMaps';
+import {
+  PAPERWHITE_TOTAL_LEVELS,
+  getPaperWhiteLevels,
+  getPaperWhiteProgress,
+} from '../services/paperWhiteCampaign';
 import { getPetWallet, subscribePetWallet } from '../services/petService';
 import {
   PINNED_HOME_OPTIONS,
@@ -168,6 +175,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const [loadingRandomMaps, setLoadingRandomMaps] = useState(false);
 
   const [showLevelPicker, setShowLevelPicker] = useState(false);
+  const [levelPickerView, setLevelPickerView] = useState<'choice' | 'cubio' | 'paperwhite'>('choice');
+  const [pwRange, setPwRange] = useState<'all' | '1-20' | '21-40' | '41-60' | '61-80' | '81-100' | 'bosses'>('all');
+  const [pwSearch, setPwSearch] = useState('');
+  const [pwProgress, setPwProgress] = useState(() => getPaperWhiteProgress());
   const [showCreatePicker, setShowCreatePicker] = useState(false);
   const [showEditorChoice, setShowEditorChoice] = useState(false);
   const [editorInitialView, setEditorInitialView] = useState<'choice' | 'open' | 'gameai' | 'ai-options'>('choice');
@@ -194,11 +205,14 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   useEffect(() => {
     const syncEvent = () => setCubiomasCompleted(hasCompletedCubiomas2026());
     const syncFest = () => setCubiofestStatus(getCubiofestStatus());
+    const syncPw = () => setPwProgress(getPaperWhiteProgress());
     window.addEventListener('cag_cubiomas_update', syncEvent);
     window.addEventListener('cag_cubiofest_update', syncFest);
+    window.addEventListener('cag_paperwhite_progress_updated', syncPw);
     return () => {
       window.removeEventListener('cag_cubiomas_update', syncEvent);
       window.removeEventListener('cag_cubiofest_update', syncFest);
+      window.removeEventListener('cag_paperwhite_progress_updated', syncPw);
     };
   }, []);
 
@@ -368,6 +382,37 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
   const featuredShowcaseMaps = useMemo(() => cubioMaps.slice(0, 6), [cubioMaps]);
 
+  const paperWhiteLevels = useMemo(() => getPaperWhiteLevels(), []);
+  const paperWhiteClearedCount = useMemo(
+    () => Object.keys(pwProgress.clearedLevels).length,
+    [pwProgress]
+  );
+  const nextPaperWhiteLevel = useMemo(() => {
+    for (let i = 1; i <= PAPERWHITE_TOTAL_LEVELS; i++) {
+      if (!pwProgress.clearedLevels[i]) return paperWhiteLevels[i - 1];
+    }
+    return paperWhiteLevels[0];
+  }, [pwProgress, paperWhiteLevels]);
+
+  const filteredPaperWhiteLevels = useMemo(() => {
+    const q = pwSearch.trim().toLowerCase();
+    return paperWhiteLevels.filter((m, idx) => {
+      const lvlNum = idx + 1;
+      if (pwRange === 'bosses' && lvlNum % 10 !== 0) return false;
+      if (pwRange === '1-20' && (lvlNum < 1 || lvlNum > 20)) return false;
+      if (pwRange === '21-40' && (lvlNum < 21 || lvlNum > 40)) return false;
+      if (pwRange === '41-60' && (lvlNum < 41 || lvlNum > 60)) return false;
+      if (pwRange === '61-80' && (lvlNum < 61 || lvlNum > 80)) return false;
+      if (pwRange === '81-100' && (lvlNum < 81 || lvlNum > 100)) return false;
+      if (!q) return true;
+      return (
+        String(lvlNum).includes(q) ||
+        (m.title || '').toLowerCase().includes(q) ||
+        (m.description || '').toLowerCase().includes(q)
+      );
+    });
+  }, [paperWhiteLevels, pwRange, pwSearch]);
+
   const currentPinLabel = useMemo(
     () => PINNED_HOME_OPTIONS.find((opt) => opt.id === pinnedHome)?.label || 'Cubio Home',
     [pinnedHome]
@@ -414,6 +459,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
+        setLevelPickerView('choice');
         setShowLevelPicker(true);
       },
     },
@@ -766,6 +812,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                 type="button"
                 onClick={() => {
                   sounds.playClick();
+                  setLevelPickerView('choice');
                   setShowLevelPicker(true);
                 }}
                 className={`px-5 py-3 rounded-2xl ${primaryActionBtn} text-sm font-semibold flex items-center gap-2 shadow-sm transition cursor-pointer`}
@@ -1375,50 +1422,316 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
       {showLevelPicker && (
         <div className="fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-xl bg-[#1a0901]/65">
-          <div className="w-full max-w-3xl max-h-[84vh] overflow-y-auto rounded-3xl backdrop-blur-3xl bg-[#ffd9b3]/95 dark:bg-[#291002]/95 border border-[#ffaa55]/70 dark:border-[#9e4708]/60 p-6 shadow-xl space-y-4">
-            <div className="flex items-center justify-between">
-              <div className="flex items-center gap-2.5">
-                <DancingAvatar avatar={cubioAvatar} size={36} />
-                <div>
-                  <h2 className="text-lg font-bold">Choose a Cubio Level</h2>
-                  <p className="text-xs opacity-70">Select any featured Cubio level to play</p>
+          <div
+            className={`w-full ${
+              levelPickerView === 'paperwhite' ? 'max-w-5xl' : 'max-w-3xl'
+            } max-h-[86vh] overflow-y-auto rounded-3xl backdrop-blur-3xl ${
+              levelPickerView === 'paperwhite'
+                ? 'bg-white/75 dark:bg-zinc-900/75 border border-zinc-300/70 dark:border-zinc-700/70 text-zinc-900 dark:text-zinc-100'
+                : 'bg-[#ffd9b3]/80 dark:bg-[#291002]/80 border border-[#ffaa55]/65 dark:border-[#9e4708]/60'
+            } p-5 sm:p-6 shadow-2xl space-y-5`}
+          >
+            {levelPickerView === 'choice' && (
+              <>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <DancingAvatar avatar={cubioAvatar} size={38} />
+                    <div>
+                      <h2 className="text-lg font-bold">Play Cubio</h2>
+                      <p className="text-xs opacity-75">Choose between classic Cubio or Cubio PaperWhite</p>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setShowLevelPicker(false)}
+                    className="p-2 rounded-2xl backdrop-blur-xl bg-white/50 dark:bg-[#3b1803]/70 hover:bg-white/70 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
                 </div>
-              </div>
-              <button
-                type="button"
-                onClick={() => setShowLevelPicker(false)}
-                className="p-2 rounded-2xl bg-white/50 dark:bg-[#3b1803]/70 hover:bg-white/70 cursor-pointer"
-              >
-                <X className="w-4 h-4" />
-              </button>
-            </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-              {cubioMaps.map((m) => (
-                <button
-                  key={m.id}
-                  type="button"
-                  onClick={() => {
-                    setShowLevelPicker(false);
-                    onPlayMap(m);
-                  }}
-                  className="rounded-2xl backdrop-blur-xl bg-white/50 hover:bg-white/70 dark:bg-[#3b1803]/65 dark:hover:bg-[#4d2004]/80 border border-white/65 dark:border-[#9e4708]/45 p-3 flex items-center gap-3 text-left transition cursor-pointer"
-                >
-                  <div className="w-24 h-16 rounded-xl overflow-hidden shrink-0 border border-white/50">
-                    <MapThumbnail map={m} compact className="w-full h-full object-cover" />
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setLevelPickerView('cubio');
+                    }}
+                    className="group rounded-3xl backdrop-blur-2xl bg-white/50 hover:bg-white/75 dark:bg-[#3b1803]/65 dark:hover:bg-[#4d2004]/80 border border-white/70 dark:border-[#9e4708]/55 p-5 flex flex-col justify-between gap-4 text-left shadow-sm transition cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="p-3 rounded-2xl backdrop-blur-xl bg-[#ffc285]/70 dark:bg-[#291002]/75 border border-[#ffaa55]/60 dark:border-[#9e4708]/50">
+                        <DancingAvatar avatar={cubioAvatar} size={46} />
+                      </div>
+                      <span className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-[#ffa64d]/30 dark:bg-[#5c2705]/70 border border-[#ff9429]/50 text-[11px] font-bold">
+                        {cubioMaps.length} {cubioMaps.length === 1 ? 'Level' : 'Levels'}
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h3 className="text-xl font-black tracking-tight">Cubio</h3>
+                      <p className="text-xs opacity-75 leading-relaxed">
+                        Featured colorful Cubio showcase levels and official favorites.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-[#ffaa55]/35 dark:border-[#9e4708]/40">
+                      <span className="text-xs font-bold opacity-80">Featured Collection</span>
+                      <span className={`px-3 py-1.5 rounded-xl ${primaryActionBtn} text-xs font-bold flex items-center gap-1.5`}>
+                        <span>Open</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setLevelPickerView('paperwhite');
+                    }}
+                    className="group rounded-3xl backdrop-blur-2xl bg-white/75 hover:bg-white/95 dark:bg-zinc-900/70 dark:hover:bg-zinc-800/85 border border-zinc-400/60 dark:border-zinc-600/60 text-zinc-900 dark:text-zinc-100 p-5 flex flex-col justify-between gap-4 text-left shadow-sm transition cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="p-3 rounded-2xl backdrop-blur-xl bg-zinc-100/85 dark:bg-zinc-800/85 border border-zinc-400/70 dark:border-zinc-600/70 flex items-center justify-center w-[70px] h-[70px]">
+                        <Pencil className="w-7 h-7 text-zinc-800 dark:text-zinc-100" />
+                      </div>
+                      <span className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-zinc-900/10 dark:bg-white/10 border border-zinc-500/40 text-[11px] font-bold">
+                        {paperWhiteClearedCount} / {PAPERWHITE_TOTAL_LEVELS} Cleared
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h3 className="text-xl font-black tracking-tight">PaperWhite</h3>
+                      <p className="text-xs opacity-75 leading-relaxed">
+                        100 hand-drawn monochrome white, grey, and black pencil levels with bosses and obstacles.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-zinc-400/40 dark:border-zinc-600/40">
+                      <span className="text-xs font-bold opacity-80">100 Levels · 10 Bosses</span>
+                      <span className="px-3 py-1.5 rounded-xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 text-xs font-bold flex items-center gap-1.5">
+                        <span>All 100</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+                </div>
+              </>
+            )}
+
+            {levelPickerView === 'cubio' && (
+              <>
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setLevelPickerView('choice');
+                      }}
+                      className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-white/55 hover:bg-white/75 dark:bg-[#3b1803]/70 dark:hover:bg-[#4d2004]/85 border border-white/60 dark:border-[#9e4708]/50 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Back</span>
+                    </button>
+                    <div>
+                      <h2 className="text-lg font-bold">Choose a Cubio Level</h2>
+                      <p className="text-xs opacity-70">Select any featured Cubio level to play</p>
+                    </div>
                   </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-sm font-semibold truncate">{m.title}</p>
-                    <p className="text-[11px] opacity-70">
-                      {m.theme || 'Grassland'} · {m.difficulty || 'Normal'}
-                    </p>
+                  <button
+                    type="button"
+                    onClick={() => setShowLevelPicker(false)}
+                    className="p-2 rounded-2xl backdrop-blur-xl bg-white/50 dark:bg-[#3b1803]/70 hover:bg-white/70 cursor-pointer"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
+                  {cubioMaps.map((m) => (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => {
+                        setShowLevelPicker(false);
+                        onPlayMap(m);
+                      }}
+                      className="rounded-2xl backdrop-blur-xl bg-white/50 hover:bg-white/70 dark:bg-[#3b1803]/65 dark:hover:bg-[#4d2004]/80 border border-white/65 dark:border-[#9e4708]/45 p-3 flex items-center gap-3 text-left transition cursor-pointer"
+                    >
+                      <div className="w-24 h-16 rounded-xl overflow-hidden shrink-0 border border-white/50">
+                        <MapThumbnail map={m} compact className="w-full h-full object-cover" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="text-sm font-semibold truncate">{m.title}</p>
+                        <p className="text-[11px] opacity-70">
+                          {m.theme || 'Grassland'} · {m.difficulty || 'Normal'}
+                        </p>
+                      </div>
+                      <span className={`p-2 rounded-xl ${primaryActionBtn} shrink-0`}>
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </>
+            )}
+
+            {levelPickerView === 'paperwhite' && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setLevelPickerView('choice');
+                      }}
+                      className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-white/65 hover:bg-white/90 dark:bg-zinc-800/75 dark:hover:bg-zinc-700/85 border border-zinc-400/50 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>Back</span>
+                    </button>
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 rounded-2xl backdrop-blur-xl bg-white/70 dark:bg-zinc-800/80 border border-zinc-400/60">
+                        <Pencil className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h2 className="text-lg font-black tracking-tight">Cubio PaperWhite</h2>
+                        <p className="text-xs opacity-75">
+                          {paperWhiteClearedCount} / {PAPERWHITE_TOTAL_LEVELS} Cleared · All 100 Pencil Levels
+                        </p>
+                      </div>
+                    </div>
                   </div>
-                  <span className={`p-2 rounded-xl ${primaryActionBtn} shrink-0`}>
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                  </span>
-                </button>
-              ))}
-            </div>
+
+                  <div className="flex items-center gap-2">
+                    {nextPaperWhiteLevel && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setShowLevelPicker(false);
+                          onPlayMap(nextPaperWhiteLevel);
+                        }}
+                        className="px-3.5 py-2 rounded-2xl bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-900 text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>
+                          {paperWhiteClearedCount > 0 ? 'Continue' : 'Start'} ({nextPaperWhiteLevel.id.replace('PAPERWHITE-', 'Level ')})
+                        </span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => setShowLevelPicker(false)}
+                      className="p-2 rounded-2xl backdrop-blur-xl bg-white/65 hover:bg-white/90 dark:bg-zinc-800/75 dark:hover:bg-zinc-700/85 border border-zinc-400/50 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: 'All 100' },
+                        { id: '1-20', label: '1-20' },
+                        { id: '21-40', label: '21-40' },
+                        { id: '41-60', label: '41-60' },
+                        { id: '61-80', label: '61-80' },
+                        { id: '81-100', label: '81-100' },
+                        { id: 'bosses', label: 'Bosses (10)' },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setPwRange(tab.id);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          pwRange === tab.id
+                            ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                            : 'backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-zinc-800/65 dark:hover:bg-zinc-700/80 border-zinc-400/50'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative sm:w-56">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 opacity-60" />
+                    <input
+                      type="text"
+                      value={pwSearch}
+                      onChange={(e) => setPwSearch(e.target.value)}
+                      placeholder="Search level # or name..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/65 dark:bg-zinc-800/75 border border-zinc-400/60 text-xs focus:outline-none focus:ring-2 focus:ring-zinc-500/50"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[54vh] overflow-y-auto pr-1">
+                  {filteredPaperWhiteLevels.map((m) => {
+                    const lvlNum = Number(m.id.replace('PAPERWHITE-', ''));
+                    const isBoss = lvlNum % 10 === 0;
+                    const cleared = pwProgress.clearedLevels[lvlNum];
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setShowLevelPicker(false);
+                          onPlayMap(m);
+                        }}
+                        className="rounded-2xl backdrop-blur-xl bg-white/70 hover:bg-white/95 dark:bg-zinc-900/70 dark:hover:bg-zinc-800/90 border border-zinc-400/60 dark:border-zinc-600/60 p-3 flex items-center gap-3 text-left transition shadow-sm cursor-pointer"
+                      >
+                        <div className="w-20 h-14 rounded-xl overflow-hidden shrink-0 border border-zinc-400/60 bg-white">
+                          <MapThumbnail map={m} compact className="w-full h-full object-cover" />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="px-1.5 py-0.5 rounded-md bg-zinc-900/10 dark:bg-white/15 text-[10px] font-black tabular-nums">
+                              #{lvlNum}
+                            </span>
+                            {isBoss && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 text-[10px] font-bold">
+                                <Swords className="w-2.5 h-2.5" />
+                                <span>Boss</span>
+                              </span>
+                            )}
+                            {cleared && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-zinc-700/15 dark:bg-zinc-200/20 text-[10px] font-bold">
+                                <Check className="w-2.5 h-2.5" />
+                                <span>{formatRecordTimeMs(cleared.bestTimeMs)}</span>
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-bold truncate">
+                            {m.title.replace(/^PaperWhite \d+:\s*/, '')}
+                          </p>
+                          <p className="text-[10px] opacity-70">{m.difficulty}</p>
+                        </div>
+                        <span className="p-2 rounded-xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shrink-0">
+                          <Play className="w-3 h-3 fill-current" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {filteredPaperWhiteLevels.length === 0 && (
+                    <div className="col-span-full py-10 text-center text-xs opacity-70">
+                      No PaperWhite levels matched your search.
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
           </div>
         </div>
       )}

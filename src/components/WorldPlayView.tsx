@@ -45,6 +45,8 @@ const getThemeDotColor = (theme?: string): string => {
       return '#64748b';
     case 'Cosmic':
       return '#a855f7';
+    case 'Paper':
+      return '#cbd5e1';
     default:
       return '#22c55e';
   }

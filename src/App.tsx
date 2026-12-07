@@ -68,6 +68,14 @@ import {
 } from './services/addonService';
 import { DEFAULT_MAPS } from './services/defaultMaps';
 import {
+  PAPERWHITE_TOTAL_LEVELS,
+  getPaperWhiteLevelNumber,
+  getPaperWhiteMapByLevel,
+  getPaperWhiteProgress,
+  isPaperWhiteMapId,
+  markPaperWhiteLevelCleared,
+} from './services/paperWhiteCampaign';
+import {
   fetchMapById,
   fetchMapForEdit,
   incrementMapPlays,
@@ -1144,9 +1152,11 @@ export default function App() {
         ? equippedPets.map((p) => p.definition.name).join(' & ')
         : '';
       const localAccountBlockedWr = isLocalAccountMode() || Boolean(targetMap.localOnly);
+      const isPaperWhite = isPaperWhiteMapId(targetMap.id);
       const canClaimWorldRecord =
         !isVerificationMode &&
         !localAccountBlockedWr &&
+        !isPaperWhite &&
         clearTimeMs > 0 &&
         Boolean(targetMap.verified);
 
@@ -1161,6 +1171,10 @@ export default function App() {
       } else if (!isVerificationMode) {
         incrementMapClears(targetMap.id);
         incrementProfileStat('mapsCleared');
+        const pwLevel = getPaperWhiteLevelNumber(targetMap.id);
+        if (pwLevel !== null) {
+          markPaperWhiteLevelCleared(pwLevel, clearTimeMs);
+        }
         if (activeParty && activeParty.gameMode !== 'free') {
           incrementProfileStat('partiesPlayed');
           if (
@@ -1826,7 +1840,14 @@ export default function App() {
           }}
         />
       )}
-      {victoryData?.show && !(isMashupActive() && activeParty?.gameMode === 'race') && (
+      {victoryData?.show && !(isMashupActive() && activeParty?.gameMode === 'race') && (() => {
+        const pwLevelNum = !activeParty && worldStageIndex === null ? getPaperWhiteLevelNumber(activeMap.id) : null;
+        const pwProgress = pwLevelNum !== null ? getPaperWhiteProgress() : null;
+        const pwNextMap =
+          pwLevelNum !== null && pwLevelNum < PAPERWHITE_TOTAL_LEVELS
+            ? getPaperWhiteMapByLevel(pwLevelNum + 1)
+            : null;
+        return (
         <VictoryModal
           map={activeMap}
           clearTimeMs={victoryData.clearTimeMs}
@@ -1878,6 +1899,24 @@ export default function App() {
                 }
               : undefined
           }
+          paperWhiteInfo={
+            pwLevelNum !== null
+              ? {
+                  levelNumber: pwLevelNum,
+                  totalLevels: PAPERWHITE_TOTAL_LEVELS,
+                  hasNextLevel: pwLevelNum < PAPERWHITE_TOTAL_LEVELS,
+                  bestTimeMs: pwProgress?.clearedLevels[pwLevelNum]?.bestTimeMs,
+                }
+              : null
+          }
+          onNextPaperWhiteLevel={
+            pwNextMap
+              ? () => {
+                  setVictoryData(null);
+                  handlePlayMap(pwNextMap);
+                }
+              : undefined
+          }
           onReplay={() => {
             if (activeParty && activeParty.hostId === getPartyPlayerId()) {
               setVictoryData(null);
@@ -1892,7 +1931,7 @@ export default function App() {
             }
           }}
           onPlayAnother={
-            worldStageIndex === null && !activeParty
+            worldStageIndex === null && !activeParty && pwLevelNum === null
               ? () => {
                   setVictoryData(null);
                   handlePlayRandomMap(activeMap.id);
@@ -1900,7 +1939,7 @@ export default function App() {
               : undefined
           }
           onSeeCubioMaps={
-            !isVerificationMode
+            !isVerificationMode && pwLevelNum === null
               ? () => {
                   setVictoryData(null);
                   setWorldStageIndex(null);
@@ -1919,6 +1958,8 @@ export default function App() {
             } else if (worldStageIndex !== null && activeWorld) {
               setWorldStageIndex(null);
               navigateTo('world-play', `#/world/${activeWorld.id}`);
+            } else if (pwLevelNum !== null) {
+              goHomeScreen();
             } else {
               navigateTo('explore', '/explore');
             }
@@ -1929,7 +1970,8 @@ export default function App() {
             navigateTo('editor', editId ? getMapEditPath(editId) : '/edit');
           }}
         />
-      )}
+        );
+      })()}
 
       {/* Required Addon Intercept Modal */}
       {requiredAddonMap && (

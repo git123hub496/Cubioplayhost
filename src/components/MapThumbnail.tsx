@@ -6,6 +6,25 @@ import {
   PORTAL_CHANNEL_COLORS,
   resolveSingleThemePalette,
 } from '../services/themeRenderer';
+import {
+  drawPaperBrickBlock,
+  drawPaperCheckpoint,
+  drawPaperCoin,
+  drawPaperCrate,
+  drawPaperGirderBlock,
+  drawPaperGoalStand,
+  drawPaperGroundOrGrass,
+  drawPaperIceOrGlassBlock,
+  drawPaperMetalBlock,
+  drawPaperPillarElement,
+  drawPaperPlatform,
+  drawPaperScaffoldBlock,
+  drawPaperSlimeBlock,
+  drawPaperSpikes,
+  drawPaperSpring,
+  drawPaperStoneBlock,
+  drawPaperWoodBlock,
+} from '../services/paperStyleRenderer';
 
 interface MapThumbnailProps {
   map: GameMap;
@@ -295,10 +314,42 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         sortedZones.length > 0
           ? getThemePaletteAtX(map.theme, map.customTheme, sortedZones, x)
           : startPal;
+      const isPaperThumb = elPal.name === 'Paper';
+      const usesDedicatedPaperThumb =
+        el.type === 'ground' ||
+        el.type === 'grass' ||
+        el.type === 'platform' ||
+        el.type === 'movingplatform' ||
+        el.type === 'fallingplatform' ||
+        el.type === 'crumble' ||
+        el.type === 'spike' ||
+        el.type === 'flag' ||
+        el.type === 'spring' ||
+        el.type === 'coin' ||
+        el.type === 'checkpoint' ||
+        el.type === 'crate' ||
+        el.type === 'slime' ||
+        el.type === 'glassblock' ||
+        el.type === 'ice' ||
+        el.type === 'metal' ||
+        el.type === 'brick' ||
+        el.type === 'wood' ||
+        el.type === 'stone' ||
+        el.type === 'girder' ||
+        el.type === 'scaffold' ||
+        el.type === 'pillar';
+      const prevThumbFilter = ctx.filter;
+      if (isPaperThumb && !usesDedicatedPaperThumb && 'filter' in ctx) {
+        ctx.filter = 'grayscale(1) contrast(1.25) brightness(1.14)';
+      }
 
       switch (el.type) {
         case 'ground':
         case 'grass': {
+          if (elPal.name === 'Paper') {
+            drawPaperGroundOrGrass(ctx, { ...el, width: w, height: h }, compact);
+            break;
+          }
           ctx.fillStyle = elPal.groundColor;
           ctx.fillRect(x, y, w, h);
           const capH = Math.min(h * 0.45, Math.max(6, Math.min(14, h * 0.22)));
@@ -312,6 +363,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         case 'movingplatform':
         case 'fallingplatform':
         case 'crumble': {
+          if (elPal.name === 'Paper') {
+            drawPaperPlatform(ctx, { ...el, width: w, height: h }, { isMoving: el.type === 'movingplatform' });
+            break;
+          }
           ctx.fillStyle =
             el.type === 'crumble' || el.type === 'fallingplatform'
               ? '#a16207'
@@ -342,6 +397,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'ice': {
+          if (isPaperThumb) {
+            drawPaperIceOrGlassBlock(ctx, { ...el, width: w, height: h }, true);
+            break;
+          }
           ctx.fillStyle = '#bae6fd';
           ctx.fillRect(x, y, w, h);
           ctx.fillStyle = '#ffffff';
@@ -468,6 +527,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'spike': {
+          if (elPal.name === 'Paper') {
+            drawPaperSpikes(ctx, { ...el, width: w, height: h });
+            break;
+          }
           const dir = el.spikeDir || 'up';
           const count = Math.max(1, Math.min(18, Math.round((dir === 'left' || dir === 'right' ? h : w) / 22)));
           ctx.fillStyle = '#f87171';
@@ -498,6 +561,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'spring': {
+          if (isPaperThumb) {
+            drawPaperSpring(ctx, { ...el, width: w, height: h });
+            break;
+          }
           ctx.fillStyle = '#64748b';
           ctx.fillRect(x, y + h * 0.55, w, h * 0.45);
           ctx.fillStyle = '#f43f5e';
@@ -505,6 +572,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'coin': {
+          if (isPaperThumb) {
+            drawPaperCoin(ctx, { ...el, width: w, height: h }, 0);
+            break;
+          }
           const r = Math.max(minPx * 1.8, Math.min(w, h) * 0.45);
           ctx.fillStyle = '#facc15';
           ctx.beginPath();
@@ -524,6 +595,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'crate': {
+          if (isPaperThumb) {
+            drawPaperCrate(ctx, x, y, w, h, el.id, 1);
+            break;
+          }
           ctx.fillStyle = el.crateColor || '#b45309';
           ctx.fillRect(x, y, w, h);
           ctx.strokeStyle = '#fde68a';
@@ -578,6 +653,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'checkpoint': {
+          if (isPaperThumb) {
+            drawPaperCheckpoint(ctx, { ...el, width: w, height: h }, false);
+            break;
+          }
           ctx.fillStyle = '#e2e8f0';
           ctx.fillRect(x + w * 0.4, y, Math.max(minPx * 1.5, w * 0.15), h);
           ctx.fillStyle = '#38bdf8';
@@ -585,6 +664,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'flag': {
+          if (elPal.name === 'Paper') {
+            drawPaperGoalStand(ctx, { ...el, width: w, height: h }, 0);
+            break;
+          }
           const poleW = Math.max(minPx * 1.6, w * 0.14);
           ctx.fillStyle = '#f8fafc';
           ctx.fillRect(x + w * 0.15, y, poleW, h);
@@ -617,6 +700,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'slime': {
+          if (isPaperThumb) {
+            drawPaperSlimeBlock(ctx, { ...el, width: w, height: h }, 0, 0);
+            break;
+          }
           ctx.fillStyle = el.color || '#22c55e';
           ctx.globalAlpha = 0.8;
           ctx.fillRect(x, y, w, h);
@@ -643,6 +730,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'glassblock': {
+          if (isPaperThumb) {
+            drawPaperIceOrGlassBlock(ctx, { ...el, width: w, height: h }, false);
+            break;
+          }
           ctx.fillStyle = el.color ? `${el.color}55` : 'rgba(186, 230, 253, 0.45)';
           ctx.fillRect(x, y, w, h);
           ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
@@ -651,6 +742,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'metal': {
+          if (isPaperThumb) {
+            drawPaperMetalBlock(ctx, { ...el, width: w, height: h });
+            break;
+          }
           ctx.fillStyle = el.color || '#64748b';
           ctx.fillRect(x, y, w, h);
           ctx.fillStyle = '#cbd5e1';
@@ -661,6 +756,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'brick': {
+          if (isPaperThumb) {
+            drawPaperBrickBlock(ctx, { ...el, width: w, height: h });
+            break;
+          }
           ctx.fillStyle = el.color || '#b91c1c';
           ctx.fillRect(x, y, w, h);
           ctx.strokeStyle = '#d6d3d1';
@@ -669,6 +768,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'wood': {
+          if (isPaperThumb) {
+            drawPaperWoodBlock(ctx, { ...el, width: w, height: h });
+            break;
+          }
           ctx.fillStyle = el.color || '#92400e';
           ctx.fillRect(x, y, w, h);
           ctx.fillStyle = '#b45309';
@@ -679,6 +782,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'stone': {
+          if (isPaperThumb) {
+            drawPaperStoneBlock(ctx, { ...el, width: w, height: h });
+            break;
+          }
           ctx.fillStyle = el.color || '#64748b';
           ctx.fillRect(x, y, w, h);
           ctx.fillStyle = '#cbd5e1';
@@ -689,6 +796,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'girder': {
+          if (isPaperThumb) {
+            drawPaperGirderBlock(ctx, { ...el, width: w, height: h });
+            break;
+          }
           ctx.fillStyle = el.color || '#475569';
           ctx.fillRect(x, y, w, h);
           ctx.strokeStyle = '#94a3b8';
@@ -697,6 +808,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'scaffold': {
+          if (isPaperThumb) {
+            drawPaperScaffoldBlock(ctx, { ...el, width: w, height: h });
+            break;
+          }
           ctx.fillStyle = el.color || '#d97706';
           ctx.fillRect(x, y, w, Math.max(minPx * 2, h * 0.24));
           ctx.strokeStyle = '#94a3b8';
@@ -710,6 +825,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'pillar': {
+          if (isPaperThumb) {
+            drawPaperPillarElement(ctx, { ...el, width: w, height: h });
+            break;
+          }
           ctx.fillStyle = el.color || '#cbd5e1';
           ctx.fillRect(x + w * 0.12, y, w * 0.76, h);
           ctx.fillRect(x, y, w, Math.max(minPx * 2, h * 0.1));
@@ -837,6 +956,9 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           ctx.fillRect(x, y, w, h);
           break;
         }
+      }
+      if (isPaperThumb && !usesDedicatedPaperThumb && 'filter' in ctx) {
+        ctx.filter = prevThumbFilter;
       }
     }
 

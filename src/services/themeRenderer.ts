@@ -1,4 +1,5 @@
 import { CustomTheme, ThemeType, ThemeZone } from '../types';
+import { drawPaperBackground } from './paperStyleRenderer';
 
 export interface ResolvedThemePalette {
   name: string;
@@ -99,7 +100,7 @@ export function resolveSingleThemePalette(
   addonThemes: CustomTheme[] = []
 ): ResolvedThemePalette {
   const matchedAddon =
-    customTheme && (customTheme.name === theme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Cosmic'].includes(theme))
+    customTheme && (customTheme.name === theme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Cosmic', 'Paper'].includes(theme))
       ? customTheme
       : addonThemes.find((at) => at.name === theme);
 
@@ -276,6 +277,27 @@ export function resolveSingleThemePalette(
         particleType: 'stars',
         particleColor: '#e9d5ff',
       };
+    case 'Paper':
+      return {
+        name: 'Paper',
+        skyTop: '#fcfbf8',
+        skyMid: '#f6f4ee',
+        skyBottom: '#edeae1',
+        cloudColor: 'rgba(255, 255, 255, 0.9)',
+        hasClouds: false,
+        groundColor: '#d1d5db',
+        grassTopColor: '#ffffff',
+        grassHighlight: '#e5e7eb',
+        platformColor: '#ffffff',
+        platformHighlight: '#d1d5db',
+        accentColor: '#111827',
+        celestialType: 'none',
+        celestialColor: '#475569',
+        silhouetteType: 'none',
+        silhouetteColor: 'rgba(51, 65, 85, 0.22)',
+        particleType: 'none',
+        particleColor: '#334155',
+      };
     case 'Grassland':
     default:
       return {
@@ -373,6 +395,12 @@ function drawSceneryForPalette(
   if (alpha <= 0.01) return;
   ctx.save();
   ctx.globalAlpha = alpha;
+
+  if (pal.name === 'Paper') {
+    drawPaperBackground(ctx, canvasWidth, canvasHeight, parallaxX, alpha);
+    ctx.restore();
+    return;
+  }
 
   if (pal.name === 'Cosmic') {
     // Deep nebula glow + distant parallax starfield
