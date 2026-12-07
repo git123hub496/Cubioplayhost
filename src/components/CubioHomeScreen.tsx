@@ -1522,7 +1522,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     <div className="space-y-1">
                       <h3 className="text-xl font-black tracking-tight">Cubio</h3>
                       <p className="text-xs opacity-75 leading-relaxed">
-                        Featured colorful Cubio showcase levels on the classic Blue and Green world.
+                        Featured showcase levels across the classic Cubio World.
                       </p>
                     </div>
 
@@ -1618,7 +1618,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     <div className="space-y-1">
                       <h3 className="text-xl font-black tracking-tight text-pink-100">Cubio New World</h3>
                       <p className="text-xs text-pink-100/80 leading-relaxed">
-                        Takeoff in a spaceship from home world through deep space to the Pink and Purple ringed planet.
+                        Take off from Cubio World through deep space to reach the New Cubio World.
                       </p>
                     </div>
 
