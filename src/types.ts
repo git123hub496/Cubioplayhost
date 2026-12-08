@@ -170,6 +170,8 @@ export interface LevelElement {
   hasKey?: boolean;
   chestCoins?: number;
   bossHp?: number;
+  bossVariant?: 'slime_king' | 'cave_golem' | 'circuit_tank' | 'nimbus_wraith' | 'cartridge_overlord';
+  bossTitle?: string;
   starIndex?: number;
   fogIntensity?: number;
   fogLightRadius?: number;
@@ -203,7 +205,8 @@ export type BuiltinThemeType =
   | 'Thanksgiving'
   | 'Cosmic'
   | 'New World'
-  | 'Paper';
+  | 'Paper'
+  | 'Retro';
 
 export type ThemeType = BuiltinThemeType | string;
 export type DifficultyType = 'Easy' | 'Normal' | 'Hard' | 'Insane';
@@ -482,7 +485,8 @@ export type AppView =
   | 'cubiomas'
   | 'feedback'
   | 'forums'
-  | 'cubioshare';
+  | 'cubioshare'
+  | 'retro';
 
 export type LeaderboardCategory =
   | 'worldRecords'

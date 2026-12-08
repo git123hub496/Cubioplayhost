@@ -21,6 +21,7 @@ import {
   Star,
   Pencil,
   Rocket,
+  Gamepad2,
 } from 'lucide-react';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { PartyData, getPartyPlayerId } from '../services/partyService';
@@ -61,6 +62,16 @@ interface VictoryModalProps {
     bestTimeMs?: number;
   } | null;
   onNextNewWorldLevel?: () => void;
+  retroInfo?: {
+    levelNumber: number;
+    stageCode: string;
+    worldNumber: number;
+    worldTitle: string;
+    totalLevels: number;
+    hasNextLevel: boolean;
+    bestTimeMs?: number;
+  } | null;
+  onNextRetroLevel?: () => void;
   onReplay: () => void;
   onPlayAnother?: () => void;
   onSeeCubioMaps?: () => void;
@@ -88,6 +99,8 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   onNextPaperWhiteLevel,
   newWorldInfo = null,
   onNextNewWorldLevel,
+  retroInfo = null,
+  onNextRetroLevel,
   onReplay,
   onPlayAnother,
   onSeeCubioMaps,
@@ -188,6 +201,10 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
     ? 'New World Conquered!'
     : newWorldInfo
     ? `New World Level ${newWorldInfo.levelNumber} Clear!`
+    : retroInfo && !retroInfo.hasNextLevel
+    ? 'Retro Campaign Complete!'
+    : retroInfo
+    ? `Retro ${retroInfo.stageCode} Clear!`
     : 'Course Clear!';
 
   const activeWrTimeMs = isPetWrRun
@@ -226,6 +243,8 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           ? 'Party Lobby'
           : worldProgress
           ? 'World Timeline'
+          : retroInfo
+          ? 'Cubio Retro'
           : paperWhiteInfo || newWorldInfo
           ? 'Cubio Home'
           : 'Explore Maps'
@@ -277,6 +296,10 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               ? `You conquered all ${newWorldInfo.totalLevels} stages of Cubio New World!`
               : newWorldInfo
               ? `Cleared Stage ${newWorldInfo.levelNumber} of ${newWorldInfo.totalLevels} · ${newWorldInfo.chapterTitle}.`
+              : retroInfo && !retroInfo.hasNextLevel
+              ? `You conquered all ${retroInfo.totalLevels} stages of Cubio Retro!`
+              : retroInfo
+              ? `Cleared Stage ${retroInfo.stageCode} · World ${retroInfo.worldNumber}: ${retroInfo.worldTitle}.`
               : `You conquered "${map.title}" made by ${formatMapAuthors(map)}`}
           </p>
         </div>
@@ -413,8 +436,25 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           </div>
         )}
 
+        {/* Retro Campaign Status Bar */}
+        {!isVerificationMode && retroInfo && (
+          <div className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-[#9bbc0f]/30 dark:bg-[#0f380f]/65 border border-[#306230]/55 dark:border-[#8bac0f]/45 flex items-center justify-between gap-3 text-xs shadow-sm">
+            <div className="flex items-center gap-2 min-w-0">
+              <Gamepad2 className="w-4 h-4 text-[#0f380f] dark:text-[#9bbc0f] shrink-0" />
+              <span className="font-bold text-[#0f380f] dark:text-[#9bbc0f] truncate">
+                Cubio Retro · Stage {retroInfo.stageCode} ({retroInfo.levelNumber} of {retroInfo.totalLevels})
+              </span>
+            </div>
+            {typeof retroInfo.bestTimeMs === 'number' && retroInfo.bestTimeMs > 0 && (
+              <span className="font-mono font-black text-[#0f380f] dark:text-[#9bbc0f] shrink-0">
+                Best {formattedTime(retroInfo.bestTimeMs)}
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Map World Record / Pet WR Status Bar (when not won, still checking, or blocked for local accounts) */}
-        {!isVerificationMode && !paperWhiteInfo && !newWorldInfo && !wonWorldRecord && (checkingWorldRecord || activeWrTimeMs > 0 || localAccountBlockedWr) && (
+        {!isVerificationMode && !paperWhiteInfo && !newWorldInfo && !retroInfo && !wonWorldRecord && (checkingWorldRecord || activeWrTimeMs > 0 || localAccountBlockedWr) && (
           <div className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/[0.07] border border-white/80 dark:border-white/15 flex items-center justify-between gap-3 text-xs shadow-sm">
             {localAccountBlockedWr ? (
               <div className="w-full flex items-center justify-center gap-2 text-slate-700 dark:text-slate-200 font-bold">
@@ -745,6 +785,47 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
                 className="flex-1 py-2.5 rounded-2xl bg-purple-700 hover:bg-purple-600 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow cursor-pointer"
               >
                 <span>Cubio Home</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ) : retroInfo ? (
+          <div className="flex flex-col gap-3">
+            {retroInfo.hasNextLevel && onNextRetroLevel && (() => {
+              const nextWorld = Math.floor(retroInfo.levelNumber / 5) + 1;
+              const nextStage = (retroInfo.levelNumber % 5) + 1;
+              const nextStageCode = `${nextWorld}-${nextStage}`;
+              return (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    onNextRetroLevel();
+                  }}
+                  className="w-full py-3.5 rounded-2xl backdrop-blur-xl bg-[#306230]/90 hover:bg-[#0f380f] text-[#9bbc0f] border border-[#8bac0f]/60 font-black text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+                >
+                  <ArrowRight className="w-4 h-4" />
+                  <span>Next Retro Level (Stage {nextStageCode})</span>
+                </button>
+              );
+            })()}
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onReplay}
+                className="flex-1 py-2.5 rounded-2xl bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-white/90 dark:border-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Replay Level</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onBackToMenu}
+                className="flex-1 py-2.5 rounded-2xl bg-[#0f380f] hover:bg-[#306230] text-[#9bbc0f] border border-[#8bac0f]/50 font-bold text-xs flex items-center justify-center gap-1.5 transition shadow cursor-pointer"
+              >
+                <span>Cubio Retro</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

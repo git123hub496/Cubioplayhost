@@ -38,6 +38,8 @@ import {
   Check,
   Rocket,
   Film,
+  Gamepad2,
+  Star,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -93,6 +95,13 @@ import {
   getNewWorldLevels,
   getNewWorldProgress,
 } from '../services/newWorldCampaign';
+import {
+  RETRO_TOTAL_LEVELS,
+  RETRO_WORLDS,
+  getRetroLevels,
+  getRetroProgress,
+  getRetroStageCode,
+} from '../services/retroCampaign';
 import { CampaignCutsceneModal, CampaignCutsceneMode } from './CampaignCutsceneModal';
 import { getPetWallet, subscribePetWallet } from '../services/petService';
 import {
@@ -134,6 +143,9 @@ interface CubioHomeScreenProps {
   onOpenForums?: () => void;
   onOpenCubioShare?: () => void;
   activePartyCode?: string | null;
+  forceRetroOpen?: boolean;
+  onEnterRetroRoute?: () => void;
+  onExitRetroRoute?: () => void;
 }
 
 export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
@@ -164,6 +176,9 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenForums,
   onOpenCubioShare,
   activePartyCode,
+  forceRetroOpen = false,
+  onEnterRetroRoute,
+  onExitRetroRoute,
 }) => {
   const theme = useAppTheme();
   const advancedPluginsEnabled = useAdvancedPluginsEnabled();
@@ -183,14 +198,19 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const [randomFiveMaps, setRandomFiveMaps] = useState<GameMap[]>(() => DEFAULT_MAPS.slice(0, 5));
   const [loadingRandomMaps, setLoadingRandomMaps] = useState(false);
 
-  const [showLevelPicker, setShowLevelPicker] = useState(false);
-  const [levelPickerView, setLevelPickerView] = useState<'choice' | 'cubio' | 'paperwhite' | 'newworld'>('choice');
+  const [showLevelPicker, setShowLevelPicker] = useState(() => forceRetroOpen);
+  const [levelPickerView, setLevelPickerView] = useState<
+    'choice' | 'cubio' | 'paperwhite' | 'newworld' | 'retro'
+  >(() => (forceRetroOpen ? 'retro' : 'choice'));
   const [pwRange, setPwRange] = useState<'all' | '1-20' | '21-40' | '41-60' | '61-80' | '81-100' | 'bosses'>('all');
   const [pwSearch, setPwSearch] = useState('');
   const [pwProgress, setPwProgress] = useState(() => getPaperWhiteProgress());
   const [nwRange, setNwRange] = useState<'all' | 'ch1' | 'ch2' | 'ch3' | 'ch4' | 'ch5' | 'bosses'>('all');
   const [nwSearch, setNwSearch] = useState('');
   const [nwProgress, setNwProgress] = useState(() => getNewWorldProgress());
+  const [retroRange, setRetroRange] = useState<'all' | 'w1' | 'w2' | 'w3' | 'w4' | 'w5' | 'bosses'>('all');
+  const [retroSearch, setRetroSearch] = useState('');
+  const [retroProgress, setRetroProgress] = useState(() => getRetroProgress());
   const [activeCutscene, setActiveCutscene] = useState<CampaignCutsceneMode | null>(null);
   const [showCreatePicker, setShowCreatePicker] = useState(false);
   const [showEditorChoice, setShowEditorChoice] = useState(false);
@@ -220,17 +240,28 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     const syncFest = () => setCubiofestStatus(getCubiofestStatus());
     const syncPw = () => setPwProgress(getPaperWhiteProgress());
     const syncNw = () => setNwProgress(getNewWorldProgress());
+    const syncRetro = () => setRetroProgress(getRetroProgress());
     window.addEventListener('cag_cubiomas_update', syncEvent);
     window.addEventListener('cag_cubiofest_update', syncFest);
     window.addEventListener('cag_paperwhite_progress_updated', syncPw);
     window.addEventListener('cag_newworld_progress_updated', syncNw);
+    window.addEventListener('cag_retro_progress_updated', syncRetro);
     return () => {
       window.removeEventListener('cag_cubiomas_update', syncEvent);
       window.removeEventListener('cag_cubiofest_update', syncFest);
       window.removeEventListener('cag_paperwhite_progress_updated', syncPw);
       window.removeEventListener('cag_newworld_progress_updated', syncNw);
+      window.removeEventListener('cag_retro_progress_updated', syncRetro);
     };
   }, []);
+
+  useEffect(() => {
+    if (forceRetroOpen) {
+      setShowLevelPicker(true);
+      setLevelPickerView('retro');
+      setRetroProgress(getRetroProgress());
+    }
+  }, [forceRetroOpen]);
 
   const handleTriggerCubiomasEvent = useCallback(() => {
     if (isZoomingOutToCubiomas) return;
@@ -459,6 +490,43 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       );
     });
   }, [newWorldLevels, nwRange, nwSearch]);
+
+  const retroLevels = useMemo(() => getRetroLevels(), []);
+  const retroClearedCount = useMemo(
+    () => Object.keys(retroProgress.clearedLevels).length,
+    [retroProgress]
+  );
+  const nextRetroLevel = useMemo(() => {
+    for (let i = 1; i <= RETRO_TOTAL_LEVELS; i++) {
+      if (!retroProgress.clearedLevels[i]) return retroLevels[i - 1];
+    }
+    return retroLevels[0];
+  }, [retroProgress, retroLevels]);
+
+  const filteredRetroLevels = useMemo(() => {
+    const q = retroSearch.trim().toLowerCase();
+    return retroLevels.filter((m, idx) => {
+      const lvlNum = idx + 1;
+      const worldNum = Math.floor((lvlNum - 1) / 5) + 1;
+      const stageCode = getRetroStageCode(lvlNum);
+      if (retroRange === 'bosses' && lvlNum % 5 !== 0) return false;
+      if (retroRange === 'w1' && worldNum !== 1) return false;
+      if (retroRange === 'w2' && worldNum !== 2) return false;
+      if (retroRange === 'w3' && worldNum !== 3) return false;
+      if (retroRange === 'w4' && worldNum !== 4) return false;
+      if (retroRange === 'w5' && worldNum !== 5) return false;
+      if (!q) return true;
+      const worldInfo = RETRO_WORLDS[worldNum - 1];
+      return (
+        stageCode.includes(q) ||
+        String(lvlNum).includes(q) ||
+        (m.title || '').toLowerCase().includes(q) ||
+        (m.description || '').toLowerCase().includes(q) ||
+        (worldInfo?.title || '').toLowerCase().includes(q) ||
+        (lvlNum % 5 === 0 && (worldInfo?.bossName || '').toLowerCase().includes(q))
+      );
+    });
+  }, [retroLevels, retroRange, retroSearch]);
 
   const currentPinLabel = useMemo(
     () => PINNED_HOME_OPTIONS.find((opt) => opt.id === pinnedHome)?.label || 'Cubio Home',
@@ -1471,7 +1539,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         <div className="fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-xl bg-[#1a0901]/65">
           <div
             className={`w-full ${
-              levelPickerView === 'paperwhite' || levelPickerView === 'newworld' || levelPickerView === 'choice'
+              levelPickerView === 'paperwhite' ||
+              levelPickerView === 'newworld' ||
+              levelPickerView === 'retro' ||
+              levelPickerView === 'choice'
                 ? 'max-w-5xl'
                 : 'max-w-3xl'
             } max-h-[86vh] overflow-y-auto rounded-3xl backdrop-blur-3xl ${
@@ -1479,6 +1550,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                 ? 'bg-white/75 dark:bg-zinc-900/75 border border-zinc-300/70 dark:border-zinc-700/70 text-zinc-900 dark:text-zinc-100'
                 : levelPickerView === 'newworld'
                 ? 'bg-fuchsia-950/75 border border-pink-400/45 text-white'
+                : levelPickerView === 'retro'
+                ? 'bg-[#9bbc0f]/80 dark:bg-[#0f380f]/85 border border-[#306230]/75 dark:border-[#8bac0f]/55 text-[#0f380f] dark:text-[#9bbc0f]'
                 : 'bg-[#ffd9b3]/80 dark:bg-[#291002]/80 border border-[#ffaa55]/65 dark:border-[#9e4708]/60'
             } p-5 sm:p-6 shadow-2xl space-y-5`}
           >
@@ -1489,19 +1562,24 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     <DancingAvatar avatar={cubioAvatar} size={38} />
                     <div>
                       <h2 className="text-lg font-bold">Play Cubio</h2>
-                      <p className="text-xs opacity-75">Choose Cubio, Cubio PaperWhite, or Cubio New World</p>
+                      <p className="text-xs opacity-75">
+                        Choose Cubio, Cubio PaperWhite, Cubio New World, or Cubio Retro
+                      </p>
                     </div>
                   </div>
                   <button
                     type="button"
-                    onClick={() => setShowLevelPicker(false)}
+                    onClick={() => {
+                      setShowLevelPicker(false);
+                      if (forceRetroOpen) onExitRetroRoute?.();
+                    }}
                     className="p-2 rounded-2xl backdrop-blur-xl bg-white/50 dark:bg-[#3b1803]/70 hover:bg-white/70 cursor-pointer"
                   >
                     <X className="w-4 h-4" />
                   </button>
                 </div>
 
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                   <button
                     type="button"
                     onClick={() => {
@@ -1627,6 +1705,51 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                       <span className="px-3 py-1.5 rounded-xl bg-gradient-to-r from-pink-500 to-purple-600 text-white text-xs font-bold flex items-center gap-1.5">
                         <span>Launch</span>
                         <Rocket className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setLevelPickerView('retro');
+                      onEnterRetroRoute?.();
+                    }}
+                    className="group rounded-3xl backdrop-blur-2xl bg-[#9bbc0f]/65 hover:bg-[#9bbc0f]/85 dark:bg-[#0f380f]/80 dark:hover:bg-[#1a4d1a]/85 border border-[#306230]/75 dark:border-[#8bac0f]/55 text-[#0f380f] dark:text-[#9bbc0f] p-5 flex flex-col justify-between gap-4 text-left shadow-sm transition cursor-pointer"
+                  >
+                    <div className="flex items-start justify-between gap-3">
+                      <div className="p-2.5 rounded-2xl backdrop-blur-xl bg-[#8bac0f]/60 dark:bg-[#306230]/70 border border-[#0f380f]/45 dark:border-[#9bbc0f]/40 flex items-center justify-center w-[70px] h-[70px]">
+                        <svg viewBox="0 0 36 36" className="w-11 h-11" shapeRendering="crispEdges">
+                          <rect x="4" y="4" width="28" height="28" fill="#8bac0f" stroke="#0f380f" strokeWidth="2.5" />
+                          <rect x="8" y="8" width="20" height="14" fill="#9bbc0f" stroke="#0f380f" strokeWidth="1.5" />
+                          <rect x="14" y="11" width="8" height="8" fill="#306230" />
+                          <rect x="15" y="13" width="2" height="2" fill="#9bbc0f" />
+                          <rect x="19" y="13" width="2" height="2" fill="#9bbc0f" />
+                          <rect x="16" y="16" width="4" height="2" fill="#9bbc0f" />
+                          <rect x="9" y="25" width="4" height="2" fill="#0f380f" />
+                          <rect x="10" y="24" width="2" height="4" fill="#0f380f" />
+                          <rect x="22" y="25" width="2.5" height="2.5" fill="#0f380f" />
+                          <rect x="25.5" y="23.5" width="2.5" height="2.5" fill="#0f380f" />
+                        </svg>
+                      </div>
+                      <span className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-[#306230]/20 dark:bg-[#9bbc0f]/15 border border-[#306230]/50 dark:border-[#9bbc0f]/35 text-[11px] font-bold">
+                        {retroClearedCount} / {RETRO_TOTAL_LEVELS} Cleared
+                      </span>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h3 className="text-xl font-black tracking-tight">Cubio Retro</h3>
+                      <p className="text-xs opacity-80 leading-relaxed">
+                        Handheld green-tone pixel adventure across 25 longer stages (1-1 to 5-5) and 5 unique bosses.
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between pt-2 border-t border-[#306230]/35 dark:border-[#8bac0f]/35">
+                      <span className="text-xs font-bold opacity-85">25 Levels (1-1 to 5-5) · 5 Bosses</span>
+                      <span className="px-3 py-1.5 rounded-xl bg-[#0f380f] text-[#9bbc0f] dark:bg-[#9bbc0f] dark:text-[#0f380f] text-xs font-bold flex items-center gap-1.5">
+                        <span>Start</span>
+                        <Gamepad2 className="w-3.5 h-3.5" />
                       </span>
                     </div>
                   </button>
@@ -2018,6 +2141,179 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   {filteredNewWorldLevels.length === 0 && (
                     <div className="col-span-full py-10 text-center text-xs text-pink-100/75">
                       No New World levels matched your search.
+                    </div>
+                  )}
+                </div>
+              </>
+            )}
+
+            {levelPickerView === 'retro' && (
+              <>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setLevelPickerView('choice');
+                        if (forceRetroOpen) onExitRetroRoute?.();
+                      }}
+                      className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-[#8bac0f]/55 hover:bg-[#8bac0f]/80 dark:bg-[#306230]/70 dark:hover:bg-[#306230]/90 border border-[#306230]/60 dark:border-[#8bac0f]/45 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <ArrowLeft className="w-3.5 h-3.5" />
+                      <span>{forceRetroOpen ? 'Home' : 'Back'}</span>
+                    </button>
+                    <div className="flex items-center gap-2.5">
+                      <div className="p-2 rounded-2xl backdrop-blur-xl bg-[#8bac0f]/60 dark:bg-[#306230]/75 border border-[#306230]/60 dark:border-[#8bac0f]/45">
+                        <Gamepad2 className="w-4 h-4" />
+                      </div>
+                      <div>
+                        <h2 className="text-lg font-black tracking-tight">Cubio Retro</h2>
+                        <p className="text-xs opacity-80">
+                          {retroClearedCount} / {RETRO_TOTAL_LEVELS} Cleared · 25 Stages (1-1 to 5-5) &amp; 5 Unique Bosses
+                        </p>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-2">
+                    {nextRetroLevel && (() => {
+                      const nextNum = Number(nextRetroLevel.id.replace('RETRO-', ''));
+                      const nextCode = getRetroStageCode(nextNum);
+                      return (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            setShowLevelPicker(false);
+                            onPlayMap(nextRetroLevel);
+                          }}
+                          className="px-3.5 py-2 rounded-2xl bg-[#0f380f] hover:bg-[#306230] text-[#9bbc0f] dark:bg-[#9bbc0f] dark:hover:bg-[#8bac0f] dark:text-[#0f380f] text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                        >
+                          <Play className="w-3.5 h-3.5 fill-current" />
+                          <span>
+                            {retroClearedCount > 0 ? 'Continue' : 'Start'} ({nextCode})
+                          </span>
+                        </button>
+                      );
+                    })()}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowLevelPicker(false);
+                        if (forceRetroOpen) onExitRetroRoute?.();
+                      }}
+                      className="p-2 rounded-2xl backdrop-blur-xl bg-[#8bac0f]/55 hover:bg-[#8bac0f]/80 dark:bg-[#306230]/70 dark:hover:bg-[#306230]/90 border border-[#306230]/60 dark:border-[#8bac0f]/45 cursor-pointer"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
+                </div>
+
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {(
+                      [
+                        { id: 'all', label: 'All 25' },
+                        { id: 'w1', label: `W1: ${RETRO_WORLDS[0].title}` },
+                        { id: 'w2', label: `W2: ${RETRO_WORLDS[1].title}` },
+                        { id: 'w3', label: `W3: ${RETRO_WORLDS[2].title}` },
+                        { id: 'w4', label: `W4: ${RETRO_WORLDS[3].title}` },
+                        { id: 'w5', label: `W5: ${RETRO_WORLDS[4].title}` },
+                        { id: 'bosses', label: 'Bosses (5)' },
+                      ] as const
+                    ).map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setRetroRange(tab.id);
+                        }}
+                        className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                          retroRange === tab.id
+                            ? 'bg-[#0f380f] text-[#9bbc0f] border-[#0f380f] dark:bg-[#9bbc0f] dark:text-[#0f380f] dark:border-[#9bbc0f]'
+                            : 'backdrop-blur-xl bg-[#8bac0f]/45 hover:bg-[#8bac0f]/75 dark:bg-[#306230]/60 dark:hover:bg-[#306230]/85 border-[#306230]/50 dark:border-[#8bac0f]/40'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
+
+                  <div className="relative sm:w-56">
+                    <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 opacity-65" />
+                    <input
+                      type="text"
+                      value={retroSearch}
+                      onChange={(e) => setRetroSearch(e.target.value)}
+                      placeholder="Search 1-1, world, or boss..."
+                      className="w-full pl-8 pr-3 py-1.5 rounded-xl backdrop-blur-xl bg-[#9bbc0f]/60 dark:bg-[#0f380f]/80 border border-[#306230]/60 dark:border-[#8bac0f]/45 text-xs placeholder:text-[#306230] dark:placeholder:text-[#8bac0f] focus:outline-none focus:ring-2 focus:ring-[#306230]/50"
+                    />
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[54vh] overflow-y-auto pr-1">
+                  {filteredRetroLevels.map((m) => {
+                    const lvlNum = Number(m.id.replace('RETRO-', ''));
+                    const stageCode = getRetroStageCode(lvlNum);
+                    const isBoss = lvlNum % 5 === 0;
+                    const worldInfo = RETRO_WORLDS[Math.floor((lvlNum - 1) / 5)];
+                    const cleared = retroProgress.clearedLevels[lvlNum];
+                    return (
+                      <button
+                        key={m.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setShowLevelPicker(false);
+                          onPlayMap(m);
+                        }}
+                        className="rounded-2xl backdrop-blur-xl bg-[#9bbc0f]/60 hover:bg-[#9bbc0f]/90 dark:bg-[#306230]/55 dark:hover:bg-[#306230]/85 border border-[#306230]/65 dark:border-[#8bac0f]/45 p-3 flex items-center gap-3 text-left transition shadow-sm cursor-pointer"
+                      >
+                        <div className="w-20 h-14 rounded-xl overflow-hidden shrink-0 border border-[#0f380f]/60 bg-[#9bbc0f]">
+                          <MapThumbnail map={m} compact className="w-full h-full object-cover" />
+                        </div>
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="px-1.5 py-0.5 rounded-md bg-[#0f380f] text-[#9bbc0f] dark:bg-[#9bbc0f] dark:text-[#0f380f] text-[10px] font-black tabular-nums">
+                              {stageCode}
+                            </span>
+                            {isBoss && (
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-[#306230] text-[#9bbc0f] dark:bg-[#8bac0f] dark:text-[#0f380f] text-[10px] font-bold">
+                                <Swords className="w-2.5 h-2.5" />
+                                <span>{worldInfo?.bossName || 'Boss'}</span>
+                              </span>
+                            )}
+                            {cleared && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#0f380f]/15 dark:bg-[#9bbc0f]/20 text-[10px] font-bold">
+                                <Check className="w-2.5 h-2.5" />
+                                <span>{formatRecordTimeMs(cleared.bestTimeMs)}</span>
+                              </span>
+                            )}
+                            {cleared && cleared.bestStarCoins > 0 && (
+                              <span className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-[#0f380f]/15 dark:bg-[#9bbc0f]/20 text-[10px] font-bold">
+                                <Star className="w-2.5 h-2.5 fill-current" />
+                                <span>{cleared.bestStarCoins}/3</span>
+                              </span>
+                            )}
+                          </div>
+                          <p className="text-xs font-bold truncate">
+                            {m.title.replace(/^Retro \d+-\d+:\s*/, '')}
+                          </p>
+                          <p className="text-[10px] opacity-80 truncate">
+                            {worldInfo ? `W${worldInfo.world}: ${worldInfo.title}` : ''} · {m.difficulty}
+                          </p>
+                        </div>
+                        <span className="p-2 rounded-xl bg-[#0f380f] text-[#9bbc0f] dark:bg-[#9bbc0f] dark:text-[#0f380f] shrink-0">
+                          <Play className="w-3 h-3 fill-current" />
+                        </span>
+                      </button>
+                    );
+                  })}
+                  {filteredRetroLevels.length === 0 && (
+                    <div className="col-span-full py-10 text-center text-xs opacity-75">
+                      No Cubio Retro stages matched your search.
                     </div>
                   )}
                 </div>

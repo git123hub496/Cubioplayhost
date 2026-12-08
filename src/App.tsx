@@ -85,6 +85,16 @@ import {
   isNewWorldMapId,
   markNewWorldLevelCleared,
 } from './services/newWorldCampaign';
+import {
+  RETRO_TOTAL_LEVELS,
+  getRetroLevelNumber,
+  getRetroMapByLevel,
+  getRetroProgress,
+  getRetroStageCode,
+  getRetroWorldForLevel,
+  isRetroMapId,
+  markRetroLevelCleared,
+} from './services/retroCampaign';
 import { CampaignCutsceneModal, CampaignCutsceneMode } from './components/CampaignCutsceneModal';
 import {
   fetchMapById,
@@ -737,6 +747,16 @@ export default function App() {
       return;
     }
 
+    if (
+      cleanLowerPath === '/retro' ||
+      cleanLowerHash === '#retro' ||
+      cleanLowerHash === '#/retro'
+    ) {
+      setEditAccessDenied(null);
+      setCurrentView('retro');
+      return;
+    }
+
     const normalizedPath = path.replace(/\/+$/, '').toLowerCase();
     const normalizedHash = hash.replace(/\/+$/, '').toLowerCase();
     if (
@@ -1108,6 +1128,8 @@ export default function App() {
     } else if (worldStageIndex !== null && activeWorld) {
       setWorldStageIndex(null);
       navigateTo('world-play', `#/world/${activeWorld.id}`);
+    } else if (isRetroMapId(activeMap.id)) {
+      navigateTo('retro', '/retro');
     } else {
       goHomeScreen();
     }
@@ -1191,11 +1213,13 @@ export default function App() {
       const localAccountBlockedWr = isLocalAccountMode() || Boolean(targetMap.localOnly);
       const isPaperWhite = isPaperWhiteMapId(targetMap.id);
       const isNewWorld = isNewWorldMapId(targetMap.id);
+      const isRetro = isRetroMapId(targetMap.id);
       const canClaimWorldRecord =
         !isVerificationMode &&
         !localAccountBlockedWr &&
         !isPaperWhite &&
         !isNewWorld &&
+        !isRetro &&
         clearTimeMs > 0 &&
         Boolean(targetMap.verified);
 
@@ -1220,6 +1244,10 @@ export default function App() {
           if (nwLevel === NEWWORLD_TOTAL_LEVELS) {
             setNwCutsceneState({ mode: 'newworld_finale', nextMap: null });
           }
+        }
+        const retroLevel = getRetroLevelNumber(targetMap.id);
+        if (retroLevel !== null) {
+          markRetroLevelCleared(retroLevel, clearTimeMs, extra?.starCoinsCollected ?? 0);
         }
         if (activeParty && activeParty.gameMode !== 'free') {
           incrementProfileStat('partiesPlayed');
@@ -1350,9 +1378,12 @@ export default function App() {
           isScrollableView ? 'overflow-y-auto' : 'overflow-hidden'
         }`}
       >
-      {/* 1. Cubio Home Screen (/ or /home) */}
-      {currentView === 'title' && (
+      {/* 1. Cubio Home Screen (/ or /home or /retro) */}
+      {(currentView === 'title' || currentView === 'retro') && (
         <CubioHomeScreen
+          forceRetroOpen={currentView === 'retro'}
+          onEnterRetroRoute={() => navigateTo('retro', '/retro')}
+          onExitRetroRoute={goHomeScreen}
           avatar={avatar}
           onUpdateAvatar={handleUpdateAvatar}
           onStartEditor={(mapToOpen?: GameMap | null) => {
@@ -1900,6 +1931,13 @@ export default function App() {
           nwLevelNum !== null && nwLevelNum < NEWWORLD_TOTAL_LEVELS
             ? getNewWorldMapByLevel(nwLevelNum + 1)
             : null;
+        const retroLevelNum = !activeParty && worldStageIndex === null ? getRetroLevelNumber(activeMap.id) : null;
+        const retroProgress = retroLevelNum !== null ? getRetroProgress() : null;
+        const retroWorld = retroLevelNum !== null ? getRetroWorldForLevel(retroLevelNum) : null;
+        const retroNextMap =
+          retroLevelNum !== null && retroLevelNum < RETRO_TOTAL_LEVELS
+            ? getRetroMapByLevel(retroLevelNum + 1)
+            : null;
         return (
         <VictoryModal
           map={activeMap}
@@ -1998,6 +2036,27 @@ export default function App() {
                 }
               : undefined
           }
+          retroInfo={
+            retroLevelNum !== null && retroWorld
+              ? {
+                  levelNumber: retroLevelNum,
+                  stageCode: getRetroStageCode(retroLevelNum),
+                  worldNumber: retroWorld.world,
+                  worldTitle: retroWorld.title,
+                  totalLevels: RETRO_TOTAL_LEVELS,
+                  hasNextLevel: retroLevelNum < RETRO_TOTAL_LEVELS,
+                  bestTimeMs: retroProgress?.clearedLevels[retroLevelNum]?.bestTimeMs,
+                }
+              : null
+          }
+          onNextRetroLevel={
+            retroNextMap
+              ? () => {
+                  setVictoryData(null);
+                  handlePlayMap(retroNextMap);
+                }
+              : undefined
+          }
           onReplay={() => {
             if (activeParty && activeParty.hostId === getPartyPlayerId()) {
               setVictoryData(null);
@@ -2012,7 +2071,11 @@ export default function App() {
             }
           }}
           onPlayAnother={
-            worldStageIndex === null && !activeParty && pwLevelNum === null && nwLevelNum === null
+            worldStageIndex === null &&
+            !activeParty &&
+            pwLevelNum === null &&
+            nwLevelNum === null &&
+            retroLevelNum === null
               ? () => {
                   setVictoryData(null);
                   handlePlayRandomMap(activeMap.id);
@@ -2020,7 +2083,7 @@ export default function App() {
               : undefined
           }
           onSeeCubioMaps={
-            !isVerificationMode && pwLevelNum === null && nwLevelNum === null
+            !isVerificationMode && pwLevelNum === null && nwLevelNum === null && retroLevelNum === null
               ? () => {
                   setVictoryData(null);
                   setWorldStageIndex(null);
@@ -2039,6 +2102,8 @@ export default function App() {
             } else if (worldStageIndex !== null && activeWorld) {
               setWorldStageIndex(null);
               navigateTo('world-play', `#/world/${activeWorld.id}`);
+            } else if (retroLevelNum !== null) {
+              navigateTo('retro', '/retro');
             } else if (pwLevelNum !== null || nwLevelNum !== null) {
               goHomeScreen();
             } else {

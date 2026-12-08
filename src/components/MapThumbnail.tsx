@@ -25,6 +25,21 @@ import {
   drawPaperStoneBlock,
   drawPaperWoodBlock,
 } from '../services/paperStyleRenderer';
+import {
+  RETRO_PALETTE,
+  drawRetroCheckpoint,
+  drawRetroCoin,
+  drawRetroGoalStand,
+  drawRetroGroundOrGrass,
+  drawRetroLavaZone,
+  drawRetroLcdOverlay,
+  drawRetroPlatform,
+  drawRetroPortal,
+  drawRetroSpikes,
+  drawRetroSpring,
+  drawRetroUniqueBoss,
+  drawRetroWaterZone,
+} from '../services/retroStyleRenderer';
 
 interface MapThumbnailProps {
   map: GameMap;
@@ -343,10 +358,15 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           ? getThemePaletteAtX(map.theme, map.customTheme, sortedZones, x)
           : startPal;
       const isPaperThumb = elPal.name === 'Paper';
+      const isRetroThumb = elPal.name === 'Retro';
 
       switch (el.type) {
         case 'ground':
         case 'grass': {
+          if (isRetroThumb) {
+            drawRetroGroundOrGrass(ctx, { ...el, width: w, height: h }, compact);
+            break;
+          }
           if (elPal.name === 'Paper') {
             if (compact) {
               ctx.fillStyle = el.type === 'grass' ? '#e5e7eb' : '#d1d5db';
@@ -376,6 +396,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         case 'movingplatform':
         case 'fallingplatform':
         case 'crumble': {
+          if (isRetroThumb) {
+            drawRetroPlatform(ctx, { ...el, width: w, height: h }, { isMoving: el.type === 'movingplatform' });
+            break;
+          }
           if (elPal.name === 'Paper') {
             if (compact) {
               ctx.fillStyle = el.type === 'crumble' ? '#d1d5db' : '#ffffff';
@@ -431,6 +455,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'water': {
+          if (isRetroThumb) {
+            drawRetroWaterZone(ctx, x, y, w, h, 0);
+            break;
+          }
           ctx.fillStyle = el.color || 'rgba(14, 165, 233, 0.58)';
           ctx.globalAlpha = el.color ? 0.58 : 1;
           ctx.fillRect(x, y, w, h);
@@ -440,6 +468,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'lava': {
+          if (isRetroThumb) {
+            drawRetroLavaZone(ctx, x, y, w, h, 0);
+            break;
+          }
           ctx.fillStyle = el.color || '#ea580c';
           ctx.fillRect(x, y, w, h);
           ctx.fillStyle = '#fef08a';
@@ -550,6 +582,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'spike': {
+          if (isRetroThumb) {
+            drawRetroSpikes(ctx, { ...el, width: w, height: h });
+            break;
+          }
           if (elPal.name === 'Paper') {
             if (compact) {
               const dir = el.spikeDir || 'up';
@@ -597,6 +633,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'spring': {
+          if (isRetroThumb) {
+            drawRetroSpring(ctx, { ...el, width: w, height: h });
+            break;
+          }
           if (isPaperThumb && !compact) {
             drawPaperSpring(ctx, { ...el, width: w, height: h });
             break;
@@ -608,6 +648,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'coin': {
+          if (isRetroThumb) {
+            drawRetroCoin(ctx, { ...el, width: w, height: h }, 0);
+            break;
+          }
           if (isPaperThumb && !compact) {
             drawPaperCoin(ctx, { ...el, width: w, height: h }, 0);
             break;
@@ -626,11 +670,11 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         }
         case 'starcoin': {
           const r = Math.max(minPx * 2.4, Math.min(w, h) * 0.48);
-          ctx.fillStyle = '#f59e0b';
+          ctx.fillStyle = isRetroThumb ? RETRO_PALETTE.lightest : '#f59e0b';
           ctx.beginPath();
           ctx.arc(x + w / 2, y + h / 2, r, 0, Math.PI * 2);
           ctx.fill();
-          ctx.strokeStyle = '#fef08a';
+          ctx.strokeStyle = isRetroThumb ? RETRO_PALETTE.darkest : '#fef08a';
           ctx.lineWidth = Math.max(minPx, 1.8);
           ctx.stroke();
           break;
@@ -674,6 +718,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'portal': {
+          if (isRetroThumb) {
+            drawRetroPortal(ctx, x, y, w, h, el.portalChannel || 'A', 0, 0);
+            break;
+          }
           const pCol = PORTAL_CHANNEL_COLORS[el.portalChannel || 'A'];
           ctx.strokeStyle = pCol.glow;
           ctx.lineWidth = Math.max(minPx * 2, 4);
@@ -683,7 +731,7 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'gravityflip': {
-          ctx.fillStyle = '#a855f7';
+          ctx.fillStyle = isRetroThumb ? RETRO_PALETTE.dark : '#a855f7';
           ctx.beginPath();
           ctx.arc(x + w / 2, y + h / 2, Math.max(minPx * 2, Math.min(w, h) * 0.42), 0, Math.PI * 2);
           ctx.fill();
@@ -694,6 +742,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'checkpoint': {
+          if (isRetroThumb) {
+            drawRetroCheckpoint(ctx, { ...el, width: w, height: h }, false);
+            break;
+          }
           if (isPaperThumb) {
             drawPaperCheckpoint(ctx, { ...el, width: w, height: h }, false);
             break;
@@ -705,6 +757,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           break;
         }
         case 'flag': {
+          if (isRetroThumb) {
+            drawRetroGoalStand(ctx, { ...el, width: w, height: h }, 0);
+            break;
+          }
           if (elPal.name === 'Paper') {
             if (!compact) {
               drawPaperGoalStand(ctx, { ...el, width: w, height: h }, 0);
@@ -957,7 +1013,27 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         case 'flyer':
         case 'turret':
         case 'boss': {
-          ctx.fillStyle = isPaperThumb
+          if (isRetroThumb && el.type === 'boss') {
+            drawRetroUniqueBoss(
+              ctx,
+              el.bossVariant,
+              x,
+              y,
+              w,
+              h,
+              0,
+              el.bossHp ?? 120,
+              el.bossHp ?? 120,
+              -1,
+              Boolean(el.hasKey)
+            );
+            break;
+          }
+          ctx.fillStyle = isRetroThumb
+            ? el.type === 'boss'
+              ? RETRO_PALETTE.darkest
+              : RETRO_PALETTE.dark
+            : isPaperThumb
             ? el.type === 'boss'
               ? '#111827'
               : '#475569'
@@ -976,17 +1052,17 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         case 'tree':
         case 'pinetree':
         case 'christmastree': {
-          ctx.fillStyle = isPaperThumb ? '#334155' : '#78350f';
+          ctx.fillStyle = isRetroThumb ? RETRO_PALETTE.darkest : isPaperThumb ? '#334155' : '#78350f';
           ctx.fillRect(x + w * 0.38, y + h * 0.55, w * 0.24, h * 0.45);
-          ctx.fillStyle = isPaperThumb ? '#e5e7eb' : '#15803d';
+          ctx.fillStyle = isRetroThumb ? RETRO_PALETTE.dark : isPaperThumb ? '#e5e7eb' : '#15803d';
           ctx.beginPath();
           ctx.moveTo(x + w * 0.5, y);
           ctx.lineTo(x + w, y + h * 0.68);
           ctx.lineTo(x, y + h * 0.68);
           ctx.closePath();
           ctx.fill();
-          if (isPaperThumb) {
-            ctx.strokeStyle = '#111827';
+          if (isPaperThumb || isRetroThumb) {
+            ctx.strokeStyle = isRetroThumb ? RETRO_PALETTE.darkest : '#111827';
             ctx.lineWidth = Math.max(minPx, 1.3);
             ctx.stroke();
           }
@@ -994,7 +1070,7 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         }
         case 'pumpkin':
         case 'jackolantern': {
-          ctx.fillStyle = isPaperThumb ? '#cbd5e1' : '#f97316';
+          ctx.fillStyle = isRetroThumb ? RETRO_PALETTE.dark : isPaperThumb ? '#cbd5e1' : '#f97316';
           ctx.beginPath();
           ctx.ellipse(x + w / 2, y + h * 0.58, w * 0.45, h * 0.38, 0, 0, Math.PI * 2);
           ctx.fill();
@@ -1004,7 +1080,9 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         case 'arrow':
           break;
         default: {
-          if (isPaperThumb) {
+          if (isRetroThumb) {
+            ctx.fillStyle = el.behavior === 'hazard' ? RETRO_PALETTE.darkest : RETRO_PALETTE.dark;
+          } else if (isPaperThumb) {
             ctx.fillStyle = el.behavior === 'hazard' ? '#334155' : '#cbd5e1';
           } else if (el.color) {
             ctx.fillStyle = el.color;
@@ -1024,6 +1102,9 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
     }
 
     ctx.restore();
+    if (startPal.name === 'Retro') {
+      drawRetroLcdOverlay(ctx, width, height);
+    }
   }, [map, compact, shouldRender]);
 
   return (

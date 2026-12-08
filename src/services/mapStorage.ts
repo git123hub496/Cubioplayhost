@@ -27,6 +27,7 @@ import {
 import { DEFAULT_MAPS } from './defaultMaps';
 import { getPaperWhiteLevelNumber, getPaperWhiteMapByLevel } from './paperWhiteCampaign';
 import { getNewWorldLevelNumber, getNewWorldMapByLevel } from './newWorldCampaign';
+import { getRetroLevelNumber, getRetroMapByLevel } from './retroCampaign';
 import {
   censorMapTitleForDisplay,
   isCensoredMapTitle,
@@ -1118,6 +1119,11 @@ export async function fetchMapById(id: string, _allowCollabAccess = false): Prom
   if (nwLevel !== null) {
     const nwMap = getNewWorldMapByLevel(nwLevel);
     if (nwMap) return nwMap;
+  }
+  const retroLevel = getRetroLevelNumber(cleanId);
+  if (retroLevel !== null) {
+    const retroMap = getRetroMapByLevel(retroLevel);
+    if (retroMap) return retroMap;
   }
   const targetCodeLower = extractMapCode(cleanId).toLowerCase();
   const matchesMapId = (m: GameMap) =>

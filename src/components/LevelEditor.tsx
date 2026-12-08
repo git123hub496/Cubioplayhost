@@ -204,6 +204,19 @@ import {
   drawPaperWoodBlock,
 } from '../services/paperStyleRenderer';
 import {
+  drawRetroAvatar,
+  drawRetroCheckpoint,
+  drawRetroCoin,
+  drawRetroGoalStand,
+  drawRetroGroundOrGrass,
+  drawRetroLavaZone,
+  drawRetroPlatform,
+  drawRetroPortal,
+  drawRetroSpikes,
+  drawRetroSpring,
+  drawRetroUniqueBoss,
+} from '../services/retroStyleRenderer';
+import {
   drawIceBlock,
   drawKeyElement,
   drawLockedDoorElement,
@@ -478,6 +491,7 @@ const BUILTIN_THEME_NAMES = [
   'Cosmic',
   'New World',
   'Paper',
+  'Retro',
 ] as const;
 
 const isSpawnTrappingElement = (
@@ -3760,9 +3774,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     for (const elem of map.elements) {
       if (elem.type === 'fogzone') continue;
       const isSelected = elem.id === selectedElemId;
-      const elemIsPaper =
-        getThemePaletteAtX(theme, activeCustomTheme, map.themeZones, elem.x + elem.width * 0.5, addonThemes)
-          .name === 'Paper';
+      const elemPal = getThemePaletteAtX(theme, activeCustomTheme, map.themeZones, elem.x + elem.width * 0.5, addonThemes);
+      const elemIsPaper = elemPal.name === 'Paper';
+      const elemIsRetro = elemPal.name === 'Retro';
       const hasDedicatedEditorPaper =
         elem.type === 'grass' ||
         elem.type === 'ground' ||
@@ -3790,9 +3804,29 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         elem.type === 'portal' ||
         elem.type === 'text' ||
         elem.type === 'arrow';
+      const hasDedicatedEditorRetro =
+        elem.type === 'grass' ||
+        elem.type === 'ground' ||
+        elem.type === 'platform' ||
+        elem.type === 'movingplatform' ||
+        elem.type === 'fallingplatform' ||
+        elem.type === 'crumble' ||
+        elem.type === 'spike' ||
+        elem.type === 'lava' ||
+        elem.type === 'spring' ||
+        elem.type === 'coin' ||
+        elem.type === 'checkpoint' ||
+        elem.type === 'flag' ||
+        elem.type === 'spawn' ||
+        elem.type === 'portal' ||
+        elem.type === 'boss' ||
+        elem.type === 'text' ||
+        elem.type === 'arrow';
       const prevEditorPaperFilter = ctx.filter;
       if (elemIsPaper && !hasDedicatedEditorPaper && 'filter' in ctx) {
         ctx.filter = 'grayscale(1) contrast(1.24) brightness(1.14)';
+      } else if (elemIsRetro && !hasDedicatedEditorRetro && 'filter' in ctx) {
+        ctx.filter = 'grayscale(1) sepia(1) hue-rotate(42deg) saturate(2.1) contrast(1.18)';
       }
 
       let handledByChristmasVariant = false;
@@ -3839,7 +3873,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       if (handledByChristmasVariant) {
         // Rendered with festive Christmas built-in variant
       } else if (elem.type === 'grass' || elem.type === 'ground') {
-        if (elemIsPaper) {
+        if (elemIsRetro) {
+          drawRetroGroundOrGrass(ctx, elem, false);
+        } else if (elemIsPaper) {
           drawPaperGroundOrGrass(ctx, elem, false);
         } else {
         ctx.fillStyle = getBlendedHorizontalFill(
@@ -3881,7 +3917,13 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         }
       } else if (elem.type === 'platform' || elem.type === 'movingplatform') {
         const isMovingPlat = elem.type === 'movingplatform' || Boolean(elem.moving);
-        if (elemIsPaper) {
+        if (elemIsRetro) {
+          drawRetroPlatform(ctx, elem, {
+            isMoving: isMovingPlat,
+            initialX: elem.x,
+            initialY: elem.y,
+          });
+        } else if (elemIsPaper) {
           drawPaperPlatform(ctx, elem, {
             isMoving: isMovingPlat,
             axis: elem.moveAxis || 'horizontal',
@@ -3979,7 +4021,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         }
         }
       } else if (elem.type === 'fallingplatform') {
-        if (elemIsPaper) {
+        if (elemIsRetro) {
+          drawRetroPlatform(ctx, elem);
+        } else if (elemIsPaper) {
           drawPaperPlatform(ctx, elem);
         } else {
         ctx.fillStyle = '#d97706';
@@ -4003,7 +4047,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         ctx.stroke();
         }
       } else if (elem.type === 'crumble') {
-        if (elemIsPaper && elem.crumbleSkin !== 'brittle_ice') {
+        if (elemIsRetro && elem.crumbleSkin !== 'brittle_ice') {
+          drawRetroPlatform(ctx, elem);
+        } else if (elemIsPaper && elem.crumbleSkin !== 'brittle_ice') {
           drawPaperPlatform(ctx, elem);
         } else if (elem.crumbleSkin === 'brittle_ice') {
           drawBrittleIceCrumble(ctx, elem.x, elem.y, elem.width, elem.height, 0, 0, false, false, 0, false);
@@ -4233,7 +4279,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           elem.chestCoins ?? 15
         );
       } else if (elem.type === 'spike') {
-        if (elemIsPaper) {
+        if (elemIsRetro) {
+          drawRetroSpikes(ctx, elem);
+        } else if (elemIsPaper) {
           drawPaperSpikes(ctx, elem);
         } else {
 
@@ -4270,13 +4318,19 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         }
         }
       } else if (elem.type === 'lava') {
-        const lavaPal = getLavaPalette(elem.color);
-        ctx.fillStyle = lavaPal.top;
-        ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
-        ctx.fillStyle = lavaPal.surface;
-        ctx.fillRect(elem.x, elem.y, elem.width, 5);
+        if (elemIsRetro) {
+          drawRetroLavaZone(ctx, elem.x, elem.y, elem.width, elem.height, 0);
+        } else {
+          const lavaPal = getLavaPalette(elem.color);
+          ctx.fillStyle = lavaPal.top;
+          ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+          ctx.fillStyle = lavaPal.surface;
+          ctx.fillRect(elem.x, elem.y, elem.width, 5);
+        }
       } else if (elem.type === 'spring') {
-        if (elemIsPaper) {
+        if (elemIsRetro) {
+          drawRetroSpring(ctx, elem);
+        } else if (elemIsPaper) {
           drawPaperSpring(ctx, elem);
         } else {
           ctx.fillStyle = '#475569';
@@ -4285,7 +4339,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           ctx.fillRect(elem.x + 4, elem.y + 2, elem.width - 8, 8);
         }
       } else if (elem.type === 'portal') {
-        if (elemIsPaper) {
+        if (elemIsRetro) {
+          drawRetroPortal(ctx, elem.x, elem.y, elem.width, elem.height, elem.portalChannel || 'A', 0, 0);
+        } else if (elemIsPaper) {
           drawPaperPortal(ctx, elem.x, elem.y, elem.width, elem.height, elem.portalChannel || 'A', 0);
         } else {
           drawPortalElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.portalChannel || 'A', 0);
@@ -4297,7 +4353,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       } else if (elem.type === 'invisibilitytoken') {
         drawInvisibilityToken(ctx, elem.x, elem.y, elem.width, elem.height, elem.invisDurationSec ?? 8, 0, true);
       } else if (elem.type === 'coin') {
-        if (elemIsPaper) {
+        if (elemIsRetro) {
+          drawRetroCoin(ctx, elem, 0);
+        } else if (elemIsPaper) {
           drawPaperCoin(ctx, elem, 0);
         } else {
           ctx.fillStyle = '#facc15';
@@ -4320,7 +4378,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         if (elemIsPaper) drawPaperCrate(ctx, elem.x, elem.y, elem.width, elem.height, elem.id, 1);
         else drawPushableCrate(ctx, elem.x, elem.y, elem.width, elem.height, elem.crateColor);
       } else if (elem.type === 'checkpoint') {
-        if (elemIsPaper) {
+        if (elemIsRetro) {
+          drawRetroCheckpoint(ctx, elem, false);
+        } else if (elemIsPaper) {
           drawPaperCheckpoint(ctx, elem, false);
         } else {
           ctx.fillStyle = '#94a3b8';
@@ -4346,6 +4406,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             editorTotalCoins === 0,
             0
           );
+        } else if (elemIsRetro) {
+          drawRetroGoalStand(ctx, elem, 0);
         } else if (elemIsPaper) {
           drawPaperGoalStand(ctx, elem, 0);
         } else {
@@ -4371,7 +4433,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           0
         );
       } else if (elem.type === 'spawn') {
-        if (elemIsPaper) {
+        if (elemIsRetro) {
+          drawRetroAvatar(ctx, elem.x, elem.y, elem.width, elem.height, 'right', 1, 1, avatar, 1);
+        } else if (elemIsPaper) {
           drawPaperAvatar(ctx, elem.x, elem.y, elem.width, elem.height, 'right', 1, 1, avatar, 1);
         } else {
         // 3D Glossy Rounded-Square Player Spawn Preview
@@ -4464,7 +4528,24 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
       } else if (elem.type === 'boss') {
         const bhp = elem.bossHp ?? 120;
-        drawBossEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 0, bhp, bhp, -1, Boolean(elem.hasKey));
+        if (elemIsRetro || elem.bossVariant) {
+          drawRetroUniqueBoss(
+            ctx,
+            elem.bossVariant,
+            elem.x,
+            elem.y,
+            elem.width,
+            elem.height,
+            0,
+            bhp,
+            bhp,
+            -1,
+            Boolean(elem.hasKey),
+            elem.bossTitle
+          );
+        } else {
+          drawBossEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 0, bhp, bhp, -1, Boolean(elem.hasKey));
+        }
         if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
       } else if (elem.type === 'dragonegg') {
         drawDragonEggEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 0.25, elem.dragonBreath || 'random', 0);
@@ -4541,6 +4622,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         if (!handledByChristmasVariant && !isAdaptivePropType(elem.type)) {
           drawPaperContourOverlay(ctx, elem.x, elem.y, elem.width, elem.height, elem.id);
         }
+      } else if (elemIsRetro && !hasDedicatedEditorRetro && 'filter' in ctx) {
+        ctx.filter = prevEditorPaperFilter;
       }
 
       // Border outline for elements
@@ -5395,6 +5478,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     { name: 'Cosmic', color: '#a855f7' },
     { name: 'New World', color: '#ec4899' },
     { name: 'Paper', color: '#cbd5e1' },
+    { name: 'Retro', color: '#9bbc0f' },
   ];
 
   const activeModeObj = GAME_MODE_LIST.find((m) => m.id === (map.gameMode || 'classic')) || GAME_MODE_LIST[0];
@@ -9826,6 +9910,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   <option value="Cosmic">Cosmic (Nebula Sky & Twinkling Stars)</option>
                   <option value="New World">New World (Cosmic Pink & Purple Planet)</option>
                   <option value="Paper">Paper (Sketchbook & Pencil Art)</option>
+                  <option value="Retro">Retro (Game Boy DMG-01 Green Pixels)</option>
                   {map.customTheme &&
                     !(BUILTIN_THEME_NAMES as readonly string[]).includes(map.customTheme.name) && (
                       <option value={map.customTheme.name}>

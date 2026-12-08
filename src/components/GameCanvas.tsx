@@ -118,6 +118,23 @@ import {
   drawPaperLavaZone,
 } from '../services/paperStyleRenderer';
 import {
+  RETRO_PALETTE,
+  drawRetroAvatar,
+  drawRetroCheckpoint,
+  drawRetroCoin,
+  drawRetroGoalStand,
+  drawRetroGroundOrGrass,
+  drawRetroLavaZone,
+  drawRetroLcdOverlay,
+  drawRetroPlatform,
+  drawRetroPortal,
+  drawRetroSpikes,
+  drawRetroSpring,
+  drawRetroUniqueBoss,
+  drawRetroWaterZone,
+  drawWithRetroPixelSprite,
+} from '../services/retroStyleRenderer';
+import {
   drawBrittleIceCrumble,
   drawSantaHatOverlay,
   drawChristmasVariantElement,
@@ -363,6 +380,8 @@ interface RuntimeEnemy {
   dragonTimerSec?: number;
   dragonBreath?: DragonBreathType;
   dragonPreferredBreath?: 'ice' | 'fire' | 'rock' | 'random';
+  bossVariant?: LevelElement['bossVariant'];
+  bossTitle?: string;
 }
 
 interface EnemyProjectile {
@@ -2916,6 +2935,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           dragonTimerSec: 0,
           dragonPreferredBreath: e.dragonBreath || 'random',
           dragonBreath: e.dragonBreath && e.dragonBreath !== 'random' ? e.dragonBreath : undefined,
+          bossVariant: e.bossVariant,
+          bossTitle: e.bossTitle,
         };
       });
 
@@ -5078,6 +5099,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           en.patrolStartX = storedEl.x;
           en.isSquished = false;
           en.hasKey = Boolean(storedEl.hasKey);
+          en.bossVariant = storedEl.bossVariant;
+          en.bossTitle = storedEl.bossTitle;
           const baseHp = getEnemyBaseHp(kind, storedEl.bossHp);
           en.hp = baseHp;
           en.maxHp = baseHp;
@@ -5120,6 +5143,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             maxHp: baseHp,
             hitFlashTimer: 0,
             hasKey: Boolean(storedEl.hasKey),
+            bossVariant: storedEl.bossVariant,
+            bossTitle: storedEl.bossTitle,
           });
         }
       } else if (enemyIdx >= 0) {
@@ -10488,41 +10513,169 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             }
           } else if (enemy.kind === 'boss') {
-            enemy.vy = Math.min(enemy.vy + 0.48, 10.5);
+            const bVar = enemy.bossVariant;
+            const isFloatingWraith = bVar === 'nimbus_wraith';
+            const overlordEnraged = bVar === 'cartridge_overlord' && enemy.hp <= enemy.maxHp * 0.5;
+            const wasGrounded = enemy.isGrounded;
+            if (!isFloatingWraith) {
+              enemy.vy = Math.min(enemy.vy + 0.48, 10.5);
+            }
             enemy.walkTimer += dt * 3;
-            const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 320;
+            const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 360;
             enemy.isAlert = seesPlayer;
+            const spawnBossBolt = (
+              px: number,
+              py: number,
+              pvx: number,
+              pvy: number,
+              r = 6,
+              life = 185,
+              bk: EnemyProjectile['kind'] = 'plasma',
+              bounces = 0
+            ) => {
+              if (enemyProjectiles.length >= 180) return;
+              enemyProjectiles.push({
+                x: px,
+                y: py,
+                vx: pvx,
+                vy: pvy,
+                radius: r,
+                life,
+                sourceEnemyId: enemy.id,
+                kind: bk,
+                bouncesLeft: bounces > 0 ? bounces : undefined,
+              });
+              if (localMpRef.current && isHostRef.current) {
+                mpSend({
+                  k: 'proj',
+                  x: Math.round(px),
+                  y: Math.round(py),
+                  vx: Math.round(pvx * 100) / 100,
+                  vy: Math.round(pvy * 100) / 100,
+                  r,
+                  l: life,
+                  sid: enemy.id,
+                  bk,
+                  b: bounces || undefined,
+                });
+              }
+            };
+
             if (seesPlayer) {
               enemy.facing = dx >= 0 ? 'right' : 'left';
-              const targetVx = (dx > 0 ? 1 : -1) * Math.min(3.5, enemy.chaseSpeed);
-              enemy.vx += (targetVx - enemy.vx) * 0.12;
-              enemy.hopCooldownMs -= dtMs;
-              if (enemy.isGrounded && enemy.hopCooldownMs <= 0) {
-                enemy.hopCooldownMs = 1550;
-                enemy.vy = -8.6;
-                enemy.isGrounded = false;
+              if (isFloatingWraith) {
+                // World 4-5 Nimbus Wraith: hovers & weaves through air above player
+                const hoverX = dx >= 0 ? 1 : -1;
+                const weaveTargetX = enemyTarget.x + Math.sin(enemy.walkTimer * 0.7) * 90;
+                const weaveDx = weaveTargetX - enemyCenterX;
+                const targetVx = Math.max(-3.6, Math.min(3.6, weaveDx * 0.04));
+                enemy.vx += (targetVx - enemy.vx) * 0.08;
+                const hoverTargetY = enemyTarget.y - 82 + Math.sin(enemy.walkTimer * 1.6) * 28;
+                const targetVy = Math.max(-3.2, Math.min(3.2, (hoverTargetY - enemyCenterY) * 0.06));
+                enemy.vy += (targetVy - enemy.vy) * 0.1;
+                enemy.facing = hoverX >= 0 ? 'right' : 'left';
+              } else {
+                const maxSpeed =
+                  bVar === 'cave_golem'
+                    ? Math.min(4.6, enemy.chaseSpeed * 1.4)
+                    : overlordEnraged
+                    ? Math.min(4.8, enemy.chaseSpeed * 1.45)
+                    : Math.min(3.5, enemy.chaseSpeed);
+                const targetVx = (dx > 0 ? 1 : -1) * maxSpeed;
+                enemy.vx += (targetVx - enemy.vx) * (bVar === 'cave_golem' ? 0.09 : 0.12);
+                enemy.hopCooldownMs -= dtMs;
+                if (enemy.isGrounded && enemy.hopCooldownMs <= 0) {
+                  if (bVar === 'slime_king') {
+                    enemy.hopCooldownMs = 1150;
+                    enemy.vy = -10.8;
+                  } else if (bVar === 'cave_golem') {
+                    enemy.hopCooldownMs = 1750;
+                    enemy.vy = -7.2;
+                  } else if (bVar === 'circuit_tank') {
+                    enemy.hopCooldownMs = 2600;
+                    enemy.vy = -5.6;
+                  } else if (overlordEnraged) {
+                    enemy.hopCooldownMs = 950;
+                    enemy.vy = -10.4;
+                  } else {
+                    enemy.hopCooldownMs = 1550;
+                    enemy.vy = -8.6;
+                  }
+                  enemy.isGrounded = false;
+                }
               }
+
               enemy.fireCooldownMs -= dtMs;
               if (enemy.fireCooldownMs <= 0) {
-                enemy.fireCooldownMs = enemy.fireIntervalMs || 2200;
+                const baseInterval = enemy.fireIntervalMs || 2200;
+                enemy.fireCooldownMs = overlordEnraged ? Math.round(baseInterval * 0.72) : baseInterval;
                 const aim = Math.atan2(enemyTarget.y - enemyCenterY, enemyTarget.x - enemyCenterX);
-                const boltSpeed = 4.8;
-                const px = enemyCenterX + Math.cos(aim) * (enemy.width * 0.55);
-                const py = enemyCenterY + Math.sin(aim) * (enemy.height * 0.35);
-                const pvx = Math.cos(aim) * boltSpeed;
-                const pvy = Math.sin(aim) * boltSpeed;
-                enemyProjectiles.push({
-                  x: px,
-                  y: py,
-                  vx: pvx,
-                  vy: pvy,
-                  radius: 6,
-                  life: 185,
-                  sourceEnemyId: enemy.id,
-                  kind: 'plasma',
-                });
-                if (localMpRef.current && isHostRef.current) {
-                  mpSend({ k: 'proj', x: Math.round(px), y: Math.round(py), vx: Math.round(pvx * 100) / 100, vy: Math.round(pvy * 100) / 100, r: 6, l: 185, sid: enemy.id, bk: 'plasma' });
+                if (bVar === 'slime_king') {
+                  const boltSpeed = 4.5;
+                  spawnBossBolt(
+                    enemyCenterX + Math.cos(aim) * (enemy.width * 0.5),
+                    enemyCenterY,
+                    Math.cos(aim) * boltSpeed,
+                    Math.sin(aim) * boltSpeed - 1.5,
+                    6,
+                    155,
+                    'rock',
+                    1
+                  );
+                } else if (bVar === 'cave_golem') {
+                  const dirSign = dx >= 0 ? 1 : -1;
+                  spawnBossBolt(
+                    enemyCenterX + dirSign * (enemy.width * 0.45),
+                    enemy.y + enemy.height * 0.35,
+                    dirSign * 4.8,
+                    -4.2,
+                    8,
+                    175,
+                    'rock',
+                    2
+                  );
+                } else if (bVar === 'circuit_tank') {
+                  const dirSign = dx >= 0 ? 1 : -1;
+                  const bx = enemyCenterX + dirSign * (enemy.width * 0.55);
+                  spawnBossBolt(bx, enemyCenterY - 8, dirSign * 6.0, -0.35, 5, 165, 'plasma', 0);
+                  spawnBossBolt(bx, enemyCenterY + 6, dirSign * 6.0, 0.35, 5, 165, 'plasma', 0);
+                } else if (bVar === 'nimbus_wraith') {
+                  const spread = [-0.26, 0, 0.26];
+                  const speed = 4.6;
+                  for (const angOff of spread) {
+                    const a = aim + angOff;
+                    spawnBossBolt(
+                      enemyCenterX + Math.cos(a) * (enemy.width * 0.5),
+                      enemyCenterY + Math.sin(a) * (enemy.height * 0.35),
+                      Math.cos(a) * speed,
+                      Math.sin(a) * speed,
+                      6,
+                      175,
+                      'ice',
+                      0
+                    );
+                  }
+                } else if (bVar === 'cartridge_overlord') {
+                  const fan = overlordEnraged ? [-0.36, -0.12, 0.12, 0.36] : [-0.14, 0.14];
+                  const speed = overlordEnraged ? 5.4 : 4.8;
+                  for (const angOff of fan) {
+                    const a = aim + angOff;
+                    spawnBossBolt(
+                      enemyCenterX + Math.cos(a) * (enemy.width * 0.52),
+                      enemyCenterY + Math.sin(a) * (enemy.height * 0.35),
+                      Math.cos(a) * speed,
+                      Math.sin(a) * speed,
+                      6,
+                      185,
+                      'plasma',
+                      0
+                    );
+                  }
+                } else {
+                  const boltSpeed = 4.8;
+                  const px = enemyCenterX + Math.cos(aim) * (enemy.width * 0.55);
+                  const py = enemyCenterY + Math.sin(aim) * (enemy.height * 0.35);
+                  spawnBossBolt(px, py, Math.cos(aim) * boltSpeed, Math.sin(aim) * boltSpeed, 6, 185, 'plasma', 0);
                 }
               }
             } else {
@@ -10531,6 +10684,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               if (enemy.x <= minX) enemy.facing = 'right';
               else if (enemy.x >= maxX) enemy.facing = 'left';
               enemy.vx = (enemy.facing === 'right' ? 1 : -1) * Math.min(1.4, enemy.chaseSpeed * 0.55);
+              if (isFloatingWraith) {
+                const hoverY = enemy.initialY - 12 + Math.sin(enemy.walkTimer * 1.5) * 14;
+                enemy.vy = (hoverY - enemy.y) * 0.1;
+              }
             }
 
             enemy.x += enemy.vx;
@@ -10554,21 +10711,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
             enemy.y += enemy.vy;
             enemy.isGrounded = false;
-            for (const block of solidBlocks) {
-              if (
-                enemy.x < block.x + block.width &&
-                enemy.x + enemy.width > block.x &&
-                enemy.y < block.y + block.height &&
-                enemy.y + enemy.height > block.y
-              ) {
-                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 10) {
-                  enemy.y = block.y - enemy.height;
-                  enemy.vy = 0;
-                  enemy.isGrounded = true;
-                } else if (enemy.vy < 0) {
-                  enemy.y = block.y + block.height;
-                  enemy.vy = 0;
+            if (!isFloatingWraith) {
+              for (const block of solidBlocks) {
+                if (
+                  enemy.x < block.x + block.width &&
+                  enemy.x + enemy.width > block.x &&
+                  enemy.y < block.y + block.height &&
+                  enemy.y + enemy.height > block.y
+                ) {
+                  if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 10) {
+                    enemy.y = block.y - enemy.height;
+                    enemy.vy = 0;
+                    enemy.isGrounded = true;
+                  } else if (enemy.vy < 0) {
+                    enemy.y = block.y + block.height;
+                    enemy.vy = 0;
+                  }
                 }
+              }
+              if (bVar === 'slime_king' && !wasGrounded && enemy.isGrounded && seesPlayer) {
+                spawnBossBolt(enemyCenterX - 18, enemy.y + enemy.height - 12, -3.2, -4.8, 5, 110, 'rock', 1);
+                spawnBossBolt(enemyCenterX + 18, enemy.y + enemy.height - 12, 3.2, -4.8, 5, 110, 'rock', 1);
               }
             }
           } else if (enemy.kind === 'dragonegg') {
@@ -11341,6 +11504,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ).name === 'Paper'
         );
       };
+      const isRetroAtX = (worldX: number): boolean => {
+        if (singleThemePal) return singleThemePal.name === 'Retro';
+        return (
+          getThemePaletteAtX(
+            theme,
+            activeCustomTheme,
+            liveMap.themeZones,
+            worldX,
+            addonThemes
+          ).name === 'Retro'
+        );
+      };
 
       // 2. Render Map Elements
       let visibleElementsCount = 0;
@@ -11351,6 +11526,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (!isElemInViewport(elem)) continue;
         visibleElementsCount += 1;
         const elemIsPaper = isPaperAtX(elem.x + elem.width * 0.5);
+        const elemIsRetro = isRetroAtX(elem.x + elem.width * 0.5);
         if (elem.christmasVariant && !elem.pluginId && !elem.customImg) {
           if (elem.type === 'coin' && collectedCoins.has(elem.id)) continue;
           if (elem.type === 'starcoin' && collectedStarCoins.has(elem.id)) continue;
@@ -11412,6 +11588,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         // Ground & Grass (smoothly blended across multi-theme fade zones, fast-pathed when single theme)
         if (elem.type === 'ground' || elem.type === 'grass') {
+          if (elemIsRetro) {
+            drawRetroGroundOrGrass(ctx, elem, simplifyDetail);
+            continue;
+          }
           if (elemIsPaper) {
             drawPaperGroundOrGrass(ctx, elem, simplifyDetail);
             continue;
@@ -11515,6 +11695,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (elem.type === 'platform' || elem.type === 'movingplatform') {
           const dpState = dynamicPlatformById.get(elem.id);
           const isMovingPlat = elem.type === 'movingplatform' || Boolean(elem.moving);
+          if (elemIsRetro) {
+            drawRetroPlatform(ctx, elem, {
+              isMoving: isMovingPlat,
+              initialX: dpState?.initialX,
+              initialY: dpState?.initialY,
+            });
+            continue;
+          }
           if (elemIsPaper) {
             drawPaperPlatform(ctx, elem, {
               isMoving: isMovingPlat,
@@ -11627,6 +11815,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Falling Platform
         if (elem.type === 'fallingplatform') {
           const dpState = dynamicPlatformById.get(elem.id);
+          if (elemIsRetro) {
+            drawRetroPlatform(ctx, elem, {
+              isBroken: dpState?.collapseState === 'broken',
+              isShaking: dpState?.collapseState === 'shaking',
+              initialX: dpState?.initialX,
+              initialY: dpState?.initialY,
+              shakeX: dpState?.shakeOffsetX,
+              shakeY: dpState?.shakeOffsetY,
+              opacity: dpState?.opacity,
+            });
+            continue;
+          }
           if (elemIsPaper) {
             drawPaperPlatform(ctx, elem, {
               isBroken: dpState?.collapseState === 'broken',
@@ -11679,6 +11879,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Crumble Tile
         if (elem.type === 'crumble') {
           const dpState = dynamicPlatformById.get(elem.id);
+          if (elemIsRetro && elem.crumbleSkin !== 'brittle_ice') {
+            drawRetroPlatform(ctx, elem, {
+              isBroken: dpState?.collapseState === 'broken',
+              isShaking: dpState?.collapseState === 'shaking',
+              initialX: dpState?.initialX,
+              initialY: dpState?.initialY,
+              shakeX: dpState?.shakeOffsetX,
+              shakeY: dpState?.shakeOffsetY,
+            });
+            continue;
+          }
           if (elemIsPaper && elem.crumbleSkin !== 'brittle_ice') {
             drawPaperPlatform(ctx, elem, {
               isBroken: dpState?.collapseState === 'broken',
@@ -11799,6 +12010,163 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type === 'gravityflip' ||
           elem.type === 'scaleblock' ||
           elem.type === 'invisibilitytoken';
+
+        if (elemIsRetro && !elem.customImg && elem.type === 'portal') {
+          const portalLockRatio =
+            activePortalLockId === elem.id
+              ? Math.max(0.45, portalCooldown / 0.25)
+              : portalCooldown > 0
+              ? Math.min(1, portalCooldown / 0.25)
+              : 0;
+          drawRetroPortal(
+            ctx,
+            elem.x,
+            elem.y,
+            elem.width,
+            elem.height,
+            elem.portalChannel || 'A',
+            animSec,
+            portalLockRatio
+          );
+          continue;
+        }
+
+        if (elemIsRetro && !elem.customImg && auxBlockTypes) {
+          if (elem.type === 'shieldorb' && collectedShieldOrbs.has(elem.id)) continue;
+          if (elem.type === 'key' && collectedKeyIds.has(elem.id)) continue;
+          if (elem.type === 'lockeddoor' && unlockedDoorIds.has(elem.id) && !doorUnlockAnim.has(elem.id)) continue;
+          if (elem.type === 'invisibilitytoken' && collectedInvisTokens.has(elem.id)) continue;
+
+          if (elem.width > 340 || elem.height > 340) {
+            ctx.save();
+            ctx.imageSmoothingEnabled = false;
+            if (elem.type === 'bridgeblock') {
+              const solid = isBridgeBlockSolid(elem);
+              ctx.fillStyle = solid ? RETRO_PALETTE.light : 'rgba(48, 98, 48, 0.25)';
+              ctx.strokeStyle = RETRO_PALETTE.darkest;
+              ctx.lineWidth = 2;
+              if (!solid) ctx.setLineDash([6, 4]);
+              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+              ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+            } else if (elem.type === 'conveyor') {
+              ctx.fillStyle = RETRO_PALETTE.dark;
+              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+              ctx.strokeStyle = RETRO_PALETTE.darkest;
+              ctx.lineWidth = 2;
+              ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+              const dirSign = elem.boostDir === 'left' ? -1 : 1;
+              const offset = ((Math.floor(animSec * 14) * 3 * dirSign) % 24 + 24) % 24;
+              ctx.fillStyle = RETRO_PALETTE.lightest;
+              for (let cx = elem.x + offset; cx < elem.x + elem.width - 8; cx += 24) {
+                const midY = Math.round(elem.y + elem.height / 2);
+                ctx.fillRect(cx, midY - 3, 6, 6);
+              }
+            } else if (elem.type === 'laserbeam') {
+              ctx.fillStyle = RETRO_PALETTE.darkest;
+              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+              ctx.fillStyle = RETRO_PALETTE.lightest;
+              ctx.fillRect(elem.x + 2, elem.y + elem.height * 0.28, Math.max(2, elem.width - 4), Math.max(2, elem.height * 0.44));
+            } else {
+              ctx.fillStyle = RETRO_PALETTE.dark;
+              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+              ctx.strokeStyle = RETRO_PALETTE.darkest;
+              ctx.lineWidth = 2;
+              ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+            }
+            ctx.restore();
+            continue;
+          }
+
+          const retroStatic =
+            elem.type === 'lockeddoor' ||
+            elem.type === 'switchblock' ||
+            elem.type === 'bridgeblock' ||
+            elem.type === 'chest';
+          const retroStateSig =
+            elem.type === 'beatblock'
+              ? (isBeatBlockSolid(elem.beatColor, beatSec) ? '1' : '0')
+              : elem.type === 'switchblock'
+              ? (toggledSwitchColors.has(resolveBeatColor(elem.switchColor)) ? '1' : '0')
+              : elem.type === 'bridgeblock'
+              ? (isBridgeBlockSolid(elem) ? '1' : '0')
+              : elem.type === 'chest'
+              ? (openedChestIds.has(elem.id) ? '1' : '0')
+              : elem.type === 'lockeddoor'
+              ? (unlockedDoorIds.has(elem.id) ? 'u' : 'l')
+              : elem.type === 'sawblade'
+              ? String(Math.floor(animSec * 8))
+              : '';
+          const rKey = `retro_aux:${elem.id}:${elem.type}:${Math.round(elem.width)}x${Math.round(elem.height)}:${retroStateSig}`;
+          const rBucket = retroStatic ? 0 : Math.floor(animSec * 10);
+          const drewRetroAux = drawWithRetroPixelSprite(
+            ctx,
+            rKey,
+            elem.x,
+            elem.y,
+            elem.width,
+            elem.height,
+            elem.type === 'blackhole' ? 24 : 8,
+            rBucket,
+            (octx) => {
+              if (elem.type === 'sawblade') {
+                const sb = sawbladeById.get(elem.id);
+                drawSawblade(octx, elem.x, elem.y, elem.width, elem.height, sb ? sb.spinAngle : animSec * 5, elem.x, elem.y, 'horizontal', 0, false);
+              } else if (elem.type === 'blackhole') {
+                drawBlackHoleElement(octx, elem.x, elem.y, elem.width, elem.height, elem.blackHoleRadius ?? 160, animSec, false);
+              } else if (elem.type === 'windfan') {
+                drawWindFan(octx, elem.x, elem.y, elem.width, elem.height, elem.windDir || 'up', 0, animSec, true);
+              } else if (elem.type === 'conveyor') {
+                drawConveyorBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec);
+              } else if (elem.type === 'dashring') {
+                drawDashRing(octx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec, dashRingCooldown > 0);
+              } else if (elem.type === 'laserbeam') {
+                drawLaserBeamBlock(octx, elem.x, elem.y, elem.width, elem.height, animSec, false);
+              } else if (elem.type === 'shieldorb') {
+                drawShieldOrb(octx, elem.x, elem.y, elem.width, elem.height, animSec);
+              } else if (elem.type === 'cloudpad') {
+                drawCloudPad(octx, elem.x, elem.y, elem.width, elem.height, animSec);
+              } else if (elem.type === 'beatblock') {
+                drawBeatBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.beatColor, isBeatBlockSolid(elem.beatColor, beatSec), beatSec);
+              } else if (elem.type === 'bouncewall') {
+                drawBounceWall(octx, elem.x, elem.y, elem.width, elem.height, animSec, bounceWallFlash.get(elem.id) || 0);
+              } else if (elem.type === 'boostpad') {
+                drawBoostPad(octx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec);
+              } else if (elem.type === 'bumperorb') {
+                drawBumperOrb(octx, elem.x, elem.y, elem.width, elem.height, animSec, bumperFlashMap.get(elem.id) || 0);
+              } else if (elem.type === 'switchblock') {
+                drawSwitchBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.switchColor, toggledSwitchColors.has(resolveBeatColor(elem.switchColor)), animSec);
+              } else if (elem.type === 'bridgeblock') {
+                drawBridgeBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.switchColor, isBridgeBlockSolid(elem), animSec);
+              } else if (elem.type === 'spawner') {
+                const spSt = spawnerStateMap.get(elem.id);
+                const spMode = elem.spawnerMode || 'forever';
+                const spMax = Math.max(1, Math.min(100, elem.spawnerMaxCount ?? 5));
+                const spDur = Math.max(1, elem.spawnerDurationSec ?? 20);
+                const spActive = spMode === 'forever' || !spSt || (spSt.spawnedCount < spMax && spSt.elapsedSec <= spDur);
+                drawSpawnerBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.spawnEnemyType || 'chaser', animSec, spActive);
+              } else if (elem.type === 'key') {
+                drawKeyElement(octx, elem.x, elem.y, elem.width, elem.height, elem.keyColor, animSec);
+              } else if (elem.type === 'lockeddoor') {
+                drawLockedDoorElement(octx, elem.x, elem.y, elem.width, elem.height, elem.keyColor, doorUnlockAnim.get(elem.id) || 0, animSec);
+              } else if (elem.type === 'chest') {
+                drawTreasureChest(octx, elem.x, elem.y, elem.width, elem.height, openedChestIds.has(elem.id), animSec, elem.chestCoins ?? 15);
+              } else if (elem.type === 'gravityflip') {
+                drawGravityFlipElement(octx, elem.x, elem.y, elem.width, elem.height, elem.flipDirection || 'toggle', animSec);
+              } else if (elem.type === 'scaleblock') {
+                drawScaleBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.scaleMode || 'grow', animSec);
+              } else if (elem.type === 'invisibilitytoken') {
+                drawInvisibilityToken(octx, elem.x, elem.y, elem.width, elem.height, elem.invisDurationSec ?? 8, animSec, false);
+              } else {
+                octx.fillStyle = RETRO_PALETTE.dark;
+                octx.fillRect(elem.x, elem.y, elem.width, elem.height);
+                octx.strokeStyle = RETRO_PALETTE.darkest;
+                octx.lineWidth = 2;
+                octx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+              }
+            }
+          );
+          if (drewRetroAux) continue;
+        }
 
         if (isAuxiliaryPaperBlock && auxBlockTypes) {
           // Fast zero-ctx.filter rendering for Paper auxiliary elements
@@ -12640,7 +13008,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Spikes
         if (elem.type === 'spike') {
-          if (elemIsPaper) {
+          if (elemIsRetro) {
+            drawRetroSpikes(ctx, elem);
+          } else if (elemIsPaper) {
             drawPaperSpikes(ctx, elem);
           } else {
           const dir = elem.spikeDir || 'up';
@@ -12696,7 +13066,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Lava
         if (elem.type === 'lava') {
-          if (elemIsPaper) {
+          if (elemIsRetro) {
+            drawRetroLavaZone(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
+          } else if (elemIsPaper) {
             drawPaperLavaZone(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
           } else {
             const lavaPal = getLavaPalette(elem.color);
@@ -12725,7 +13097,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Springs
         if (elem.type === 'spring') {
-          if (elemIsPaper) {
+          if (elemIsRetro) {
+            drawRetroSpring(ctx, elem);
+          } else if (elemIsPaper) {
             drawPaperSpring(ctx, elem);
           } else {
             // Metal base plate
@@ -12750,7 +13124,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Coins (Rotating Star)
         if (elem.type === 'coin' && !collectedCoins.has(elem.id)) {
-          if (elemIsPaper) {
+          if (elemIsRetro) {
+            drawRetroCoin(ctx, elem, animSec);
+          } else if (elemIsPaper) {
             drawPaperCoin(ctx, elem, animSec);
           } else {
           const coinPhase = (performance.now() * 0.004) % (Math.PI * 2);
@@ -12806,7 +13182,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               starNum >= 0 ? starNum + 1 : undefined
             );
           };
-          if (elemIsPaper) {
+          if (elemIsRetro) {
+            const drewRetroStar = drawWithRetroPixelSprite(
+              ctx,
+              `rstar:${elem.id}:${starNum}`,
+              elem.x,
+              elem.y,
+              elem.width,
+              elem.height,
+              6,
+              Math.floor(animSec * 10),
+              drawStar
+            );
+            if (!drewRetroStar) drawStar(ctx);
+          } else if (elemIsPaper) {
             const drewStar = drawWithPaperMonoSprite(
               ctx,
               `star:${elem.id}:${starNum}`,
@@ -12827,7 +13216,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         // Checkpoint Flag (hidden/locked style in hardcore mode)
         if (elem.type === 'checkpoint') {
           const isReached = reachedCheckpoints.has(elem.id);
-          if (elemIsPaper) {
+          if (elemIsRetro) {
+            drawRetroCheckpoint(ctx, elem, isReached);
+          } else if (elemIsPaper) {
             drawPaperCheckpoint(ctx, elem, isReached);
           } else {
             ctx.fillStyle = activeGameMode === 'hardcore' ? '#475569' : '#64748b';
@@ -12865,7 +13256,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 animSec
               );
             };
-            if (elemIsPaper) {
+            if (elemIsRetro) {
+              const drewRV = drawWithRetroPixelSprite(
+                ctx,
+                `rvault:${elem.id}:${collectedCoins.size}:${vaultOpen ? 1 : 0}`,
+                vx,
+                vy,
+                vw,
+                vh,
+                6,
+                Math.floor(animSec * 8),
+                drawVault
+              );
+              if (!drewRV) drawVault(ctx);
+            } else if (elemIsPaper) {
               const drewV = drawWithPaperMonoSprite(
                 ctx,
                 `vault:${elem.id}:${collectedCoins.size}:${vaultOpen ? 1 : 0}`,
@@ -12881,6 +13285,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             } else {
               drawVault(ctx);
             }
+          } else if (elemIsRetro) {
+            drawRetroGoalStand(ctx, elem, animSec);
           } else if (elemIsPaper) {
             drawPaperGoalStand(ctx, elem, animSec);
           } else {
@@ -13133,6 +13539,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         const squishRatio = enemy.isSquished ? Math.max(0.15, enemy.squishTimer / 45) : 1;
         const enemyIsPaper = isPaperAtX(enemy.x + enemy.width * 0.5);
+        const enemyIsRetro = isRetroAtX(enemy.x + enemy.width * 0.5);
         const enemySourceElem = elementById.get(enemy.id);
 
         const renderEnemyBody = (tCtx: CanvasRenderingContext2D) => {
@@ -13198,18 +13605,35 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               enemy.spinAngle
             );
           } else if (enemy.kind === 'boss') {
-            drawBossEnemy(
-              tCtx,
-              enemy.x,
-              enemy.y,
-              enemy.width,
-              enemy.height,
-              animSec,
-              enemy.hp,
-              enemy.maxHp,
-              enemy.facing === 'right' ? 1 : -1,
-              enemy.hasKey
-            );
+            if (enemyIsRetro || enemy.bossVariant) {
+              drawRetroUniqueBoss(
+                tCtx,
+                enemy.bossVariant,
+                enemy.x,
+                enemy.y,
+                enemy.width,
+                enemy.height,
+                animSec,
+                enemy.hp,
+                enemy.maxHp,
+                enemy.facing === 'right' ? 1 : -1,
+                enemy.hasKey,
+                enemy.bossTitle
+              );
+            } else {
+              drawBossEnemy(
+                tCtx,
+                enemy.x,
+                enemy.y,
+                enemy.width,
+                enemy.height,
+                animSec,
+                enemy.hp,
+                enemy.maxHp,
+                enemy.facing === 'right' ? 1 : -1,
+                enemy.hasKey
+              );
+            }
           } else if (enemy.kind === 'dragonegg') {
             const hatchProg = Math.min(
               1,
@@ -13246,7 +13670,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         };
 
-        if (enemyIsPaper) {
+        if (enemyIsRetro) {
+          if (enemy.kind === 'boss') {
+            renderEnemyBody(ctx);
+          } else {
+            const enKey = `retro_en:${enemy.id}:${enemy.kind}:${enemy.facing}:${enemy.isSquished ? 1 : 0}:${enemy.isAlert ? 1 : 0}`;
+            const enBucket = enemy.isSquished ? 0 : Math.floor(animSec * 10);
+            const drewRetroEn = drawWithRetroPixelSprite(
+              ctx,
+              enKey,
+              enemy.x,
+              enemy.y,
+              enemy.width,
+              enemy.height,
+              14,
+              enBucket,
+              renderEnemyBody
+            );
+            if (!drewRetroEn) {
+              renderEnemyBody(ctx);
+            }
+          }
+        } else if (enemyIsPaper) {
           const bossHpTag = enemy.kind === 'boss' ? `:${Math.round(enemy.hp)}` : '';
           const enKey = `en:${enemy.id}:${enemy.kind}:${enemy.facing}:${enemy.isSquished ? 1 : 0}:${enemy.isAlert ? 1 : 0}${bossHpTag}`;
           const enBucket = enemy.isSquished ? 0 : Math.floor(animSec * 12);
@@ -13361,7 +13806,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Render Turret & Dragon Breath Projectiles
       for (const bolt of enemyProjectiles) {
         const boltPaper = isPaperAtX(bolt.x);
+        const boltRetro = isRetroAtX(bolt.x);
         ctx.save();
+        if (boltRetro) {
+          const bx = Math.round(bolt.x - bolt.radius);
+          const by = Math.round(bolt.y - bolt.radius);
+          const bs = Math.max(6, Math.round(bolt.radius * 2));
+          ctx.imageSmoothingEnabled = false;
+          ctx.fillStyle = RETRO_PALETTE.darkest;
+          ctx.fillRect(bx, by, bs, bs);
+          ctx.fillStyle = RETRO_PALETTE.lightest;
+          ctx.fillRect(bx + 2, by + 2, Math.max(2, bs - 4), Math.max(2, bs - 4));
+          ctx.restore();
+          continue;
+        }
         if (bolt.kind === 'ice') {
           ctx.fillStyle = boltPaper ? '#e2e8f0' : '#38bdf8';
           if (!simplifyDetail && !boltPaper) {
@@ -13585,7 +14043,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const drawW = visSquare ? drawSize : player.width;
         const drawH = visSquare ? drawSize : player.height;
         const playerIsPaper = isPaperAtX(player.x + player.width * 0.5);
-        if (playerIsPaper) {
+        const playerIsRetro = isRetroAtX(player.x + player.width * 0.5);
+        if (playerIsRetro) {
+          drawRetroAvatar(
+            ctx,
+            player.x + (player.width - drawW) / 2,
+            gravityDir === 1 ? player.y + player.height - drawH : player.y,
+            drawW,
+            drawH,
+            player.facing,
+            player.squashX,
+            player.squashY,
+            avatar,
+            gravityDir
+          );
+        } else if (playerIsPaper) {
           drawPaperAvatar(
             ctx,
             player.x + (player.width - drawW) / 2,
@@ -13633,13 +14105,40 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const pcx = pet.x + pet.width / 2;
         const pcy = pet.y + pet.height / 2;
         const petIsPaper = isPaperAtX(pcx);
+        const petIsRetro = isRetroAtX(pcx);
         ctx.save();
         if (pet.recoverTimerMs > 0) {
           ctx.globalAlpha = 0.42;
         } else if (pet.hitFlashTimer > 0 && pet.hitFlashTimer % 4 < 2) {
           ctx.globalAlpha = 0.72;
         }
-        if (petIsPaper) {
+        if (petIsRetro) {
+          const drewRetroPet = drawWithRetroPixelSprite(
+            ctx,
+            `retro_pet:${pet.definition.id}:${pet.facing}`,
+            pcx - 20,
+            pcy - 20,
+            40,
+            40,
+            4,
+            Math.floor(animSec * 10),
+            (octx) => {
+              drawPetOnCanvas(
+                octx,
+                pet.definition.id,
+                pcx,
+                pcy,
+                34,
+                pet.facing,
+                animSec,
+                pet.rollAngle
+              );
+            }
+          );
+          if (!drewRetroPet) {
+            drawPetOnCanvas(ctx, pet.definition.id, pcx, pcy, 34, pet.facing, animSec, pet.rollAngle);
+          }
+        } else if (petIsPaper) {
           drawPaperPet(
             ctx,
             pet.definition.id,
@@ -13923,7 +14422,32 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         const respawnAlpha = crate.fadeInTimer > 0 ? 1 - crate.fadeInTimer / 0.35 : 0;
         const cratePaper = isPaperAtX(crate.x + crate.width * 0.5);
-        if (cratePaper && !crate.elem.christmasVariant) {
+        const crateRetro = isRetroAtX(crate.x + crate.width * 0.5);
+        if (crateRetro) {
+          const drewRC = drawWithRetroPixelSprite(
+            ctx,
+            `rcrate:${crate.id}`,
+            crate.x,
+            crate.y,
+            crate.width,
+            crate.height,
+            4,
+            0,
+            (octx) =>
+              drawPushableCrate(
+                octx,
+                crate.x,
+                crate.y,
+                crate.width,
+                crate.height,
+                crate.elem.crateColor,
+                respawnAlpha > 0 ? 0.35 + respawnAlpha * 0.65 : 0
+              )
+          );
+          if (!drewRC) {
+            drawPushableCrate(ctx, crate.x, crate.y, crate.width, crate.height, crate.elem.crateColor, respawnAlpha > 0 ? 0.35 + respawnAlpha * 0.65 : 0);
+          }
+        } else if (cratePaper && !crate.elem.christmasVariant) {
           drawPaperCrate(
             ctx,
             crate.x,
@@ -13973,7 +14497,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const elem of elements) {
         if (elem.type === 'water' && isElemInViewport(elem)) {
           const waterPaper = isPaperAtX(elem.x + elem.width * 0.5);
-          if (waterPaper) {
+          const waterRetro = isRetroAtX(elem.x + elem.width * 0.5);
+          if (waterRetro) {
+            drawRetroWaterZone(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
+          } else if (waterPaper) {
             drawPaperWaterZone(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
           } else if (elem.christmasVariant) {
             drawChristmasVariantElement(ctx, elem, { animSec });
@@ -13984,6 +14511,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       ctx.restore();
+
+      if (isRetroAtX(camera.x + (canvas.width * 0.5) / renderWorldScale)) {
+        drawRetroLcdOverlay(ctx, canvas.width, canvas.height);
+      }
 
       // 7b. Screen-space Fog Zones with Dynamic Lantern, Jack-o'-lantern, Lava & Player Lights
       if (fogCtx) {

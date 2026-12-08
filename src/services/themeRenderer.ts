@@ -1,5 +1,6 @@
 import { CustomTheme, ThemeType, ThemeZone } from '../types';
 import { drawPaperBackground } from './paperStyleRenderer';
+import { drawRetroBackground } from './retroStyleRenderer';
 
 export interface ResolvedThemePalette {
   name: string;
@@ -100,7 +101,7 @@ export function resolveSingleThemePalette(
   addonThemes: CustomTheme[] = []
 ): ResolvedThemePalette {
   const matchedAddon =
-    customTheme && (customTheme.name === theme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Cosmic', 'New World', 'Paper'].includes(theme))
+    customTheme && (customTheme.name === theme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Cosmic', 'New World', 'Paper', 'Retro'].includes(theme))
       ? customTheme
       : addonThemes.find((at) => at.name === theme);
 
@@ -298,7 +299,7 @@ export function resolveSingleThemePalette(
         particleType: 'stars',
         particleColor: '#f5d0fe',
       };
-    case 'Paper':
+      case 'Paper':
       return {
         name: 'Paper',
         skyTop: '#fcfbf8',
@@ -318,6 +319,27 @@ export function resolveSingleThemePalette(
         silhouetteColor: 'rgba(51, 65, 85, 0.22)',
         particleType: 'none',
         particleColor: '#334155',
+      };
+    case 'Retro':
+      return {
+        name: 'Retro',
+        skyTop: '#9bbc0f',
+        skyMid: '#9bbc0f',
+        skyBottom: '#8bac0f',
+        cloudColor: '#8bac0f',
+        hasClouds: false,
+        groundColor: '#306230',
+        grassTopColor: '#8bac0f',
+        grassHighlight: '#9bbc0f',
+        platformColor: '#306230',
+        platformHighlight: '#8bac0f',
+        accentColor: '#0f380f',
+        celestialType: 'none',
+        celestialColor: '#8bac0f',
+        silhouetteType: 'none',
+        silhouetteColor: 'rgba(48, 98, 48, 0.35)',
+        particleType: 'none',
+        particleColor: '#0f380f',
       };
     case 'Grassland':
     default:
@@ -419,6 +441,12 @@ function drawSceneryForPalette(
 
   if (pal.name === 'Paper') {
     drawPaperBackground(ctx, canvasWidth, canvasHeight, parallaxX, alpha);
+    ctx.restore();
+    return;
+  }
+
+  if (pal.name === 'Retro') {
+    drawRetroBackground(ctx, canvasWidth, canvasHeight, parallaxX, alpha);
     ctx.restore();
     return;
   }
