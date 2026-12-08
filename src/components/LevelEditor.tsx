@@ -195,6 +195,7 @@ import {
   drawPaperMetalBlock,
   drawPaperPillarElement,
   drawPaperPlatform,
+  drawPaperPortal,
   drawPaperScaffoldBlock,
   drawPaperSlimeBlock,
   drawPaperSpikes,
@@ -3786,6 +3787,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         elem.type === 'checkpoint' ||
         elem.type === 'flag' ||
         elem.type === 'spawn' ||
+        elem.type === 'portal' ||
         elem.type === 'text' ||
         elem.type === 'arrow';
       const prevEditorPaperFilter = ctx.filter;
@@ -4283,7 +4285,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           ctx.fillRect(elem.x + 4, elem.y + 2, elem.width - 8, 8);
         }
       } else if (elem.type === 'portal') {
-        drawPortalElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.portalChannel || 'A', 0);
+        if (elemIsPaper) {
+          drawPaperPortal(ctx, elem.x, elem.y, elem.width, elem.height, elem.portalChannel || 'A', 0);
+        } else {
+          drawPortalElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.portalChannel || 'A', 0);
+        }
       } else if (elem.type === 'gravityflip') {
         drawGravityFlipElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.flipDirection || 'toggle', 0);
       } else if (elem.type === 'scaleblock') {
@@ -4558,6 +4564,39 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         ctx.strokeStyle = 'rgba(0,0,0,0.3)';
         ctx.lineWidth = 1;
         ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+      }
+    }
+
+    // Draw paired portal warp connection arcs when a portal is selected
+    const selectedElemForPortal = map.elements.find((e) => e.id === selectedElemId);
+    if (selectedElemForPortal?.type === 'portal') {
+      const ch = selectedElemForPortal.portalChannel || 'A';
+      const pColors = PORTAL_CHANNEL_COLORS[ch] || PORTAL_CHANNEL_COLORS.A;
+      const sameChannelPortals = map.elements.filter(
+        (e) => e.type === 'portal' && (e.portalChannel || 'A') === ch
+      );
+      if (sameChannelPortals.length >= 2) {
+        ctx.save();
+        ctx.strokeStyle = pColors.glow;
+        ctx.lineWidth = Math.max(2, 2.2 / zoom);
+        ctx.setLineDash([7, 5]);
+        for (let i = 0; i < sameChannelPortals.length; i++) {
+          const from = sameChannelPortals[i];
+          const to = sameChannelPortals[(i + 1) % sameChannelPortals.length];
+          if (sameChannelPortals.length === 2 && i === 1) continue;
+          const x1 = from.x + from.width / 2;
+          const y1 = from.y + from.height / 2;
+          const x2 = to.x + to.width / 2;
+          const y2 = to.y + to.height / 2;
+          const mx = (x1 + x2) / 2;
+          const my = Math.min(y1, y2) - Math.min(90, Math.max(28, Math.abs(x2 - x1) * 0.18));
+          ctx.beginPath();
+          ctx.moveTo(x1, y1);
+          ctx.quadraticCurveTo(mx, my, x2, y2);
+          ctx.stroke();
+        }
+        ctx.setLineDash([]);
+        ctx.restore();
       }
     }
 
@@ -7708,9 +7747,26 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                           );
                         })}
                       </div>
-                      <div className="text-[10px] text-cyan-200/85 text-center leading-relaxed">
-                        Place 2 or more portals on the same channel to warp between them!
-                      </div>
+                      {(() => {
+                        const selCh = selectedElement.portalChannel || 'A';
+                        const partnerCount =
+                          map.elements.filter(
+                            (e) => e.type === 'portal' && (e.portalChannel || 'A') === selCh
+                          ).length - 1;
+                        return (
+                          <div className="text-[10px] text-center leading-relaxed font-semibold">
+                            {partnerCount <= 0 ? (
+                              <span className="text-amber-300">
+                                Unpaired: place 1 more Portal on Channel {selCh} to warp!
+                              </span>
+                            ) : (
+                              <span className="text-cyan-200/90">
+                                Linked to {partnerCount} other Portal{partnerCount > 1 ? 's' : ''} on Channel {selCh}.
+                              </span>
+                            )}
+                          </div>
+                        );
+                      })()}
                     </div>
                   )}
 

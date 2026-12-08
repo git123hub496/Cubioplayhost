@@ -780,20 +780,23 @@ export function drawPortalElement(
   w: number,
   h: number,
   channel: 'A' | 'B' | 'C' | 'D' = 'A',
-  timeSec: number = 0
+  timeSec: number = 0,
+  cooldownRatio: number = 0
 ) {
   const colors = PORTAL_CHANNEL_COLORS[channel] || PORTAL_CHANNEL_COLORS.A;
   const cx = x + w / 2;
   const cy = y + h / 2;
   const rx = Math.max(8, w * 0.44);
   const ry = Math.max(12, h * 0.46);
+  const cooling = Math.max(0, Math.min(1, cooldownRatio));
+  const activeScale = cooling > 0 ? 0.55 : 1;
 
   ctx.save();
   // Outer aura glow
-  ctx.globalAlpha = 0.28 + Math.sin(timeSec * 4) * 0.08;
+  ctx.globalAlpha = (0.28 + Math.sin(timeSec * 4) * 0.08) * activeScale;
   ctx.fillStyle = colors.glow;
   ctx.beginPath();
-  ctx.ellipse(cx, cy, rx * 1.24, ry * 1.15, 0, 0, Math.PI * 2);
+  ctx.ellipse(cx, cy, rx * 1.26, ry * 1.16, 0, 0, Math.PI * 2);
   ctx.fill();
 
   // Dark vortex housing
@@ -806,37 +809,74 @@ export function drawPortalElement(
   ctx.fill();
   ctx.stroke();
 
+  // Inner bright rim
+  ctx.globalAlpha = 0.5 * activeScale;
+  ctx.strokeStyle = colors.core;
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 0.84, ry * 0.85, 0, 0, Math.PI * 2);
+  ctx.stroke();
+
   // Swirling inner rings
   for (let i = 0; i < 2; i++) {
-    const pulse = ((timeSec * 1.4 + i * 0.5) % 1);
+    const pulse = (timeSec * 1.4 + i * 0.5) % 1;
     const rScale = 0.35 + pulse * 0.55;
-    ctx.globalAlpha = (1 - pulse) * 0.85;
+    ctx.globalAlpha = (1 - pulse) * 0.85 * activeScale;
     ctx.strokeStyle = colors.glow;
     ctx.lineWidth = 2;
     ctx.beginPath();
-    ctx.ellipse(cx, cy, rx * rScale, ry * rScale, timeSec * 1.2 * (i % 2 === 0 ? 1 : -1), 0, Math.PI * 2);
+    ctx.ellipse(
+      cx,
+      cy,
+      rx * rScale,
+      ry * rScale,
+      timeSec * 1.2 * (i % 2 === 0 ? 1 : -1),
+      0,
+      Math.PI * 2
+    );
     ctx.stroke();
   }
 
   // Bright core
-  ctx.globalAlpha = 0.9;
+  ctx.globalAlpha = 0.92 * activeScale;
   ctx.fillStyle = colors.core;
   ctx.beginPath();
   ctx.ellipse(cx, cy, rx * 0.28, ry * 0.3, 0, 0, Math.PI * 2);
   ctx.fill();
 
-  // Orbiting spark
-  const orbAngle = timeSec * 4.5;
-  const ox = cx + Math.cos(orbAngle) * rx * 0.72;
-  const oy = cy + Math.sin(orbAngle) * ry * 0.72;
-  ctx.fillStyle = colors.core;
-  ctx.beginPath();
-  ctx.arc(ox, oy, 2.6, 0, Math.PI * 2);
-  ctx.fill();
+  // Orbiting dual sparks
+  for (let s = 0; s < 2; s++) {
+    const orbAngle = timeSec * 4.5 + s * Math.PI;
+    const ox = cx + Math.cos(orbAngle) * rx * 0.72;
+    const oy = cy + Math.sin(orbAngle) * ry * 0.72;
+    ctx.globalAlpha = 0.9 * activeScale;
+    ctx.fillStyle = colors.core;
+    ctx.beginPath();
+    ctx.arc(ox, oy, s === 0 ? 2.6 : 1.9, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Cooldown recovery arc when locked/recharging
+  if (cooling > 0.01) {
+    ctx.globalAlpha = 0.92;
+    ctx.strokeStyle = colors.core;
+    ctx.lineWidth = 2.4;
+    ctx.beginPath();
+    ctx.ellipse(
+      cx,
+      cy,
+      rx * 1.1,
+      ry * 1.06,
+      0,
+      -Math.PI / 2,
+      -Math.PI / 2 + Math.PI * 2 * (1 - cooling)
+    );
+    ctx.stroke();
+  }
 
   // Channel badge
   ctx.globalAlpha = 1;
-  ctx.fillStyle = 'rgba(15, 23, 42, 0.85)';
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.88)';
   ctx.beginPath();
   ctx.roundRect(cx - 7, y - 6, 14, 12, 4);
   ctx.fill();

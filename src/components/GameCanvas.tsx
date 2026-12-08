@@ -105,6 +105,7 @@ import {
   drawPaperPet,
   drawPaperPillarElement,
   drawPaperPlatform,
+  drawPaperPortal,
   drawPaperScaffoldBlock,
   drawPaperSlimeBlock,
   drawPaperSpikes,
@@ -2642,6 +2643,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       gravityDir: 1 | -1;
       gravityFlipCooldown: number;
       portalCooldown: number;
+      portalLockId: string | null;
+      waterCrouchScale: number;
       shieldTimer: number;
       invisTimer: number;
       boostPadCooldown: number;
@@ -2692,9 +2695,46 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let activeGameMode = liveMap.gameMode || 'classic';
     let speedLimitMs = Math.max(10, liveMap.timeLimitSec || 45) * 1000;
 
-    // Visual particles
+    // Visual particles & portal warp shockwaves
+    interface PortalWarpRing {
+      x: number;
+      y: number;
+      rx: number;
+      ry: number;
+      maxScale: number;
+      color: string;
+      life: number;
+      maxLife: number;
+    }
     const particles: Particle[] = [];
     const trailParticles: Particle[] = [];
+    const portalWarpRings: PortalWarpRing[] = [];
+    const addonThemes = getAllActiveAddonThemes();
+    const spawnPortalRingFx = (
+      portalElem: { x: number; y: number; width: number; height: number },
+      color: string,
+      isPaper?: boolean
+    ) => {
+      const resolvedPaper =
+        isPaper ??
+        getThemePaletteAtX(
+          theme,
+          activeCustomTheme,
+          liveMap.themeZones,
+          portalElem.x + portalElem.width * 0.5,
+          addonThemes
+        ).name === 'Paper';
+      portalWarpRings.push({
+        x: portalElem.x + portalElem.width / 2,
+        y: portalElem.y + portalElem.height / 2,
+        rx: Math.max(10, portalElem.width * 0.44),
+        ry: Math.max(14, portalElem.height * 0.46),
+        maxScale: 2.15,
+        color: resolvedPaper ? '#1f2937' : color,
+        life: 0,
+        maxLife: 20,
+      });
+    };
     let screenShake = 0;
 
     // Falling snowflakes, leaves & custom theme ambient particles simulation
@@ -2709,7 +2749,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       vRot?: number;
       color?: string;
     }
-    const addonThemes = getAllActiveAddonThemes();
     const standardThemeNames = [
       'Grassland',
       'Volcano',
@@ -2901,6 +2940,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       broken: boolean;
       respawnTimer: number;
       fadeInTimer: number;
+      portalCooldown: number;
+      portalLockId: string | null;
     }
 
     const runtimeCrates: RuntimeCrate[] = elements
@@ -2924,6 +2965,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         broken: false,
         respawnTimer: 0,
         fadeInTimer: 0,
+        portalCooldown: 0,
+        portalLockId: null,
       }));
     let standingCrateId: string | null = null;
 
@@ -2942,6 +2985,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         c.broken = false;
         c.respawnTimer = 0;
         c.fadeInTimer = 0;
+        c.portalCooldown = 0;
+        c.portalLockId = null;
       }
     };
 
@@ -2980,6 +3025,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             broken: false,
             respawnTimer: 0,
             fadeInTimer: 0,
+            portalCooldown: 0,
+            portalLockId: null,
           });
         }
       }
@@ -3307,6 +3354,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let gravityDir: 1 | -1 = 1;
     let gravityFlipCooldown = 0;
     let playerScale = 1;
+    let waterCrouchScale = 1;
     let scaleCooldown = 0;
     const mpSend = (ev: WorldEvent) => {
       const pty = partyRef.current;
@@ -3376,8 +3424,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const applyPlayerScaleTo = (targetScale: number) => {
       if (targetScale === playerScale) return;
       const prevScale = playerScale;
-      const newW = Math.round(30 * targetScale);
-      const newH = Math.round(30 * targetScale);
+      const newW = Math.max(12, Math.round(30 * targetScale * waterCrouchScale));
+      const newH = newW;
       if (gravityDir === 1) player.y -= newH - player.height;
       player.x -= (newW - player.width) / 2;
       player.width = newW;
@@ -3386,6 +3434,74 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       scaleCooldown = 0.45;
       playScaleFx(prevScale, targetScale, player.x + player.width / 2, player.y + player.height / 2);
     };
+    const isPlayerBoxBlockedBySolids = (
+      bx: number,
+      by: number,
+      bw: number,
+      bh: number,
+      beatSecNow: number
+    ): boolean => {
+      const pad = 0.5;
+      for (const elem of elements) {
+        if (hiddenElementIds.has(elem.id)) continue;
+        const dpState = elem.type === 'crumble' ? dynamicPlatformById.get(elem.id) : undefined;
+        const isActiveCrumble = elem.type === 'crumble' && dpState?.collapseState !== 'broken';
+        const gpState = elem.type === 'gravitypipe' ? gravityPipeById.get(elem.id) : undefined;
+        const isActivePipe = elem.type === 'gravitypipe' && !gpState?.collapsed;
+        const tdState = elem.type === 'trapdoor' ? trapdoorById.get(elem.id) : undefined;
+        const isClosedTrapdoor = elem.type === 'trapdoor' && tdState?.state !== 'open';
+        const isLockedDoor = elem.type === 'lockeddoor' && !unlockedDoorIds.has(elem.id);
+        const isSolidBeat = elem.type === 'beatblock' && isBeatBlockSolid(elem.beatColor, beatSecNow);
+        const isSolidBridge = elem.type === 'bridgeblock' && isBridgeBlockSolid(elem);
+        if (
+          elem.type === 'ground' ||
+          elem.type === 'grass' ||
+          elem.type === 'ice' ||
+          elem.type === 'slime' ||
+          elem.type === 'haybale' ||
+          elem.type === 'bouncewall' ||
+          elem.type === 'windfan' ||
+          elem.type === 'conveyor' ||
+          elem.type === 'glassblock' ||
+          elem.type === 'metal' ||
+          elem.type === 'brick' ||
+          elem.type === 'wood' ||
+          elem.type === 'stone' ||
+          elem.type === 'girder' ||
+          isActiveCrumble ||
+          isActivePipe ||
+          isClosedTrapdoor ||
+          isLockedDoor ||
+          isSolidBeat ||
+          isSolidBridge ||
+          Boolean(elem.customImg && elem.behavior === 'solid')
+        ) {
+          const elemTopY = isActivePipe
+            ? elem.y + (gravityDir === 1 ? Math.round((gpState?.bendY || 0) * 0.65) : 0)
+            : elem.y;
+          if (
+            bx + pad < elem.x + elem.width &&
+            bx + bw - pad > elem.x &&
+            by + pad < elem.y + elem.height &&
+            by + bh - pad > elemTopY
+          ) {
+            return true;
+          }
+        }
+      }
+      for (const crate of runtimeCrates) {
+        if (crate.broken || hiddenElementIds.has(crate.id)) continue;
+        if (
+          bx + pad < crate.x + crate.width &&
+          bx + bw - pad > crate.x &&
+          by + pad < crate.y + crate.height &&
+          by + bh - pad > crate.y
+        ) {
+          return true;
+        }
+      }
+      return false;
+    };
     let invisTimer = 0;
     let invisTotalSec = 0;
     let lastInvisHudTenth = -1;
@@ -3393,6 +3509,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const collectedShieldOrbs = new Set<string>();
     let dashRingCooldown = 0;
     let portalCooldown = 0;
+    let activePortalLockId: string | null = null;
     let standingOnIce = false;
     let touchingSlime = false;
     let inWater = false;
@@ -3708,6 +3825,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       gravityDir = 1;
       gravityFlipCooldown = 0;
       playerScale = 1;
+      waterCrouchScale = 1;
       scaleCooldown = 0;
       invisTimer = 0;
       invisTotalSec = 0;
@@ -3715,6 +3833,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       collectedInvisTokens.clear();
       setInvisHud(null);
       portalCooldown = 0;
+      activePortalLockId = null;
+      portalWarpRings.length = 0;
       standingOnIce = false;
       touchingSlime = false;
       inWater = false;
@@ -5143,6 +5263,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
+      for (let i = portalWarpRings.length - 1; i >= 0; i--) {
+        const ring = portalWarpRings[i];
+        ring.life += 1;
+        if (ring.life >= ring.maxLife) {
+          portalWarpRings.splice(i, 1);
+        }
+      }
+
       for (const sf of snowflakes) {
         sf.y += sf.speedY;
         sf.x += sf.speedX + Math.sin(performance.now() * 0.001 + sf.radius) * 0.35;
@@ -5634,6 +5762,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           gravityDir = 1;
           gravityFlipCooldown = 0;
           playerScale = 1;
+          waterCrouchScale = 1;
           scaleCooldown = 0;
           invisTimer = 0;
           invisTotalSec = 0;
@@ -5643,6 +5772,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           dashRingCooldown = 0;
           setInvisHud(null);
           portalCooldown = 0;
+          activePortalLockId = null;
           standingOnIce = false;
           touchingSlime = false;
           inWater = false;
@@ -6046,6 +6176,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             continue;
           }
 
+          if (crate.portalCooldown > 0) {
+            crate.portalCooldown = Math.max(0, crate.portalCooldown - dt);
+          }
+          if (crate.portalLockId) {
+            const lockedPortal = elements.find(
+              (el) => el.id === crate.portalLockId && el.type === 'portal' && !hiddenElementIds.has(el.id)
+            );
+            if (
+              !lockedPortal ||
+              crate.x >= lockedPortal.x + lockedPortal.width ||
+              crate.x + crate.width <= lockedPortal.x ||
+              crate.y >= lockedPortal.y + lockedPortal.height ||
+              crate.y + crate.height <= lockedPortal.y
+            ) {
+              crate.portalLockId = null;
+            }
+          }
+
           crate.prevX = crate.x;
           crate.prevY = crate.y;
 
@@ -6271,6 +6419,62 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
           }
 
+          // Portal Teleport for Pushable Crates
+          if (crate.portalCooldown <= 0) {
+            for (const elem of elements) {
+              if (
+                elem.type !== 'portal' ||
+                hiddenElementIds.has(elem.id) ||
+                elem.id === crate.portalLockId
+              ) {
+                continue;
+              }
+              if (
+                crate.x < elem.x + elem.width &&
+                crate.x + crate.width > elem.x &&
+                crate.y < elem.y + elem.height &&
+                crate.y + crate.height > elem.y
+              ) {
+                const ch = elem.portalChannel || 'A';
+                const sameCh = elements.filter(
+                  (pl) => pl.type === 'portal' && !hiddenElementIds.has(pl.id) && (pl.portalChannel || 'A') === ch
+                );
+                if (sameCh.length >= 2) {
+                  const idx = sameCh.findIndex((pl) => pl.id === elem.id);
+                  const tgt = sameCh[(idx + 1) % sameCh.length];
+                  const pColor = PORTAL_CHANNEL_COLORS[ch].glow;
+                  spawnPortalRingFx(elem, pColor);
+                  crate.x = tgt.x + tgt.width / 2 - crate.width / 2;
+                  crate.y =
+                    crate.height <= tgt.height
+                      ? tgt.y + tgt.height / 2 - crate.height / 2
+                      : tgt.y + tgt.height - crate.height;
+                  crate.portalLockId = tgt.id;
+                  crate.portalCooldown = 0.35;
+                  crate.fadeInTimer = 0.2;
+                  sounds.playPortalWarp();
+                  spawnPortalRingFx(tgt, pColor);
+                  for (let p = 0; p < 10; p++) {
+                    const ang = Math.random() * Math.PI * 2;
+                    const spd = 1.2 + Math.random() * 3.2;
+                    particles.push({
+                      x: tgt.x + tgt.width / 2,
+                      y: tgt.y + tgt.height / 2,
+                      vx: Math.cos(ang) * spd,
+                      vy: Math.sin(ang) * spd,
+                      color: pColor,
+                      size: 2.5 + Math.random() * 2,
+                      alpha: 1,
+                      life: 0,
+                      maxLife: 18,
+                    });
+                  }
+                  break;
+                }
+              }
+            }
+          }
+
           // Lava or Void breaks crate (with optional respawn)
           let crateDestroyed = (!liveMap.disableBottomDeathLine && crate.y > 1800) || crate.y < -2200;
           if (!crateDestroyed) {
@@ -6461,9 +6665,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       // Gravity & Water Buoyancy (Moon Physics + Plugin Gravity Scale + Gravity Flip direction)
+      const waterDiveHeld = Boolean(
+        inputRef.current.down ||
+          ctrlMoveDownBtn ||
+          (gp.connected && gp.moveY > stickDeadzone) ||
+          joyY >= 0.42
+      );
       if (inWater) {
         const waterGravity = 0.15 * gravityScale;
-        const maxSinkSpeed = 3.4;
+        const maxSinkSpeed = waterDiveHeld ? 5.6 : 3.4;
         player.vy += waterGravity * gravityDir;
         player.vy =
           gravityDir === 1
@@ -6498,6 +6708,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 alpha: 0.8,
                 life: 0,
                 maxLife: 22,
+                shape: 'bubble',
+              });
+            }
+          }
+        } else if (waterDiveHeld) {
+          const diveAccel = 0.48 * Math.max(0.75, Math.sqrt(gravityScale));
+          if (gravityDir === 1) {
+            player.vy = Math.min(maxSinkSpeed, Math.max(player.vy + diveAccel, 2.2));
+          } else {
+            player.vy = Math.max(-maxSinkSpeed, Math.min(player.vy - diveAccel, -2.2));
+          }
+          if (swimStrokeCooldown <= 0) {
+            swimStrokeCooldown = 0.24;
+            for (let i = 0; i < 2; i++) {
+              particles.push({
+                x: player.x + player.width / 2 + (Math.random() - 0.5) * 10,
+                y: player.y + (gravityDir === 1 ? 2 : player.height - 2),
+                vx: (Math.random() - 0.5) * 1.0,
+                vy: gravityDir === 1 ? -1.1 - Math.random() * 1.1 : 1.1 + Math.random() * 1.1,
+                color: '#bae6fd',
+                size: 1.8 + Math.random() * 1.8,
+                alpha: 0.82,
+                life: 0,
+                maxLife: 20,
                 shape: 'bubble',
               });
             }
@@ -6539,6 +6773,42 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           player.squashY = 1.35;
           pluginJustJumped = true;
           sounds.playJump();
+        }
+      }
+
+      // Crouch-in-Water Shrink: smoothly shrinks hitbox & cube while crouching in water,
+      // and restores smoothly only when surrounding solid clearance permits.
+      {
+        const targetWaterScale = inWater && waterDiveHeld ? 0.58 : 1;
+        let nextWaterScale = waterCrouchScale;
+        if (targetWaterScale < waterCrouchScale) {
+          nextWaterScale = Math.max(targetWaterScale, waterCrouchScale - dt * 4.8);
+        } else if (targetWaterScale > waterCrouchScale) {
+          nextWaterScale = Math.min(targetWaterScale, waterCrouchScale + dt * 3.8);
+        }
+        if (Math.abs(nextWaterScale - waterCrouchScale) > 0.0005) {
+          const nextW = Math.max(12, Math.round(30 * playerScale * nextWaterScale));
+          const nextH = nextW;
+          if (nextW !== player.width || nextH !== player.height) {
+            const candX = player.x - (nextW - player.width) / 2;
+            const anchorBottom = player.isGrounded && gravityDir === 1;
+            const anchorTop = player.isGrounded && gravityDir === -1;
+            const candY = anchorBottom
+              ? player.y - (nextH - player.height)
+              : anchorTop
+              ? player.y
+              : player.y - (nextH - player.height) / 2;
+            const growingWater = nextWaterScale > waterCrouchScale;
+            if (!growingWater || !isPlayerBoxBlockedBySolids(candX, candY, nextW, nextH, beatSec)) {
+              player.x = candX;
+              player.y = candY;
+              player.width = nextW;
+              player.height = nextH;
+              waterCrouchScale = nextWaterScale;
+            }
+          } else {
+            waterCrouchScale = nextWaterScale;
+          }
         }
       }
 
@@ -7224,6 +7494,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       standingCrateId = null;
       player.y += player.vy;
 
+      if (activePortalLockId) {
+        const lockedPortal = elements.find(
+          (p) => p.id === activePortalLockId && p.type === 'portal' && !hiddenElementIds.has(p.id)
+        );
+        if (
+          !lockedPortal ||
+          player.x >= lockedPortal.x + lockedPortal.width ||
+          player.x + player.width <= lockedPortal.x ||
+          player.y >= lockedPortal.y + lockedPortal.height ||
+          player.y + player.height <= lockedPortal.y
+        ) {
+          activePortalLockId = null;
+        }
+      }
+
       for (const elem of elements) {
         if (hiddenElementIds.has(elem.id)) continue;
         const dpState = dynamicPlatformById.get(elem.id);
@@ -7555,7 +7840,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
 
         // Portals (Teleport between matching channels A/B/C/D)
-        if (elem.type === 'portal' && portalCooldown <= 0) {
+        if (elem.type === 'portal' && portalCooldown <= 0 && activePortalLockId !== elem.id) {
           if (
             player.x < elem.x + elem.width &&
             player.x + player.width > elem.x &&
@@ -7564,13 +7849,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ) {
             const channel = elem.portalChannel || 'A';
             const sameChannel = elements.filter(
-              (p) => p.type === 'portal' && (p.portalChannel || 'A') === channel
+              (p) => p.type === 'portal' && !hiddenElementIds.has(p.id) && (p.portalChannel || 'A') === channel
             );
             if (sameChannel.length >= 2) {
               const currentIdx = sameChannel.findIndex((p) => p.id === elem.id);
               const target = sameChannel[(currentIdx + 1) % sameChannel.length];
               const pColor = PORTAL_CHANNEL_COLORS[channel].glow;
 
+              spawnPortalRingFx(elem, pColor);
               for (let i = 0; i < 14; i++) {
                 const ang = Math.random() * Math.PI * 2;
                 const spd = 1.5 + Math.random() * 4;
@@ -7584,16 +7870,37 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   alpha: 1,
                   life: 0,
                   maxLife: 20,
+                  shape: 'spark',
                 });
               }
 
-              player.x = target.x + target.width / 2 - player.width / 2;
-              player.y = target.y + target.height / 2 - player.height / 2;
-              player.squashX = 0.7;
-              player.squashY = 1.35;
-              portalCooldown = 0.55;
+              const destX = target.x + target.width / 2 - player.width / 2;
+              const destY =
+                player.height <= target.height
+                  ? target.y + target.height / 2 - player.height / 2
+                  : gravityDir === 1
+                  ? target.y + target.height - player.height
+                  : target.y;
+              player.x = destX;
+              player.y = destY;
+              player.squashX = 0.68;
+              player.squashY = 1.38;
+              activePortalLockId = target.id;
+              portalCooldown = 0.24;
               sounds.playPortalWarp();
 
+              // Keep equipped pets alongside the player through portals
+              for (const pet of runtimePets) {
+                if (pet.recoverTimerMs > 0) continue;
+                const isAirPet =
+                  pet.definition.movementStyle === 'flying' || pet.definition.movementStyle === 'swimming';
+                pet.x = destX + (pet.slotIndex === 0 ? -24 : 24);
+                pet.y = destY - (isAirPet ? 18 + pet.slotIndex * 8 : 0);
+                pet.vx = player.vx * 0.5;
+                pet.vy = 0;
+              }
+
+              spawnPortalRingFx(target, pColor);
               for (let i = 0; i < 16; i++) {
                 const ang = Math.random() * Math.PI * 2;
                 const spd = 1.5 + Math.random() * 4.5;
@@ -7607,6 +7914,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   alpha: 1,
                   life: 0,
                   maxLife: 22,
+                  shape: 'spark',
                 });
               }
             }
@@ -8418,6 +8726,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               gravityDir: 1,
               gravityFlipCooldown: 0,
               portalCooldown: 0,
+              portalLockId: null,
+              waterCrouchScale: 1,
               shieldTimer: 0,
               invisTimer: 0,
               boostPadCooldown: 0,
@@ -8459,10 +8769,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             sim.finished = false;
             sim.finishTime = undefined;
             sim.scale = 1;
+            sim.waterCrouchScale = 1;
             sim.gravityDir = 1;
             sim.scaleCooldown = 0;
             sim.gravityFlipCooldown = 0;
             sim.portalCooldown = 0;
+            sim.portalLockId = null;
             sim.shieldTimer = 0;
             sim.invisTimer = 0;
             sim.boostPadCooldown = 0;
@@ -8480,10 +8792,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               sim.isGrounded = false;
               sim.dead = false;
               sim.scale = 1;
+              sim.waterCrouchScale = 1;
               sim.gravityDir = 1;
               sim.scaleCooldown = 0;
               sim.gravityFlipCooldown = 0;
               sim.portalCooldown = 0;
+              sim.portalLockId = null;
               sim.shieldTimer = 0;
               sim.invisTimer = 0;
               sim.boostPadCooldown = 0;
@@ -8500,8 +8814,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             sim.dashRingCooldown = Math.max(0, sim.dashRingCooldown - dt);
             sim.boostMomentumTimer = Math.max(0, sim.boostMomentumTimer - dt);
 
-            const pW = Math.round(30 * sim.scale);
-            const pH = Math.round(30 * sim.scale);
+            const pW = Math.max(12, Math.round(30 * sim.scale * sim.waterCrouchScale));
+            const pH = pW;
+
+            if (sim.portalLockId) {
+              const lockedPortal = elements.find(
+                (pl) => pl.id === sim.portalLockId && pl.type === 'portal' && !hiddenElementIds.has(pl.id)
+              );
+              if (
+                !lockedPortal ||
+                sim.x >= lockedPortal.x + lockedPortal.width ||
+                sim.x + pW <= lockedPortal.x ||
+                sim.y >= lockedPortal.y + lockedPortal.height ||
+                sim.y + pH <= lockedPortal.y
+              ) {
+                sim.portalLockId = null;
+              }
+            }
 
             let simInWater = false;
             let simOnIce = false;
@@ -8603,14 +8932,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               sim.jumpBufferTimer -= 1;
             }
 
+            const simDiveHeld = simInWater && Boolean((ctrlInput?.dy ?? 0) > 0.42);
+            const targetSimWaterScale = simDiveHeld ? 0.58 : 1;
+            if (targetSimWaterScale < sim.waterCrouchScale) {
+              sim.waterCrouchScale = Math.max(targetSimWaterScale, sim.waterCrouchScale - dt * 4.8);
+            } else if (targetSimWaterScale > sim.waterCrouchScale) {
+              const candScale = Math.min(targetSimWaterScale, sim.waterCrouchScale + dt * 3.8);
+              const candSize = Math.max(12, Math.round(30 * sim.scale * candScale));
+              const candX = sim.x - (candSize - pW) / 2;
+              const candY = sim.isGrounded && sim.gravityDir === 1 ? sim.y - (candSize - pH) : sim.y - (candSize - pH) / 2;
+              if (!isPlayerBoxBlockedBySolids(candX, candY, candSize, candSize, beatSec)) {
+                sim.x = candX;
+                sim.y = candY;
+                sim.waterCrouchScale = candScale;
+              }
+            }
             if (simInWater) {
               if (jumpNow && (!sim.prevJump || sim.vy * sim.gravityDir > -1.2)) {
                 sim.vy = -5.6 * sim.gravityDir;
                 sim.isGrounded = false;
+              } else if (simDiveHeld) {
+                sim.vy = sim.gravityDir === 1
+                  ? Math.min(5.6, Math.max(sim.vy + 0.48, 2.2))
+                  : Math.max(-5.6, Math.min(sim.vy - 0.48, -2.2));
               }
               sim.vy = sim.gravityDir === 1
-                ? Math.min(sim.vy + simGravity * 0.34, 4.2)
-                : Math.max(sim.vy - simGravity * 0.34, -4.2);
+                ? Math.min(sim.vy + simGravity * 0.34, simDiveHeld ? 5.6 : 4.2)
+                : Math.max(sim.vy - simGravity * 0.34, simDiveHeld ? -5.6 : -4.2);
             } else {
               if (!jumpNow && sim.prevJump && sim.vy * sim.gravityDir < -3) {
                 sim.vy *= 0.45;
@@ -8815,7 +9163,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                     if (SCALE_BLOCKS_AFFECT_EVERYONE) applyPlayerScaleTo(targetScale);
                   }
                 }
-              } else if (elem.type === 'portal' && sim.portalCooldown <= 0) {
+              } else if (elem.type === 'portal' && sim.portalCooldown <= 0 && sim.portalLockId !== elem.id) {
                 if (
                   sim.x < elem.x + elem.width &&
                   sim.x + pW > elem.x &&
@@ -8823,13 +9171,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   sim.y + pH > elem.y
                 ) {
                   const ch = elem.portalChannel || 'A';
-                  const sameCh = elements.filter((pl) => pl.type === 'portal' && (pl.portalChannel || 'A') === ch);
+                  const sameCh = elements.filter((pl) => pl.type === 'portal' && !hiddenElementIds.has(pl.id) && (pl.portalChannel || 'A') === ch);
                   if (sameCh.length >= 2) {
                     const idx = sameCh.findIndex((pl) => pl.id === elem.id);
                     const tgt = sameCh[(idx + 1) % sameCh.length];
                     sim.x = tgt.x + tgt.width / 2 - pW / 2;
-                    sim.y = tgt.y + tgt.height / 2 - pH / 2;
-                    sim.portalCooldown = 0.55;
+                    sim.y =
+                      pH <= tgt.height
+                        ? tgt.y + tgt.height / 2 - pH / 2
+                        : sim.gravityDir === 1
+                        ? tgt.y + tgt.height - pH
+                        : tgt.y;
+                    sim.portalLockId = tgt.id;
+                    sim.portalCooldown = 0.24;
                     sounds.playPortalWarp();
                   }
                 }
@@ -11546,6 +11900,25 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
             continue;
           }
+          if (elem.type === 'portal') {
+            const portalLockRatio =
+              activePortalLockId === elem.id
+                ? Math.max(0.45, portalCooldown / 0.25)
+                : portalCooldown > 0
+                ? Math.min(1, portalCooldown / 0.25)
+                : 0;
+            drawPaperPortal(
+              ctx,
+              elem.x,
+              elem.y,
+              elem.width,
+              elem.height,
+              elem.portalChannel || 'A',
+              animSec,
+              portalLockRatio
+            );
+            continue;
+          }
           if (elem.type === 'windfan') {
             const wDir = elem.windDir || 'up';
             const wRange = elem.windRange ?? 180;
@@ -12223,7 +12596,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         // Portal
         if (elem.type === 'portal') {
-          drawPortalElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.portalChannel || 'A', animSec);
+          const portalLockRatio =
+            activePortalLockId === elem.id
+              ? Math.max(0.45, portalCooldown / 0.25)
+              : portalCooldown > 0
+              ? Math.min(1, portalCooldown / 0.25)
+              : 0;
+          drawPortalElement(
+            ctx,
+            elem.x,
+            elem.y,
+            elem.width,
+            elem.height,
+            elem.portalChannel || 'A',
+            animSec,
+            portalLockRatio
+          );
         }
 
         // Gravity Flip Block
@@ -13067,6 +13455,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.lineWidth = 1;
           ctx.stroke();
         }
+      }
+
+      // 2b. Render Expanding Portal Warp Shockwave Rings
+      for (const ring of portalWarpRings) {
+        const tProg = Math.min(1, ring.life / ring.maxLife);
+        const s = 1 + tProg * (ring.maxScale - 1);
+        ctx.save();
+        ctx.globalAlpha = (1 - tProg) * 0.85;
+        ctx.strokeStyle = ring.color;
+        ctx.lineWidth = Math.max(1.2, 3.2 * (1 - tProg));
+        ctx.beginPath();
+        ctx.ellipse(ring.x, ring.y, ring.rx * s, ring.ry * s, 0, 0, Math.PI * 2);
+        ctx.stroke();
+        ctx.restore();
       }
 
       // 3. Render Trail Particles

@@ -2000,6 +2000,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
 
     let animId = 0;
     let lastTime = performance.now();
+    let waterCrouchScale = 1;
     let lastWsSync = 0;
     let lastMobSpawnCheck = 0;
     let lastAnimalSpawnCheck = 0;
@@ -2019,6 +2020,19 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
       const b = getBlockAt(wx, wy);
       if (b === 'air' || b === 'door_open' || b === 'water') return false;
       return resolveSurvivalItemDef(b)?.isSolid !== false;
+    };
+
+    const isBoxBlockedBySolids = (bx: number, by: number, bw: number, bh: number) => {
+      const tx0 = Math.floor((bx + 2) / BLOCK_SIZE);
+      const tx1 = Math.floor((bx + bw - 2) / BLOCK_SIZE);
+      const ty0 = Math.floor((by + 2) / BLOCK_SIZE);
+      const ty1 = Math.floor((by + bh - 2) / BLOCK_SIZE);
+      for (let tx = tx0; tx <= tx1; tx++) {
+        for (let ty = ty0; ty <= ty1; ty++) {
+          if (isSolidTile(tx, ty)) return true;
+        }
+      }
+      return false;
     };
 
     const isTouchingBlock = (
@@ -2086,6 +2100,31 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
 
       const onLadder = isTouchingBlock(p.x, p.y, p.w, p.h, 'ladder');
       const inWater = isTouchingBlock(p.x, p.y, p.w, p.h, 'water');
+
+      // Crouch in water to dive down and smoothly shrink cube size
+      const targetWaterScale = inWater && climbDown ? 0.6 : 1;
+      if (targetWaterScale !== waterCrouchScale) {
+        const nextScale =
+          targetWaterScale < waterCrouchScale
+            ? Math.max(targetWaterScale, waterCrouchScale - dt * 3.8)
+            : Math.min(targetWaterScale, waterCrouchScale + dt * 3.2);
+        const nextSize = Math.max(16, Math.round(28 * nextScale));
+        if (nextSize !== p.w || nextSize !== p.h) {
+          const candX = p.x - (nextSize - p.w) / 2;
+          const candY = p.onGround
+            ? p.y - (nextSize - p.h)
+            : p.y - (nextSize - p.h) / 2;
+          if (nextSize <= p.w || !isBoxBlockedBySolids(candX, candY, nextSize, nextSize)) {
+            p.x = candX;
+            p.y = candY;
+            p.w = nextSize;
+            p.h = nextSize;
+            waterCrouchScale = nextScale;
+          }
+        } else {
+          waterCrouchScale = nextScale;
+        }
+      }
       const isSprinting =
         !controlsLocked &&
         (Boolean(keysRef.current['shift']) || Math.abs(joyDx) > 0.85) &&
@@ -2138,7 +2177,7 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
         if (jump) {
           p.vy = -225;
         } else if (climbDown) {
-          p.vy = 195;
+          p.vy = 215;
         } else {
           p.vy = Math.min(130, p.vy + 340 * dt);
         }
@@ -2668,6 +2707,9 @@ export const SurvivalView: React.FC<SurvivalViewProps> = ({ avatar, onBack }) =>
             }
             p.vx = 0;
             p.vy = 0;
+            p.w = 28;
+            p.h = 28;
+            waterCrouchScale = 1;
             p.hp = 100;
             setPlayerHp(100);
             foodRef.current = 100;

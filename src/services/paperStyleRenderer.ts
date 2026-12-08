@@ -2141,3 +2141,125 @@ export function drawPaperLavaZone(
   ctx.restore();
 }
 
+export function drawPaperPortal(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  channel: 'A' | 'B' | 'C' | 'D' = 'A',
+  animSec: number = 0,
+  cooldownRatio: number = 0
+) {
+  const cx = x + w / 2;
+  const cy = y + h / 2;
+  const rx = Math.max(8, w * 0.44);
+  const ry = Math.max(12, h * 0.46);
+  const cooling = Math.max(0, Math.min(1, cooldownRatio));
+  const activeScale = cooling > 0 ? 0.55 : 1;
+
+  ctx.save();
+
+  // Faint graphite halo
+  ctx.globalAlpha = 0.25 * activeScale;
+  ctx.fillStyle = '#cbd5e1';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 1.2, ry * 1.12, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Crisp paper interior & ink outline
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#111827';
+  ctx.lineWidth = 2.4;
+  ctx.stroke();
+
+  // Inner pencil vortex shading
+  ctx.fillStyle = '#e5e7eb';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 0.78, ry * 0.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#334155';
+  ctx.lineWidth = 1.2;
+  ctx.setLineDash([4, 3]);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Animated swirling pencil arcs
+  for (let i = 0; i < 2; i++) {
+    const pulse = (animSec * 1.3 + i * 0.5) % 1;
+    const rScale = 0.35 + pulse * 0.5;
+    ctx.globalAlpha = (1 - pulse) * 0.85 * activeScale;
+    ctx.strokeStyle = '#1f2937';
+    ctx.lineWidth = 1.7;
+    ctx.beginPath();
+    ctx.ellipse(
+      cx,
+      cy,
+      rx * rScale,
+      ry * rScale,
+      animSec * 1.1 * (i % 2 === 0 ? 1 : -1),
+      0,
+      Math.PI * 2
+    );
+    ctx.stroke();
+  }
+
+  // Dark charcoal vortex center
+  ctx.globalAlpha = 0.9 * activeScale;
+  ctx.fillStyle = '#1f2937';
+  ctx.beginPath();
+  ctx.ellipse(cx, cy, rx * 0.28, ry * 0.3, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Orbiting graphite dot
+  const orbAngle = animSec * 4.2;
+  ctx.fillStyle = '#111827';
+  ctx.beginPath();
+  ctx.arc(
+    cx + Math.cos(orbAngle) * rx * 0.7,
+    cy + Math.sin(orbAngle) * ry * 0.7,
+    2.4,
+    0,
+    Math.PI * 2
+  );
+  ctx.fill();
+
+  // Cooldown recovery arc
+  if (cooling > 0.01) {
+    ctx.globalAlpha = 0.9;
+    ctx.strokeStyle = '#111827';
+    ctx.lineWidth = 2.2;
+    ctx.beginPath();
+    ctx.ellipse(
+      cx,
+      cy,
+      rx * 1.1,
+      ry * 1.06,
+      0,
+      -Math.PI / 2,
+      -Math.PI / 2 + Math.PI * 2 * (1 - cooling)
+    );
+    ctx.stroke();
+  }
+
+  // Paper channel badge
+  ctx.globalAlpha = 1;
+  ctx.fillStyle = '#ffffff';
+  ctx.beginPath();
+  ctx.roundRect(cx - 7, y - 6, 14, 12, 4);
+  ctx.fill();
+  ctx.strokeStyle = '#111827';
+  ctx.lineWidth = 1.4;
+  ctx.stroke();
+  ctx.fillStyle = '#111827';
+  ctx.font = 'bold 8px sans-serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(channel, cx, y + 0.5);
+
+  ctx.restore();
+}
