@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { AlertTriangle, Bell, ShieldAlert } from 'lucide-react';
 import { db } from '../firebase';
 import { getChatDayStartMs, sweepExpiredChatMessages } from '../services/chatReset';
+import { getPageViewDayStartMs, purgeExpiredPageViews } from '../services/pageViewRetention';
 import {
   DeviceWarning,
   acknowledgeWarning,
@@ -18,6 +19,7 @@ import {
 export const BackgroundHosts: React.FC = () => {
   const [warnings, setWarnings] = useState<DeviceWarning[]>([]);
   const lastDayRef = useRef(getChatDayStartMs());
+  const lastPageViewDayRef = useRef(getPageViewDayStartMs());
 
   useEffect(() => {
     void sendDeviceHeartbeat();
@@ -30,11 +32,17 @@ export const BackgroundHosts: React.FC = () => {
   useEffect(() => {
     // Run once on load (catches "the site was closed at midnight"), then notice the day change.
     void sweepExpiredChatMessages(db).catch(() => {});
+    void purgeExpiredPageViews(db).catch(() => {});
     const t = window.setInterval(() => {
       const nowDay = getChatDayStartMs();
       if (nowDay !== lastDayRef.current) {
         lastDayRef.current = nowDay;
         void sweepExpiredChatMessages(db).catch(() => {});
+      }
+      const nowPvDay = getPageViewDayStartMs();
+      if (nowPvDay !== lastPageViewDayRef.current) {
+        lastPageViewDayRef.current = nowPvDay;
+        void purgeExpiredPageViews(db).catch(() => {});
       }
     }, 20_000);
     return () => window.clearInterval(t);

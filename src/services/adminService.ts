@@ -204,6 +204,8 @@ export const MONITORED_COLLECTIONS = [
   'cubio',
   'chat_meta',
   'feedback',
+  'page_views',
+  'page_view_meta',
 ] as const;
 
 export interface CollectionUsage {

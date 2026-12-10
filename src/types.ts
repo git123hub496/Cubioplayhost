@@ -486,7 +486,8 @@ export type AppView =
   | 'feedback'
   | 'forums'
   | 'cubioshare'
-  | 'retro';
+  | 'retro'
+  | 'views';
 
 export type LeaderboardCategory =
   | 'worldRecords'

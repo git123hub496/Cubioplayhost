@@ -39,6 +39,7 @@ import {
 } from './src/services/survivalWorldGen.ts';
 import { censorMapTitleForDisplay } from './src/services/profanityFilter.ts';
 import { getChatDayStartMs, sweepExpiredChatMessages } from './src/services/chatReset.ts';
+import { getPageViewDayStartMs, purgeExpiredPageViews } from './src/services/pageViewRetention.ts';
 import {
   NOVAID_CLIENT_STATE_COOKIE_NAME,
   NOVAID_SESSION_COOKIE_NAME,
@@ -7932,8 +7933,23 @@ Return ONLY valid JSON with:
       console.warn('[chat-reset] could not start:', err?.message || err);
     }
   };
+  const runPageViewPurge = () => {
+    try {
+      purgeExpiredPageViews(getServerFirestoreDb())
+        .then((r) => {
+          if (!r.skipped && r.deletedCount > 0) {
+            console.log(`[page-view-retention] deleted ${r.deletedCount} expired (>365d) page view records before ${r.cutoffDayKey}`);
+          }
+        })
+        .catch((err) => console.warn('[page-view-retention] failed:', err?.message || err));
+    } catch (err: any) {
+      console.warn('[page-view-retention] could not start:', err?.message || err);
+    }
+  };
   let lastChatDay = getChatDayStartMs();
+  let lastPageViewDay = getPageViewDayStartMs();
   runChatSweep();
+  runPageViewPurge();
   void mergeElsbethIntoElizabethOnServer(getServerFirestoreDb()).catch((err) =>
     console.warn('[account-merge] elsbeth->elizabeth notice:', err?.message || err)
   );
@@ -7942,6 +7958,11 @@ Return ONLY valid JSON with:
     if (day !== lastChatDay) {
       lastChatDay = day;
       runChatSweep();
+    }
+    const pvDay = getPageViewDayStartMs();
+    if (pvDay !== lastPageViewDay) {
+      lastPageViewDay = pvDay;
+      runPageViewPurge();
     }
   }, 30_000);
 }

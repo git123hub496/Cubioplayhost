@@ -3,6 +3,7 @@ import { collection, getDocs, limit, query } from 'firebase/firestore';
 import {
   Activity,
   AlertTriangle,
+  BarChart3,
   Check,
   Copy,
   Database,
@@ -18,6 +19,7 @@ import {
 } from 'lucide-react';
 import { db } from '../firebase';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
+import { PageViewsPanel } from './PageViewsPanel';
 import { BtTag, OfficialTag } from './OfficialTag';
 import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
 import {
@@ -46,7 +48,7 @@ import {
   sendWarning,
 } from '../services/adminService';
 
-type Tab = 'storage' | 'accounts' | 'data' | 'transfer' | 'warnings' | 'feedback';
+type Tab = 'storage' | 'views' | 'accounts' | 'data' | 'transfer' | 'warnings' | 'feedback';
 
 const card =
   'rounded-3xl backdrop-blur-2xl bg-white/50 dark:bg-white/10 border border-white/75 dark:border-white/15 p-4 sm:p-5 shadow-lg';
@@ -81,6 +83,7 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
 
   const tabs: Array<{ id: Tab; label: string; icon: React.ReactNode }> = [
     { id: 'storage', label: 'Storage', icon: <Activity className="w-4 h-4" /> },
+    { id: 'views', label: 'Page Views', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'accounts', label: 'Accounts & Fetcher', icon: <Users className="w-4 h-4" /> },
     { id: 'data', label: 'Browse & Edit', icon: <Database className="w-4 h-4" /> },
     { id: 'transfer', label: 'Transfer', icon: <Repeat className="w-4 h-4" /> },
@@ -116,6 +119,7 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           ))}
         </div>
         {tab === 'storage' && <StorageTab />}
+        {tab === 'views' && <PageViewsPanel />}
         {tab === 'accounts' && (
           <AccountsTab
             onInspectDoc={(col, id) => {

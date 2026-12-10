@@ -1004,6 +1004,38 @@
         "createdAt": { "type": "string" }
       },
       "required": ["id", "postId", "body", "authorId", "authorName", "createdAt"]
+    },
+    "PageViewRecord": {
+      "title": "PageViewRecord",
+      "description": "Daily per-user page view count and timestamps retained for 365 days",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "dayKey": { "type": "string", "maxLength": 16 },
+        "dayMs": { "type": "number" },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userKey": { "type": "string", "maxLength": 64 },
+        "username": { "type": "string", "maxLength": 64 },
+        "usernameLower": { "type": "string", "maxLength": 64 },
+        "pageKey": { "type": "string", "maxLength": 64 },
+        "pageLabel": { "type": "string", "maxLength": 80 },
+        "lastPath": { "type": "string", "maxLength": 160 },
+        "count": { "type": "number" },
+        "firstViewedAt": { "type": "string", "maxLength": 40 },
+        "lastViewedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "dayKey", "dayMs", "userId", "username", "pageKey", "pageLabel", "count", "lastViewedAt"]
+    },
+    "PageViewSweepMeta": {
+      "title": "PageViewSweepMeta",
+      "description": "Tracks the latest completed 365-day page view retention purge",
+      "type": "object",
+      "properties": {
+        "lastCompletedDayKey": { "type": "string", "maxLength": 16 },
+        "lastCutoffDayKey": { "type": "string", "maxLength": 16 },
+        "deletedCount": { "type": "number" },
+        "completedAt": { "type": "string", "maxLength": 40 }
+      }
     }
   },
   "firestore": {
@@ -1138,6 +1170,18 @@
         "$ref": "#/entities/ForumAnswer"
       },
       "description": "Answers posted on community forum questions"
+    },
+    "/page_views/{recordId}": {
+      "schema": {
+        "$ref": "#/entities/PageViewRecord"
+      },
+      "description": "Daily per-user page view counts and timestamps, purged after 365 days"
+    },
+    "/page_view_meta/{metaId}": {
+      "schema": {
+        "$ref": "#/entities/PageViewSweepMeta"
+      },
+      "description": "1-year page view retention purge state markers"
     }
   }
 }

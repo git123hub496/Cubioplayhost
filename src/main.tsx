@@ -8,6 +8,7 @@ import {TermsView} from './components/TermsView.tsx';
 import {DownloadView} from './components/DownloadView.tsx';
 import {syncLiquidGlassRootClass} from './services/liquidGlassService.ts';
 import {GlobalSeasonalBackdrop, getThemeBackgroundClass} from './services/appTheme.ts';
+import {recordPageView} from './services/pageViewService.ts';
 import './index.css';
 
 // Initialize Apple-only Real Liquid Glass (Mac / iPad / iPhone) vs clean fallback glass before first paint.
@@ -72,6 +73,7 @@ const root = createRoot(document.getElementById('root')!);
 
 if (embedCode) {
   // /embed/{map code} is the ONLY page allowed inside someone else's site.
+  void recordPageView('embed-player', { path });
   root.render(<EmbedView code={embedCode} />);
 } else if (isFramedExternally()) {
   root.render(
@@ -99,6 +101,7 @@ if (embedCode) {
   );
 } else if (isDownload) {
   // Public page: people can get the installer without making an account first.
+  void recordPageView('download', { path: '/download' });
   root.render(
     <DownloadView
       onBack={() => {
@@ -107,6 +110,7 @@ if (embedCode) {
     />
   );
 } else if (isTerms) {
+  void recordPageView('terms', { path: '/terms' });
   root.render(
     <TermsView
       onBack={() => {

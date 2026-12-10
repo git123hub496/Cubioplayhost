@@ -34,6 +34,7 @@ import { SoundEditorView } from './components/SoundEditorView';
 import { ChatView } from './components/ChatView';
 import { FetcherView } from './components/FetcherView';
 import { MonitorView } from './components/MonitorView';
+import { PageViewsView } from './components/PageViewsPanel';
 import { FeedbackView } from './components/FeedbackView';
 import { ForumsView } from './components/ForumsView';
 import { CubioShareView } from './components/CubioShareView';
@@ -150,6 +151,7 @@ import { Lock, ArrowLeft, LogIn, MessageSquare, X, Cloud } from 'lucide-react';
 import { DevOverlay } from './components/DevOverlay';
 import { toggleDevOverlay } from './services/devStatsService';
 import { isInputCaptureActive } from './services/controlsService';
+import { recordPageView } from './services/pageViewService';
 
 const AVATAR_STORAGE_KEY = 'cag_player_avatar';
 
@@ -714,6 +716,15 @@ export default function App() {
     }
 
     if (
+      cleanLowerPath === '/views' ||
+      cleanLowerHash === '#views' ||
+      cleanLowerHash === '#/views'
+    ) {
+      setCurrentView('views');
+      return;
+    }
+
+    if (
       cleanLowerPath === '/feedback' ||
       cleanLowerHash === '#feedback' ||
       cleanLowerHash === '#/feedback'
@@ -934,6 +945,17 @@ export default function App() {
       window.removeEventListener('hashchange', syncRouteFromLocation);
     };
   }, [syncRouteFromLocation]);
+
+  // Track daily per-user page views across every page/view in the app
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      void recordPageView(currentView, {
+        exploreSection,
+        path: `${window.location.pathname}${window.location.hash}`,
+      });
+    }, 120);
+    return () => window.clearTimeout(timer);
+  }, [currentView, exploreSection, avatar.name]);
 
   // Test Firebase connection & check if password is required on initial mount
   useEffect(() => {
@@ -1373,6 +1395,7 @@ export default function App() {
     currentView === 'chat' ||
     currentView === 'fetcher' ||
     currentView === 'monitor' ||
+    currentView === 'views' ||
     currentView === 'mashups' ||
     currentView === 'embed' ||
     currentView === 'feedback' ||
@@ -1625,8 +1648,10 @@ export default function App() {
         />
       )}
 
-      {/* 2D. Data Fetcher (/fetcher), Monitor (/monitor), Feedback (/feedback), Embed Portal (/embed) */}
+      {/* 2D. Data Fetcher (/fetcher), Monitor (/monitor), Page Views (/views), Feedback (/feedback), Embed Portal (/embed) */}
       {currentView === 'monitor' && <MonitorView onBack={goHomeScreen} />}
+
+      {currentView === 'views' && <PageViewsView onBack={goHomeScreen} />}
 
       {currentView === 'feedback' && <FeedbackView onBack={goHomeScreen} />}
 
