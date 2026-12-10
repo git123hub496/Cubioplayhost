@@ -5,7 +5,7 @@ import { GameCanvas } from './GameCanvas';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { TermsText } from './TermsView';
 import { DEFAULT_MAPS } from '../services/defaultMaps';
-import { getStoredAuthSession } from '../services/authService';
+import { completePendingNovaIdCallback, getStoredAuthSession } from '../services/authService';
 import { acceptTerms, hasAcceptedTerms } from '../services/tosService';
 import { AvatarConfig } from '../types';
 
@@ -192,6 +192,20 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [firstVisit] = useState(isFirstVisit);
 
   useEffect(() => {
+    void completePendingNovaIdCallback().then((res) => {
+      if (!res.handled) return;
+      if (res.success) {
+        try {
+          localStorage.setItem(LANDER_SEEN_KEY, 'true');
+          localStorage.setItem('cag_first_login_seen', 'true');
+          localStorage.setItem('cag_tutorial_seen', 'true');
+        } catch {}
+        force((n) => n + 1);
+      } else if (res.error) {
+        setAuthMode('login');
+      }
+    });
+
     const bump = () => force((n) => n + 1);
     window.addEventListener('cag_auth_changed', bump);
     window.addEventListener('cubio_tos_changed', bump);

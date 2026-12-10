@@ -46,7 +46,21 @@ import {
   validateNewUsername,
   MAX_USERNAME_LENGTH,
   EmailStatusResult,
+  NovaIdLinkStatus,
+  startNovaIdAuthorizeUrl,
+  exchangeNovaIdCode,
+  exchangeNovaIdCodeRaw,
+  fetchNovaIdSessionStatus,
+  signInWithNovaIdUser,
+  getCurrentAccountNovaIdStatus,
+  getStoredAuthSession,
+  linkNovaIdToCurrentAccount,
+  unlinkNovaIdFromCurrentAccount,
+  setPendingNovaIdLinkProfile,
+  consumePendingNovaIdError,
+  consumePendingNovaIdNotice,
 } from '../services/authService';
+import { getMyProfile } from '../services/profileService';
 import { sounds } from '../services/sound';
 import { AvatarConfig } from '../types';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
@@ -65,6 +79,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 }) => {
   const [mode, setMode] = useState<'secure' | 'login' | 'register' | 'reset' | 'local'>(initialMode);
   const [isLocalActive, setIsLocalActive] = useState(() => isCurrentAccountLocal());
+  const [isSignedInActive, setIsSignedInActive] = useState(() =>
+    Boolean(getStoredAuthSession()?.authenticated)
+  );
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -81,8 +98,9 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [otpLoginSent, setOtpLoginSent] = useState(false);
   const [otpLoginCode, setOtpLoginCode] = useState('');
 
-  // Logged-in email linking / verification state
+  // Logged-in email & NovaID linking / verification state
   const [currentEmailStatus, setCurrentEmailStatus] = useState<EmailStatusResult | null>(null);
+  const [novaIdLinkStatus, setNovaIdLinkStatus] = useState<NovaIdLinkStatus | null>(null);
   const [linkEmailInput, setLinkEmailInput] = useState('');
   const [linkCodeInput, setLinkCodeInput] = useState('');
   const [linkCodeSent, setLinkCodeSent] = useState(false);
@@ -110,6 +128,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const qrStreamRef = useRef<MediaStream | null>(null);
   const qrHandledRef = useRef(false);
   const qrFileInputRef = useRef<HTMLInputElement | null>(null);
+  const novaIdCleanupRef = useRef<(() => void) | null>(null);
 
   const handleProgress = (pct: number, label: string) => {
     setProgressPercent(pct);
@@ -120,23 +139,31 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     getPendingVerifiedResetEmail()
   );
 
-  // Load current logged-in account email verification status
+  // Load current logged-in account email & NovaID link status
   const refreshCurrentEmailStatus = async () => {
-    const status = await getCurrentAccountEmailStatus();
+    const [status, novaStatus] = await Promise.all([
+      getCurrentAccountEmailStatus(),
+      getCurrentAccountNovaIdStatus(),
+    ]);
     setCurrentEmailStatus(status);
+    setNovaIdLinkStatus(novaStatus);
     if (status.email && !linkEmailInput) {
       setLinkEmailInput(status.email);
     }
   };
 
   const applyPendingEmailLinkState = () => {
-    const pendingError = consumePendingEmailLinkError();
+    const pendingError = consumePendingEmailLinkError() || consumePendingNovaIdError();
     if (pendingError) {
       setErrorMessage(pendingError);
     }
-    const pendingNotice = consumePendingEmailLinkNotice();
+    const pendingNovaNotice = consumePendingNovaIdNotice();
+    const pendingNotice = consumePendingEmailLinkNotice() || pendingNovaNotice;
     if (pendingNotice) {
       setSuccessMessage(pendingNotice);
+    }
+    if (pendingNovaNotice) {
+      setMode('secure');
     }
     const pendingReset = getPendingVerifiedResetEmail();
     if (pendingReset) {
@@ -151,6 +178,10 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   useEffect(() => {
     applyPendingEmailLinkState();
+    return () => {
+      novaIdCleanupRef.current?.();
+      novaIdCleanupRef.current = null;
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -160,6 +191,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
     const onAuthChanged = () => {
       setIsLocalActive(isCurrentAccountLocal());
+      setIsSignedInActive(Boolean(getStoredAuthSession()?.authenticated));
       applyPendingEmailLinkState();
       if (mode === 'secure') {
         void refreshCurrentEmailStatus();
@@ -642,6 +674,221 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
+  const handleNovaIdSignIn = async (intent: 'login' | 'link' = 'login') => {
+    novaIdCleanupRef.current?.();
+    novaIdCleanupRef.current = null;
+
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    setIsSubmitting(true);
+    setProgressPercent(12);
+    setProgressLabel(intent === 'link' ? 'Connecting NovaID to link...' : 'Connecting to NovaID...');
+    sounds.playClick();
+
+    if (intent === 'link') {
+      setPendingNovaIdLinkProfile(getMyProfile().id);
+    } else {
+      setPendingNovaIdLinkProfile(null);
+    }
+
+    // Open blank popup synchronously on user click so browsers do not block it
+    let popup: Window | null = null;
+    try {
+      popup = window.open('about:blank', 'novaid_oauth', 'width=520,height=720,resizable=yes,scrollbars=yes');
+    } catch {
+      popup = null;
+    }
+
+    let authorizeUrl = '';
+    try {
+      const res = await startNovaIdAuthorizeUrl();
+      authorizeUrl = res.url;
+    } catch (err) {
+      setPendingNovaIdLinkProfile(null);
+      if (popup && !popup.closed) {
+        try {
+          popup.close();
+        } catch {}
+      }
+      setIsSubmitting(false);
+      setProgressPercent(0);
+      setErrorMessage(err instanceof Error ? err.message : 'Could not start NovaID sign-in.');
+      return;
+    }
+
+    if (!popup || popup.closed) {
+      window.location.assign(authorizeUrl);
+      return;
+    }
+
+    try {
+      popup.location.href = authorizeUrl;
+    } catch {
+      try {
+        popup.close();
+      } catch {}
+      window.location.assign(authorizeUrl);
+      return;
+    }
+
+    let finished = false;
+    let pollTimer: number | null = null;
+
+    const cleanup = () => {
+      window.removeEventListener('message', onMessage);
+      if (pollTimer !== null) {
+        window.clearInterval(pollTimer);
+        pollTimer = null;
+      }
+      if (novaIdCleanupRef.current === cleanup) {
+        novaIdCleanupRef.current = null;
+      }
+    };
+    novaIdCleanupRef.current = cleanup;
+
+    const completeWithUserCode = async (code: string) => {
+      setPendingNovaIdLinkProfile(null);
+      if (intent === 'link') {
+        const raw = await exchangeNovaIdCodeRaw(code, handleProgress);
+        if (!raw.success || !raw.user) {
+          setIsSubmitting(false);
+          setProgressPercent(0);
+          setErrorMessage(raw.error || 'NovaID verification failed.');
+          return;
+        }
+        const linked = await linkNovaIdToCurrentAccount(raw.user, handleProgress);
+        if (!linked.success) {
+          setIsSubmitting(false);
+          setProgressPercent(0);
+          setErrorMessage(linked.error || 'Could not link NovaID to this account.');
+          return;
+        }
+        if (linked.status) {
+          setNovaIdLinkStatus(linked.status);
+        }
+        setIsSubmitting(false);
+        setProgressPercent(100);
+        setProgressLabel('NovaID linked!');
+        setSuccessMessage(
+          `Added NovaID @${raw.user.username} to your account. You can now sign in with NovaID.`
+        );
+        return;
+      }
+
+      const result = await exchangeNovaIdCode(code, handleProgress);
+      if (!result.success) {
+        setIsSubmitting(false);
+        setProgressPercent(0);
+        setErrorMessage(result.error || 'NovaID sign-in failed.');
+      } else {
+        setProgressPercent(100);
+        setProgressLabel('Signed in with NovaID!');
+        setSuccessMessage('Signed in with NovaID.');
+        setTimeout(() => {
+          setIsSubmitting(false);
+          onAuthenticated?.(result.profile?.avatar);
+          onClose?.();
+        }, 320);
+      }
+    };
+
+    const onMessage = async (event: MessageEvent) => {
+      if (event.origin !== window.location.origin) return;
+      if (popup && event.source !== popup) return;
+      const data = event.data as { type?: string; code?: string; error?: string } | null;
+      if (!data || typeof data.type !== 'string') return;
+
+      if (data.type === 'NOVAID_AUTH_SUCCESS' && data.code) {
+        finished = true;
+        cleanup();
+        try {
+          popup?.close();
+        } catch {}
+        await completeWithUserCode(data.code);
+      } else if (data.type === 'NOVAID_AUTH_ERROR') {
+        finished = true;
+        setPendingNovaIdLinkProfile(null);
+        cleanup();
+        try {
+          popup?.close();
+        } catch {}
+        setIsSubmitting(false);
+        setProgressPercent(0);
+        setErrorMessage(data.error || 'NovaID sign-in failed.');
+      }
+    };
+
+    window.addEventListener('message', onMessage);
+    pollTimer = window.setInterval(async () => {
+      if (!popup || !popup.closed) return;
+      if (finished) return;
+      finished = true;
+      setPendingNovaIdLinkProfile(null);
+      cleanup();
+
+      const status = await fetchNovaIdSessionStatus();
+      if (status.authenticated && status.user) {
+        if (intent === 'link') {
+          const linked = await linkNovaIdToCurrentAccount(status.user, handleProgress);
+          if (linked.success) {
+            if (linked.status) setNovaIdLinkStatus(linked.status);
+            setIsSubmitting(false);
+            setProgressPercent(100);
+            setProgressLabel('NovaID linked!');
+            setSuccessMessage(
+              `Added NovaID @${status.user.username} to your account. You can now sign in with NovaID.`
+            );
+            return;
+          }
+          setIsSubmitting(false);
+          setProgressPercent(0);
+          setErrorMessage(linked.error || 'Could not link NovaID to this account.');
+          return;
+        }
+
+        const result = await signInWithNovaIdUser(status.user, handleProgress);
+        if (result.success) {
+          setProgressPercent(100);
+          setProgressLabel('Signed in with NovaID!');
+          setSuccessMessage('Signed in with NovaID.');
+          setTimeout(() => {
+            setIsSubmitting(false);
+            onAuthenticated?.(result.profile?.avatar);
+            onClose?.();
+          }, 320);
+          return;
+        }
+        setIsSubmitting(false);
+        setProgressPercent(0);
+        setErrorMessage(result.error || 'NovaID sign-in failed.');
+        return;
+      }
+
+      setIsSubmitting(false);
+      setProgressPercent(0);
+      setErrorMessage(intent === 'link' ? 'NovaID linking was cancelled.' : 'NovaID sign-in was cancelled.');
+    }, 400);
+  };
+
+  const handleUnlinkNovaId = async () => {
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    setIsSubmitting(true);
+    setProgressPercent(45);
+    setProgressLabel('Unlinking NovaID...');
+    sounds.playClick();
+
+    const res = await unlinkNovaIdFromCurrentAccount();
+    setIsSubmitting(false);
+    setProgressPercent(0);
+    if (!res.success) {
+      setErrorMessage(res.error || 'Could not unlink NovaID.');
+    } else {
+      setNovaIdLinkStatus({ linked: false });
+      setSuccessMessage('NovaID unlinked from this account.');
+    }
+  };
+
   const stopQrCamera = () => {
     if (qrStreamRef.current) {
       qrStreamRef.current.getTracks().forEach((track) => {
@@ -858,6 +1105,33 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         </span>
         <div className="h-px flex-1 bg-slate-400/30 dark:bg-white/15" />
       </div>
+
+      <button
+        type="button"
+        onClick={() => void handleNovaIdSignIn('login')}
+        disabled={isSubmitting}
+        className="w-full py-2.5 px-4 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/25 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2.5"
+      >
+        <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+          <rect
+            x="2.5"
+            y="2.5"
+            width="19"
+            height="19"
+            rx="5.5"
+            stroke="currentColor"
+            strokeWidth="2"
+          />
+          <path
+            d="M8 16.5V7.5L16 16.5V7.5"
+            stroke="currentColor"
+            strokeWidth="2"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
+        </svg>
+        <span>Sign in with NovaID</span>
+      </button>
 
       <button
         type="button"
@@ -1116,6 +1390,102 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </button>
               )}
             </form>
+
+            {/* Link NovaID to Existing Account Card */}
+            <div className="p-4 rounded-2xl backdrop-blur-2xl bg-white/45 dark:bg-white/[0.06] border border-white/80 dark:border-white/20 space-y-3">
+              <div className="flex items-center justify-between gap-2">
+                <div className="flex items-center gap-2">
+                  <svg className="w-4 h-4 shrink-0 text-indigo-600 dark:text-indigo-300" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                    <rect
+                      x="2.5"
+                      y="2.5"
+                      width="19"
+                      height="19"
+                      rx="5.5"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                    />
+                    <path
+                      d="M8 16.5V7.5L16 16.5V7.5"
+                      stroke="currentColor"
+                      strokeWidth="2"
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                    />
+                  </svg>
+                  <span className="text-xs font-black text-slate-900 dark:text-white">
+                    NovaID Linked Sign-In
+                  </span>
+                </div>
+                {novaIdLinkStatus?.linked ? (
+                  <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-xl backdrop-blur-xl bg-emerald-500/20 border border-emerald-400/40 text-emerald-800 dark:text-emerald-200 text-[10px] font-bold">
+                    <CheckCircle2 className="w-3 h-3" />
+                    Linked
+                  </span>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/45 dark:bg-white/10 border border-white/70 dark:border-white/15 text-slate-700 dark:text-slate-200 text-[10px] font-bold">
+                    Not linked
+                  </span>
+                )}
+              </div>
+
+              {!isSignedInActive ? (
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Sign in to an existing Cubio account first, then return to Security &amp; Email to add a NovaID to it.
+                </p>
+              ) : isLocalActive ? (
+                <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Local accounts cannot link a NovaID. Sign in to a cloud account or convert this account to cloud first.
+                </p>
+              ) : novaIdLinkStatus?.linked ? (
+                <div className="space-y-2.5">
+                  <div className="p-3 rounded-2xl backdrop-blur-xl bg-white/40 dark:bg-white/[0.06] border border-white/75 dark:border-white/15 text-xs text-slate-800 dark:text-slate-100 leading-relaxed">
+                    Linked to NovaID{' '}
+                    <span className="font-black text-indigo-700 dark:text-indigo-200">
+                      @{novaIdLinkStatus.novaidUsername}
+                    </span>
+                    {novaIdLinkStatus.novaidDisplayName &&
+                    novaIdLinkStatus.novaidDisplayName !== novaIdLinkStatus.novaidUsername
+                      ? ` (${novaIdLinkStatus.novaidDisplayName})`
+                      : ''}
+                    . Signing in with NovaID will open this account.
+                  </div>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => void handleNovaIdSignIn('link')}
+                      className="flex-1 py-2.5 px-3 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50"
+                    >
+                      Change Linked NovaID
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSubmitting}
+                      onClick={() => void handleUnlinkNovaId()}
+                      className="py-2.5 px-3.5 rounded-2xl backdrop-blur-2xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-800 dark:text-rose-200 font-bold text-xs transition cursor-pointer disabled:opacity-50"
+                    >
+                      Unlink
+                    </button>
+                  </div>
+                </div>
+              ) : (
+                <div className="space-y-2.5">
+                  <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                    Add a NovaID to this existing account so you can sign into it using NovaID without losing your maps or profile.
+                  </p>
+                  <button
+                    type="button"
+                    disabled={isSubmitting}
+                    onClick={() => void handleNovaIdSignIn('link')}
+                    className="w-full py-2.5 px-4 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/25 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                  >
+                    <Key className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
+                    <span>Add NovaID to This Account</span>
+                  </button>
+                </div>
+              )}
+            </div>
 
             {/* Set Password Form */}
             <form onSubmit={handleSetPassword} className="space-y-4">

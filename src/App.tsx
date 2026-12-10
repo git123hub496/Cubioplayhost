@@ -124,6 +124,7 @@ import {
 import {
   checkCurrentAccountHasPassword,
   completePendingFirebaseEmailLink,
+  completePendingNovaIdCallback,
 } from './services/authService';
 import { getMyProfile, incrementProfileStat, saveMyProfile } from './services/profileService';
 import {
@@ -330,6 +331,26 @@ export default function App() {
         try {
           localStorage.setItem('cag_first_login_seen', 'true');
         } catch {}
+      }
+    });
+
+    void completePendingNovaIdCallback().then((res) => {
+      if (!res.handled) return;
+      if (res.linked) {
+        setShowForcedPasswordModal(true);
+        return;
+      }
+      if (res.success) {
+        if (res.profile?.avatar) {
+          setAvatar(res.profile.avatar);
+        }
+        setShowFirstTimeLoginModal(false);
+        setShowForcedPasswordModal(false);
+        try {
+          localStorage.setItem('cag_first_login_seen', 'true');
+        } catch {}
+      } else if (res.error) {
+        setShowFirstTimeLoginModal(true);
       }
     });
   }, []);

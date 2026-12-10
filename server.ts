@@ -39,6 +39,23 @@ import {
 } from './src/services/survivalWorldGen.ts';
 import { censorMapTitleForDisplay } from './src/services/profanityFilter.ts';
 import { getChatDayStartMs, sweepExpiredChatMessages } from './src/services/chatReset.ts';
+import {
+  NOVAID_SESSION_COOKIE_NAME,
+  NOVAID_STATE_COOKIE_NAME,
+  consumeNovaIdExchangeCode,
+  consumeNovaIdStateOrNonce,
+  createNovaIdAuthorizeState,
+  createNovaIdExchangeCode,
+  deleteNovaIdSession,
+  getExpectedOrigin,
+  getNovaIdSession,
+  isAllowedNovaIdRequestOrigin,
+  parseCookieHeader,
+  renderNovaIdCallbackHtml,
+  resolveNovaIdVerificationToken,
+  saveNovaIdSession,
+  verifyNovaIdGrantWithUpstream,
+} from './server/novaidOAuth.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -3364,6 +3381,7 @@ function formatAiErrorMessage(err: any, fallback: string): { status: number; mes
 
 async function startServer() {
   const app = express();
+  app.set('trust proxy', 1);
   app.use(express.json({ limit: '2mb' }));
 
   const allowedAiOrigins = new Set([
@@ -5131,13 +5149,17 @@ Return ONLY valid JSON with:
     'http://localhost:3000',
     'http://127.0.0.1:3000',
   ]);
+  try {
+    allowedAuthOrigins.add(getExpectedOrigin());
+  } catch {}
 
   app.use('/api/auth', (req, res, next) => {
     const origin = String(req.headers.origin || '').trim();
-    if (origin && allowedAuthOrigins.has(origin)) {
+    if (origin && (allowedAuthOrigins.has(origin) || isAllowedNovaIdRequestOrigin(origin))) {
       res.setHeader('Access-Control-Allow-Origin', origin);
+      res.setHeader('Access-Control-Allow-Credentials', 'true');
       res.setHeader('Vary', 'Origin');
-      res.setHeader('Access-Control-Allow-Methods', 'POST, OPTIONS');
+      res.setHeader('Access-Control-Allow-Methods', 'GET, POST, OPTIONS');
       res.setHeader('Access-Control-Allow-Headers', 'Content-Type');
     }
     if (req.method === 'OPTIONS') {
@@ -5249,6 +5271,213 @@ Return ONLY valid JSON with:
 
     emailOtpStore.delete(key);
     res.json({ ok: true, email: rawEmail, purpose });
+  });
+
+  // NovaID domain verification file (extensionless /NOVAID returning ONLY the 16-letter token)
+  app.get('/NOVAID', (_req, res) => {
+    const token = resolveNovaIdVerificationToken(__dirname);
+    if (!token) {
+      res.status(404).type('text/plain; charset=utf-8').send('NovaID verification token not configured.');
+      return;
+    }
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).type('text/plain; charset=utf-8').send(token);
+  });
+
+  // Generate NovaID authorize URL and bind single-use CSRF state + HttpOnly nonce cookie
+  app.get('/api/auth/novaid/url', (req, res) => {
+    const requestOrigin =
+      typeof req.headers.origin === 'string' && req.headers.origin.trim()
+        ? req.headers.origin.trim()
+        : req.headers.host
+          ? `${req.protocol}://${req.headers.host}`
+          : undefined;
+    const { url, nonce } = createNovaIdAuthorizeState(requestOrigin);
+    res.cookie(NOVAID_STATE_COOKIE_NAME, nonce, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'none',
+      path: '/auth/novaid-callback',
+      maxAge: 10 * 60 * 1000,
+    });
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ url });
+  });
+
+  // NovaID OAuth callback handler: verify state/nonce cookie and grant via NovaID API
+  app.get(['/auth/novaid-callback', '/auth/novaid-callback/'], async (req, res) => {
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const cookieNonce = cookies[NOVAID_STATE_COOKIE_NAME];
+    res.clearCookie(NOVAID_STATE_COOKIE_NAME, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'none',
+      path: '/auth/novaid-callback',
+    });
+
+    const errorParam = typeof req.query['error'] === 'string' ? req.query['error'].trim() : '';
+    const errorDesc =
+      typeof req.query['error_description'] === 'string'
+        ? req.query['error_description'].trim()
+        : '';
+    if (errorParam) {
+      res
+        .status(400)
+        .type('html')
+        .send(
+          renderNovaIdCallbackHtml({
+            success: false,
+            errorMessage: errorDesc || `NovaID sign-in was cancelled (${errorParam}).`,
+          })
+        );
+      return;
+    }
+
+    const incomingState = typeof req.query['state'] === 'string' ? req.query['state'].trim() : '';
+    const stateCheck = consumeNovaIdStateOrNonce(incomingState, cookieNonce);
+    if (!stateCheck.valid) {
+      res
+        .status(400)
+        .type('html')
+        .send(
+          renderNovaIdCallbackHtml({
+            success: false,
+            errorMessage: 'Invalid or expired NovaID sign-in state. Please try again.',
+          })
+        );
+      return;
+    }
+
+    const grantId =
+      typeof req.query['novaid_grant'] === 'string' ? req.query['novaid_grant'].trim() : '';
+    const username =
+      typeof req.query['novaid_user'] === 'string' ? req.query['novaid_user'].trim() : '';
+    const signature =
+      typeof req.query['novaid_sig'] === 'string' ? req.query['novaid_sig'].trim() : '';
+    const issuedAt =
+      typeof req.query['issuedAt'] === 'string'
+        ? req.query['issuedAt'].trim()
+        : typeof req.query['novaid_issued_at'] === 'string'
+          ? req.query['novaid_issued_at'].trim()
+          : undefined;
+    const scopes =
+      typeof req.query['scopes'] === 'string'
+        ? req.query['scopes'].trim()
+        : typeof req.query['novaid_scopes'] === 'string'
+          ? req.query['novaid_scopes'].trim()
+          : undefined;
+    const displayName =
+      typeof req.query['displayName'] === 'string'
+        ? req.query['displayName'].trim()
+        : typeof req.query['novaid_display_name'] === 'string'
+          ? req.query['novaid_display_name'].trim()
+          : undefined;
+
+    if (!grantId || !username || !signature) {
+      res
+        .status(400)
+        .type('html')
+        .send(
+          renderNovaIdCallbackHtml({
+            success: false,
+            errorMessage: 'NovaID callback is missing required grant parameters.',
+          })
+        );
+      return;
+    }
+
+    const verified = await verifyNovaIdGrantWithUpstream({
+      grantId,
+      username,
+      signature,
+      appUrl: stateCheck.appUrl,
+      issuedAt,
+      scopes,
+      displayName,
+    });
+
+    if (!verified.ok) {
+      res
+        .status(400)
+        .type('html')
+        .send(
+          renderNovaIdCallbackHtml({
+            success: false,
+            errorMessage: verified.error,
+          })
+        );
+      return;
+    }
+
+    const sessionId = saveNovaIdSession(verified.user);
+    res.cookie(NOVAID_SESSION_COOKIE_NAME, sessionId, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'none',
+      path: '/',
+      maxAge: 7 * 24 * 60 * 60 * 1000,
+    });
+
+    const exchangeCode = createNovaIdExchangeCode(verified.user);
+    res.setHeader('Cache-Control', 'no-store');
+    res.status(200).type('html').send(renderNovaIdCallbackHtml({ success: true, code: exchangeCode }));
+  });
+
+  // Exchange short-lived single-use code for verified NovaID user profile (strict origin enforcement)
+  app.post('/api/auth/novaid/exchange', (req, res) => {
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (!isAllowedNovaIdRequestOrigin(originHeader)) {
+      res.status(403).json({ error: 'Origin not allowed.' });
+      return;
+    }
+
+    const code = typeof req.body?.code === 'string' ? req.body.code.trim() : '';
+    if (!code) {
+      res.status(400).json({ error: 'Missing exchange code.' });
+      return;
+    }
+
+    const user = consumeNovaIdExchangeCode(code);
+    if (!user) {
+      res.status(400).json({ error: 'Invalid or expired NovaID exchange code.' });
+      return;
+    }
+
+    res.setHeader('Cache-Control', 'no-store');
+    res.json({ ok: true, user });
+  });
+
+  // Check active server-side NovaID session cookie
+  app.get('/api/auth/novaid/status', (req, res) => {
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const sessionId = cookies[NOVAID_SESSION_COOKIE_NAME];
+    const user = getNovaIdSession(sessionId);
+    res.setHeader('Cache-Control', 'no-store');
+    if (!user) {
+      res.json({ authenticated: false, user: null });
+      return;
+    }
+    res.json({ authenticated: true, user });
+  });
+
+  // Clear NovaID server session and cookie (strict origin enforcement)
+  app.post('/api/auth/novaid/logout', (req, res) => {
+    const originHeader = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+    if (!isAllowedNovaIdRequestOrigin(originHeader)) {
+      res.status(403).json({ error: 'Origin not allowed.' });
+      return;
+    }
+
+    const cookies = parseCookieHeader(req.headers.cookie);
+    const sessionId = cookies[NOVAID_SESSION_COOKIE_NAME];
+    deleteNovaIdSession(sessionId);
+    res.clearCookie(NOVAID_SESSION_COOKIE_NAME, {
+      httpOnly: true,
+      secure: true,
+      sameSite: 'none',
+      path: '/',
+    });
+    res.json({ ok: true });
   });
 
   // Anti-embedding: only /embed/{map code} may be shown inside someone else's site.
