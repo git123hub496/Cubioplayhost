@@ -40,10 +40,10 @@ import {
 import { censorMapTitleForDisplay } from './src/services/profanityFilter.ts';
 import { getChatDayStartMs, sweepExpiredChatMessages } from './src/services/chatReset.ts';
 import {
+  NOVAID_CLIENT_STATE_COOKIE_NAME,
   NOVAID_SESSION_COOKIE_NAME,
   NOVAID_STATE_COOKIE_NAME,
   consumeNovaIdExchangeCode,
-  consumeNovaIdStateOrNonce,
   createNovaIdAuthorizeState,
   createNovaIdExchangeCode,
   deleteNovaIdSession,
@@ -54,6 +54,7 @@ import {
   renderNovaIdCallbackHtml,
   resolveNovaIdVerificationToken,
   saveNovaIdSession,
+  verifyNovaIdCallbackState,
   verifyNovaIdGrantWithUpstream,
 } from './server/novaidOAuth.ts';
 
@@ -5304,15 +5305,21 @@ Return ONLY valid JSON with:
     res.json({ url });
   });
 
-  // NovaID OAuth callback handler: verify state/nonce cookie and grant via NovaID API
+  // NovaID OAuth callback handler: verify state, novaid_issued_at, and signed grant via NovaID API
   app.get(['/auth/novaid-callback', '/auth/novaid-callback/'], async (req, res) => {
     const cookies = parseCookieHeader(req.headers.cookie);
     const cookieNonce = cookies[NOVAID_STATE_COOKIE_NAME];
+    const clientStateCookie = cookies[NOVAID_CLIENT_STATE_COOKIE_NAME];
     res.clearCookie(NOVAID_STATE_COOKIE_NAME, {
       httpOnly: true,
       secure: true,
       sameSite: 'none',
       path: '/auth/novaid-callback',
+    });
+    res.clearCookie(NOVAID_CLIENT_STATE_COOKIE_NAME, {
+      secure: true,
+      sameSite: 'none',
+      path: '/',
     });
 
     const errorParam = typeof req.query['error'] === 'string' ? req.query['error'].trim() : '';
@@ -5334,7 +5341,11 @@ Return ONLY valid JSON with:
     }
 
     const incomingState = typeof req.query['state'] === 'string' ? req.query['state'].trim() : '';
-    const stateCheck = consumeNovaIdStateOrNonce(incomingState, cookieNonce);
+    const stateCheck = verifyNovaIdCallbackState({
+      incomingState,
+      serverNonceCookie: cookieNonce,
+      clientStateCookie,
+    });
     if (!stateCheck.valid) {
       res
         .status(400)
@@ -5342,7 +5353,7 @@ Return ONLY valid JSON with:
         .send(
           renderNovaIdCallbackHtml({
             success: false,
-            errorMessage: 'Invalid or expired NovaID sign-in state. Please try again.',
+            errorMessage: stateCheck.reason,
           })
         );
       return;
@@ -5355,10 +5366,10 @@ Return ONLY valid JSON with:
     const signature =
       typeof req.query['novaid_sig'] === 'string' ? req.query['novaid_sig'].trim() : '';
     const issuedAt =
-      typeof req.query['issuedAt'] === 'string'
-        ? req.query['issuedAt'].trim()
-        : typeof req.query['novaid_issued_at'] === 'string'
-          ? req.query['novaid_issued_at'].trim()
+      typeof req.query['novaid_issued_at'] === 'string'
+        ? req.query['novaid_issued_at'].trim()
+        : typeof req.query['issuedAt'] === 'string'
+          ? req.query['issuedAt'].trim()
           : undefined;
     const scopes =
       typeof req.query['scopes'] === 'string'
@@ -5381,6 +5392,19 @@ Return ONLY valid JSON with:
           renderNovaIdCallbackHtml({
             success: false,
             errorMessage: 'NovaID callback is missing required grant parameters.',
+          })
+        );
+      return;
+    }
+
+    if (issuedAt && !/^\d+$/.test(issuedAt)) {
+      res
+        .status(400)
+        .type('html')
+        .send(
+          renderNovaIdCallbackHtml({
+            success: false,
+            errorMessage: 'Invalid NovaID timestamp parameter.',
           })
         );
       return;
@@ -5420,7 +5444,16 @@ Return ONLY valid JSON with:
 
     const exchangeCode = createNovaIdExchangeCode(verified.user);
     res.setHeader('Cache-Control', 'no-store');
-    res.status(200).type('html').send(renderNovaIdCallbackHtml({ success: true, code: exchangeCode }));
+    res
+      .status(200)
+      .type('html')
+      .send(
+        renderNovaIdCallbackHtml({
+          success: true,
+          code: exchangeCode,
+          state: incomingState,
+        })
+      );
   });
 
   // Exchange short-lived single-use code for verified NovaID user profile (strict origin enforcement)

@@ -2070,12 +2070,109 @@ export function consumePendingNovaIdNotice(): string {
   }
 }
 
+const NOVAID_CLIENT_STATE_STORAGE_KEY = 'cag_novaid_oauth_state';
+const NOVAID_CLIENT_STATE_COOKIE_NAME = 'novaid_client_state';
+
+function generateNovaIdRandomState(): string {
+  const bytes = new Uint8Array(24);
+  if (typeof window !== 'undefined' && window.crypto?.getRandomValues) {
+    window.crypto.getRandomValues(bytes);
+  } else {
+    for (let i = 0; i < bytes.length; i += 1) {
+      bytes[i] = Math.floor(Math.random() * 256);
+    }
+  }
+  return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+export function buildNovaIdAuthorizeUrlWithState(state: string): string {
+  const appUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin.replace(/\/+$/, '')
+      : '';
+  const redirectUri = `${appUrl}/auth/novaid-callback`;
+  return (
+    `https://novaid.ai.studio/?mode=authorize` +
+    `&appName=${encodeURIComponent('Cubio')}` +
+    `&appUrl=${encodeURIComponent(appUrl)}` +
+    `&scopes=NovaID%20Username,Display%20Name` +
+    `&redirectUri=${encodeURIComponent(redirectUri)}` +
+    `&state=${encodeURIComponent(state)}`
+  );
+}
+
+export function buildNovaIdAuthorizePreviewUrl(): string {
+  return buildNovaIdAuthorizeUrlWithState(generateNovaIdRandomState());
+}
+
+export function prepareNovaIdAuthorizeUrl(linkProfileId?: string | null): {
+  url: string;
+  state: string;
+} {
+  const state = generateNovaIdRandomState();
+  const payload = JSON.stringify({ state, expiresAt: Date.now() + 10 * 60 * 1000 });
+  try {
+    sessionStorage.setItem(NOVAID_CLIENT_STATE_STORAGE_KEY, payload);
+  } catch {}
+  try {
+    localStorage.setItem(NOVAID_CLIENT_STATE_STORAGE_KEY, payload);
+  } catch {}
+  try {
+    if (typeof document !== 'undefined') {
+      const isHttps = typeof window !== 'undefined' && window.location?.protocol === 'https:';
+      const cookieAttrs = isHttps
+        ? 'Path=/; Max-Age=600; Secure; SameSite=None'
+        : 'Path=/; Max-Age=600; SameSite=Lax';
+      document.cookie = `${NOVAID_CLIENT_STATE_COOKIE_NAME}=${encodeURIComponent(state)}; ${cookieAttrs}`;
+    }
+  } catch {}
+
+  setPendingNovaIdLinkProfile(linkProfileId || null);
+  return {
+    url: buildNovaIdAuthorizeUrlWithState(state),
+    state,
+  };
+}
+
+export function verifyAndConsumeClientNovaIdState(incomingState: string | undefined): boolean {
+  let savedRaw = '';
+  try {
+    savedRaw = sessionStorage.getItem(NOVAID_CLIENT_STATE_STORAGE_KEY) || '';
+    sessionStorage.removeItem(NOVAID_CLIENT_STATE_STORAGE_KEY);
+  } catch {}
+  try {
+    if (!savedRaw) {
+      savedRaw = localStorage.getItem(NOVAID_CLIENT_STATE_STORAGE_KEY) || '';
+    }
+    localStorage.removeItem(NOVAID_CLIENT_STATE_STORAGE_KEY);
+  } catch {}
+
+  if (!savedRaw) {
+    // Partitioned iframe vs top-level navigation may isolate storage; server already checked cookie + signature.
+    return true;
+  }
+
+  try {
+    const parsed = JSON.parse(savedRaw) as { state?: string; expiresAt?: number };
+    if (parsed.expiresAt && Date.now() > parsed.expiresAt) {
+      return false;
+    }
+    const expected = String(parsed.state || '').trim();
+    if (!expected) return true;
+    return Boolean(incomingState && incomingState.trim() === expected);
+  } catch {
+    return true;
+  }
+}
+
 export function setPendingNovaIdLinkProfile(profileId: string | null) {
   try {
     if (profileId) {
       sessionStorage.setItem(PENDING_NOVAID_LINK_PROFILE_KEY, profileId);
+      localStorage.setItem(PENDING_NOVAID_LINK_PROFILE_KEY, profileId);
     } else {
       sessionStorage.removeItem(PENDING_NOVAID_LINK_PROFILE_KEY);
+      localStorage.removeItem(PENDING_NOVAID_LINK_PROFILE_KEY);
     }
   } catch {}
 }
@@ -2103,19 +2200,6 @@ export async function getCurrentAccountNovaIdStatus(): Promise<NovaIdLinkStatus>
     }
   } catch {}
   return { linked: false };
-}
-
-export async function startNovaIdAuthorizeUrl(): Promise<{ url: string }> {
-  const resp = await fetch('/api/auth/novaid/url', {
-    method: 'GET',
-    credentials: 'include',
-    cache: 'no-store',
-  });
-  const data = await resp.json().catch(() => ({}));
-  if (!resp.ok || !data?.url) {
-    throw new Error(data?.error || 'Could not start NovaID sign-in.');
-  }
-  return { url: String(data.url) };
 }
 
 export async function fetchNovaIdSessionStatus(): Promise<{
@@ -2570,6 +2654,7 @@ export function completePendingNovaIdCallback(): Promise<{
 
   const url = new URL(window.location.href);
   const exchangeCode = (url.searchParams.get('novaid_exchange') || '').trim();
+  const returnedState = (url.searchParams.get('novaid_state') || '').trim();
   const errorParam = (url.searchParams.get('novaid_error') || '').trim();
 
   if (!exchangeCode && !errorParam) {
@@ -2581,13 +2666,18 @@ export function completePendingNovaIdCallback(): Promise<{
   }
 
   url.searchParams.delete('novaid_exchange');
+  url.searchParams.delete('novaid_state');
   url.searchParams.delete('novaid_error');
   window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
 
   let pendingLinkTarget = '';
   try {
-    pendingLinkTarget = sessionStorage.getItem(PENDING_NOVAID_LINK_PROFILE_KEY) || '';
+    pendingLinkTarget =
+      sessionStorage.getItem(PENDING_NOVAID_LINK_PROFILE_KEY) ||
+      localStorage.getItem(PENDING_NOVAID_LINK_PROFILE_KEY) ||
+      '';
     sessionStorage.removeItem(PENDING_NOVAID_LINK_PROFILE_KEY);
+    localStorage.removeItem(PENDING_NOVAID_LINK_PROFILE_KEY);
   } catch {}
 
   inFlightNovaIdCompletion = (async () => {
@@ -2596,6 +2686,14 @@ export function completePendingNovaIdCallback(): Promise<{
         sessionStorage.setItem(PENDING_NOVAID_ERROR_KEY, errorParam);
       } catch {}
       return { handled: true, success: false, error: errorParam };
+    }
+
+    if (returnedState && !verifyAndConsumeClientNovaIdState(returnedState)) {
+      const stateErr = 'NovaID sign-in state mismatch. Please try again.';
+      try {
+        sessionStorage.setItem(PENDING_NOVAID_ERROR_KEY, stateErr);
+      } catch {}
+      return { handled: true, success: false, error: stateErr };
     }
 
     let verifiedUser: NovaIdUserInfo | null = null;

@@ -47,7 +47,9 @@ import {
   MAX_USERNAME_LENGTH,
   EmailStatusResult,
   NovaIdLinkStatus,
-  startNovaIdAuthorizeUrl,
+  buildNovaIdAuthorizePreviewUrl,
+  prepareNovaIdAuthorizeUrl,
+  verifyAndConsumeClientNovaIdState,
   exchangeNovaIdCode,
   exchangeNovaIdCodeRaw,
   fetchNovaIdSessionStatus,
@@ -82,6 +84,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [isSignedInActive, setIsSignedInActive] = useState(() =>
     Boolean(getStoredAuthSession()?.authenticated)
   );
+  const [novaIdPreviewUrl] = useState(() => buildNovaIdAuthorizePreviewUrl());
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -674,62 +677,41 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleNovaIdSignIn = async (intent: 'login' | 'link' = 'login') => {
-    novaIdCleanupRef.current?.();
-    novaIdCleanupRef.current = null;
-
-    setErrorMessage(null);
-    setSuccessMessage(null);
-    setIsSubmitting(true);
-    setProgressPercent(12);
-    setProgressLabel(intent === 'link' ? 'Connecting NovaID to link...' : 'Connecting to NovaID...');
-    sounds.playClick();
-
-    if (intent === 'link') {
-      setPendingNovaIdLinkProfile(getMyProfile().id);
-    } else {
-      setPendingNovaIdLinkProfile(null);
+  const handleNovaIdLinkClick = (
+    e: React.MouseEvent<HTMLAnchorElement>,
+    intent: 'login' | 'link' = 'login'
+  ) => {
+    if (isSubmitting) {
+      e.preventDefault();
+      return;
     }
 
-    // Open blank popup synchronously on user click so browsers do not block it
+    novaIdCleanupRef.current?.();
+    novaIdCleanupRef.current = null;
+    sounds.playClick();
+
+    // Build authorization URL synchronously with NO fetch() call
+    const { url } = prepareNovaIdAuthorizeUrl(intent === 'link' ? getMyProfile().id : null);
+    e.currentTarget.href = url;
+
     let popup: Window | null = null;
     try {
-      popup = window.open('about:blank', 'novaid_oauth', 'width=520,height=720,resizable=yes,scrollbars=yes');
+      popup = window.open(url, 'novaid_oauth', 'width=520,height=720,resizable=yes,scrollbars=yes');
     } catch {
       popup = null;
     }
 
-    let authorizeUrl = '';
-    try {
-      const res = await startNovaIdAuthorizeUrl();
-      authorizeUrl = res.url;
-    } catch (err) {
-      setPendingNovaIdLinkProfile(null);
-      if (popup && !popup.closed) {
-        try {
-          popup.close();
-        } catch {}
-      }
-      setIsSubmitting(false);
-      setProgressPercent(0);
-      setErrorMessage(err instanceof Error ? err.message : 'Could not start NovaID sign-in.');
+    // If popup was blocked by an iframe or popup blocker, allow native <a href={url} target="_top"> navigation
+    if (!popup || popup.closed || typeof popup.closed === 'undefined') {
       return;
     }
 
-    if (!popup || popup.closed) {
-      window.location.assign(authorizeUrl);
-      return;
-    }
-
-    try {
-      popup.location.href = authorizeUrl;
-    } catch {
-      try {
-        popup.close();
-      } catch {}
-      window.location.assign(authorizeUrl);
-      return;
-    }
+    e.preventDefault();
+    setErrorMessage(null);
+    setSuccessMessage(null);
+    setIsSubmitting(true);
+    setProgressPercent(20);
+    setProgressLabel(intent === 'link' ? 'Waiting for NovaID link...' : 'Waiting for NovaID sign-in...');
 
     let finished = false;
     let pollTimer: number | null = null;
@@ -795,7 +777,12 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     const onMessage = async (event: MessageEvent) => {
       if (event.origin !== window.location.origin) return;
       if (popup && event.source !== popup) return;
-      const data = event.data as { type?: string; code?: string; error?: string } | null;
+      const data = event.data as {
+        type?: string;
+        code?: string;
+        state?: string;
+        error?: string;
+      } | null;
       if (!data || typeof data.type !== 'string') return;
 
       if (data.type === 'NOVAID_AUTH_SUCCESS' && data.code) {
@@ -804,6 +791,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         try {
           popup?.close();
         } catch {}
+        if (data.state && !verifyAndConsumeClientNovaIdState(data.state)) {
+          setPendingNovaIdLinkProfile(null);
+          setIsSubmitting(false);
+          setProgressPercent(0);
+          setErrorMessage('NovaID sign-in state mismatch. Please try again.');
+          return;
+        }
         await completeWithUserCode(data.code);
       } else if (data.type === 'NOVAID_AUTH_ERROR') {
         finished = true;
@@ -1106,11 +1100,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
         <div className="h-px flex-1 bg-slate-400/30 dark:bg-white/15" />
       </div>
 
-      <button
-        type="button"
-        onClick={() => void handleNovaIdSignIn('login')}
-        disabled={isSubmitting}
-        className="w-full py-2.5 px-4 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/25 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2.5"
+      <a
+        href={novaIdPreviewUrl}
+        target="_top"
+        onClick={(e) => handleNovaIdLinkClick(e, 'login')}
+        aria-disabled={isSubmitting}
+        className={`w-full py-2.5 px-4 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/25 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer flex items-center justify-center gap-2.5 ${
+          isSubmitting ? 'opacity-50 pointer-events-none' : ''
+        }`}
       >
         <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
           <rect
@@ -1131,7 +1128,7 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           />
         </svg>
         <span>Sign in with NovaID</span>
-      </button>
+      </a>
 
       <button
         type="button"
@@ -1451,14 +1448,17 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     . Signing in with NovaID will open this account.
                   </div>
                   <div className="flex gap-2">
-                    <button
-                      type="button"
-                      disabled={isSubmitting}
-                      onClick={() => void handleNovaIdSignIn('link')}
-                      className="flex-1 py-2.5 px-3 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50"
+                    <a
+                      href={novaIdPreviewUrl}
+                      target="_top"
+                      onClick={(e) => handleNovaIdLinkClick(e, 'link')}
+                      aria-disabled={isSubmitting}
+                      className={`flex-1 py-2.5 px-3 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer text-center ${
+                        isSubmitting ? 'opacity-50 pointer-events-none' : ''
+                      }`}
                     >
                       Change Linked NovaID
-                    </button>
+                    </a>
                     <button
                       type="button"
                       disabled={isSubmitting}
@@ -1474,15 +1474,18 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
                     Add a NovaID to this existing account so you can sign into it using NovaID without losing your maps or profile.
                   </p>
-                  <button
-                    type="button"
-                    disabled={isSubmitting}
-                    onClick={() => void handleNovaIdSignIn('link')}
-                    className="w-full py-2.5 px-4 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/25 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer disabled:opacity-50 flex items-center justify-center gap-2"
+                  <a
+                    href={novaIdPreviewUrl}
+                    target="_top"
+                    onClick={(e) => handleNovaIdLinkClick(e, 'link')}
+                    aria-disabled={isSubmitting}
+                    className={`w-full py-2.5 px-4 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/25 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer flex items-center justify-center gap-2 ${
+                      isSubmitting ? 'opacity-50 pointer-events-none' : ''
+                    }`}
                   >
                     <Key className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
                     <span>Add NovaID to This Account</span>
-                  </button>
+                  </a>
                 </div>
               )}
             </div>

@@ -6,6 +6,7 @@ export const NOVAID_BASE_URL = 'https://novaid.ai.studio';
 export const NOVAID_APP_NAME = 'Cubio';
 export const NOVAID_SCOPES = 'NovaID Username,Display Name';
 export const NOVAID_STATE_COOKIE_NAME = 'novaid_state_nonce';
+export const NOVAID_CLIENT_STATE_COOKIE_NAME = 'novaid_client_state';
 export const NOVAID_SESSION_COOKIE_NAME = 'novaid_session';
 
 const STATE_TTL_MS = 10 * 60 * 1000;
@@ -190,6 +191,37 @@ export function consumeNovaIdStateOrNonce(
   return { valid: false };
 }
 
+export function verifyNovaIdCallbackState(params: {
+  incomingState: string | undefined;
+  serverNonceCookie: string | undefined;
+  clientStateCookie: string | undefined;
+}): { valid: true; appUrl?: string } | { valid: false; reason: string } {
+  const incomingState = (params.incomingState || '').trim();
+
+  if (params.serverNonceCookie) {
+    const res = consumeNovaIdStateOrNonce(incomingState, params.serverNonceCookie);
+    if (!res.valid) {
+      return { valid: false, reason: 'Invalid or expired NovaID sign-in state. Please try again.' };
+    }
+    return { valid: true, appUrl: res.appUrl };
+  }
+
+  if (params.clientStateCookie) {
+    if (!incomingState || !constantTimeHexEqual(incomingState, params.clientStateCookie.trim())) {
+      return { valid: false, reason: 'NovaID state parameter did not match. Please try again.' };
+    }
+    return { valid: true };
+  }
+
+  // When started via direct <a href> / top-level navigation inside a partitioned iframe,
+  // no pre-set cookie may be visible on return; enforce non-empty URL-safe state and
+  // verify the signed grant upstream via /api/oauth/verify plus client-side state check.
+  if (!incomingState || !/^[A-Za-z0-9_-]{12,256}$/.test(incomingState)) {
+    return { valid: false, reason: 'Missing or invalid NovaID state parameter. Please try again.' };
+  }
+  return { valid: true };
+}
+
 export function createNovaIdExchangeCode(user: VerifiedNovaIdUser): string {
   const now = Date.now();
   for (const [key, entry] of exchangeCodes.entries()) {
@@ -272,20 +304,13 @@ export async function verifyNovaIdGrantWithUpstream(params: {
   scopes?: string;
   displayName?: string;
 }): Promise<{ ok: true; user: VerifiedNovaIdUser } | { ok: false; error: string }> {
-  const appUrl = (params.appUrl || '').trim() || getAppUrl();
   const scopes = (params.scopes || '').trim() || NOVAID_SCOPES;
 
-  const payload: Record<string, string> = {
+  const payload = {
+    signature: params.signature,
     grantId: params.grantId,
     username: params.username,
-    appName: NOVAID_APP_NAME,
-    appUrl,
-    scopes,
-    signature: params.signature,
   };
-  if (params.issuedAt && params.issuedAt.trim()) {
-    payload['issuedAt'] = params.issuedAt.trim();
-  }
 
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 10000);
@@ -383,14 +408,17 @@ export async function verifyNovaIdGrantWithUpstream(params: {
 export function renderNovaIdCallbackHtml(options: {
   success: boolean;
   code?: string;
+  state?: string;
   errorMessage?: string;
 }): string {
   const payload = options.success
-    ? { type: 'NOVAID_AUTH_SUCCESS', code: options.code || '' }
+    ? { type: 'NOVAID_AUTH_SUCCESS', code: options.code || '', state: options.state || '' }
     : { type: 'NOVAID_AUTH_ERROR', error: options.errorMessage || 'NovaID sign-in failed.' };
   const safeJson = JSON.stringify(payload).replace(/</g, '\\u003c');
   const redirectTarget = options.success
-    ? `/?novaid_exchange=${encodeURIComponent(options.code || '')}`
+    ? `/?novaid_exchange=${encodeURIComponent(options.code || '')}&novaid_state=${encodeURIComponent(
+        options.state || ''
+      )}`
     : `/?novaid_error=${encodeURIComponent(options.errorMessage || 'NovaID sign-in failed.')}`;
   const safeRedirectJson = JSON.stringify(redirectTarget).replace(/</g, '\\u003c');
   const statusText = options.success
