@@ -405,6 +405,93 @@ export async function verifyNovaIdGrantWithUpstream(params: {
   }
 }
 
+export async function pollNovaIdRequestStatus(
+  requestId: string
+): Promise<
+  | { status: 'pending' }
+  | { status: 'denied' }
+  | { status: 'approved'; user: VerifiedNovaIdUser }
+  | { status: 'error'; error: string }
+> {
+  const cleanedId = requestId.trim();
+  if (!/^[A-Za-z0-9_-]{12,128}$/.test(cleanedId)) {
+    return { status: 'error', error: 'Invalid NovaID requestId.' };
+  }
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 8000);
+  try {
+    const resp = await fetch(
+      `${NOVAID_BASE_URL}/api/oauth/status?requestId=${encodeURIComponent(cleanedId)}`,
+      {
+        method: 'GET',
+        headers: {
+          Accept: 'application/json',
+        },
+        signal: controller.signal,
+      }
+    );
+
+    if (resp.status === 404 || resp.status === 204) {
+      return { status: 'pending' };
+    }
+
+    const rawText = await resp.text().catch(() => '');
+    let parsed: Record<string, unknown> | null = null;
+    try {
+      parsed = rawText ? (JSON.parse(rawText) as Record<string, unknown>) : null;
+    } catch {
+      parsed = null;
+    }
+
+    if (!resp.ok || !parsed) {
+      return { status: 'pending' };
+    }
+
+    const rawStatus = String(parsed['status'] || '').trim().toLowerCase();
+    if (rawStatus === 'denied' || rawStatus === 'declined' || rawStatus === 'rejected') {
+      return { status: 'denied' };
+    }
+
+    if (rawStatus === 'approved') {
+      const grantId = String(parsed['grantId'] || parsed['novaid_grant'] || '').trim();
+      const username = String(parsed['username'] || parsed['novaid_user'] || '').trim();
+      const signature = String(parsed['signature'] || parsed['novaid_sig'] || '').trim();
+      const scopes = String(parsed['scopes'] || '').trim() || undefined;
+      const issuedAt =
+        parsed['issuedAt'] !== undefined ? String(parsed['issuedAt']).trim() : undefined;
+      const displayName = String(
+        parsed['displayName'] || parsed['display_name'] || ''
+      ).trim() || undefined;
+
+      if (!grantId || !username || !signature) {
+        return { status: 'error', error: 'NovaID approval response is missing grant details.' };
+      }
+
+      const verified = await verifyNovaIdGrantWithUpstream({
+        grantId,
+        username,
+        signature,
+        issuedAt,
+        scopes,
+        displayName,
+      });
+
+      if (!verified.ok) {
+        return { status: 'error', error: verified.error };
+      }
+
+      return { status: 'approved', user: verified.user };
+    }
+
+    return { status: 'pending' };
+  } catch {
+    return { status: 'pending' };
+  } finally {
+    clearTimeout(timeout);
+  }
+}
+
 export function renderNovaIdCallbackHtml(options: {
   success: boolean;
   code?: string;

@@ -47,22 +47,16 @@ import {
   MAX_USERNAME_LENGTH,
   EmailStatusResult,
   NovaIdLinkStatus,
-  buildNovaIdAuthorizePreviewUrl,
-  prepareNovaIdAuthorizeUrl,
-  verifyAndConsumeClientNovaIdState,
-  exchangeNovaIdCode,
-  exchangeNovaIdCodeRaw,
-  fetchNovaIdSessionStatus,
+  createNovaIdRequestSession,
+  pollNovaIdAuthorizationStatus,
   signInWithNovaIdUser,
   getCurrentAccountNovaIdStatus,
   getStoredAuthSession,
   linkNovaIdToCurrentAccount,
   unlinkNovaIdFromCurrentAccount,
-  setPendingNovaIdLinkProfile,
   consumePendingNovaIdError,
   consumePendingNovaIdNotice,
 } from '../services/authService';
-import { getMyProfile } from '../services/profileService';
 import { sounds } from '../services/sound';
 import { AvatarConfig } from '../types';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
@@ -84,7 +78,14 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const [isSignedInActive, setIsSignedInActive] = useState(() =>
     Boolean(getStoredAuthSession()?.authenticated)
   );
-  const [novaIdPreviewUrl] = useState(() => buildNovaIdAuthorizePreviewUrl());
+  const [novaIdDraft, setNovaIdDraft] = useState<{ requestId: string; url: string }>(() =>
+    createNovaIdRequestSession()
+  );
+  const [novaIdPending, setNovaIdPending] = useState<{
+    requestId: string;
+    url: string;
+    intent: 'login' | 'link';
+  } | null>(null);
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
@@ -131,7 +132,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
   const qrStreamRef = useRef<MediaStream | null>(null);
   const qrHandledRef = useRef(false);
   const qrFileInputRef = useRef<HTMLInputElement | null>(null);
-  const novaIdCleanupRef = useRef<(() => void) | null>(null);
 
   const handleProgress = (pct: number, label: string) => {
     setProgressPercent(pct);
@@ -181,10 +181,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
   useEffect(() => {
     applyPendingEmailLinkState();
-    return () => {
-      novaIdCleanupRef.current?.();
-      novaIdCleanupRef.current = null;
-    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
@@ -677,192 +673,112 @@ export const AuthModal: React.FC<AuthModalProps> = ({
     }
   };
 
-  const handleNovaIdLinkClick = (
-    e: React.MouseEvent<HTMLAnchorElement>,
-    intent: 'login' | 'link' = 'login'
-  ) => {
-    if (isSubmitting) {
-      e.preventDefault();
-      return;
-    }
-
-    novaIdCleanupRef.current?.();
-    novaIdCleanupRef.current = null;
+  const startNovaIdPollingClick = (intent: 'login' | 'link' = 'login') => {
     sounds.playClick();
-
-    // Build authorization URL synchronously with NO fetch() call
-    const { url } = prepareNovaIdAuthorizeUrl(intent === 'link' ? getMyProfile().id : null);
-    e.currentTarget.href = url;
-
-    let popup: Window | null = null;
-    try {
-      popup = window.open(url, 'novaid_oauth', 'width=520,height=720,resizable=yes,scrollbars=yes');
-    } catch {
-      popup = null;
-    }
-
-    // If popup was blocked by an iframe or popup blocker, allow native <a href={url} target="_top"> navigation
-    if (!popup || popup.closed || typeof popup.closed === 'undefined') {
-      return;
-    }
-
-    e.preventDefault();
     setErrorMessage(null);
     setSuccessMessage(null);
-    setIsSubmitting(true);
-    setProgressPercent(20);
-    setProgressLabel(intent === 'link' ? 'Waiting for NovaID link...' : 'Waiting for NovaID sign-in...');
+    const session = novaIdDraft;
+    setNovaIdPending({
+      requestId: session.requestId,
+      url: session.url,
+      intent,
+    });
+    setNovaIdDraft(createNovaIdRequestSession());
+  };
 
-    let finished = false;
-    let pollTimer: number | null = null;
+  useEffect(() => {
+    if (!novaIdPending) return;
+    let cancelled = false;
+    let pollInFlight = false;
+    const { requestId, intent } = novaIdPending;
 
-    const cleanup = () => {
-      window.removeEventListener('message', onMessage);
-      if (pollTimer !== null) {
-        window.clearInterval(pollTimer);
-        pollTimer = null;
-      }
-      if (novaIdCleanupRef.current === cleanup) {
-        novaIdCleanupRef.current = null;
-      }
-    };
-    novaIdCleanupRef.current = cleanup;
+    const runPoll = async () => {
+      if (cancelled || pollInFlight) return;
+      pollInFlight = true;
+      try {
+        const res = await pollNovaIdAuthorizationStatus(requestId);
+        if (cancelled) return;
 
-    const completeWithUserCode = async (code: string) => {
-      setPendingNovaIdLinkProfile(null);
-      if (intent === 'link') {
-        const raw = await exchangeNovaIdCodeRaw(code, handleProgress);
-        if (!raw.success || !raw.user) {
-          setIsSubmitting(false);
-          setProgressPercent(0);
-          setErrorMessage(raw.error || 'NovaID verification failed.');
+        if (res.status === 'pending') {
           return;
         }
-        const linked = await linkNovaIdToCurrentAccount(raw.user, handleProgress);
-        if (!linked.success) {
-          setIsSubmitting(false);
-          setProgressPercent(0);
-          setErrorMessage(linked.error || 'Could not link NovaID to this account.');
+
+        if (res.status === 'denied') {
+          cancelled = true;
+          setNovaIdPending(null);
+          setErrorMessage('NovaID access was declined.');
           return;
         }
-        if (linked.status) {
-          setNovaIdLinkStatus(linked.status);
-        }
-        setIsSubmitting(false);
-        setProgressPercent(100);
-        setProgressLabel('NovaID linked!');
-        setSuccessMessage(
-          `Added NovaID @${raw.user.username} to your account. You can now sign in with NovaID.`
-        );
-        return;
-      }
 
-      const result = await exchangeNovaIdCode(code, handleProgress);
-      if (!result.success) {
-        setIsSubmitting(false);
-        setProgressPercent(0);
-        setErrorMessage(result.error || 'NovaID sign-in failed.');
-      } else {
-        setProgressPercent(100);
-        setProgressLabel('Signed in with NovaID!');
-        setSuccessMessage('Signed in with NovaID.');
-        setTimeout(() => {
-          setIsSubmitting(false);
-          onAuthenticated?.(result.profile?.avatar);
-          onClose?.();
-        }, 320);
-      }
-    };
-
-    const onMessage = async (event: MessageEvent) => {
-      if (event.origin !== window.location.origin) return;
-      if (popup && event.source !== popup) return;
-      const data = event.data as {
-        type?: string;
-        code?: string;
-        state?: string;
-        error?: string;
-      } | null;
-      if (!data || typeof data.type !== 'string') return;
-
-      if (data.type === 'NOVAID_AUTH_SUCCESS' && data.code) {
-        finished = true;
-        cleanup();
-        try {
-          popup?.close();
-        } catch {}
-        if (data.state && !verifyAndConsumeClientNovaIdState(data.state)) {
-          setPendingNovaIdLinkProfile(null);
-          setIsSubmitting(false);
-          setProgressPercent(0);
-          setErrorMessage('NovaID sign-in state mismatch. Please try again.');
+        if (res.status === 'error') {
+          cancelled = true;
+          setNovaIdPending(null);
+          setErrorMessage(res.error || 'NovaID verification failed.');
           return;
         }
-        await completeWithUserCode(data.code);
-      } else if (data.type === 'NOVAID_AUTH_ERROR') {
-        finished = true;
-        setPendingNovaIdLinkProfile(null);
-        cleanup();
-        try {
-          popup?.close();
-        } catch {}
-        setIsSubmitting(false);
-        setProgressPercent(0);
-        setErrorMessage(data.error || 'NovaID sign-in failed.');
-      }
-    };
 
-    window.addEventListener('message', onMessage);
-    pollTimer = window.setInterval(async () => {
-      if (!popup || !popup.closed) return;
-      if (finished) return;
-      finished = true;
-      setPendingNovaIdLinkProfile(null);
-      cleanup();
+        if (res.status === 'approved') {
+          cancelled = true;
+          setNovaIdPending(null);
+          setErrorMessage(null);
+          setSuccessMessage(null);
+          setIsSubmitting(true);
+          setProgressPercent(40);
+          setProgressLabel(
+            intent === 'link' ? 'Linking NovaID to account...' : 'Signing in with NovaID...'
+          );
 
-      const status = await fetchNovaIdSessionStatus();
-      if (status.authenticated && status.user) {
-        if (intent === 'link') {
-          const linked = await linkNovaIdToCurrentAccount(status.user, handleProgress);
-          if (linked.success) {
-            if (linked.status) setNovaIdLinkStatus(linked.status);
+          if (intent === 'link') {
+            const linked = await linkNovaIdToCurrentAccount(res.user, handleProgress);
+            if (!linked.success) {
+              setIsSubmitting(false);
+              setProgressPercent(0);
+              setErrorMessage(linked.error || 'Could not link NovaID to this account.');
+              return;
+            }
+            if (linked.status) {
+              setNovaIdLinkStatus(linked.status);
+            }
             setIsSubmitting(false);
             setProgressPercent(100);
             setProgressLabel('NovaID linked!');
             setSuccessMessage(
-              `Added NovaID @${status.user.username} to your account. You can now sign in with NovaID.`
+              `Added NovaID @${res.user.username} to your account. You can now sign in with NovaID.`
             );
             return;
           }
-          setIsSubmitting(false);
-          setProgressPercent(0);
-          setErrorMessage(linked.error || 'Could not link NovaID to this account.');
-          return;
-        }
 
-        const result = await signInWithNovaIdUser(status.user, handleProgress);
-        if (result.success) {
+          const signInResult = await signInWithNovaIdUser(res.user, handleProgress);
+          if (!signInResult.success) {
+            setIsSubmitting(false);
+            setProgressPercent(0);
+            setErrorMessage(signInResult.error || 'NovaID sign-in failed.');
+            return;
+          }
           setProgressPercent(100);
           setProgressLabel('Signed in with NovaID!');
           setSuccessMessage('Signed in with NovaID.');
           setTimeout(() => {
             setIsSubmitting(false);
-            onAuthenticated?.(result.profile?.avatar);
+            onAuthenticated?.(signInResult.profile?.avatar);
             onClose?.();
           }, 320);
-          return;
         }
-        setIsSubmitting(false);
-        setProgressPercent(0);
-        setErrorMessage(result.error || 'NovaID sign-in failed.');
-        return;
+      } finally {
+        pollInFlight = false;
       }
+    };
 
-      setIsSubmitting(false);
-      setProgressPercent(0);
-      setErrorMessage(intent === 'link' ? 'NovaID linking was cancelled.' : 'NovaID sign-in was cancelled.');
-    }, 400);
-  };
+    const timer = window.setInterval(() => {
+      void runPoll();
+    }, 1500);
+
+    return () => {
+      cancelled = true;
+      window.clearInterval(timer);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [novaIdPending]);
 
   const handleUnlinkNovaId = async () => {
     setErrorMessage(null);
@@ -1101,12 +1017,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
       </div>
 
       <a
-        href={novaIdPreviewUrl}
-        target="_top"
-        onClick={(e) => handleNovaIdLinkClick(e, 'login')}
-        aria-disabled={isSubmitting}
+        href={novaIdDraft.url}
+        target="_blank"
+        rel="noopener noreferrer"
+        onClick={() => startNovaIdPollingClick('login')}
+        aria-disabled={isSubmitting || Boolean(novaIdPending)}
         className={`w-full py-2.5 px-4 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/25 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer flex items-center justify-center gap-2.5 ${
-          isSubmitting ? 'opacity-50 pointer-events-none' : ''
+          isSubmitting || Boolean(novaIdPending) ? 'opacity-50 pointer-events-none' : ''
         }`}
       >
         <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -1276,6 +1193,39 @@ export const AuthModal: React.FC<AuthModalProps> = ({
           <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-emerald-500/15 border border-emerald-400/50 text-emerald-800 dark:text-emerald-200 text-xs font-semibold flex items-center gap-2">
             <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0" />
             <span>{successMessage}</span>
+          </div>
+        )}
+
+        {novaIdPending && (
+          <div className="p-4 rounded-2xl backdrop-blur-2xl bg-white/45 dark:bg-white/10 border border-white/80 dark:border-white/25 shadow-sm space-y-3">
+            <div className="flex items-start gap-2.5">
+              <RefreshCw className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0 mt-0.5 animate-spin" />
+              <div className="space-y-1 min-w-0 flex-1">
+                <p className="text-xs font-bold text-slate-900 dark:text-white leading-relaxed">
+                  Waiting for NovaID approval... Approve in NovaID, then return to this tab.
+                </p>
+              </div>
+            </div>
+            <div className="flex items-center gap-2">
+              <a
+                href={novaIdPending.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex-1 py-2 px-3 rounded-xl backdrop-blur-xl bg-white/60 hover:bg-white/85 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/25 text-slate-800 dark:text-white font-bold text-xs text-center transition"
+              >
+                Open NovaID Again
+              </a>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setNovaIdPending(null);
+                }}
+                className="py-2 px-3.5 rounded-xl backdrop-blur-xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-800 dark:text-rose-200 font-bold text-xs transition cursor-pointer"
+              >
+                Cancel
+              </button>
+            </div>
           </div>
         )}
 
@@ -1449,19 +1399,20 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                   </div>
                   <div className="flex gap-2">
                     <a
-                      href={novaIdPreviewUrl}
-                      target="_top"
-                      onClick={(e) => handleNovaIdLinkClick(e, 'link')}
-                      aria-disabled={isSubmitting}
+                      href={novaIdDraft.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      onClick={() => startNovaIdPollingClick('link')}
+                      aria-disabled={isSubmitting || Boolean(novaIdPending)}
                       className={`flex-1 py-2.5 px-3 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer text-center ${
-                        isSubmitting ? 'opacity-50 pointer-events-none' : ''
+                        isSubmitting || Boolean(novaIdPending) ? 'opacity-50 pointer-events-none' : ''
                       }`}
                     >
                       Change Linked NovaID
                     </a>
                     <button
                       type="button"
-                      disabled={isSubmitting}
+                      disabled={isSubmitting || Boolean(novaIdPending)}
                       onClick={() => void handleUnlinkNovaId()}
                       className="py-2.5 px-3.5 rounded-2xl backdrop-blur-2xl bg-rose-500/15 hover:bg-rose-500/25 border border-rose-400/40 text-rose-800 dark:text-rose-200 font-bold text-xs transition cursor-pointer disabled:opacity-50"
                     >
@@ -1475,12 +1426,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                     Add a NovaID to this existing account so you can sign into it using NovaID without losing your maps or profile.
                   </p>
                   <a
-                    href={novaIdPreviewUrl}
-                    target="_top"
-                    onClick={(e) => handleNovaIdLinkClick(e, 'link')}
-                    aria-disabled={isSubmitting}
+                    href={novaIdDraft.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    onClick={() => startNovaIdPollingClick('link')}
+                    aria-disabled={isSubmitting || Boolean(novaIdPending)}
                     className={`w-full py-2.5 px-4 rounded-2xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/10 dark:hover:bg-white/20 border border-white/85 dark:border-white/25 text-slate-800 dark:text-white font-bold text-xs shadow-sm transition cursor-pointer flex items-center justify-center gap-2 ${
-                      isSubmitting ? 'opacity-50 pointer-events-none' : ''
+                      isSubmitting || Boolean(novaIdPending) ? 'opacity-50 pointer-events-none' : ''
                     }`}
                   >
                     <Key className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />

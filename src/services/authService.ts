@@ -2085,6 +2085,69 @@ function generateNovaIdRandomState(): string {
   return Array.from(bytes, (b) => b.toString(16).padStart(2, '0')).join('');
 }
 
+export function generateNovaIdRequestId(): string {
+  if (typeof window !== 'undefined' && window.crypto?.randomUUID) {
+    return window.crypto.randomUUID();
+  }
+  return generateNovaIdRandomState();
+}
+
+export function buildNovaIdRequestAuthorizeUrl(requestId: string): string {
+  const appUrl =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin.replace(/\/+$/, '')
+      : '';
+  return (
+    `https://novaid.ai.studio/?mode=authorize` +
+    `&appName=${encodeURIComponent('Cubio')}` +
+    `&appUrl=${encodeURIComponent(appUrl)}` +
+    `&scopes=NovaID%20Username,Display%20Name` +
+    `&requestId=${encodeURIComponent(requestId)}`
+  );
+}
+
+export function createNovaIdRequestSession(): { requestId: string; url: string } {
+  const requestId = generateNovaIdRequestId();
+  return {
+    requestId,
+    url: buildNovaIdRequestAuthorizeUrl(requestId),
+  };
+}
+
+export async function pollNovaIdAuthorizationStatus(requestId: string): Promise<
+  | { status: 'pending' }
+  | { status: 'denied' }
+  | { status: 'approved'; user: NovaIdUserInfo }
+  | { status: 'error'; error: string }
+> {
+  try {
+    const resp = await fetch(`/api/auth/novaid/poll?requestId=${encodeURIComponent(requestId)}`, {
+      method: 'GET',
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    const data = await resp.json().catch(() => null);
+    if (!data || typeof data.status !== 'string') {
+      return { status: 'pending' };
+    }
+    if (data.status === 'approved' && data.user) {
+      return { status: 'approved', user: data.user as NovaIdUserInfo };
+    }
+    if (data.status === 'denied') {
+      return { status: 'denied' };
+    }
+    if (data.status === 'error') {
+      return {
+        status: 'error',
+        error: String(data.error || 'NovaID verification failed.'),
+      };
+    }
+    return { status: 'pending' };
+  } catch {
+    return { status: 'pending' };
+  }
+}
+
 export function buildNovaIdAuthorizeUrlWithState(state: string): string {
   const appUrl =
     typeof window !== 'undefined' && window.location?.origin

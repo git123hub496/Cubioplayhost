@@ -51,6 +51,7 @@ import {
   getNovaIdSession,
   isAllowedNovaIdRequestOrigin,
   parseCookieHeader,
+  pollNovaIdRequestStatus,
   renderNovaIdCallbackHtml,
   resolveNovaIdVerificationToken,
   saveNovaIdSession,
@@ -5491,6 +5492,42 @@ Return ONLY valid JSON with:
       return;
     }
     res.json({ authenticated: true, user });
+  });
+
+  // Poll NovaID approval status for a requestId and verify signature server-side once approved
+  app.get('/api/auth/novaid/poll', async (req, res) => {
+    const requestId = typeof req.query['requestId'] === 'string' ? req.query['requestId'].trim() : '';
+    if (!/^[A-Za-z0-9_-]{12,128}$/.test(requestId)) {
+      res.status(400).json({ status: 'error', error: 'Invalid NovaID requestId.' });
+      return;
+    }
+
+    const result = await pollNovaIdRequestStatus(requestId);
+    res.setHeader('Cache-Control', 'no-store');
+    if (result.status === 'approved') {
+      const sessionId = saveNovaIdSession(result.user);
+      res.cookie(NOVAID_SESSION_COOKIE_NAME, sessionId, {
+        httpOnly: true,
+        secure: true,
+        sameSite: 'none',
+        path: '/',
+        maxAge: 7 * 24 * 60 * 60 * 1000,
+      });
+      res.json({ status: 'approved', user: result.user });
+      return;
+    }
+
+    if (result.status === 'denied') {
+      res.json({ status: 'denied' });
+      return;
+    }
+
+    if (result.status === 'error') {
+      res.status(400).json({ status: 'error', error: result.error });
+      return;
+    }
+
+    res.json({ status: 'pending' });
   });
 
   // Clear NovaID server session and cookie (strict origin enforcement)
