@@ -2,7 +2,6 @@ import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import { createPortal } from 'react-dom';
 import {
   Play,
-  Hammer,
   Compass,
   PawPrint,
   Settings,
@@ -40,6 +39,13 @@ import {
   Film,
   Gamepad2,
   Star,
+  Calendar,
+  Bot,
+  Sliders,
+  Package,
+  Blocks,
+  BookOpen,
+  Palette,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -49,6 +55,7 @@ import {
 } from '../services/appTheme';
 import { DancingAvatar } from './DancingAvatar';
 import { AvatarRenderer } from './AvatarRenderer';
+import { AvatarCustomizer } from './AvatarCustomizer';
 import { BtTag, OfficialTag } from './OfficialTag';
 import { MapThumbnail } from './MapThumbnail';
 import { SettingsModal } from './SettingsModal';
@@ -60,11 +67,16 @@ import { PartyPickerModal } from './PartyPickerModal';
 import { AddonHubModal } from './AddonHubModal';
 import { CreatePickerModal } from './CreatePickerModal';
 import { MapEditorChoiceModal } from './MapEditorChoiceModal';
+import {
+  fetchTodayDailyMap,
+  fetchDailyMapHistory,
+  type TodayDailyMapResponse,
+  type DailyMapHistoryEntry,
+} from '../services/dailyMapService';
 import { PartyScope } from '../services/partyService';
 import { useAdvancedPluginsEnabled } from '../services/pluginService';
 import {
   CUBIO_DEFAULT_AVATAR,
-  CUBIO_DESCRIPTION,
   fetchCubioAvatar,
   fetchCubioShowcase,
   isBtUser,
@@ -119,7 +131,7 @@ interface CubioHomeScreenProps {
   avatar: AvatarConfig;
   onUpdateAvatar: (updated: AvatarConfig) => void;
   onStartEditor?: (mapToOpen?: GameMap | null) => void;
-  onOpenWorkshop: () => void;
+  onOpenWorkshop?: () => void;
   onOpenSurvive: () => void;
   onOpenExplore: () => void;
   onExploreWorlds?: () => void;
@@ -187,7 +199,6 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
   const [cubioAvatar, setCubioAvatar] = useState<AvatarConfig>(CUBIO_DEFAULT_AVATAR);
   const [cubioMaps, setCubioMaps] = useState<GameMap[]>(DEFAULT_MAPS);
-  const [loadingMaps, setLoadingMaps] = useState(true);
   const [wallet, setWallet] = useState(() => getPetWallet());
   const [isMuted, setIsMuted] = useState(() => sounds.getMuted());
 
@@ -197,6 +208,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const [explorePool, setExplorePool] = useState<GameMap[]>(() => DEFAULT_MAPS);
   const [randomFiveMaps, setRandomFiveMaps] = useState<GameMap[]>(() => DEFAULT_MAPS.slice(0, 5));
   const [loadingRandomMaps, setLoadingRandomMaps] = useState(false);
+  const [todayDaily, setTodayDaily] = useState<TodayDailyMapResponse | null>(null);
+  const [dailyHistory, setDailyHistory] = useState<DailyMapHistoryEntry[]>([]);
+  const [dailyLoading, setDailyLoading] = useState(true);
+  const [showDailyHistoryModal, setShowDailyHistoryModal] = useState(false);
 
   const [showLevelPicker, setShowLevelPicker] = useState(() => forceRetroOpen);
   const [levelPickerView, setLevelPickerView] = useState<
@@ -216,6 +231,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const [showEditorChoice, setShowEditorChoice] = useState(false);
   const [editorInitialView, setEditorInitialView] = useState<'choice' | 'open' | 'gameai' | 'ai-options'>('choice');
   const [showSettingsModal, setShowSettingsModal] = useState(false);
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'gameai'>('general');
+  const [showCustomizer, setShowCustomizer] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
   const [showTutorialModal, setShowTutorialModal] = useState(false);
@@ -319,7 +336,6 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   }, []);
 
   const loadCubioAndExploreMaps = useCallback(async () => {
-    setLoadingMaps(true);
     setLoadingRandomMaps(true);
     try {
       const [cAv, showcase, exploreMaps] = await Promise.all([
@@ -371,15 +387,29 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       setExplorePool(DEFAULT_MAPS);
       setRandomFiveMaps(pickFiveRandomMaps(DEFAULT_MAPS));
     } finally {
-      setLoadingMaps(false);
       setLoadingRandomMaps(false);
     }
   }, [pickFiveRandomMaps]);
 
+  const loadDailyData = useCallback(async (forceRefresh = false) => {
+    setDailyLoading(true);
+    try {
+      const [todayRes, historyRes] = await Promise.all([
+        fetchTodayDailyMap(forceRefresh).catch(() => null),
+        fetchDailyMapHistory(14).catch(() => []),
+      ]);
+      if (todayRes) setTodayDaily(todayRes);
+      setDailyHistory(historyRes);
+    } finally {
+      setDailyLoading(false);
+    }
+  }, []);
+
   useEffect(() => {
     loadUserMaps();
     loadCubioAndExploreMaps();
-  }, [loadUserMaps, loadCubioAndExploreMaps]);
+    loadDailyData(false);
+  }, [loadUserMaps, loadCubioAndExploreMaps, loadDailyData]);
 
   useEffect(() => {
     const handleRefreshMaps = () => {
@@ -426,8 +456,6 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         (m.id || '').toLowerCase().includes(q)
     );
   }, [userMaps, mapQuery]);
-
-  const featuredShowcaseMaps = useMemo(() => cubioMaps.slice(0, 6), [cubioMaps]);
 
   const paperWhiteLevels = useMemo(() => getPaperWhiteLevels(), []);
   const paperWhiteClearedCount = useMemo(
@@ -529,15 +557,15 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   }, [retroLevels, retroRange, retroSearch]);
 
   const currentPinLabel = useMemo(
-    () => PINNED_HOME_OPTIONS.find((opt) => opt.id === pinnedHome)?.label || 'Cubio Home',
+    () => PINNED_HOME_OPTIONS.find((opt) => opt.id === pinnedHome)?.label || 'Home',
     [pinnedHome]
   );
 
   const softTileTint =
-    'bg-[#ffd9b3]/80 dark:bg-[#3b1803]/70 border-[#ffaa55]/60 dark:border-[#9e4708]/50';
+    'bg-white/30 hover:bg-white/45 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border-white/55 dark:border-white/20';
   const softIconTone = 'text-[#b34d00] dark:text-[#ffae52]';
   const primaryActionBtn =
-    'bg-[#ff9429] hover:bg-[#ffa64d] dark:bg-[#cc5c00] dark:hover:bg-[#e06600] text-[#291002] dark:text-[#fff4e6]';
+    'backdrop-blur-xl bg-[#ff9429]/85 hover:bg-[#ffa64d]/95 dark:bg-[#cc5c00]/80 dark:hover:bg-[#e06600]/90 border border-white/45 dark:border-[#ffae52]/40 text-[#291002] dark:text-[#fff4e6]';
 
   const appGridItems = [
     {
@@ -568,7 +596,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     {
       id: 'play',
       title: 'Play',
-      subtitle: 'Pick a Cubio level',
+      subtitle: 'Pick a campaign or level',
       icon: Play,
       tint: softTileTint,
       iconColor: softIconTone,
@@ -591,15 +619,95 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       },
     },
     {
-      id: 'workshop',
-      title: 'Workshop',
-      subtitle: 'Classic builder hub',
-      icon: Hammer,
+      id: 'daily-maps',
+      title: 'Daily Generated Maps',
+      subtitle: todayDaily ? todayDaily.title : 'Cloud daily AI levels',
+      icon: Calendar,
       tint: softTileTint,
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
-        onOpenWorkshop();
+        setShowDailyHistoryModal(true);
+      },
+    },
+    {
+      id: 'cubio-ai',
+      title: 'Cubio.ai',
+      subtitle: 'AI map & prop architect',
+      icon: Bot,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        setEditorInitialView('gameai');
+        setShowEditorChoice(true);
+      },
+    },
+    {
+      id: 'cubio-ai-settings',
+      title: 'Cubio.ai Settings',
+      subtitle: 'Providers & AI training',
+      icon: Sliders,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        setSettingsInitialTab('gameai');
+        setShowSettingsModal(true);
+      },
+    },
+    {
+      id: 'play-random',
+      title: 'Play Random',
+      subtitle: 'Surprise community course',
+      icon: Shuffle,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        if (onPlayRandom) onPlayRandom();
+        else if (randomFiveMaps[0]) onPlayMap(randomFiveMaps[0]);
+      },
+    },
+    {
+      id: 'addon',
+      title: 'Add-on',
+      subtitle: 'Blocks, hats & custom themes',
+      icon: Package,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        if (onOpenAddon) onOpenAddon(false);
+        else setShowAddonHub(true);
+      },
+    },
+    ...(advancedPluginsEnabled && onOpenPlugins
+      ? [
+          {
+            id: 'plugins',
+            title: 'Plugins',
+            subtitle: 'Coded custom block scripts',
+            icon: Blocks,
+            tint: softTileTint,
+            iconColor: softIconTone,
+            onClick: () => {
+              sounds.playClick();
+              onOpenPlugins(false);
+            },
+          },
+        ]
+      : []),
+    {
+      id: 'avatar',
+      title: 'Avatar',
+      subtitle: 'Colors, eyes, hats & skins',
+      icon: Palette,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        setShowCustomizer(true);
       },
     },
     {
@@ -692,19 +800,6 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       },
     },
     {
-      id: 'download',
-      title: 'Download',
-      subtitle: 'Get Cubio for Windows',
-      icon: Download,
-      tint: softTileTint,
-      iconColor: softIconTone,
-      onClick: () => {
-        sounds.playClick();
-        // /download is a standalone public page, so a normal page load is the right way in.
-        window.location.href = '/download';
-      },
-    },
-    {
       id: 'gifts',
       title: 'Gifts',
       subtitle: 'Send coins & pets',
@@ -729,6 +824,54 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       },
     },
     {
+      id: 'cubio-showcase',
+      title: 'Cubio',
+      subtitle: 'Official mascot & worlds',
+      icon: Sparkles,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        onOpenCubioProfile();
+      },
+    },
+    {
+      id: 'cubiomas-2026',
+      title: 'Cubiomas 2026',
+      subtitle: cubiomasCompleted ? 'Winter village completed' : 'Winter village event',
+      icon: Snowflake,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: handleTriggerCubiomasEvent,
+    },
+    {
+      id: 'cubiofest',
+      title: '12 Days of Cubiofest',
+      subtitle:
+        cubiofestStatus.unclaimedUnlockedCount > 0
+          ? `${cubiofestStatus.unclaimedUnlockedCount} ready to open`
+          : 'Daily holiday presents',
+      icon: Gift,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        setShowCubiofest(true);
+      },
+    },
+    {
+      id: 'tutorial',
+      title: 'Tutorial',
+      subtitle: 'Controls & builder guide',
+      icon: BookOpen,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        setShowTutorialModal(true);
+      },
+    },
+    {
       id: 'account',
       title: 'Account',
       subtitle: avatar.name || 'Profile & sign in',
@@ -749,6 +892,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
+        setSettingsInitialTab('general');
         setShowSettingsModal(true);
       },
     },
@@ -777,9 +921,21 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       },
     },
     {
+      id: 'download',
+      title: 'Download',
+      subtitle: 'Get Cubio for Windows',
+      icon: Download,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        window.location.href = '/download';
+      },
+    },
+    {
       id: 'feedback',
       title: 'Feedback',
-      subtitle: 'Send ideas to Cubio',
+      subtitle: 'Send ideas & reports',
       icon: MessageSquare,
       tint: softTileTint,
       iconColor: softIconTone,
@@ -804,25 +960,22 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         )}`}
       >
         <div className="flex items-center gap-3">
-          <button
-            type="button"
-            onClick={onOpenCubioProfile}
-            className="flex items-center gap-2.5 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/60 dark:bg-[#3b1803]/65 dark:hover:bg-[#4d2004]/80 border border-white/65 dark:border-[#9e4708]/50 px-3 py-1.5 shadow-sm transition cursor-pointer"
-          >
-            <DancingAvatar avatar={cubioAvatar} size={34} />
+          <div className="flex items-center gap-2.5 rounded-2xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 px-3.5 py-2 shadow-sm">
+            <div className="w-8 h-8 rounded-xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/60 dark:border-white/20 flex items-center justify-center text-[#b34d00] dark:text-[#ffae52]">
+              <Layers className="w-4 h-4" />
+            </div>
             <div className="text-left">
-              <div className="flex items-center gap-1.5">
-                <span className="text-lg font-bold tracking-tight">Cubio</span>
-                <OfficialTag />
+              <div className="text-base font-bold tracking-tight leading-tight">
+                CubioWorkshop
               </div>
               <p className="text-[11px] font-medium opacity-70 hidden sm:block">
-                Home, Workshop &amp; Apps
+                Play, Create &amp; Daily Cloud Maps
               </p>
             </div>
-          </button>
+          </div>
 
           {theme.christmas && (
-            <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-2xl backdrop-blur-xl bg-[#ffa64d]/35 border border-[#ff9429]/50 text-xs font-semibold text-[#291002] dark:text-[#fff4e6]">
+            <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-2xl backdrop-blur-xl bg-[#ffa64d]/30 border border-[#ff9429]/50 text-xs font-semibold text-[#291002] dark:text-[#fff4e6]">
               <Snowflake className="w-3.5 h-3.5" />
               <span>Holiday Season</span>
             </span>
@@ -893,9 +1046,12 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
           <button
             type="button"
-            onClick={() => setShowSettingsModal(true)}
+            onClick={() => {
+              setSettingsInitialTab('general');
+              setShowSettingsModal(true);
+            }}
             title="Settings"
-            className="p-2 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/60 dark:bg-[#3b1803]/65 dark:hover:bg-[#4d2004]/80 border border-white/65 dark:border-[#9e4708]/50 shadow-sm transition cursor-pointer"
+            className="p-2 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/55 dark:border-white/20 shadow-sm transition cursor-pointer"
           >
             <Settings className="w-4 h-4" />
           </button>
@@ -903,159 +1059,204 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       </header>
 
       <main className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-16">
-        <section className="rounded-3xl backdrop-blur-2xl bg-[#ffd9b3]/80 dark:bg-[#3b1803]/70 border border-[#ffaa55]/60 dark:border-[#9e4708]/50 p-5 sm:p-7 shadow-lg">
-          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-6">
-            <div className="flex items-start sm:items-center gap-4">
-              <div className="p-3 rounded-3xl backdrop-blur-xl bg-[#ffc285]/75 dark:bg-[#291002]/75 border border-[#ffaa55]/65 dark:border-[#9e4708]/50 shadow-sm shrink-0">
-                <DancingAvatar avatar={cubioAvatar} size={64} showMusicNotes />
-              </div>
-              <div className="space-y-1.5">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-2xl sm:text-3xl font-bold tracking-tight">
-                    Play Cubio&apos;s Featured Worlds
-                  </h1>
-                  <OfficialTag size="sm" />
-                </div>
-                <p className="text-xs sm:text-sm opacity-75 max-w-xl leading-relaxed">
-                  {CUBIO_DESCRIPTION}
-                </p>
-              </div>
-            </div>
-
-            <div className="flex flex-wrap items-center gap-2.5 shrink-0">
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playClick();
-                  setLevelPickerView('choice');
-                  setShowLevelPicker(true);
-                }}
-                className={`px-5 py-3 rounded-2xl ${primaryActionBtn} text-sm font-semibold flex items-center gap-2 shadow-sm transition cursor-pointer`}
-              >
-                <Play className="w-4 h-4 fill-current" />
-                <span>Play Cubio Level</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playClick();
-                  setShowCreatePicker(true);
-                }}
-                className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-[#ffa64d]/40 hover:bg-[#ffa64d]/55 dark:bg-[#5c2705]/70 dark:hover:bg-[#733106]/85 border border-[#ff9429]/55 dark:border-[#9e4708]/50 text-[#291002] dark:text-[#fff4e6] text-sm font-semibold flex items-center gap-2 shadow-sm transition cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>Create</span>
-              </button>
-
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playClick();
-                  onOpenExplore();
-                }}
-                className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-white/50 hover:bg-white/70 dark:bg-[#291002]/70 dark:hover:bg-[#3b1803]/85 border border-white/65 dark:border-[#9e4708]/50 text-sm font-semibold flex items-center gap-2 shadow-sm transition cursor-pointer"
-              >
-                <Compass className="w-4 h-4 text-[#b34d00] dark:text-[#ffae52]" />
-                <span>Community Maps</span>
-              </button>
-            </div>
-          </div>
-
-          {/* Cubiomas 2026 & Cubiofest Banner Strips (Blurred Transparent Glass, No Gradients) */}
-          <div className="mt-5 pt-4 border-t border-[#ffaa55]/45 dark:border-[#9e4708]/45 space-y-3">
-            <button
-              type="button"
-              onClick={handleTriggerCubiomasEvent}
-              className="w-full p-3.5 sm:p-4 rounded-2xl backdrop-blur-2xl bg-white/50 hover:bg-white/70 dark:bg-[#291002]/70 dark:hover:bg-[#3b1803]/85 border border-white/65 dark:border-[#9e4708]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left shadow-sm transition cursor-pointer"
-            >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="p-2 rounded-2xl backdrop-blur-xl bg-[#ffc285]/75 dark:bg-[#3b1803]/75 border border-[#ffaa55]/65 dark:border-[#9e4708]/50 shrink-0">
-                  <AvatarRenderer avatar={avatar} size={36} />
-                </div>
-                <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xl backdrop-blur-md bg-[#ffa64d]/35 dark:bg-[#5c2705]/70 border border-[#ff9429]/50 dark:border-[#9e4708]/50 text-[10px] font-black uppercase tracking-wider text-[#291002] dark:text-[#ffae52]">
-                      <Snowflake className="w-3 h-3" />
-                      <span>Event</span>
-                    </span>
-                    <span className="text-sm sm:text-base font-black tracking-tight">
-                      Cubiomas 2026 Winter Village
-                    </span>
-                    {cubiomasCompleted && (
-                      <span className="px-2 py-0.5 rounded-xl backdrop-blur-md bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-black text-emerald-900 dark:text-emerald-200">
-                        Completed
-                      </span>
-                    )}
-                  </div>
-                  <p className="text-xs opacity-75 truncate mt-0.5">
-                    Explore 9 winter houses, complete 3 village missions with Cubio Clause, and unlock an exclusive Pet, Hat &amp; Profile Avatar Tag.
-                  </p>
-                </div>
-              </div>
-
-              <span className="px-4 py-2 rounded-xl backdrop-blur-xl bg-[#ffa64d]/40 hover:bg-[#ffa64d]/55 dark:bg-[#5c2705]/70 dark:hover:bg-[#733106]/85 border border-[#ff9429]/55 dark:border-[#9e4708]/50 text-[#291002] dark:text-[#fff4e6] text-xs font-semibold flex items-center gap-1.5 shadow-sm shrink-0 self-start sm:self-center">
-                <Sparkles className="w-3.5 h-3.5 text-[#b34d00] dark:text-[#ffae52]" />
-                <span>Open Event</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </span>
-            </button>
-
-            {/* 12 Days of Cubiofest Banner Card */}
+        <section className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 p-5 sm:p-7 shadow-xl space-y-6">
+          {/* Primary Home Actions: Play, Create, Community Maps, Daily Generated Maps */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <button
               type="button"
               onClick={() => {
                 sounds.playClick();
-                setShowCubiofest(true);
+                setLevelPickerView('choice');
+                setShowLevelPicker(true);
               }}
-              className="w-full p-3.5 sm:p-4 rounded-2xl backdrop-blur-2xl bg-white/50 hover:bg-white/70 dark:bg-[#291002]/70 dark:hover:bg-[#3b1803]/85 border border-white/65 dark:border-[#9e4708]/50 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-left shadow-sm transition cursor-pointer"
+              className="group p-4 rounded-2xl backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-left shadow-md hover:-translate-y-0.5 transition cursor-pointer flex items-center justify-between gap-3"
             >
-              <div className="flex items-center gap-3.5 min-w-0">
-                <div className="w-11 h-11 rounded-2xl backdrop-blur-xl bg-[#ffc285]/75 dark:bg-[#3b1803]/75 border border-[#ffaa55]/65 dark:border-[#9e4708]/50 flex items-center justify-center shrink-0 shadow-sm">
-                  <Gift className="w-5 h-5 text-[#b34d00] dark:text-[#ffae52]" />
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl backdrop-blur-xl bg-white/35 border border-white/50 flex items-center justify-center shrink-0">
+                  <Play className="w-5 h-5 fill-current" />
                 </div>
                 <div className="min-w-0">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-xl backdrop-blur-md bg-[#ffa64d]/35 dark:bg-[#5c2705]/70 border border-[#ff9429]/50 dark:border-[#9e4708]/50 text-[10px] font-black uppercase tracking-wider text-[#291002] dark:text-[#ffae52]">
-                      <Gift className="w-3 h-3" />
-                      <span>Dec 14 - Dec 25</span>
-                    </span>
-                    <span className="text-sm sm:text-base font-black tracking-tight">
-                      12 Days of Cubiofest
-                    </span>
-                    {cubiofestStatus.unclaimedUnlockedCount > 0 ? (
-                      <span className="px-2 py-0.5 rounded-xl backdrop-blur-md bg-emerald-500/20 border border-emerald-400/45 text-[10px] font-black text-emerald-900 dark:text-emerald-200">
-                        {cubiofestStatus.unclaimedUnlockedCount} Ready to Open
-                      </span>
-                    ) : (
-                      <span className="px-2 py-0.5 rounded-xl backdrop-blur-md bg-white/50 dark:bg-[#3b1803]/70 border border-white/65 dark:border-[#9e4708]/50 text-[10px] font-bold">
-                        {cubiofestStatus.isActiveWindow
-                          ? `Day ${cubiofestStatus.currentEventDay} of 12`
-                          : cubiofestStatus.isPostChristmas
-                          ? `${cubiofestStatus.claimedDays.length}/12 Claimed`
-                          : `Starts in ${cubiofestStatus.daysUntilStart}d`}
-                      </span>
-                    )}
+                  <div className="text-base font-black tracking-tight">Play</div>
+                  <div className="text-xs opacity-80 truncate">Pick a level or world</div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 opacity-70 group-hover:translate-x-0.5 transition shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                setShowCreatePicker(true);
+              }}
+              className="group p-4 rounded-2xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-left shadow-sm hover:-translate-y-0.5 transition cursor-pointer flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/55 dark:border-white/20 flex items-center justify-center text-[#b34d00] dark:text-[#ffae52] shrink-0">
+                  <Plus className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-base font-black tracking-tight">Create</div>
+                  <div className="text-xs opacity-75 truncate">Build maps &amp; add-ons</div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 opacity-50 group-hover:translate-x-0.5 transition shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                onOpenExplore();
+              }}
+              className="group p-4 rounded-2xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-left shadow-sm hover:-translate-y-0.5 transition cursor-pointer flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/55 dark:border-white/20 flex items-center justify-center text-[#b34d00] dark:text-[#ffae52] shrink-0">
+                  <Compass className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-base font-black tracking-tight">Community Maps</div>
+                  <div className="text-xs opacity-75 truncate">Browse player levels</div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 opacity-50 group-hover:translate-x-0.5 transition shrink-0" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                if (todayDaily?.map) {
+                  onPlayMap(todayDaily.map);
+                } else {
+                  setShowDailyHistoryModal(true);
+                }
+              }}
+              className="group p-4 rounded-2xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-left shadow-sm hover:-translate-y-0.5 transition cursor-pointer flex items-center justify-between gap-3"
+            >
+              <div className="flex items-center gap-3 min-w-0">
+                <div className="w-10 h-10 rounded-xl backdrop-blur-xl bg-amber-500/20 border border-amber-300/50 flex items-center justify-center text-amber-700 dark:text-amber-300 shrink-0">
+                  <Calendar className="w-5 h-5" />
+                </div>
+                <div className="min-w-0">
+                  <div className="text-base font-black tracking-tight truncate">
+                    Daily Generated Maps
                   </div>
-                  <p className="text-xs opacity-75 truncate mt-0.5">
-                    Unwrap 12 daily holiday presents starting 12 days before Christmas for coins, festive trails, crowns, and pets.
-                  </p>
+                  <div className="text-xs opacity-75 truncate">
+                    {todayDaily ? todayDaily.title : 'Cloud daily map'}
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 opacity-50 group-hover:translate-x-0.5 transition shrink-0" />
+            </button>
+          </div>
+
+          {/* Featured Daily Generated Cloud Map Showcase */}
+          <div className="rounded-3xl backdrop-blur-2xl bg-white/25 dark:bg-white/[0.06] border border-white/55 dark:border-white/20 p-4 sm:p-5">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl backdrop-blur-xl bg-amber-500/20 border border-amber-300/45 text-amber-800 dark:text-amber-300">
+                  <Calendar className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-[11px] font-black uppercase tracking-wider opacity-75">
+                    Today&apos;s Daily Generated Map
+                  </div>
+                  <h2 className="text-lg sm:text-xl font-black tracking-tight">
+                    {todayDaily ? todayDaily.title : 'Preparing Today Daily Level...'}
+                  </h2>
                 </div>
               </div>
 
-              <span className="px-4 py-2 rounded-xl backdrop-blur-xl bg-[#ffa64d]/40 hover:bg-[#ffa64d]/55 dark:bg-[#5c2705]/70 dark:hover:bg-[#733106]/85 border border-[#ff9429]/55 dark:border-[#9e4708]/50 text-[#291002] dark:text-[#fff4e6] text-xs font-semibold flex items-center gap-1.5 shadow-sm shrink-0 self-start sm:self-center">
-                <Gift className="w-3.5 h-3.5 text-[#b34d00] dark:text-[#ffae52]" />
-                <span>Open Presents</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </span>
-            </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setShowDailyHistoryModal(true);
+                }}
+                className="px-3.5 py-2 rounded-xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 text-xs font-bold transition cursor-pointer"
+              >
+                All Daily Maps{dailyHistory.length > 0 ? ` (${dailyHistory.length})` : ''}
+              </button>
+            </div>
+
+            {todayDaily ? (
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                <div
+                  onClick={() => {
+                    sounds.playClick();
+                    onPlayMap(todayDaily.map);
+                  }}
+                  className="md:col-span-4 cursor-pointer group"
+                >
+                  <MapThumbnail
+                    map={todayDaily.map}
+                    className="w-full h-36 rounded-2xl border border-white/60 dark:border-white/20 shadow-md group-hover:scale-[1.01] transition"
+                  />
+                </div>
+                <div className="md:col-span-8 flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-2.5 py-0.5 rounded-full backdrop-blur-md bg-white/40 dark:bg-white/10 border border-white/55 dark:border-white/20 text-[11px] font-bold">
+                      Theme: {todayDaily.map.theme}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full backdrop-blur-md bg-amber-500/20 border border-amber-400/45 text-[11px] font-black">
+                      {todayDaily.map.difficulty}
+                    </span>
+                    {todayDaily.meta.mechanicName && (
+                      <span className="px-2.5 py-0.5 rounded-full backdrop-blur-md bg-white/40 dark:bg-white/10 border border-white/55 dark:border-white/20 text-[11px] font-bold">
+                        Mechanic: {todayDaily.meta.mechanicName}
+                      </span>
+                    )}
+                  </div>
+
+                  {todayDaily.meta.twist && (
+                    <p className="text-xs font-semibold opacity-85">
+                      Twist: {todayDaily.meta.twist}
+                    </p>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        onPlayMap(todayDaily.map);
+                      }}
+                      className={`px-5 py-2.5 rounded-2xl ${primaryActionBtn} text-xs font-black flex items-center gap-2 shadow-md transition cursor-pointer`}
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>Play {todayDaily.title}</span>
+                    </button>
+                    <span className="px-3 py-2 rounded-xl backdrop-blur-md bg-white/30 dark:bg-white/10 border border-white/55 dark:border-white/20 text-[11px] font-bold">
+                      Plays: {todayDaily.map.playCount || 0} / Clears: {todayDaily.map.clearCount || 0}
+                    </span>
+                    {todayDaily.map.worldRecordTimeMs && todayDaily.map.worldRecordTimeMs > 0 && (
+                      <span className="px-3 py-2 rounded-xl backdrop-blur-md bg-amber-500/15 border border-amber-400/45 text-[11px] font-bold flex items-center gap-1.5">
+                        <Trophy className="w-3.5 h-3.5" />
+                        WR: {formatRecordTimeMs(todayDaily.map.worldRecordTimeMs)}
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="py-5 text-xs font-semibold opacity-75 flex items-center gap-2">
+                <RefreshCw className={`w-4 h-4 ${dailyLoading ? 'animate-spin' : ''}`} />
+                <span>
+                  {dailyLoading
+                    ? 'Generating or loading today cloud daily level...'
+                    : 'Daily level ready soon.'}
+                </span>
+              </div>
+            )}
           </div>
         </section>
 
         <section className="space-y-3">
           <div className="flex items-center justify-between px-1">
             <h2 className="text-xs font-bold uppercase tracking-wider opacity-65">
-              Cubio Apps
+              Apps &amp; Tools
             </h2>
             <button
               type="button"
@@ -1111,10 +1312,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           id="my-maps-section"
           className="grid grid-cols-1 lg:grid-cols-12 gap-4 sm:gap-6 items-stretch"
         >
-          <div className="lg:col-span-5 flex flex-col max-h-[460px] rounded-3xl backdrop-blur-2xl bg-[#ffd9b3]/80 dark:bg-[#3b1803]/70 border border-[#ffaa55]/60 dark:border-[#9e4708]/50 shadow-lg overflow-hidden">
-            <div className="p-4 border-b border-[#ffaa55]/50 dark:border-[#9e4708]/45 flex items-center justify-between gap-3 shrink-0">
+          <div className="lg:col-span-5 flex flex-col max-h-[460px] rounded-3xl backdrop-blur-2xl bg-white/25 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 shadow-lg overflow-hidden">
+            <div className="p-4 border-b border-white/40 dark:border-white/15 flex items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5 min-w-0">
-                <div className="p-2 rounded-xl bg-[#ffa64d]/35 dark:bg-[#5c2705]/70 border border-[#ff9429]/50 dark:border-[#9e4708]/50 text-[#b34d00] dark:text-[#ffae52] shrink-0">
+                <div className="p-2 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/20 text-[#b34d00] dark:text-[#ffae52] shrink-0">
                   <Compass className="w-4 h-4" />
                 </div>
                 <div className="min-w-0">
@@ -1131,7 +1332,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                 type="button"
                 onClick={handleShuffleFive}
                 disabled={loadingRandomMaps}
-                className="px-3 py-2 rounded-xl backdrop-blur-xl bg-white/55 hover:bg-white/75 dark:bg-[#291002]/70 dark:hover:bg-[#4d2004]/80 border border-white/70 dark:border-[#9e4708]/50 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shrink-0"
+                className="px-3 py-2 rounded-xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer shrink-0"
                 title="Pick 5 new random maps"
               >
                 <Shuffle className={`w-3.5 h-3.5 ${loadingRandomMaps ? 'animate-spin' : ''}`} />
@@ -1147,7 +1348,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     sounds.playClick();
                     onPlayMap(m);
                   }}
-                  className="p-3 rounded-2xl backdrop-blur-xl bg-white/50 hover:bg-white/70 dark:bg-[#291002]/65 dark:hover:bg-[#4d2004]/75 border border-white/65 dark:border-[#9e4708]/45 flex items-center justify-between gap-3 transition cursor-pointer group"
+                  className="p-3 rounded-2xl backdrop-blur-xl bg-white/30 hover:bg-white/50 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/55 dark:border-white/20 flex items-center justify-between gap-3 transition cursor-pointer group"
                 >
                   <div className="min-w-0 flex-1">
                     <div className="text-sm font-semibold group-hover:text-[#b34d00] dark:group-hover:text-[#ffae52] transition truncate">
@@ -1189,7 +1390,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             </div>
           </div>
 
-          <div className="lg:col-span-7 flex flex-col max-h-[460px] rounded-3xl backdrop-blur-2xl bg-[#ffd9b3]/80 dark:bg-[#3b1803]/70 border border-[#ffaa55]/60 dark:border-[#9e4708]/50 shadow-lg overflow-hidden">
+          <div className="lg:col-span-7 flex flex-col max-h-[460px] rounded-3xl backdrop-blur-2xl bg-white/25 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 shadow-lg overflow-hidden">
             <div className="p-4 border-b border-[#ffaa55]/50 dark:border-[#9e4708]/45 flex flex-wrap items-center justify-between gap-3 shrink-0">
               <div className="flex items-center gap-2.5">
                 <div className="p-2 rounded-xl bg-[#ffa64d]/35 dark:bg-[#5c2705]/70 border border-[#ff9429]/50 dark:border-[#9e4708]/50 text-[#b34d00] dark:text-[#ffae52]">
@@ -1287,9 +1488,9 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                     onClick={() => {
                       sounds.playClick();
                       if (onStartEditor) onStartEditor(m);
-                      else onOpenWorkshop();
+                      else onOpenWorkshop?.();
                     }}
-                    className="p-3 rounded-2xl backdrop-blur-xl bg-white/50 hover:bg-white/70 dark:bg-[#291002]/65 dark:hover:bg-[#4d2004]/75 border border-white/65 dark:border-[#9e4708]/45 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition cursor-pointer group"
+                    className="p-3 rounded-2xl backdrop-blur-xl bg-white/30 hover:bg-white/50 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/55 dark:border-white/20 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 transition cursor-pointer group"
                   >
                     <div className="min-w-0 flex-1">
                       <div className="text-sm font-semibold group-hover:text-[#b34d00] dark:group-hover:text-[#ffae52] transition truncate">
@@ -1350,9 +1551,9 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                           e.stopPropagation();
                           sounds.playClick();
                           if (onStartEditor) onStartEditor(m);
-                          else onOpenWorkshop();
+                          else onOpenWorkshop?.();
                         }}
-                        className="px-3 py-1.5 rounded-xl bg-white/55 hover:bg-white/75 dark:bg-[#291002]/70 dark:hover:bg-[#4d2004]/80 border border-white/70 dark:border-[#9e4708]/50 text-xs font-semibold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
+                        className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 text-xs font-semibold flex items-center gap-1 transition cursor-pointer whitespace-nowrap shrink-0"
                       >
                         <Pencil className="w-3 h-3" />
                         <span>Edit</span>
@@ -1371,103 +1572,6 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               )}
             </div>
           </div>
-        </section>
-
-        <section className="rounded-3xl backdrop-blur-2xl bg-[#ffd9b3]/80 dark:bg-[#3b1803]/70 border border-[#ffaa55]/60 dark:border-[#9e4708]/50 p-5 sm:p-6 shadow-lg space-y-4">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <Sparkles className="w-5 h-5 text-[#b34d00] dark:text-[#ffae52]" />
-              <h2 className="text-lg font-bold tracking-tight">
-                Play Cubio&apos;s Maps
-              </h2>
-            </div>
-
-            <div className="flex items-center gap-2">
-              <button
-                type="button"
-                onClick={onOpenCubioProfile}
-                className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/50 hover:bg-white/70 dark:bg-[#291002]/70 dark:hover:bg-[#4d2004]/80 border border-white/65 dark:border-[#9e4708]/50 text-xs font-semibold cursor-pointer"
-              >
-                Cubio Hub
-              </button>
-              {onExploreWorlds && (
-                <button
-                  type="button"
-                  onClick={onExploreWorlds}
-                  className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-[#ffa64d]/35 hover:bg-[#ffa64d]/50 dark:bg-[#5c2705]/65 dark:hover:bg-[#733106]/80 border border-[#ff9429]/50 dark:border-[#9e4708]/50 text-xs font-semibold cursor-pointer"
-                >
-                  Community Worlds
-                </button>
-              )}
-              <button
-                type="button"
-                onClick={onOpenExplore}
-                className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-[#ff9429]/40 hover:bg-[#ff9429]/55 dark:bg-[#cc5c00]/60 dark:hover:bg-[#e06600]/75 border border-[#ff9429]/60 dark:border-[#e06600]/60 text-xs font-semibold cursor-pointer"
-              >
-                All Community Maps
-              </button>
-            </div>
-          </div>
-
-          {loadingMaps && featuredShowcaseMaps.length === 0 ? (
-            <div className="py-10 text-center text-sm font-medium opacity-70">
-              Loading Cubio levels...
-            </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-              {featuredShowcaseMaps.map((m) => (
-                <div
-                  key={m.id}
-                  className="rounded-2xl backdrop-blur-xl bg-white/50 dark:bg-[#291002]/75 border border-white/65 dark:border-[#9e4708]/50 overflow-hidden shadow-sm flex flex-col justify-between group"
-                >
-                  <div className="relative h-36 w-full overflow-hidden">
-                    <MapThumbnail map={m} className="w-full h-full object-cover" />
-                    <div className="absolute top-2 left-2 px-2.5 py-0.5 rounded-xl backdrop-blur-xl bg-[#291002]/70 border border-[#ffaa55]/30 text-[10px] font-semibold text-[#fff4e6]">
-                      {m.theme || 'Grassland'}
-                    </div>
-                    <div className="absolute top-2 right-2 px-2.5 py-0.5 rounded-xl backdrop-blur-xl bg-[#291002]/70 border border-[#ffaa55]/30 text-[10px] font-semibold text-[#ffe0bd]">
-                      {m.difficulty || 'Normal'}
-                    </div>
-                  </div>
-
-                  <div className="p-3.5 space-y-2.5">
-                    <div>
-                      <h3 className="text-sm font-semibold truncate">{m.title}</h3>
-                      <div className="flex items-center justify-between text-[11px] opacity-70 mt-0.5 gap-2">
-                        <span className="inline-flex items-center gap-1 min-w-0">
-                          <span className="truncate">By {m.authorName || 'Cubio'}</span>
-                          {isBtUser(m.authorName, m.authorId) && <BtTag size="xs" />}
-                        </span>
-                        {m.worldRecordTimeMs ? (
-                          <span className="flex items-center gap-1 font-medium text-[#994200] dark:text-[#ffae52]">
-                            <Trophy className="w-3 h-3" />
-                            {formatRecordTimeMs(m.worldRecordTimeMs)}
-                          </span>
-                        ) : (
-                          <span className="flex items-center gap-1">
-                            <Flag className="w-3 h-3" />
-                            {m.playCount || 0} plays
-                          </span>
-                        )}
-                      </div>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sounds.playClick();
-                        onPlayMap(m);
-                      }}
-                      className={`w-full py-2 rounded-xl ${primaryActionBtn} text-xs font-semibold flex items-center justify-center gap-1.5 transition cursor-pointer`}
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>Play Map</span>
-                    </button>
-                  </div>
-                </div>
-              ))}
-            </div>
-          )}
         </section>
       </main>
 
@@ -2360,7 +2464,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         <CreatePickerModal
           onCreateMap={() => {
             if (onStartEditor) onStartEditor(null);
-            else onOpenWorkshop();
+            else onOpenWorkshop?.();
           }}
           onCreateAddon={() => {
             if (onOpenAddon) onOpenAddon(true);
@@ -2368,7 +2472,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           }}
           onCreateWorld={() => {
             if (onCreateWorld) onCreateWorld();
-            else onOpenWorkshop();
+            else onExploreWorlds?.();
           }}
           onUploadCag={(importedMap) => {
             loadUserMaps();
@@ -2387,12 +2491,12 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           onNewMap={() => {
             setShowEditorChoice(false);
             if (onStartEditor) onStartEditor(null);
-            else onOpenWorkshop();
+            else onOpenWorkshop?.();
           }}
           onOpenMap={(savedMap) => {
             setShowEditorChoice(false);
             if (onStartEditor) onStartEditor(savedMap);
-            else onOpenWorkshop();
+            else onOpenWorkshop?.();
           }}
           onClose={() => {
             setShowEditorChoice(false);
@@ -2403,6 +2507,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
       {showSettingsModal && (
         <SettingsModal
+          initialTab={settingsInitialTab}
           isMuted={isMuted}
           onToggleMute={() => setIsMuted(sounds.toggleMute())}
           onOpenAccount={() => {
@@ -2417,8 +2522,116 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             setShowSettingsModal(false);
             setShowVersionLog(true);
           }}
-          onClose={() => setShowSettingsModal(false)}
+          onClose={() => {
+            setShowSettingsModal(false);
+            setSettingsInitialTab('general');
+          }}
         />
+      )}
+
+      {showCustomizer && (
+        <AvatarCustomizer
+          avatar={avatar}
+          onChange={onUpdateAvatar}
+          onClose={() => setShowCustomizer(false)}
+        />
+      )}
+
+      {showDailyHistoryModal && (
+        <div
+          className="fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-xl bg-black/45"
+          onClick={() => setShowDailyHistoryModal(false)}
+        >
+          <div
+            className="w-full max-w-4xl max-h-[85vh] overflow-y-auto rounded-3xl backdrop-blur-3xl bg-white/35 dark:bg-slate-900/65 border border-white/55 dark:border-white/20 p-5 sm:p-6 shadow-2xl space-y-4"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-xl backdrop-blur-xl bg-amber-500/20 border border-amber-300/45 text-amber-800 dark:text-amber-300">
+                  <Calendar className="w-4 h-4" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-black">Daily Generated Maps</h2>
+                  <p className="text-xs opacity-75">
+                    New cloud level generated every midnight from community-trained patterns
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowDailyHistoryModal(false)}
+                className="p-2 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/20 border border-white/55 dark:border-white/20 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {dailyHistory.length === 0 && !todayDaily ? (
+              <div className="py-10 text-center text-xs opacity-75">
+                Loading daily map archive...
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                {(dailyHistory.length > 0
+                  ? dailyHistory
+                  : todayDaily
+                  ? [{ dayKey: todayDaily.dayKey, map: todayDaily.map, meta: todayDaily.meta }]
+                  : []
+                ).map((entry) => (
+                  <div
+                    key={entry.dayKey}
+                    onClick={() => {
+                      sounds.playClick();
+                      setShowDailyHistoryModal(false);
+                      onPlayMap(entry.map);
+                    }}
+                    className="rounded-2xl backdrop-blur-2xl bg-white/35 hover:bg-white/55 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/60 dark:border-white/20 p-4 flex flex-col gap-3 transition cursor-pointer"
+                  >
+                    <MapThumbnail
+                      map={entry.map}
+                      className="w-full h-32 rounded-xl border border-white/50 dark:border-white/20"
+                    />
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-black truncate">{entry.meta.title}</div>
+                        <div className="text-[11px] opacity-75 truncate">
+                          {entry.meta.theme} / {entry.meta.difficulty}
+                        </div>
+                      </div>
+                      {entry.dayKey === todayDaily?.dayKey && (
+                        <span className="px-2 py-0.5 rounded-full backdrop-blur-md bg-amber-500/25 border border-amber-300/50 text-[10px] font-black uppercase">
+                          Today
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-semibold opacity-80 truncate">
+                      Mechanic: {entry.meta.mechanicName}
+                    </div>
+                    {entry.meta.twist && (
+                      <div className="text-[11px] opacity-70 line-clamp-2">
+                        Twist: {entry.meta.twist}
+                      </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        sounds.playClick();
+                        setShowDailyHistoryModal(false);
+                        onPlayMap(entry.map);
+                      }}
+                      className={`w-full py-2 rounded-xl ${primaryActionBtn} text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer`}
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Play Level</span>
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
       )}
 
       {showVersionLog && <VersionLogModal onClose={() => setShowVersionLog(false)} />}
@@ -2496,8 +2709,6 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         </>,
         document.body
       )}
-
-      {false && onPlayRandom && null}
     </div>
   );
 };

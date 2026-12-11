@@ -231,6 +231,10 @@ function hydrateFirestoreMap(id: string, data: Record<string, any>, fallbackAuth
     createdAt: data.createdAt || new Date().toISOString(),
     isAiGenerated: Boolean(data.isAiGenerated),
     ...(data.aiPrompt ? { aiPrompt: data.aiPrompt } : {}),
+    ...(data.isDailyLevel ? { isDailyLevel: true } : {}),
+    ...(data.dailyDateKey ? { dailyDateKey: String(data.dailyDateKey) } : {}),
+    ...(data.dailyMechanic ? { dailyMechanic: String(data.dailyMechanic) } : {}),
+    ...(data.dailyTwist ? { dailyTwist: String(data.dailyTwist) } : {}),
   };
 }
 

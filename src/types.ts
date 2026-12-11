@@ -290,6 +290,10 @@ export interface GameMap {
   createdAt: string;
   isAiGenerated?: boolean;
   aiPrompt?: string;
+  isDailyLevel?: boolean;
+  dailyDateKey?: string;
+  dailyMechanic?: string;
+  dailyTwist?: string;
   localOnly?: boolean;
 }
 

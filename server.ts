@@ -59,6 +59,13 @@ import {
   verifyNovaIdCallbackState,
   verifyNovaIdGrantWithUpstream,
 } from './server/novaidOAuth.ts';
+import {
+  ensureDailyMapForDay,
+  getMidnightSchedulerDayStartMs,
+  getTodayDailyDayKey,
+  listDailyMapHistory,
+  type DailyMapGeneratorDeps,
+} from './server/dailyMapGenerator.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -5551,6 +5558,41 @@ Return ONLY valid JSON with:
     res.json({ ok: true });
   });
 
+  const getDailyMapDeps = (): DailyMapGeneratorDeps => ({
+    getDb: getServerFirestoreDb,
+    loadCommunityCorpus,
+    selectCommunityTrainingExamples,
+    requestLevelFromProvider,
+    sanitizeGeneratedMap,
+    sanitizeAiCustomTheme,
+    isAiConfigured: () => isProviderConfigured('gameai'),
+  });
+
+  app.get('/api/daily-map/today', async (_req, res) => {
+    try {
+      const todayKey = getTodayDailyDayKey();
+      const result = await ensureDailyMapForDay(todayKey, getDailyMapDeps());
+      res.json(result);
+    } catch (err: any) {
+      console.error('[daily-map] /api/daily-map/today failed:', err?.message || err);
+      res.status(500).json({ error: 'Could not load today daily level.' });
+    }
+  });
+
+  app.get('/api/daily-map/history', async (req, res) => {
+    try {
+      const maxEntries = Number(req.query.limit || 14);
+      const db = getServerFirestoreDb();
+      const todayKey = getTodayDailyDayKey();
+      await ensureDailyMapForDay(todayKey, getDailyMapDeps()).catch(() => undefined);
+      const entries = await listDailyMapHistory(db, maxEntries);
+      res.json({ todayKey, entries });
+    } catch (err: any) {
+      console.error('[daily-map] /api/daily-map/history failed:', err?.message || err);
+      res.status(500).json({ error: 'Could not load daily level history.' });
+    }
+  });
+
   // Anti-embedding: only /embed/{map code} may be shown inside someone else's site.
   // (Enforced in production only, because dev previews such as AI Studio live inside an iframe.)
   if (process.env.NODE_ENV === 'production') {
@@ -7946,10 +7988,28 @@ Return ONLY valid JSON with:
       console.warn('[page-view-retention] could not start:', err?.message || err);
     }
   };
+  const runDailyMapGeneration = () => {
+    try {
+      const dayKey = getTodayDailyDayKey();
+      ensureDailyMapForDay(dayKey, {
+        getDb: getServerFirestoreDb,
+        loadCommunityCorpus,
+        selectCommunityTrainingExamples,
+        requestLevelFromProvider,
+        sanitizeGeneratedMap,
+        sanitizeAiCustomTheme,
+        isAiConfigured: () => isProviderConfigured('gameai'),
+      }).catch((err) => console.warn('[daily-map] scheduled generation failed:', err?.message || err));
+    } catch (err: any) {
+      console.warn('[daily-map] could not start:', err?.message || err);
+    }
+  };
   let lastChatDay = getChatDayStartMs();
   let lastPageViewDay = getPageViewDayStartMs();
+  let lastDailyMapDay = getMidnightSchedulerDayStartMs();
   runChatSweep();
   runPageViewPurge();
+  runDailyMapGeneration();
   void mergeElsbethIntoElizabethOnServer(getServerFirestoreDb()).catch((err) =>
     console.warn('[account-merge] elsbeth->elizabeth notice:', err?.message || err)
   );
@@ -7963,6 +8023,11 @@ Return ONLY valid JSON with:
     if (pvDay !== lastPageViewDay) {
       lastPageViewDay = pvDay;
       runPageViewPurge();
+    }
+    const dmDay = getMidnightSchedulerDayStartMs();
+    if (dmDay !== lastDailyMapDay) {
+      lastDailyMapDay = dmDay;
+      runDailyMapGeneration();
     }
   }, 30_000);
 }

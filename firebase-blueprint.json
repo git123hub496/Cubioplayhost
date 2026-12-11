@@ -162,6 +162,25 @@
           "type": "string",
           "description": "Optional JSON serialized MapMusicConfig (built-in track, Sound Editor sequence, or uploaded audio)",
           "maxLength": 650000
+        },
+        "isDailyLevel": {
+          "type": "boolean",
+          "description": "Whether this level is an official Daily AI Generated map"
+        },
+        "dailyDateKey": {
+          "type": "string",
+          "description": "Calendar day key YYYY-MM-DD for this daily level",
+          "maxLength": 16
+        },
+        "dailyMechanic": {
+          "type": "string",
+          "description": "Core featured mechanic for this daily level",
+          "maxLength": 80
+        },
+        "dailyTwist": {
+          "type": "string",
+          "description": "Featured twist for this daily level",
+          "maxLength": 120
         }
       },
       "required": ["title", "authorName", "elementsJson", "verified"]
@@ -1036,6 +1055,25 @@
         "deletedCount": { "type": "number" },
         "completedAt": { "type": "string", "maxLength": 40 }
       }
+    },
+    "DailyMapRecord": {
+      "title": "DailyMapRecord",
+      "description": "Cloud record of each midnight AI-generated Daily Level trained from community maps",
+      "type": "object",
+      "properties": {
+        "dayKey": { "type": "string", "maxLength": 16 },
+        "mapId": { "type": "string", "maxLength": 64 },
+        "title": { "type": "string", "maxLength": 60 },
+        "theme": { "type": "string", "maxLength": 60 },
+        "difficulty": { "type": "string", "maxLength": 20 },
+        "gameMode": { "type": "string", "maxLength": 32 },
+        "mechanicId": { "type": "string", "maxLength": 64 },
+        "mechanicName": { "type": "string", "maxLength": 80 },
+        "twist": { "type": "string", "maxLength": 140 },
+        "source": { "type": "string", "maxLength": 32 },
+        "generatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["dayKey", "mapId", "title", "theme", "mechanicName", "twist", "generatedAt"]
     }
   },
   "firestore": {
@@ -1182,6 +1220,12 @@
         "$ref": "#/entities/PageViewSweepMeta"
       },
       "description": "1-year page view retention purge state markers"
+    },
+    "/daily_maps/{dayKey}": {
+      "schema": {
+        "$ref": "#/entities/DailyMapRecord"
+      },
+      "description": "Midnight AI-generated Daily Levels keyed by YYYY-MM-DD"
     }
   }
 }

@@ -52,7 +52,14 @@ import {
   Trophy,
   Pin,
   Menu,
+  Calendar,
 } from 'lucide-react';
+import {
+  fetchTodayDailyMap,
+  fetchDailyMapHistory,
+  type TodayDailyMapResponse,
+  type DailyMapHistoryEntry,
+} from '../services/dailyMapService';
 import { togglePinnedHomescreen, usePinnedHomescreen } from '../services/pinService';
 import { ProfileModal } from './ProfileModal';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
@@ -130,6 +137,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     | null
   >(null);
   const cardMenuRef = useRef<HTMLDivElement | null>(null);
+  const [todayDaily, setTodayDaily] = useState<TodayDailyMapResponse | null>(null);
+  const [dailyHistory, setDailyHistory] = useState<DailyMapHistoryEntry[]>([]);
+  const [dailyLoading, setDailyLoading] = useState(true);
+  const [showDailyArchive, setShowDailyArchive] = useState(false);
 
   const myCreatorId = getMyCreatorId();
 
@@ -245,6 +256,20 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     setWorldToDelete(null);
   };
 
+  const loadDailyData = async (forceRefresh = false) => {
+    setDailyLoading(true);
+    try {
+      const [todayRes, historyRes] = await Promise.all([
+        fetchTodayDailyMap(forceRefresh).catch(() => null),
+        fetchDailyMapHistory(10).catch(() => []),
+      ]);
+      if (todayRes) setTodayDaily(todayRes);
+      setDailyHistory(historyRes);
+    } finally {
+      setDailyLoading(false);
+    }
+  };
+
   const loadMaps = async (forceRefresh = false) => {
     setLoading(true);
     try {
@@ -264,6 +289,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
 
   useEffect(() => {
     loadMaps(false);
+    loadDailyData(false);
   }, []);
 
   const handleLike = async (e: React.MouseEvent, mapId: string) => {
@@ -620,6 +646,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             onClick={() => {
               sounds.playClick();
               loadMaps(true);
+              loadDailyData(true);
             }}
             title="Refresh map list"
             className="p-2 rounded-xl bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white dark:border-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white transition cursor-pointer shadow-sm"
@@ -871,6 +898,141 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           </>
         ) : (
           <>
+        {/* Top Daily AI-Generated Cloud Map Spotlight */}
+        {(todayDaily || dailyLoading) && (
+          <section className="rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/65 dark:border-white/20 p-4 sm:p-5 shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-2 mb-3">
+              <div className="flex items-center gap-2.5">
+                <div className="p-2 rounded-2xl backdrop-blur-xl bg-amber-500/20 border border-amber-300/45 text-amber-700 dark:text-amber-300">
+                  <Calendar className="w-4 h-4" />
+                </div>
+                <div>
+                  <div className="text-[11px] font-black uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                    Daily Cloud Map
+                  </div>
+                  <h2 className="text-base sm:text-lg font-black text-slate-900 dark:text-white leading-tight">
+                    {todayDaily ? todayDaily.title : 'Loading Today Daily Level...'}
+                  </h2>
+                </div>
+              </div>
+
+              {dailyHistory.length > 1 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setShowDailyArchive((v) => !v);
+                  }}
+                  className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/40 hover:bg-white/60 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 text-xs font-bold text-slate-800 dark:text-slate-100 transition cursor-pointer"
+                >
+                  {showDailyArchive ? 'Hide Past Daily Maps' : `Past Daily Maps (${dailyHistory.length - 1})`}
+                </button>
+              )}
+            </div>
+
+            {todayDaily ? (
+              <div className="grid grid-cols-1 md:grid-cols-12 gap-4 items-center">
+                <div
+                  onClick={() => {
+                    sounds.playClick();
+                    onPlayMap(todayDaily.map);
+                  }}
+                  className="md:col-span-4 cursor-pointer group"
+                >
+                  <MapThumbnail
+                    map={todayDaily.map}
+                    className="w-full h-36 rounded-2xl border border-white/60 dark:border-white/20 shadow-md group-hover:scale-[1.01] transition"
+                  />
+                </div>
+                <div className="md:col-span-8 flex flex-col gap-2.5">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="px-2.5 py-0.5 rounded-full backdrop-blur-md bg-white/45 dark:bg-white/10 border border-white/60 dark:border-white/20 text-[11px] font-bold text-slate-800 dark:text-white">
+                      Date: {todayDaily.dayKey}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full backdrop-blur-md bg-white/45 dark:bg-white/10 border border-white/60 dark:border-white/20 text-[11px] font-bold text-slate-800 dark:text-white">
+                      Theme: {todayDaily.map.theme}
+                    </span>
+                    <span className="px-2.5 py-0.5 rounded-full backdrop-blur-md bg-amber-500/20 border border-amber-300/45 text-[11px] font-black text-amber-800 dark:text-amber-200">
+                      {todayDaily.map.difficulty}
+                    </span>
+                    {todayDaily.meta.mechanicName && (
+                      <span className="px-2.5 py-0.5 rounded-full backdrop-blur-md bg-indigo-500/15 border border-indigo-300/45 text-[11px] font-bold text-indigo-800 dark:text-indigo-200">
+                        Mechanic: {todayDaily.meta.mechanicName}
+                      </span>
+                    )}
+                  </div>
+
+                  {todayDaily.meta.twist && (
+                    <div className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                      Twist: {todayDaily.meta.twist}
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap items-center gap-2 pt-1">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        onPlayMap(todayDaily.map);
+                      }}
+                      className="px-5 py-2.5 rounded-2xl backdrop-blur-xl bg-amber-500/80 hover:bg-amber-400/90 border border-amber-300/60 text-white font-black text-xs flex items-center gap-2 shadow-lg transition cursor-pointer"
+                    >
+                      <Play className="w-4 h-4 fill-current" />
+                      <span>Play {todayDaily.title}</span>
+                    </button>
+
+                    <span className="px-3 py-2 rounded-xl backdrop-blur-md bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/15 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                      Plays: {todayDaily.map.playCount || 0} / Clears: {todayDaily.map.clearCount || 0}
+                    </span>
+
+                    {todayDaily.map.worldRecordTimeMs && todayDaily.map.worldRecordTimeMs > 0 && (
+                      <span className="px-3 py-2 rounded-xl backdrop-blur-md bg-amber-500/15 border border-amber-400/45 text-[11px] font-bold text-amber-900 dark:text-amber-200 flex items-center gap-1.5">
+                        <Trophy className="w-3.5 h-3.5" />
+                        WR: {formatRecordTimeMs(todayDaily.map.worldRecordTimeMs)} ({todayDaily.map.worldRecordHolderName || 'Player'})
+                      </span>
+                    )}
+                  </div>
+                </div>
+              </div>
+            ) : (
+              <div className="py-6 text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-2">
+                <RotateCw className="w-4 h-4 animate-spin" />
+                <span>Preparing today&apos;s cloud daily map...</span>
+              </div>
+            )}
+
+            {showDailyArchive && dailyHistory.length > 1 && (
+              <div className="mt-4 pt-3 border-t border-white/50 dark:border-white/15 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {dailyHistory
+                  .filter((entry) => entry.dayKey !== todayDaily?.dayKey)
+                  .map((entry) => (
+                    <button
+                      key={entry.dayKey}
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        onPlayMap(entry.map);
+                      }}
+                      className="text-left p-3 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/15 border border-white/60 dark:border-white/20 transition cursor-pointer flex flex-col gap-1"
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-black text-slate-900 dark:text-white truncate">
+                          {entry.meta.title}
+                        </span>
+                        <span className="text-[10px] font-bold px-2 py-0.5 rounded-full backdrop-blur-md bg-white/45 dark:bg-white/10 text-slate-700 dark:text-slate-200">
+                          {entry.meta.theme}
+                        </span>
+                      </div>
+                      <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                        {entry.meta.mechanicName}
+                      </span>
+                    </button>
+                  ))}
+              </div>
+            )}
+          </section>
+        )}
+
         {/* Scope Tabs + Human/AI Creator Filter */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/70 dark:border-white/15">
           <div className="flex items-center gap-2">

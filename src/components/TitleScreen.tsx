@@ -272,7 +272,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
   const [thanksgivingActive, setThanksgivingActive] = useState(isThanksgivingEnabled());
   const consoleMode = useConsoleMode();
   const pinnedHome = usePinnedHomescreen();
-  const isWorkshopPinned = pinnedHome === 'workshop';
+  const isWorkshopPinned = pinnedHome === 'title';
 
   const hasSubModalOpen = Boolean(
     showCreatePicker ||
@@ -541,7 +541,7 @@ export const TitleScreen: React.FC<TitleScreenProps> = ({
               type="button"
               onClick={() => {
                 sounds.playClick();
-                togglePinnedHomescreen('workshop');
+                togglePinnedHomescreen('title');
               }}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-2xl backdrop-blur-2xl border text-xs font-bold shadow-sm transition cursor-pointer whitespace-nowrap shrink-0 ${
                 isWorkshopPinned

@@ -2,7 +2,6 @@ import { useEffect, useState } from 'react';
 
 export type PinnedHomeId =
   | 'title'
-  | 'workshop'
   | 'explore'
   | 'explore-worlds'
   | 'survive'
@@ -21,8 +20,7 @@ export interface PinnedHomeOption {
 }
 
 export const PINNED_HOME_OPTIONS: PinnedHomeOption[] = [
-  { id: 'title', label: 'Cubio Home', description: 'Main app grid & featured maps', path: '/' },
-  { id: 'workshop', label: 'Workshop', description: 'Random 5 maps & My Maps hub', path: '/Workshop' },
+  { id: 'title', label: 'Home', description: 'Main app grid & daily maps', path: '/' },
   { id: 'explore', label: 'Community Maps', description: 'Browse all published levels', path: '/explore' },
   { id: 'explore-worlds', label: 'Community Worlds', description: 'Browse multi-stage worlds', path: '/explore/worlds' },
   { id: 'survive', label: 'Survive', description: '2D cloud survival adventure', path: '/survive' },

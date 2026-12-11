@@ -6,7 +6,6 @@ import {
   AppView,
   WorldRecordClaimResult,
 } from './types';
-import { TitleScreen } from './components/TitleScreen';
 import { LevelEditor } from './components/LevelEditor';
 import { GameCanvas } from './components/GameCanvas';
 import { ExploreView } from './components/ExploreView';
@@ -660,7 +659,7 @@ export default function App() {
       cleanLowerHash === '#workshop' ||
       cleanLowerHash === '#/workshop'
     ) {
-      setCurrentView('workshop');
+      setCurrentView('title');
       return;
     }
 
@@ -1434,7 +1433,7 @@ export default function App() {
             setEditorMap(mapToOpen || null);
             navigateTo('editor', mapToOpen?.id ? getMapEditPath(mapToOpen.id) : '/edit');
           }}
-          onOpenWorkshop={() => navigateTo('workshop', '/Workshop')}
+          onOpenWorkshop={() => navigateTo('title', '/')}
           onOpenSurvive={() => navigateTo('survive', '/survive')}
           onOpenExplore={() => {
             setExploreSection('maps');
@@ -1502,61 +1501,6 @@ export default function App() {
           }}
           onOpenCubioShare={() => {
             navigateTo('cubioshare', '/cubioshare');
-          }}
-          activePartyCode={activeParty?.id || null}
-        />
-      )}
-
-      {/* 1B. Workshop Hub (/Workshop) */}
-      {currentView === 'workshop' && (
-        <TitleScreen
-          avatar={avatar}
-          onUpdateAvatar={handleUpdateAvatar}
-          onStartEditor={(mapToOpen?: GameMap | null) => {
-            setEditorMap(mapToOpen || null);
-            navigateTo('editor', mapToOpen?.id ? getMapEditPath(mapToOpen.id) : '/edit');
-          }}
-          onExplore={() => {
-            setExploreSection('maps');
-            navigateTo('explore', '/explore');
-          }}
-          onExploreWorlds={() => {
-            setExploreSection('worlds');
-            navigateTo('explore', '/explore/worlds');
-          }}
-          onCreateWorld={() => {
-            setWorldEditorInitial(null);
-            navigateTo('world-editor', '#/world/create');
-          }}
-          onOpenAddon={(studio) => {
-            navigateTo(studio ? 'addon-studio' : 'addon', studio ? '/Addon/studio' : '/Addon');
-          }}
-          onOpenPlugins={(studio) => {
-            navigateTo(studio ? 'plugin-studio' : 'plugins', studio ? '/Plugins/studio' : '/Plugins');
-          }}
-          onOpenLeaderboards={() => {
-            navigateTo('leaderboards', '/leaderboards');
-          }}
-          onOpenCubio={() => {
-            navigateTo('cubio', '/cubio');
-          }}
-          onOpenPets={() => {
-            setPetsInitialTab('storage');
-            navigateTo('pets', '/pets');
-          }}
-          onBackHome={goHomeScreen}
-          onPlayRandom={() => {
-            handlePlayRandomMap();
-          }}
-          onPlayMap={handlePlayMap}
-          onPlayWorld={handleOpenWorld}
-          onOpenWifiParty={(scope) => {
-            if (scope) setPartyScope(scope);
-            setCurrentView('wifi-party');
-          }}
-          onOpenMashups={() => navigateTo('mashups', '/mashups')}
-          onOpenSplitScreen={() => {
-            setCurrentView('split-screen');
           }}
           activePartyCode={activeParty?.id || null}
         />
