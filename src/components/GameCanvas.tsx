@@ -122,6 +122,7 @@ import {
   drawRetroAvatar,
   drawRetroCheckpoint,
   drawRetroCoin,
+  drawRetroCustomBlock,
   drawRetroGoalStand,
   drawRetroGroundOrGrass,
   drawRetroLavaZone,
@@ -12011,161 +12012,81 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type === 'scaleblock' ||
           elem.type === 'invisibilitytoken';
 
-        if (elemIsRetro && !elem.customImg && elem.type === 'portal') {
-          const portalLockRatio =
-            activePortalLockId === elem.id
-              ? Math.max(0.45, portalCooldown / 0.25)
-              : portalCooldown > 0
-              ? Math.min(1, portalCooldown / 0.25)
-              : 0;
-          drawRetroPortal(
-            ctx,
-            elem.x,
-            elem.y,
-            elem.width,
-            elem.height,
-            elem.portalChannel || 'A',
-            animSec,
-            portalLockRatio
-          );
-          continue;
-        }
-
-        if (elemIsRetro && !elem.customImg && auxBlockTypes) {
+        if (elemIsRetro && !elem.customImg) {
           if (elem.type === 'shieldorb' && collectedShieldOrbs.has(elem.id)) continue;
           if (elem.type === 'key' && collectedKeyIds.has(elem.id)) continue;
           if (elem.type === 'lockeddoor' && unlockedDoorIds.has(elem.id) && !doorUnlockAnim.has(elem.id)) continue;
           if (elem.type === 'invisibilitytoken' && collectedInvisTokens.has(elem.id)) continue;
+          if (elem.type === 'coin' && collectedCoins.has(elem.id)) continue;
+          if (elem.type === 'starcoin' && collectedStarCoins.has(elem.id)) continue;
+          if (elem.type === 'particleemitter' && elem.emitterHiddenInPlay !== false) continue;
 
-          if (elem.width > 340 || elem.height > 340) {
-            ctx.save();
-            ctx.imageSmoothingEnabled = false;
-            if (elem.type === 'bridgeblock') {
-              const solid = isBridgeBlockSolid(elem);
-              ctx.fillStyle = solid ? RETRO_PALETTE.light : 'rgba(48, 98, 48, 0.25)';
-              ctx.strokeStyle = RETRO_PALETTE.darkest;
-              ctx.lineWidth = 2;
-              if (!solid) ctx.setLineDash([6, 4]);
-              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
-              ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
-            } else if (elem.type === 'conveyor') {
-              ctx.fillStyle = RETRO_PALETTE.dark;
-              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
-              ctx.strokeStyle = RETRO_PALETTE.darkest;
-              ctx.lineWidth = 2;
-              ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
-              const dirSign = elem.boostDir === 'left' ? -1 : 1;
-              const offset = ((Math.floor(animSec * 14) * 3 * dirSign) % 24 + 24) % 24;
-              ctx.fillStyle = RETRO_PALETTE.lightest;
-              for (let cx = elem.x + offset; cx < elem.x + elem.width - 8; cx += 24) {
-                const midY = Math.round(elem.y + elem.height / 2);
-                ctx.fillRect(cx, midY - 3, 6, 6);
-              }
-            } else if (elem.type === 'laserbeam') {
-              ctx.fillStyle = RETRO_PALETTE.darkest;
-              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
-              ctx.fillStyle = RETRO_PALETTE.lightest;
-              ctx.fillRect(elem.x + 2, elem.y + elem.height * 0.28, Math.max(2, elem.width - 4), Math.max(2, elem.height * 0.44));
-            } else {
-              ctx.fillStyle = RETRO_PALETTE.dark;
-              ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
-              ctx.strokeStyle = RETRO_PALETTE.darkest;
-              ctx.lineWidth = 2;
-              ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
-            }
-            ctx.restore();
-            continue;
-          }
+          const portalLockRatio =
+            elem.type === 'portal'
+              ? activePortalLockId === elem.id
+                ? Math.max(0.45, portalCooldown / 0.25)
+                : portalCooldown > 0
+                ? Math.min(1, portalCooldown / 0.25)
+                : 0
+              : 0;
+          const sb = elem.type === 'sawblade' ? sawbladeById.get(elem.id) : undefined;
+          const spSt = elem.type === 'spawner' ? spawnerStateMap.get(elem.id) : undefined;
+          const spMode = elem.spawnerMode || 'forever';
+          const spMax = Math.max(1, Math.min(100, elem.spawnerMaxCount ?? 5));
+          const spDur = Math.max(1, elem.spawnerDurationSec ?? 20);
+          const spActive =
+            spMode === 'forever' ||
+            !spSt ||
+            (spSt.spawnedCount < spMax && spSt.elapsedSec <= spDur);
+          const gpState = elem.type === 'gravitypipe' ? gravityPipeById.get(elem.id) : undefined;
+          const tdState = elem.type === 'trapdoor' ? trapdoorById.get(elem.id) : undefined;
+          const starNum = elem.type === 'starcoin' ? orderedStarCoinIds.indexOf(elem.id) : -1;
 
-          const retroStatic =
-            elem.type === 'lockeddoor' ||
-            elem.type === 'switchblock' ||
-            elem.type === 'bridgeblock' ||
-            elem.type === 'chest';
-          const retroStateSig =
-            elem.type === 'beatblock'
-              ? (isBeatBlockSolid(elem.beatColor, beatSec) ? '1' : '0')
-              : elem.type === 'switchblock'
-              ? (toggledSwitchColors.has(resolveBeatColor(elem.switchColor)) ? '1' : '0')
-              : elem.type === 'bridgeblock'
-              ? (isBridgeBlockSolid(elem) ? '1' : '0')
-              : elem.type === 'chest'
-              ? (openedChestIds.has(elem.id) ? '1' : '0')
-              : elem.type === 'lockeddoor'
-              ? (unlockedDoorIds.has(elem.id) ? 'u' : 'l')
-              : elem.type === 'sawblade'
-              ? String(Math.floor(animSec * 8))
-              : '';
-          const rKey = `retro_aux:${elem.id}:${elem.type}:${Math.round(elem.width)}x${Math.round(elem.height)}:${retroStateSig}`;
-          const rBucket = retroStatic ? 0 : Math.floor(animSec * 10);
-          const drewRetroAux = drawWithRetroPixelSprite(
-            ctx,
-            rKey,
-            elem.x,
-            elem.y,
-            elem.width,
-            elem.height,
-            elem.type === 'blackhole' ? 24 : 8,
-            rBucket,
-            (octx) => {
-              if (elem.type === 'sawblade') {
-                const sb = sawbladeById.get(elem.id);
-                drawSawblade(octx, elem.x, elem.y, elem.width, elem.height, sb ? sb.spinAngle : animSec * 5, elem.x, elem.y, 'horizontal', 0, false);
-              } else if (elem.type === 'blackhole') {
-                drawBlackHoleElement(octx, elem.x, elem.y, elem.width, elem.height, elem.blackHoleRadius ?? 160, animSec, false);
-              } else if (elem.type === 'windfan') {
-                drawWindFan(octx, elem.x, elem.y, elem.width, elem.height, elem.windDir || 'up', 0, animSec, true);
-              } else if (elem.type === 'conveyor') {
-                drawConveyorBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec);
-              } else if (elem.type === 'dashring') {
-                drawDashRing(octx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec, dashRingCooldown > 0);
-              } else if (elem.type === 'laserbeam') {
-                drawLaserBeamBlock(octx, elem.x, elem.y, elem.width, elem.height, animSec, false);
-              } else if (elem.type === 'shieldorb') {
-                drawShieldOrb(octx, elem.x, elem.y, elem.width, elem.height, animSec);
-              } else if (elem.type === 'cloudpad') {
-                drawCloudPad(octx, elem.x, elem.y, elem.width, elem.height, animSec);
-              } else if (elem.type === 'beatblock') {
-                drawBeatBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.beatColor, isBeatBlockSolid(elem.beatColor, beatSec), beatSec);
-              } else if (elem.type === 'bouncewall') {
-                drawBounceWall(octx, elem.x, elem.y, elem.width, elem.height, animSec, bounceWallFlash.get(elem.id) || 0);
-              } else if (elem.type === 'boostpad') {
-                drawBoostPad(octx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec);
-              } else if (elem.type === 'bumperorb') {
-                drawBumperOrb(octx, elem.x, elem.y, elem.width, elem.height, animSec, bumperFlashMap.get(elem.id) || 0);
-              } else if (elem.type === 'switchblock') {
-                drawSwitchBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.switchColor, toggledSwitchColors.has(resolveBeatColor(elem.switchColor)), animSec);
-              } else if (elem.type === 'bridgeblock') {
-                drawBridgeBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.switchColor, isBridgeBlockSolid(elem), animSec);
-              } else if (elem.type === 'spawner') {
-                const spSt = spawnerStateMap.get(elem.id);
-                const spMode = elem.spawnerMode || 'forever';
-                const spMax = Math.max(1, Math.min(100, elem.spawnerMaxCount ?? 5));
-                const spDur = Math.max(1, elem.spawnerDurationSec ?? 20);
-                const spActive = spMode === 'forever' || !spSt || (spSt.spawnedCount < spMax && spSt.elapsedSec <= spDur);
-                drawSpawnerBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.spawnEnemyType || 'chaser', animSec, spActive);
-              } else if (elem.type === 'key') {
-                drawKeyElement(octx, elem.x, elem.y, elem.width, elem.height, elem.keyColor, animSec);
-              } else if (elem.type === 'lockeddoor') {
-                drawLockedDoorElement(octx, elem.x, elem.y, elem.width, elem.height, elem.keyColor, doorUnlockAnim.get(elem.id) || 0, animSec);
-              } else if (elem.type === 'chest') {
-                drawTreasureChest(octx, elem.x, elem.y, elem.width, elem.height, openedChestIds.has(elem.id), animSec, elem.chestCoins ?? 15);
-              } else if (elem.type === 'gravityflip') {
-                drawGravityFlipElement(octx, elem.x, elem.y, elem.width, elem.height, elem.flipDirection || 'toggle', animSec);
-              } else if (elem.type === 'scaleblock') {
-                drawScaleBlock(octx, elem.x, elem.y, elem.width, elem.height, elem.scaleMode || 'grow', animSec);
-              } else if (elem.type === 'invisibilitytoken') {
-                drawInvisibilityToken(octx, elem.x, elem.y, elem.width, elem.height, elem.invisDurationSec ?? 8, animSec, false);
-              } else {
-                octx.fillStyle = RETRO_PALETTE.dark;
-                octx.fillRect(elem.x, elem.y, elem.width, elem.height);
-                octx.strokeStyle = RETRO_PALETTE.darkest;
-                octx.lineWidth = 2;
-                octx.strokeRect(elem.x, elem.y, elem.width, elem.height);
-              }
-            }
-          );
-          if (drewRetroAux) continue;
+          const handledRetro = drawRetroCustomBlock(ctx, elem, {
+            animSec,
+            beatSec,
+            isSolid:
+              elem.type === 'beatblock'
+                ? isBeatBlockSolid(elem.beatColor, beatSec)
+                : elem.type === 'bridgeblock'
+                ? isBridgeBlockSolid(elem)
+                : true,
+            isToggled:
+              elem.type === 'switchblock'
+                ? toggledSwitchColors.has(resolveBeatColor(elem.switchColor))
+                : false,
+            isActive: spActive,
+            isOpened: elem.type === 'chest' ? openedChestIds.has(elem.id) : false,
+            isUnlocked: elem.type === 'lockeddoor' ? unlockedDoorIds.has(elem.id) : false,
+            doorUnlockProgress: elem.type === 'lockeddoor' ? doorUnlockAnim.get(elem.id) || 0 : 0,
+            flashRatio:
+              elem.type === 'bouncewall'
+                ? bounceWallFlash.get(elem.id) || 0
+                : elem.type === 'bumperorb'
+                ? bumperFlashMap.get(elem.id) || 0
+                : 0,
+            dashCooldown: dashRingCooldown > 0,
+            spinAngle: sb ? sb.spinAngle : animSec * 5,
+            initialX: sb ? sb.initialX : elem.x,
+            initialY: sb ? sb.initialY : elem.y,
+            moveAxis: elem.moveAxis || 'horizontal',
+            moveRange: elem.moveRange ?? 120,
+            isReached: reachedCheckpoints.has(elem.id),
+            portalCooldownRatio: portalLockRatio,
+            starNumber: starNum >= 0 ? starNum + 1 : undefined,
+            collectedCoins: collectedCoins.size,
+            totalCoins: coinCount,
+            isCoinHuntVault:
+              elem.type === 'coinvault' ||
+              (elem.type === 'flag' && activeGameMode === 'coin_hunt'),
+            gravityPipeCollapsed: Boolean(gpState?.collapsed),
+            gravityPipeBendY: gpState?.bendY || 0,
+            gravityPipeCrack: gpState?.crackProgress || 0,
+            trapdoorOpenRatio: tdState?.openAngle ?? 0,
+            trapdoorRattleY: tdState?.state === 'rattling' ? (Math.random() - 0.5) * 2.5 : 0,
+            windRange: elem.windRange ?? 180,
+          });
+          if (handledRetro) continue;
         }
 
         if (isAuxiliaryPaperBlock && auxBlockTypes) {
@@ -13435,6 +13356,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (isDecorOrHoliday && isElemInViewport(elem)) {
           if ((t === 'present' || t === 'pumpkinpie') && collectedCoins.has(elem.id)) continue;
           const propPaper = isPaperAtX(elem.x + elem.width * 0.5);
+          const propRetro = isRetroAtX(elem.x + elem.width * 0.5);
+          if (propRetro) {
+            drawRetroCustomBlock(ctx, elem, { animSec });
+            continue;
+          }
           const renderDecor = (tCtx: CanvasRenderingContext2D) => {
             if (t === 'pumpkin') {
               drawPumpkin(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
@@ -14305,7 +14231,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const splitPeer = splitPeerRefHolder.current?.current;
       const splitMeta = splitPeerMetaRef.current;
       if (splitPeer && splitMeta && !splitPeer.isDead && !splitPeer.isInvisible) {
-        if (isPaperAtX(splitPeer.x + 15)) {
+        if (isRetroAtX(splitPeer.x + 15)) {
+          drawRetroAvatar(
+            ctx,
+            splitPeer.x,
+            splitPeer.y,
+            30,
+            30,
+            splitPeer.faceRight ? 'right' : 'left',
+            1,
+            1,
+            splitMeta.avatar,
+            1
+          );
+        } else if (isPaperAtX(splitPeer.x + 15)) {
           drawPaperAvatar(
             ctx,
             splitPeer.x,
@@ -14354,7 +14293,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
           if (rc.mode === 'verifying') {
             if (!rDead) {
-              if (isPaperAtX(rx + 15)) {
+              if (isRetroAtX(rx + 15)) {
+                drawRetroAvatar(ctx, rx, ry, 30, 30, rFacing, 1, 1, peerAvatar, 1);
+              } else if (isPaperAtX(rx + 15)) {
                 drawPaperAvatar(ctx, rx, ry, 30, 30, rFacing, 1, 1, peerAvatar, 1);
               } else {
                 drawCharacterAvatar(
@@ -14424,29 +14365,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const cratePaper = isPaperAtX(crate.x + crate.width * 0.5);
         const crateRetro = isRetroAtX(crate.x + crate.width * 0.5);
         if (crateRetro) {
-          const drewRC = drawWithRetroPixelSprite(
+          drawRetroCustomBlock(
             ctx,
-            `rcrate:${crate.id}`,
-            crate.x,
-            crate.y,
-            crate.width,
-            crate.height,
-            4,
-            0,
-            (octx) =>
-              drawPushableCrate(
-                octx,
-                crate.x,
-                crate.y,
-                crate.width,
-                crate.height,
-                crate.elem.crateColor,
-                respawnAlpha > 0 ? 0.35 + respawnAlpha * 0.65 : 0
-              )
+            { ...crate.elem, x: crate.x, y: crate.y, width: crate.width, height: crate.height },
+            { opacity: respawnAlpha > 0 ? 0.35 + respawnAlpha * 0.65 : 1 }
           );
-          if (!drewRC) {
-            drawPushableCrate(ctx, crate.x, crate.y, crate.width, crate.height, crate.elem.crateColor, respawnAlpha > 0 ? 0.35 + respawnAlpha * 0.65 : 0);
-          }
         } else if (cratePaper && !crate.elem.christmasVariant) {
           drawPaperCrate(
             ctx,

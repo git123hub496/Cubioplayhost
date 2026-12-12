@@ -59,7 +59,6 @@ import { AvatarRenderer } from './AvatarRenderer';
 import { AvatarCustomizer } from './AvatarCustomizer';
 import { BtTag, OfficialTag } from './OfficialTag';
 import { MapThumbnail } from './MapThumbnail';
-import { ChristmasPassportWidget } from './ChristmasPassportWidget';
 import { SettingsModal } from './SettingsModal';
 import { ProfileModal } from './ProfileModal';
 import { AuthModal } from './AuthModal';
@@ -627,8 +626,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     },
     {
       id: 'passport',
-      title: 'My Cubio Passport',
-      subtitle: `${avatar.name || 'Your'}'s stats & maps`,
+      title: 'Your Passport',
+      subtitle: 'Open your passport',
       icon: IdCard,
       tint: softTileTint,
       iconColor: softIconTone,
@@ -1208,14 +1207,25 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             </button>
           </div>
 
-          {/* Christmas Frosted Glass Passport Book above Daily Map */}
-          <ChristmasPassportWidget
-            avatar={avatar}
-            onOpenPassport={() => onOpenPassport?.()}
-            onPlayMap={onPlayMap}
-            onCreateMap={() => onStartEditor?.(null)}
-            onOpenExplore={onOpenExplore}
-          />
+          {/* Your Passport Button */}
+          <button
+            type="button"
+            onClick={() => {
+              sounds.playClick();
+              onOpenPassport?.();
+            }}
+            className="group w-full p-4 rounded-2xl backdrop-blur-2xl bg-white/30 hover:bg-white/45 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/55 dark:border-white/20 text-left shadow-sm hover:-translate-y-0.5 transition cursor-pointer flex items-center justify-between gap-3"
+          >
+            <div className="flex items-center gap-3 min-w-0">
+              <div className="w-10 h-10 rounded-xl backdrop-blur-xl bg-emerald-500/20 border border-emerald-300/45 flex items-center justify-center text-emerald-700 dark:text-emerald-300 shrink-0">
+                <IdCard className="w-5 h-5" />
+              </div>
+              <div className="text-base font-black tracking-tight truncate">
+                Your Passport
+              </div>
+            </div>
+            <ArrowRight className="w-4 h-4 opacity-50 group-hover:translate-x-0.5 transition shrink-0" />
+          </button>
 
           {/* Featured Daily Generated Cloud Map Showcase */}
           <div className="rounded-3xl backdrop-blur-2xl bg-white/25 dark:bg-white/[0.06] border border-white/55 dark:border-white/20 p-4 sm:p-5">

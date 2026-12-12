@@ -29,6 +29,7 @@ import {
   RETRO_PALETTE,
   drawRetroCheckpoint,
   drawRetroCoin,
+  drawRetroCustomBlock,
   drawRetroGoalStand,
   drawRetroGroundOrGrass,
   drawRetroLavaZone,
@@ -359,6 +360,55 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           : startPal;
       const isPaperThumb = elPal.name === 'Paper';
       const isRetroThumb = elPal.name === 'Retro';
+
+      if (isRetroThumb) {
+        if (el.type === 'trigger') continue;
+        if (el.type === 'fogzone') {
+          ctx.fillStyle = RETRO_PALETTE.darkest;
+          ctx.globalAlpha = 0.28;
+          ctx.fillRect(x, y, w, h);
+          ctx.globalAlpha = 1;
+          continue;
+        }
+        if (el.type === 'boss') {
+          drawRetroUniqueBoss(
+            ctx,
+            el.bossVariant,
+            x,
+            y,
+            w,
+            h,
+            0,
+            el.bossHp ?? 120,
+            el.bossHp ?? 120,
+            -1,
+            Boolean(el.hasKey)
+          );
+          continue;
+        }
+        if (
+          el.type === 'chaser' ||
+          el.type === 'hopper' ||
+          el.type === 'flyer' ||
+          el.type === 'turret'
+        ) {
+          ctx.fillStyle = RETRO_PALETTE.darkest;
+          ctx.fillRect(x, y, w, h);
+          ctx.fillStyle = RETRO_PALETTE.lightest;
+          ctx.fillRect(x + Math.max(2, w * 0.2), y + Math.max(2, h * 0.25), Math.max(2, w * 0.2), Math.max(2, h * 0.2));
+          ctx.fillRect(x + Math.max(2, w * 0.6), y + Math.max(2, h * 0.25), Math.max(2, w * 0.2), Math.max(2, h * 0.2));
+          continue;
+        }
+        drawRetroCustomBlock(
+          ctx,
+          { ...el, x, y, width: w, height: h },
+          {
+            animSec: 0,
+            isCoinHuntVault: el.type === 'flag' && map.gameMode === 'coin_hunt',
+          }
+        );
+        continue;
+      }
 
       switch (el.type) {
         case 'ground':

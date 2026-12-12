@@ -207,6 +207,7 @@ import {
   drawRetroAvatar,
   drawRetroCheckpoint,
   drawRetroCoin,
+  drawRetroCustomBlock,
   drawRetroGoalStand,
   drawRetroGroundOrGrass,
   drawRetroLavaZone,
@@ -3804,28 +3805,18 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         elem.type === 'portal' ||
         elem.type === 'text' ||
         elem.type === 'arrow';
-      const hasDedicatedEditorRetro =
-        elem.type === 'grass' ||
-        elem.type === 'ground' ||
-        elem.type === 'platform' ||
-        elem.type === 'movingplatform' ||
-        elem.type === 'fallingplatform' ||
-        elem.type === 'crumble' ||
-        elem.type === 'spike' ||
-        elem.type === 'lava' ||
-        elem.type === 'spring' ||
-        elem.type === 'coin' ||
-        elem.type === 'checkpoint' ||
-        elem.type === 'flag' ||
-        elem.type === 'spawn' ||
-        elem.type === 'portal' ||
-        elem.type === 'boss' ||
-        elem.type === 'text' ||
-        elem.type === 'arrow';
+      const isEditorEnemy =
+        elem.type === 'chaser' ||
+        elem.type === 'hopper' ||
+        elem.type === 'flyer' ||
+        elem.type === 'turret' ||
+        elem.type === 'spikeball' ||
+        elem.type === 'boss';
+      const hasDedicatedEditorRetro = !isEditorEnemy && !elem.customImg;
       const prevEditorPaperFilter = ctx.filter;
       if (elemIsPaper && !hasDedicatedEditorPaper && 'filter' in ctx) {
         ctx.filter = 'grayscale(1) contrast(1.24) brightness(1.14)';
-      } else if (elemIsRetro && !hasDedicatedEditorRetro && 'filter' in ctx) {
+      } else if (elemIsRetro && !hasDedicatedEditorRetro && elem.type !== 'boss' && 'filter' in ctx) {
         ctx.filter = 'grayscale(1) sepia(1) hue-rotate(42deg) saturate(2.1) contrast(1.18)';
       }
 
@@ -3833,12 +3824,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       if (
         elem.christmasVariant &&
         isBuiltInChristmasEligible(elem) &&
-        elem.type !== 'chaser' &&
-        elem.type !== 'hopper' &&
-        elem.type !== 'flyer' &&
-        elem.type !== 'turret' &&
-        elem.type !== 'spikeball' &&
-        elem.type !== 'boss'
+        !isEditorEnemy
       ) {
         if (elem.type === 'movingplatform' || (elem.type === 'platform' && Boolean(elem.moving))) {
           const range = elem.moveRange || 120;
@@ -3872,6 +3858,30 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       // Draw each element type cleanly with blended multi-theme awareness
       if (handledByChristmasVariant) {
         // Rendered with festive Christmas built-in variant
+      } else if (elemIsRetro && !isEditorEnemy && !elem.customImg) {
+        const starOrder = elem.type === 'starcoin' ? orderedStarCoinIds.indexOf(elem.id) : -1;
+        drawRetroCustomBlock(ctx, elem, {
+          animSec: 0,
+          beatSec: 0,
+          isMoving: elem.type === 'movingplatform' || Boolean(elem.moving),
+          initialX: elem.x,
+          initialY: elem.y,
+          moveAxis: elem.moveAxis || 'horizontal',
+          moveRange: elem.moveRange ?? 120,
+          isSolid:
+            elem.type === 'bridgeblock'
+              ? !elem.bridgeDefaultOpen
+              : isBeatBlockSolid(elem.beatColor, 0),
+          isCoinHuntVault:
+            elem.type === 'coinvault' ||
+            (elem.type === 'flag' && editorGameMode === 'coin_hunt'),
+          totalCoins: editorTotalCoins,
+          collectedCoins: 0,
+          starNumber: starOrder >= 0 ? starOrder + 1 : undefined,
+          windRange: elem.windRange ?? 180,
+          avatar,
+          showEditorGuides: true,
+        });
       } else if (elem.type === 'grass' || elem.type === 'ground') {
         if (elemIsRetro) {
           drawRetroGroundOrGrass(ctx, elem, false);
@@ -4622,7 +4632,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         if (!handledByChristmasVariant && !isAdaptivePropType(elem.type)) {
           drawPaperContourOverlay(ctx, elem.x, elem.y, elem.width, elem.height, elem.id);
         }
-      } else if (elemIsRetro && !hasDedicatedEditorRetro && 'filter' in ctx) {
+      } else if (elemIsRetro && !hasDedicatedEditorRetro && elem.type !== 'boss' && 'filter' in ctx) {
         ctx.filter = prevEditorPaperFilter;
       }
 
