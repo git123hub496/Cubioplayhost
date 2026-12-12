@@ -372,7 +372,7 @@ export default function App() {
         try {
           localStorage.setItem('cag_first_login_seen', 'true');
         } catch {}
-      } else if (res.error) {
+      } else if (res.needsAccountSetup || res.error) {
         setShowFirstTimeLoginModal(true);
       }
     });

@@ -201,7 +201,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
           localStorage.setItem('cag_tutorial_seen', 'true');
         } catch {}
         force((n) => n + 1);
-      } else if (res.error) {
+      } else if (res.needsAccountSetup || res.error) {
         setAuthMode('login');
       }
     });

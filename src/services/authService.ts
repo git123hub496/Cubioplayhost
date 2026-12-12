@@ -1,4 +1,4 @@
-import { collection, deleteDoc, doc, getDoc, getDocs, query, setDoc, where } from 'firebase/firestore';
+import { collection, deleteDoc, doc, getDoc, getDocs, limit, query, setDoc, where } from 'firebase/firestore';
 import {
   GoogleAuthProvider,
   OAuthProvider,
@@ -2447,11 +2447,208 @@ export async function unlinkNovaIdFromCurrentAccount(): Promise<{
   }
 }
 
+export function suggestCubioNameFromNova(novaUser: NovaIdUserInfo): string {
+  const candidates = [novaUser.displayName || '', novaUser.username || ''];
+  for (const raw of candidates) {
+    const cleaned = raw
+      .replace(/cubio/gi, '')
+      .replace(/\s+/g, ' ')
+      .trim()
+      .slice(0, MAX_USERNAME_LENGTH)
+      .trim();
+    if (cleaned.length >= 2) {
+      return cleaned;
+    }
+  }
+  return '';
+}
+
+const PENDING_NOVAID_SETUP_FLAG_KEY = 'cag_pending_novaid_setup';
+let pendingNovaIdSetupMemory: {
+  user: NovaIdUserInfo;
+  suggestedUsername: string;
+} | null = null;
+
+export function setPendingNovaIdSetup(novaUser: NovaIdUserInfo | null) {
+  if (!novaUser) {
+    pendingNovaIdSetupMemory = null;
+    try {
+      sessionStorage.removeItem(PENDING_NOVAID_SETUP_FLAG_KEY);
+    } catch {}
+    return;
+  }
+  pendingNovaIdSetupMemory = {
+    user: novaUser,
+    suggestedUsername: suggestCubioNameFromNova(novaUser),
+  };
+  try {
+    sessionStorage.setItem(PENDING_NOVAID_SETUP_FLAG_KEY, '1');
+  } catch {}
+  try {
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('cag_novaid_setup_ready'));
+    }
+  } catch {}
+}
+
+export async function consumePendingNovaIdSetup(): Promise<{
+  user: NovaIdUserInfo;
+  suggestedUsername: string;
+} | null> {
+  if (pendingNovaIdSetupMemory) {
+    const snap = pendingNovaIdSetupMemory;
+    pendingNovaIdSetupMemory = null;
+    try {
+      sessionStorage.removeItem(PENDING_NOVAID_SETUP_FLAG_KEY);
+    } catch {}
+    return snap;
+  }
+
+  let hasFlag = false;
+  try {
+    hasFlag = sessionStorage.getItem(PENDING_NOVAID_SETUP_FLAG_KEY) === '1';
+    if (hasFlag) sessionStorage.removeItem(PENDING_NOVAID_SETUP_FLAG_KEY);
+  } catch {}
+
+  if (!hasFlag) {
+    return null;
+  }
+
+  const serverStatus = await fetchNovaIdSessionStatus().catch(() => ({
+    authenticated: false,
+    user: null,
+  }));
+  if (serverStatus.authenticated && serverStatus.user) {
+    return {
+      user: serverStatus.user,
+      suggestedUsername: suggestCubioNameFromNova(serverStatus.user),
+    };
+  }
+  return null;
+}
+
+async function resolveExistingLinkedNovaIdAccount(
+  cleanedNovaUsername: string
+): Promise<{
+  profileId: string;
+  linkedAccountData: AccountRecord | null;
+  existingProfileSnapData: Record<string, unknown> | null;
+} | null> {
+  const novaidLower = cleanedNovaUsername.toLowerCase();
+  const [lowerSnap, exactSnap] = await Promise.all([
+    getDocs(
+      query(collection(db, 'accounts'), where('novaidUsernameLower', '==', novaidLower), limit(1))
+    ).catch(() => null),
+    getDocs(
+      query(collection(db, 'accounts'), where('novaidUsername', '==', cleanedNovaUsername), limit(1))
+    ).catch(() => null),
+  ]);
+
+  const linkedAccountDoc =
+    (lowerSnap && !lowerSnap.empty ? lowerSnap.docs[0] : null) ||
+    (exactSnap && !exactSnap.empty ? exactSnap.docs[0] : null);
+
+  if (linkedAccountDoc) {
+    const linkedAccountData = linkedAccountDoc.data() as AccountRecord;
+    const profileId =
+      (linkedAccountData?.profileId && String(linkedAccountData.profileId).trim()) ||
+      String(linkedAccountDoc.id).trim();
+    if (profileId) {
+      let existingProfileSnapData: Record<string, unknown> | null = null;
+      try {
+        const pSnap = await getDoc(doc(db, 'profiles', profileId));
+        if (pSnap.exists()) {
+          existingProfileSnapData = pSnap.data() as Record<string, unknown>;
+        }
+      } catch (err) {
+        handleFirestoreError(err, OperationType.GET, `profiles/${profileId}`);
+      }
+      return { profileId, linkedAccountData, existingProfileSnapData };
+    }
+  }
+
+  // Backward-compatible lookup for legacy auto-created novaid_<name> accounts
+  const legacyProfileId = `novaid_${normalizeAccountId(cleanedNovaUsername)}`;
+  const [legacyAccSnap, legacyProfSnap] = await Promise.all([
+    getDoc(doc(db, 'accounts', legacyProfileId)).catch(() => null),
+    getDoc(doc(db, 'profiles', legacyProfileId)).catch(() => null),
+  ]);
+
+  if (legacyAccSnap?.exists()) {
+    const accData = legacyAccSnap.data() as AccountRecord;
+    const storedNovaLower = String(accData.novaidUsernameLower || '').trim().toLowerCase();
+    // Skip stubs explicitly unlinked when a player migrated NovaID to another account
+    if (accData.novaidUsernameLower !== '' && (!storedNovaLower || storedNovaLower === novaidLower)) {
+      return {
+        profileId: String(accData.profileId || legacyProfileId),
+        linkedAccountData: accData,
+        existingProfileSnapData: legacyProfSnap?.exists()
+          ? (legacyProfSnap.data() as Record<string, unknown>)
+          : null,
+      };
+    }
+    return null;
+  }
+
+  if (legacyProfSnap?.exists()) {
+    return {
+      profileId: legacyProfileId,
+      linkedAccountData: null,
+      existingProfileSnapData: legacyProfSnap.data() as Record<string, unknown>,
+    };
+  }
+
+  return null;
+}
+
+async function finalizeNovaIdSignInSession(
+  profileId: string,
+  loadedProfile: PlayerProfile,
+  onProgress?: AuthProgressCallback,
+  progressLabel = 'Signed in with NovaID!'
+): Promise<{ success: true; profile: PlayerProfile }> {
+  localStorage.setItem('cag_party_player_id', profileId);
+  localStorage.setItem('cag_my_creator_id', profileId);
+  localStorage.setItem('cag_player_profile', JSON.stringify(loadedProfile));
+  localStorage.setItem('cag_player_avatar', JSON.stringify(loadedProfile.avatar));
+
+  saveStoredAuthSession({
+    username: loadedProfile.name,
+    profileId,
+    hasPassword: true,
+    authenticated: true,
+    authProvider: 'novaid',
+  });
+
+  setPendingNovaIdSetup(null);
+
+  onProgress?.(82, 'Syncing maps, pets & coins...');
+  await Promise.all([
+    import('./mapStorage')
+      .then(({ syncUserOwnedMapsFromCloud }) =>
+        syncUserOwnedMapsFromCloud(profileId, loadedProfile.name)
+      )
+      .catch(() => []),
+    import('./petService')
+      .then(({ syncPetWalletFromCloud }) => syncPetWalletFromCloud())
+      .catch(() => null),
+  ]);
+
+  window.dispatchEvent(new CustomEvent('cag_profile_update'));
+  window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+  onProgress?.(100, progressLabel);
+
+  return { success: true, profile: loadedProfile };
+}
+
 export async function signInWithNovaIdUser(
   novaUser: NovaIdUserInfo,
   onProgress?: AuthProgressCallback
 ): Promise<{
   success: boolean;
+  needsAccountSetup?: boolean;
+  suggestedUsername?: string;
+  novaUser?: NovaIdUserInfo;
   profile?: PlayerProfile;
   error?: string;
 }> {
@@ -2464,73 +2661,57 @@ export async function signInWithNovaIdUser(
     const novaidLower = cleanedNovaUsername.toLowerCase();
     onProgress?.(45, 'Looking up NovaID account...');
 
-    // Check if this NovaID is already linked to an existing Cubio account first
-    const [lowerSnap, exactSnap] = await Promise.all([
-      getDocs(query(collection(db, 'accounts'), where('novaidUsernameLower', '==', novaidLower))).catch(
-        () => null
-      ),
-      getDocs(query(collection(db, 'accounts'), where('novaidUsername', '==', cleanedNovaUsername))).catch(
-        () => null
-      ),
-    ]);
-    const linkedAccountDoc =
-      (lowerSnap && !lowerSnap.empty ? lowerSnap.docs[0] : null) ||
-      (exactSnap && !exactSnap.empty ? exactSnap.docs[0] : null);
-    const linkedAccountData = linkedAccountDoc
-      ? (linkedAccountDoc.data() as AccountRecord)
-      : null;
-
-    const profileId =
-      (linkedAccountData?.profileId && String(linkedAccountData.profileId).trim()) ||
-      (linkedAccountDoc?.id && String(linkedAccountDoc.id).trim()) ||
-      `novaid_${normalizeAccountId(cleanedNovaUsername)}`;
-    const existingProvider = linkedAccountData?.provider;
-
-    const rawDisplay = (novaUser.displayName || cleanedNovaUsername).trim();
-    const cleanedDisplay = rawDisplay.replace(/cubio/gi, '').trim().slice(0, MAX_USERNAME_LENGTH);
-    const fallbackName =
-      cleanedDisplay.length >= 2
-        ? cleanedDisplay
-        : cleanedNovaUsername.slice(0, MAX_USERNAME_LENGTH) || 'Player';
-    const now = new Date().toISOString();
-
-    onProgress?.(60, 'Loading profile...');
-    let loadedProfile: PlayerProfile | null = null;
-
-    try {
-      const profileSnap = await getDoc(doc(db, 'profiles', profileId));
-      if (profileSnap.exists()) {
-        const pData = profileSnap.data();
-        const resolvedName = String(pData.name || fallbackName).trim() || fallbackName;
-        let avatar: AvatarConfig = {
-          name: resolvedName,
-          color: '#ffffff',
-          eyeStyle: 'normal',
-          hat: 'none',
-          trail: 'none',
-        };
-        try {
-          if (pData.avatarJson) avatar = JSON.parse(pData.avatarJson);
-        } catch {}
-
-        loadedProfile = {
-          id: profileId,
-          name: resolvedName,
-          avatar: attachLocalSkinToAvatar(stripLocalSkinFromAvatar(avatar)),
-          isPublic: pData.isPublic !== undefined ? Boolean(pData.isPublic) : true,
-          mapsCleared: Number(pData.mapsCleared || 0),
-          mapsCreated: Number(pData.mapsCreated || 0),
-          partiesPlayed: Number(pData.partiesPlayed || 0),
-          partiesWon: Number(pData.partiesWon || 0),
-          addonsCreated: Number(pData.addonsCreated || 0),
-          updatedAt: String(pData.updatedAt || now),
-        };
-      }
-    } catch (err) {
-      handleFirestoreError(err, OperationType.GET, `profiles/${profileId}`);
+    const existing = await resolveExistingLinkedNovaIdAccount(cleanedNovaUsername);
+    if (!existing) {
+      onProgress?.(60, 'Choose your Cubio name...');
+      return {
+        success: false,
+        needsAccountSetup: true,
+        suggestedUsername: suggestCubioNameFromNova(novaUser),
+        novaUser,
+      };
     }
 
-    if (!loadedProfile) {
+    const { profileId, linkedAccountData, existingProfileSnapData } = existing;
+    const now = new Date().toISOString();
+    const fallbackName =
+      (linkedAccountData?.username && String(linkedAccountData.username).trim()) ||
+      suggestCubioNameFromNova(novaUser) ||
+      cleanedNovaUsername.slice(0, MAX_USERNAME_LENGTH) ||
+      'Player';
+
+    onProgress?.(65, 'Loading profile...');
+    let loadedProfile: PlayerProfile;
+
+    if (existingProfileSnapData) {
+      const pData = existingProfileSnapData;
+      const resolvedName = String(pData.name || fallbackName).trim() || fallbackName;
+      let avatar: AvatarConfig = {
+        name: resolvedName,
+        color: '#ffffff',
+        eyeStyle: 'normal',
+        hat: 'none',
+        trail: 'none',
+      };
+      try {
+        if (typeof pData.avatarJson === 'string' && pData.avatarJson) {
+          avatar = JSON.parse(pData.avatarJson);
+        }
+      } catch {}
+
+      loadedProfile = {
+        id: profileId,
+        name: resolvedName,
+        avatar: attachLocalSkinToAvatar(stripLocalSkinFromAvatar(avatar)),
+        isPublic: pData.isPublic !== undefined ? Boolean(pData.isPublic) : true,
+        mapsCleared: Number(pData.mapsCleared || 0),
+        mapsCreated: Number(pData.mapsCreated || 0),
+        partiesPlayed: Number(pData.partiesPlayed || 0),
+        partiesWon: Number(pData.partiesWon || 0),
+        addonsCreated: Number(pData.addonsCreated || 0),
+        updatedAt: String(pData.updatedAt || now),
+      };
+    } else {
       const defaultAvatar: AvatarConfig = attachLocalSkinToAvatar({
         name: fallbackName,
         color: '#ffffff',
@@ -2538,7 +2719,6 @@ export async function signInWithNovaIdUser(
         hat: 'none',
         trail: 'none',
       });
-
       loadedProfile = {
         id: profileId,
         name: fallbackName,
@@ -2551,98 +2731,153 @@ export async function signInWithNovaIdUser(
         addonsCreated: 0,
         updatedAt: now,
       };
+    }
 
-      try {
-        const cloudSafeAvatarJson = JSON.stringify(stripLocalSkinFromAvatar(loadedProfile.avatar));
-        const accountData: AccountRecord & { avatarJson: string } = {
+    try {
+      await setDoc(
+        doc(db, 'accounts', profileId),
+        {
           username: loadedProfile.name,
           usernameLower: loadedProfile.name.toLowerCase(),
-          passwordHash: '',
           profileId,
-          provider: existingProvider || 'novaid',
+          ...(linkedAccountData?.provider ? {} : { provider: 'novaid' }),
           novaidUsername: cleanedNovaUsername,
           novaidUsernameLower: novaidLower,
           novaidDisplayName: novaUser.displayName || cleanedNovaUsername,
           novaidGrantId: novaUser.grantId,
-          avatarJson: cloudSafeAvatarJson,
-          createdAt: now,
+          avatarJson: JSON.stringify(stripLocalSkinFromAvatar(loadedProfile.avatar)),
           updatedAt: now,
-        };
-        await Promise.all([
-          setDoc(doc(db, 'profiles', profileId), {
-            id: profileId,
-            name: loadedProfile.name,
-            nameLower: loadedProfile.name.toLowerCase(),
-            avatarJson: cloudSafeAvatarJson,
-            isPublic: true,
-            mapsCleared: 0,
-            mapsCreated: 0,
-            partiesPlayed: 0,
-            partiesWon: 0,
-            addonsCreated: 0,
-            createdAt: now,
-            updatedAt: now,
-          }),
-          setDoc(doc(db, 'accounts', profileId), accountData, { merge: true }),
-        ]);
-      } catch (err) {
-        handleFirestoreError(err, OperationType.CREATE, `profiles/${profileId}`);
-      }
-    } else {
-      try {
-        await setDoc(
-          doc(db, 'accounts', profileId),
-          {
-            username: loadedProfile.name,
-            usernameLower: loadedProfile.name.toLowerCase(),
-            profileId,
-            ...(existingProvider ? {} : { provider: 'novaid' }),
-            novaidUsername: cleanedNovaUsername,
-            novaidUsernameLower: novaidLower,
-            novaidDisplayName: novaUser.displayName || cleanedNovaUsername,
-            novaidGrantId: novaUser.grantId,
-            avatarJson: JSON.stringify(stripLocalSkinFromAvatar(loadedProfile.avatar)),
-            updatedAt: now,
-          },
-          { merge: true }
-        );
-      } catch (err) {
-        handleFirestoreError(err, OperationType.UPDATE, `accounts/${profileId}`);
-      }
+        },
+        { merge: true }
+      );
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, `accounts/${profileId}`);
     }
 
-    localStorage.setItem('cag_party_player_id', profileId);
-    localStorage.setItem('cag_my_creator_id', profileId);
-    localStorage.setItem('cag_player_profile', JSON.stringify(loadedProfile));
-    localStorage.setItem('cag_player_avatar', JSON.stringify(loadedProfile.avatar));
-
-    saveStoredAuthSession({
-      username: loadedProfile.name,
-      profileId,
-      hasPassword: true,
-      authenticated: true,
-      authProvider: 'novaid',
-    });
-
-    onProgress?.(82, 'Syncing maps, pets & coins...');
-    await Promise.all([
-      import('./mapStorage')
-        .then(({ syncUserOwnedMapsFromCloud }) => syncUserOwnedMapsFromCloud(profileId, loadedProfile!.name))
-        .catch(() => []),
-      import('./petService')
-        .then(({ syncPetWalletFromCloud }) => syncPetWalletFromCloud())
-        .catch(() => null),
-    ]);
-
-    window.dispatchEvent(new CustomEvent('cag_profile_update'));
-    window.dispatchEvent(new CustomEvent('cag_auth_changed'));
-    onProgress?.(100, 'Signed in with NovaID!');
-
-    return { success: true, profile: loadedProfile };
+    return finalizeNovaIdSignInSession(profileId, loadedProfile, onProgress);
   } catch (err) {
     return {
       success: false,
       error: err instanceof Error ? err.message : 'NovaID sign-in failed. Please try again.',
+    };
+  }
+}
+
+export async function createCubioAccountWithNovaId(
+  novaUser: NovaIdUserInfo,
+  usernameInput: string,
+  onProgress?: AuthProgressCallback
+): Promise<{
+  success: boolean;
+  profile?: PlayerProfile;
+  error?: string;
+}> {
+  const cleanedNovaUsername = novaUser.username.trim();
+  if (!cleanedNovaUsername) {
+    return { success: false, error: 'NovaID did not return a username.' };
+  }
+
+  const trimmedUser = usernameInput.trim();
+  const usernameErr = validateNewUsername(trimmedUser);
+  if (usernameErr) {
+    return { success: false, error: usernameErr };
+  }
+
+  try {
+    onProgress?.(20, 'Checking NovaID link...');
+    const alreadyLinked = await resolveExistingLinkedNovaIdAccount(cleanedNovaUsername);
+    if (alreadyLinked) {
+      const existingResult = await signInWithNovaIdUser(novaUser, onProgress);
+      if (existingResult.success && existingResult.profile) {
+        return { success: true, profile: existingResult.profile };
+      }
+      return { success: false, error: existingResult.error || 'Could not load linked Cubio account.' };
+    }
+
+    onProgress?.(40, 'Checking Cubio name availability...');
+    const existingAccount = await resolveAccountRecord(trimmedUser);
+    if (existingAccount) {
+      return {
+        success: false,
+        error: 'That Cubio name is already taken. Please pick another name.',
+      };
+    }
+
+    onProgress?.(65, 'Creating your Cubio account...');
+    const newProfileId = `ply_${Date.now()}_${Math.random().toString(36).substring(2, 9)}`;
+    const now = new Date().toISOString();
+    const novaidLower = cleanedNovaUsername.toLowerCase();
+
+    const cleanAvatar: AvatarConfig = stripLocalSkinFromAvatar({
+      name: trimmedUser,
+      color: '#ffffff',
+      eyeStyle: 'normal',
+      hat: 'none',
+      trail: 'none',
+    });
+    const cloudSafeAvatarJson = JSON.stringify(cleanAvatar);
+
+    const newProfile: PlayerProfile = {
+      id: newProfileId,
+      name: trimmedUser,
+      avatar: attachLocalSkinToAvatar(cleanAvatar),
+      isPublic: true,
+      mapsCleared: 0,
+      mapsCreated: 0,
+      partiesPlayed: 0,
+      partiesWon: 0,
+      addonsCreated: 0,
+      updatedAt: now,
+    };
+
+    const accountData: AccountRecord & { avatarJson: string } = {
+      username: trimmedUser,
+      usernameLower: trimmedUser.toLowerCase(),
+      passwordHash: '',
+      profileId: newProfileId,
+      provider: 'novaid',
+      novaidUsername: cleanedNovaUsername,
+      novaidUsernameLower: novaidLower,
+      novaidDisplayName: novaUser.displayName || cleanedNovaUsername,
+      novaidGrantId: novaUser.grantId,
+      novaidLinkedAt: now,
+      avatarJson: cloudSafeAvatarJson,
+      createdAt: now,
+      updatedAt: now,
+    };
+
+    try {
+      await Promise.all([
+        setDoc(doc(db, 'profiles', newProfileId), {
+          id: newProfileId,
+          name: trimmedUser,
+          nameLower: trimmedUser.toLowerCase(),
+          avatarJson: cloudSafeAvatarJson,
+          isPublic: true,
+          mapsCleared: 0,
+          mapsCreated: 0,
+          partiesPlayed: 0,
+          partiesWon: 0,
+          addonsCreated: 0,
+          createdAt: now,
+          updatedAt: now,
+        }),
+        setDoc(doc(db, 'accounts', newProfileId), accountData),
+      ]);
+    } catch (err) {
+      handleFirestoreError(err, OperationType.CREATE, `profiles/${newProfileId}`);
+    }
+
+    return finalizeNovaIdSignInSession(
+      newProfileId,
+      newProfile,
+      onProgress,
+      'Cubio account created!'
+    );
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to create Cubio account with NovaID.',
     };
   }
 }
@@ -2700,6 +2935,9 @@ let inFlightNovaIdCompletion: Promise<{
   handled: boolean;
   success?: boolean;
   linked?: boolean;
+  needsAccountSetup?: boolean;
+  suggestedUsername?: string;
+  novaUser?: NovaIdUserInfo;
   profile?: PlayerProfile;
   error?: string;
 }> | null = null;
@@ -2708,6 +2946,9 @@ export function completePendingNovaIdCallback(): Promise<{
   handled: boolean;
   success?: boolean;
   linked?: boolean;
+  needsAccountSetup?: boolean;
+  suggestedUsername?: string;
+  novaUser?: NovaIdUserInfo;
   profile?: PlayerProfile;
   error?: string;
 }> {
@@ -2804,6 +3045,17 @@ export function completePendingNovaIdCallback(): Promise<{
     const signedIn = await signInWithNovaIdUser(verifiedUser);
     if (signedIn.success) {
       return { handled: true, success: true, profile: signedIn.profile };
+    }
+
+    if (signedIn.needsAccountSetup) {
+      setPendingNovaIdSetup(verifiedUser);
+      return {
+        handled: true,
+        success: false,
+        needsAccountSetup: true,
+        novaUser: verifiedUser,
+        suggestedUsername: signedIn.suggestedUsername,
+      };
     }
 
     const errMsg = signedIn.error || 'NovaID sign-in could not be completed.';

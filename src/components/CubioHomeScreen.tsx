@@ -1016,12 +1016,12 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       >
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2.5 rounded-2xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 px-3.5 py-2 shadow-sm">
-            <div className="w-8 h-8 rounded-xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/60 dark:border-white/20 flex items-center justify-center text-[#b34d00] dark:text-[#ffae52]">
-              <Layers className="w-4 h-4" />
+            <div className="w-9 h-9 rounded-xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/60 dark:border-white/20 flex items-center justify-center pt-1.5 shrink-0">
+              <AvatarRenderer avatar={cubioAvatar} size={22} />
             </div>
             <div className="text-left">
               <div className="text-base font-bold tracking-tight leading-tight">
-                CubioWorkshop
+                Cubio
               </div>
               <p className="text-[11px] font-medium opacity-70 hidden sm:block">
                 Play, Create &amp; Daily Cloud Maps
