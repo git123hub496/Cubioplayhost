@@ -46,7 +46,13 @@ import {
   Gauge,
   Cpu,
   Gamepad2,
+  Infinity as InfinityIcon,
 } from 'lucide-react';
+import {
+  EndlessRunSession,
+  EndlessRunSummary,
+  appendNextEndlessChunk,
+} from '../services/endlessModeService';
 import { PetDefinition } from '../types';
 import { addCoinsToWallet, getEquippedPetInstances } from '../services/petService';
 import { drawPetOnCanvas } from '../services/petRenderer';
@@ -315,6 +321,10 @@ interface GameCanvasProps {
   compactSplitHud?: boolean;
   disableEscapeExit?: boolean;
   disableKShortcut?: boolean;
+  endlessConfig?: {
+    session: EndlessRunSession;
+    onEndRun: (summary: EndlessRunSummary) => void;
+  } | null;
 }
 
 interface Particle {
@@ -1821,15 +1831,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   compactSplitHud = false,
   disableEscapeExit = false,
   disableKShortcut = false,
+  endlessConfig = null,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const timerDisplayRef = useRef<HTMLSpanElement | null>(null);
   const localResetRef = useRef<(() => void) | null>(null);
+  const endlessFinishRef = useRef<(() => void) | null>(null);
 
   const myId = getPartyPlayerId();
   const isHost = party ? party.hostId === myId : false;
 
   // Stable refs for callbacks and current values so game loop does not restart on parent re-renders
+  const endlessConfigRef = useRef(endlessConfig);
+  endlessConfigRef.current = endlessConfig;
+  const [endlessHudState, setEndlessHudState] = useState<{
+    mapsCleared: number;
+    currentMapNumber: number;
+    currentMapTitle: string;
+    totalMapsLoaded: number;
+  }>(() => ({
+    mapsCleared: 0,
+    currentMapNumber: 1,
+    currentMapTitle: endlessConfig?.session.chunks[0]?.sourceTitle || map.title || 'Endless Run',
+    totalMapsLoaded: endlessConfig?.session.chunks.length || 1,
+  }));
   const onVictoryRef = useRef(onVictory);
   onVictoryRef.current = onVictory;
   const onExitRef = useRef(onExit);
@@ -2797,7 +2822,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const customParticleType =
       baseParticlePal.particleType !== 'none'
         ? baseParticlePal.particleType
-        : hasZoneParticles
+        : hasZoneParticles || Boolean(endlessConfigRef.current)
         ? 'snow'
         : 'none';
     const autumnLeafColors = ['#f97316', '#d97706', '#dc2626', '#eab308', '#b45309'];
@@ -3362,6 +3387,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let pauseStartedAt: number | null = null;
     let lastTime: number | null = null;
     let currentDeaths = 0;
+    let maxPlayerX = initialSpawnX;
+    let lastEndlessChunkIdx = 0;
+    let lastEndlessLoadedCount = endlessConfigRef.current?.session.chunks.length || 0;
+    let endlessEnded = false;
     let gameCleared = false;
     let paperVictorySketch: { active: boolean; startMs: number; durationMs: number } = {
       active: false,
@@ -3372,6 +3401,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let respawnGraceTimer = 0;
     const spawnCampingKills = new Map<string, number>();
     const permanentlyClearedSpawnKillers = new Set<string>();
+
+    endlessFinishRef.current = () => {
+      if (endlessEnded) return;
+      const cfg = endlessConfigRef.current;
+      if (!cfg) return;
+      endlessEnded = true;
+      musicPlayer.stop();
+      const nowPerf = performance.now();
+      const elapsedMs = Math.max(
+        0,
+        Math.floor((pauseStartedAt !== null ? pauseStartedAt : nowPerf) - startTime)
+      );
+      const chunks = cfg.session.chunks || [];
+      const activeIdx = Math.min(Math.max(0, lastEndlessChunkIdx), Math.max(0, chunks.length - 1));
+      const mapsSeen = chunks
+        .slice(0, activeIdx + 1)
+        .map((c) => c.sourceTitle)
+        .filter(Boolean);
+      cfg.onEndRun({
+        runId: cfg.session.runId,
+        mapsCleared: activeIdx,
+        mapsSeen,
+        coinsCollected: collectedCoins.size,
+        deaths: currentDeaths,
+        elapsedMs,
+        distancePx: Math.max(0, Math.round(maxPlayerX - initialSpawnX)),
+      });
+    };
 
     let gravityDir: 1 | -1 = 1;
     let gravityFlipCooldown = 0;
@@ -5319,6 +5376,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const update = (dt: number) => {
       if (gameCleared || showConsolePauseMenuRef.current) return;
 
+      const beatSec = Math.max(0, (performance.now() - startTime) * 0.001);
+
       if (shieldTimer > 0) {
         shieldTimer = Math.max(0, shieldTimer - dt);
       }
@@ -6463,7 +6522,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               ) {
                 const ch = elem.portalChannel || 'A';
                 const sameCh = elements.filter(
-                  (pl) => pl.type === 'portal' && !hiddenElementIds.has(pl.id) && (pl.portalChannel || 'A') === ch
+                  (pl) =>
+                    pl.type === 'portal' &&
+                    !hiddenElementIds.has(pl.id) &&
+                    (pl.portalChannel || 'A') === ch &&
+                    (!elem.portalScopeId || pl.portalScopeId === elem.portalScopeId)
                 );
                 if (sameCh.length >= 2) {
                   const idx = sameCh.findIndex((pl) => pl.id === elem.id);
@@ -6618,8 +6681,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
       }
-
-      const beatSec = Math.max(0, (performance.now() - startTime) * 0.001);
 
       // Horizontal Movement Physics (Keyboard / Mobile Joystick + Controller Joysticks + Ice / Slime / Water / Boost Momentum + Plugin Speed Scale)
       const accel = (inWater ? 0.45 : touchingSlime ? 0.36 : standingOnIce ? 0.24 : 0.85) * Math.max(0.7, speedScale);
@@ -7875,7 +7936,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ) {
             const channel = elem.portalChannel || 'A';
             const sameChannel = elements.filter(
-              (p) => p.type === 'portal' && !hiddenElementIds.has(p.id) && (p.portalChannel || 'A') === channel
+              (p) =>
+                p.type === 'portal' &&
+                !hiddenElementIds.has(p.id) &&
+                (p.portalChannel || 'A') === channel &&
+                (!elem.portalScopeId || p.portalScopeId === elem.portalScopeId)
             );
             if (sameChannel.length >= 2) {
               const currentIdx = sameChannel.findIndex((p) => p.id === elem.id);
@@ -9197,7 +9262,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   sim.y + pH > elem.y
                 ) {
                   const ch = elem.portalChannel || 'A';
-                  const sameCh = elements.filter((pl) => pl.type === 'portal' && !hiddenElementIds.has(pl.id) && (pl.portalChannel || 'A') === ch);
+                  const sameCh = elements.filter(
+                    (pl) =>
+                      pl.type === 'portal' &&
+                      !hiddenElementIds.has(pl.id) &&
+                      (pl.portalChannel || 'A') === ch &&
+                      (!elem.portalScopeId || pl.portalScopeId === elem.portalScopeId)
+                  );
                   if (sameCh.length >= 2) {
                     const idx = sameCh.findIndex((pl) => pl.id === elem.id);
                     const tgt = sameCh[(idx + 1) % sameCh.length];
@@ -11345,6 +11416,62 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               pet.recoverTimerMs = 4000;
               spawnDeathParticles(pcx, pcy, pet.definition.primaryColor || '#f87171');
             }
+          }
+        }
+      }
+
+      // Endless Mode Infinite Math Map Stitching ahead of player
+      const activeEndlessCfg = endlessConfigRef.current;
+      if (activeEndlessCfg && !endlessEnded) {
+        if (player.x > maxPlayerX) {
+          maxPlayerX = player.x;
+        }
+        const sess = activeEndlessCfg.session;
+        let safetyAppendCount = 0;
+        let appendedAny = false;
+        while (player.x > sess.currentContentMaxX - 1800 && safetyAppendCount < 2) {
+          safetyAppendCount++;
+          const appended = appendNextEndlessChunk(sess);
+          for (const el of appended.addedElements) {
+            upsertRuntimeElement(el);
+          }
+          if (appended.addedThemeZones.length > 0) {
+            const mergedZones = [...(liveMap.themeZones || []), ...appended.addedThemeZones].sort(
+              (a, b) => a.x - b.x
+            );
+            liveMap = {
+              ...liveMap,
+              themeZones: mergedZones,
+            };
+          }
+          appendedAny = true;
+        }
+        if (appendedAny) {
+          finalizeLiveMapSync();
+        }
+
+        // Determine which stitched map segment the player is currently inside
+        let activeIdx = lastEndlessChunkIdx;
+        for (let ci = sess.chunks.length - 1; ci >= 0; ci--) {
+          if (player.x >= sess.chunks[ci].startX - 40) {
+            activeIdx = ci;
+            break;
+          }
+        }
+        if (
+          activeIdx !== lastEndlessChunkIdx ||
+          sess.chunks.length !== lastEndlessLoadedCount
+        ) {
+          lastEndlessChunkIdx = activeIdx;
+          lastEndlessLoadedCount = sess.chunks.length;
+          const activeChunk = sess.chunks[activeIdx];
+          if (activeChunk) {
+            setEndlessHudState({
+              mapsCleared: activeIdx,
+              currentMapNumber: activeIdx + 1,
+              currentMapTitle: activeChunk.sourceTitle,
+              totalMapsLoaded: sess.chunks.length,
+            });
           }
         }
       }
@@ -14838,8 +14965,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             </span>
           )}
           {!compactSplitHud && (
-            <span className="px-3.5 py-1.5 rounded-2xl backdrop-blur-2xl bg-slate-950/25 border border-white/25 text-white font-bold text-sm tracking-wide shadow-2xl [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]">
-              {liveHudMap.title}
+            <span className="px-3.5 py-1.5 rounded-2xl backdrop-blur-2xl bg-slate-950/25 border border-white/25 text-white font-bold text-sm tracking-wide shadow-2xl [text-shadow:0_1px_2px_rgba(0,0,0,0.4)] flex items-center gap-2">
+              {endlessConfig && (
+                <InfinityIcon className="w-4 h-4 text-emerald-300 shrink-0" />
+              )}
+              <span>
+                {endlessConfig
+                  ? `Endless #${endlessHudState.currentMapNumber} · ${endlessHudState.currentMapTitle}`
+                  : liveHudMap.title}
+              </span>
+            </span>
+          )}
+          {endlessConfig && !compactSplitHud && (
+            <span className="px-2.5 py-1 rounded-2xl backdrop-blur-2xl bg-white/10 border border-white/25 text-white text-xs font-extrabold tracking-wide shadow-2xl [text-shadow:0_1px_2px_rgba(0,0,0,0.4)] tabular-nums">
+              Stitched: {endlessHudState.mapsCleared} cleared
             </span>
           )}
           {activeGameMode !== 'classic' && (
@@ -15104,11 +15243,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         </div>
 
         {/* Coins if any */}
-        {totalCoins > 0 && (
+        {(totalCoins > 0 || Boolean(endlessConfig)) && (
           <div className="px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-slate-950/25 border border-white/25 text-yellow-200 font-mono font-bold text-xs sm:text-sm shadow-2xl flex items-center gap-1.5 tabular-nums [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]">
             <CircleDollarSign className="w-3.5 h-3.5 text-yellow-300" />
             <span>
-              {coinsCollected} / {totalCoins}
+              {endlessConfig ? coinsCollected : `${coinsCollected} / ${totalCoins}`}
             </span>
           </div>
         )}
@@ -15215,6 +15354,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             className="p-2 rounded-2xl backdrop-blur-2xl bg-slate-950/25 hover:bg-white/20 text-white/90 hover:text-white border border-white/25 shadow-2xl transition cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
+          </button>
+        )}
+
+        {/* End Endless Run Button */}
+        {!compactSplitHud && endlessConfig && (
+          <button
+            type="button"
+            onClick={() => {
+              sounds.playClick();
+              endlessFinishRef.current?.();
+            }}
+            title="End Endless Run & Claim Summary"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-rose-500/30 hover:bg-rose-500/45 text-white font-bold text-xs sm:text-sm border border-rose-300/45 shadow-2xl transition cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]"
+          >
+            <Flag className="w-3.5 h-3.5 text-rose-200" />
+            <span>End Run</span>
           </button>
         )}
 
@@ -16275,7 +16430,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                       </div>
                     </button>
 
-                    {!isVerificationMode && !party && onPlayAnother && (
+                    {!isVerificationMode && !party && !endlessConfig && onPlayAnother && (
                       <button
                         type="button"
                         onClick={() => {
@@ -16289,6 +16444,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         <div>
                           <div className="text-sm sm:text-base font-black">Play Another</div>
                           <div className="text-[11px] text-slate-300">Load a random map</div>
+                        </div>
+                      </button>
+                    )}
+
+                    {endlessConfig && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setShowConsolePauseMenu(false);
+                          endlessFinishRef.current?.();
+                        }}
+                        className="p-4 rounded-2xl backdrop-blur-xl bg-emerald-500/22 hover:bg-emerald-500/34 border border-emerald-300/45 text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px]"
+                      >
+                        <Flag className="w-5 h-5 text-emerald-200" />
+                        <div>
+                          <div className="text-sm sm:text-base font-black">Finish Endless Run</div>
+                          <div className="text-[11px] text-emerald-100/85">Save stats &amp; exit run</div>
                         </div>
                       </button>
                     )}
@@ -16337,14 +16510,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                       onClick={() => {
                         sounds.playClick();
                         setShowConsolePauseMenu(false);
-                        onExit();
+                        if (endlessConfig) {
+                          endlessFinishRef.current?.();
+                        } else {
+                          onExit();
+                        }
                       }}
                       className="p-4 rounded-2xl backdrop-blur-xl bg-rose-600/28 hover:bg-rose-600/42 border border-rose-400/45 text-left flex flex-col justify-between gap-2.5 shadow-lg transition cursor-pointer min-h-[100px]"
                     >
                       <LogOut className="w-5 h-5 text-rose-200" />
                       <div>
-                        <div className="text-sm sm:text-base font-black">Exit</div>
-                        <div className="text-[11px] text-rose-100/85">Back to main screen</div>
+                        <div className="text-sm sm:text-base font-black">{endlessConfig ? 'End Run' : 'Exit'}</div>
+                        <div className="text-[11px] text-rose-100/85">
+                          {endlessConfig ? 'Finish & view Endless summary' : 'Back to main screen'}
+                        </div>
                       </div>
                     </button>
                   </div>

@@ -60,7 +60,11 @@ import {
   getRotatingShopShelves,
   ShopCosmeticItem,
 } from '../services/cosmeticShopService';
-import { getMyProfile, saveMyProfile } from '../services/profileService';
+import {
+  beginLocalAvatarEdit,
+  getMyProfile,
+  saveMyProfile,
+} from '../services/profileService';
 import { sounds } from '../services/sound';
 
 interface PetsViewProps {
@@ -267,6 +271,7 @@ export const PetsView: React.FC<PetsViewProps> = ({
 
   const handleEquipShopCosmetic = async (item: ShopCosmeticItem) => {
     sounds.playClick();
+    beginLocalAvatarEdit();
     const updatedAvatar: AvatarConfig =
       item.kind === 'hat'
         ? { ...avatar, hat: item.cosmeticKey, customHatImg: undefined }

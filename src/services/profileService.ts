@@ -3,6 +3,7 @@ import {
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   query,
   setDoc,
   where,
@@ -15,11 +16,44 @@ import {
   saveLocalCubeSkin,
   stripLocalSkinFromAvatar,
 } from './avatarStyle';
+import {
+  CLIENT_WRITER_ID,
+  clearAvatarLocalDirty,
+  getLastSyncedAvatarWriter,
+  isAvatarLocalDirty,
+  markAvatarLocalDirty,
+  nextMonotonicTimestamp,
+  setLastSyncedAvatarMeta,
+} from './syncClientState';
 
 const PROFILE_STORAGE_KEY = 'cag_player_profile';
 const AVATAR_STORAGE_KEY = 'cag_player_avatar';
 const AUTH_STORAGE_KEY = 'cag_account_auth';
 const CREATOR_ID_KEY = 'cag_my_creator_id';
+
+const avatarMutationEpochByProfile = new Map<string, number>();
+
+function getAvatarEpoch(profileId: string): number {
+  return avatarMutationEpochByProfile.get(profileId) || 0;
+}
+
+export function beginLocalAvatarEdit(profileId?: string): string {
+  const pid = profileId || resolvePersistentProfileId();
+  avatarMutationEpochByProfile.set(pid, getAvatarEpoch(pid) + 1);
+  markAvatarLocalDirty(pid);
+  return nextMonotonicTimestamp(getStoredProfileAvatarUpdatedAt());
+}
+
+function getStoredProfileAvatarUpdatedAt(): string {
+  try {
+    const raw = localStorage.getItem(PROFILE_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      return String(parsed?.avatarUpdatedAt || parsed?.updatedAt || '');
+    }
+  } catch {}
+  return '';
+}
 
 const DEFAULT_AVATAR: AvatarConfig = {
   name: 'Player',
@@ -138,6 +172,7 @@ export function getMyProfile(): PlayerProfile {
         addonsCreated: Number(parsed.addonsCreated || 0),
         cubiomas2026Completed: Boolean(parsed.cubiomas2026Completed),
         ...(isLocal ? { isLocalAccount: true } : {}),
+        avatarUpdatedAt: String(parsed.avatarUpdatedAt || parsed.updatedAt || ''),
         updatedAt: String(parsed.updatedAt || new Date().toISOString()),
       };
     }
@@ -167,17 +202,33 @@ export async function saveMyProfile(
   avatarOverride?: AvatarConfig
 ): Promise<PlayerProfile> {
   const current = getMyProfile();
+  const targetId = updates.id || current.id;
+  const isAvatarChange =
+    avatarOverride !== undefined ||
+    updates.avatar !== undefined ||
+    updates.name !== undefined ||
+    !current.avatarUpdatedAt;
+
+  const startEpoch = isAvatarChange
+    ? (avatarMutationEpochByProfile.set(targetId, getAvatarEpoch(targetId) + 1),
+      getAvatarEpoch(targetId))
+    : getAvatarEpoch(targetId);
+  if (isAvatarChange && !updates.isLocalAccount) {
+    markAvatarLocalDirty(targetId);
+  }
+
   const rawNextAvatar: AvatarConfig = {
     ...DEFAULT_AVATAR,
     ...(avatarOverride || updates.avatar || current.avatar),
   };
 
-  const resolvedName = (
-    (updates.name !== undefined ? updates.name : undefined) ??
-    (avatarOverride?.name?.trim() ? avatarOverride.name : undefined) ??
-    current.name ??
-    'Player'
-  ).trim() || 'Player';
+  const resolvedName =
+    (
+      (updates.name !== undefined ? updates.name : undefined) ??
+      (avatarOverride?.name?.trim() ? avatarOverride.name : undefined) ??
+      current.name ??
+      'Player'
+    ).trim() || 'Player';
 
   const nextAvatar: AvatarConfig = {
     ...rawNextAvatar,
@@ -186,18 +237,31 @@ export async function saveMyProfile(
 
   const isLocal = Boolean(
     updates.isLocalAccount === true ||
-      (updates.isLocalAccount !== false && (current.isLocalAccount || isStoredLocalAccountFlag() || (updates.id || current.id).startsWith('loc_')))
+      (updates.isLocalAccount !== false &&
+        (current.isLocalAccount ||
+          isStoredLocalAccountFlag() ||
+          targetId.startsWith('loc_')))
   );
+
+  const nowIso = nextMonotonicTimestamp(current.updatedAt);
+  const avatarUpdatedAt = isAvatarChange
+    ? nextMonotonicTimestamp(current.avatarUpdatedAt || current.updatedAt)
+    : current.avatarUpdatedAt || nowIso;
 
   const updated: PlayerProfile = {
     ...current,
     ...updates,
-    id: updates.id || current.id,
+    id: targetId,
     name: resolvedName,
     avatar: nextAvatar,
-    isPublic: isLocal ? false : (updates.isPublic !== undefined ? Boolean(updates.isPublic) : current.isPublic),
+    isPublic: isLocal
+      ? false
+      : updates.isPublic !== undefined
+      ? Boolean(updates.isPublic)
+      : current.isPublic,
     ...(isLocal ? { isLocalAccount: true } : { isLocalAccount: false }),
-    updatedAt: new Date().toISOString(),
+    avatarUpdatedAt,
+    updatedAt: nowIso,
   };
 
   try {
@@ -210,6 +274,7 @@ export async function saveMyProfile(
   } catch {}
 
   if (isLocal) {
+    clearAvatarLocalDirty(targetId);
     return updated;
   }
 
@@ -230,6 +295,12 @@ export async function saveMyProfile(
         partiesWon: Number(updated.partiesWon || 0),
         addonsCreated: Number(updated.addonsCreated || 0),
         cubiomas2026Completed: Boolean(updated.cubiomas2026Completed),
+        ...(isAvatarChange
+          ? {
+              avatarUpdatedAt,
+              avatarWriterId: CLIENT_WRITER_ID,
+            }
+          : {}),
         updatedAt: updated.updatedAt,
       },
       { merge: true }
@@ -242,6 +313,12 @@ export async function saveMyProfile(
         username: resolvedName,
         profileId: updated.id,
         avatarJson,
+        ...(isAvatarChange
+          ? {
+              avatarUpdatedAt,
+              avatarWriterId: CLIENT_WRITER_ID,
+            }
+          : {}),
         updatedAt: updated.updatedAt,
       },
       { merge: true }
@@ -263,11 +340,21 @@ export async function saveMyProfile(
             username: resolvedName,
             profileId: updated.id,
             avatarJson,
+            ...(isAvatarChange ? { avatarUpdatedAt, avatarWriterId: CLIENT_WRITER_ID } : {}),
             updatedAt: updated.updatedAt,
           },
           { merge: true }
         );
       }
+    }
+
+    if (isAvatarChange && getAvatarEpoch(targetId) === startEpoch) {
+      clearAvatarLocalDirty(targetId);
+      setLastSyncedAvatarMeta(
+        targetId,
+        Date.parse(avatarUpdatedAt) || Date.now(),
+        CLIENT_WRITER_ID
+      );
     }
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
@@ -404,34 +491,176 @@ export async function fetchPublicProfile(
   }
 }
 
+export function applyCloudProfileDataToLocal(
+  profileId: string,
+  data: Record<string, any>
+): { profile: PlayerProfile; changed: boolean } {
+  const current = getMyProfile();
+  if (!profileId || current.id !== profileId) {
+    return { profile: current, changed: false };
+  }
+
+  const resolvedName = String(data.name || current.name || 'Player').trim() || 'Player';
+  let cloudAvatarParsed: AvatarConfig = { ...DEFAULT_AVATAR, name: resolvedName };
+  const hasCloudAvatarJson = typeof data.avatarJson === 'string' && data.avatarJson.trim().length > 0;
+  if (hasCloudAvatarJson) {
+    try {
+      cloudAvatarParsed = {
+        ...DEFAULT_AVATAR,
+        ...JSON.parse(data.avatarJson),
+      };
+    } catch {}
+  }
+  const cloudAvatar = attachLocalSkinToAvatar({
+    ...stripLocalSkinFromAvatar(cloudAvatarParsed),
+    name: cloudAvatarParsed.name || resolvedName,
+  });
+
+  const cloudAvatarUpdatedAt = String(data.avatarUpdatedAt || data.updatedAt || '');
+  const cloudAvatarTime = Date.parse(cloudAvatarUpdatedAt) || 0;
+  const localAvatarTime = Date.parse(current.avatarUpdatedAt || current.updatedAt || '') || 0;
+  const cloudWriterId = String(data.avatarWriterId || '');
+  const localDirty = isAvatarLocalDirty(profileId);
+  const lastWriter = getLastSyncedAvatarWriter(profileId);
+
+  const cloudAvatarStrippedJson = hasCloudAvatarJson
+    ? JSON.stringify(stripLocalSkinFromAvatar(cloudAvatar))
+    : '';
+  const localAvatarStrippedJson = JSON.stringify(stripLocalSkinFromAvatar(current.avatar));
+  const avatarDiffers = Boolean(
+    hasCloudAvatarJson && cloudAvatarStrippedJson !== localAvatarStrippedJson
+  );
+
+  const remoteWriterUpdated =
+    Boolean(cloudWriterId) &&
+    cloudWriterId !== CLIENT_WRITER_ID &&
+    cloudWriterId !== lastWriter;
+
+  const shouldAdoptCloudAvatar =
+    hasCloudAvatarJson &&
+    ((!localDirty &&
+      (cloudAvatarTime > localAvatarTime || (remoteWriterUpdated && avatarDiffers))) ||
+      cloudAvatarTime > localAvatarTime + 1500);
+
+  const nextAvatarUpdatedAt = shouldAdoptCloudAvatar
+    ? cloudAvatarUpdatedAt || current.avatarUpdatedAt || new Date().toISOString()
+    : current.avatarUpdatedAt || cloudAvatarUpdatedAt;
+
+  const merged: PlayerProfile = {
+    ...current,
+    id: profileId,
+    name: shouldAdoptCloudAvatar ? resolvedName : current.name,
+    avatar: shouldAdoptCloudAvatar ? cloudAvatar : current.avatar,
+    isPublic: data.isPublic !== undefined ? Boolean(data.isPublic) : current.isPublic,
+    mapsCleared: Math.max(current.mapsCleared || 0, Number(data.mapsCleared || 0)),
+    mapsCreated: Math.max(current.mapsCreated || 0, Number(data.mapsCreated || 0)),
+    partiesPlayed: Math.max(current.partiesPlayed || 0, Number(data.partiesPlayed || 0)),
+    partiesWon: Math.max(current.partiesWon || 0, Number(data.partiesWon || 0)),
+    addonsCreated: Math.max(current.addonsCreated || 0, Number(data.addonsCreated || 0)),
+    cubiomas2026Completed: Boolean(
+      current.cubiomas2026Completed || data.cubiomas2026Completed
+    ),
+    isLocalAccount: false,
+    avatarUpdatedAt: nextAvatarUpdatedAt,
+    updatedAt:
+      cloudAvatarTime > (Date.parse(current.updatedAt || '') || 0)
+        ? String(data.updatedAt || current.updatedAt)
+        : current.updatedAt,
+  };
+
+  const didChange =
+    shouldAdoptCloudAvatar ||
+    merged.mapsCleared !== current.mapsCleared ||
+    merged.mapsCreated !== current.mapsCreated ||
+    merged.partiesPlayed !== current.partiesPlayed ||
+    merged.partiesWon !== current.partiesWon ||
+    merged.addonsCreated !== current.addonsCreated ||
+    merged.cubiomas2026Completed !== current.cubiomas2026Completed;
+
+  if (shouldAdoptCloudAvatar) {
+    clearAvatarLocalDirty(profileId);
+    setLastSyncedAvatarMeta(
+      profileId,
+      cloudAvatarTime || Date.now(),
+      cloudWriterId || undefined
+    );
+  }
+
+  if (didChange) {
+    try {
+      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(merged));
+      localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(merged.avatar));
+      window.dispatchEvent(new CustomEvent('cag_profile_update'));
+    } catch {}
+  }
+
+  return { profile: merged, changed: didChange };
+}
+
 export async function syncMyProfileFromCloud(): Promise<PlayerProfile> {
   const current = getMyProfile();
   if (current.isLocalAccount || isStoredLocalAccountFlag() || current.id.startsWith('loc_')) {
     return current;
   }
+  const startEpoch = getAvatarEpoch(current.id);
   try {
     const snap = await getDoc(doc(db, 'profiles', current.id));
+    if (getAvatarEpoch(current.id) !== startEpoch) {
+      return getMyProfile();
+    }
     if (snap.exists()) {
-      const cloud = hydrateProfileDoc(current.id, snap.data());
-      if (snap.data().isPublic !== false) {
-        const merged: PlayerProfile = {
-          ...cloud,
-          mapsCleared: Math.max(current.mapsCleared || 0, cloud.mapsCleared || 0),
-          mapsCreated: Math.max(current.mapsCreated || 0, cloud.mapsCreated || 0),
-          partiesPlayed: Math.max(current.partiesPlayed || 0, cloud.partiesPlayed || 0),
-          partiesWon: Math.max(current.partiesWon || 0, cloud.partiesWon || 0),
-          addonsCreated: Math.max(current.addonsCreated || 0, cloud.addonsCreated || 0),
-          cubiomas2026Completed: Boolean(current.cubiomas2026Completed || cloud.cubiomas2026Completed),
-        };
-        try {
-          localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(merged));
-          localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(merged.avatar));
-        } catch {}
-        return merged;
+      const data = snap.data();
+      const { profile: applied } = applyCloudProfileDataToLocal(current.id, data);
+      if (isAvatarLocalDirty(current.id)) {
+        const localTime = Date.parse(applied.avatarUpdatedAt || applied.updatedAt || '') || 0;
+        const cloudTime = Date.parse(String(data.avatarUpdatedAt || data.updatedAt || '')) || 0;
+        if (localTime >= cloudTime) {
+          await saveMyProfile({ name: applied.name }, applied.avatar);
+        }
+      }
+      return getMyProfile();
+    }
+
+    // Fallback to accounts/{profileId} if profile doc missing
+    const accSnap = await getDoc(doc(db, 'accounts', current.id)).catch(() => null);
+    if (accSnap && accSnap.exists()) {
+      const accData = accSnap.data();
+      if (typeof accData.avatarJson === 'string' && !isAvatarLocalDirty(current.id)) {
+        applyCloudProfileDataToLocal(current.id, {
+          ...accData,
+          name: accData.username || current.name,
+        });
+        return getMyProfile();
       }
     }
-  } catch {}
-  return current;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `profiles/${current.id}`);
+  }
+  return getMyProfile();
+}
+
+export function subscribeMyCloudProfileAndWallet(
+  profileId: string,
+  onRemoteProfileData?: (profileId: string, data: Record<string, any>) => void
+): () => void {
+  if (!profileId || profileId.startsWith('loc_') || isStoredLocalAccountFlag()) {
+    return () => {};
+  }
+  const ref = doc(db, 'profiles', profileId);
+  return onSnapshot(
+    ref,
+    (snap) => {
+      if (snap.metadata.hasPendingWrites || !snap.exists()) return;
+      const data = snap.data();
+      applyCloudProfileDataToLocal(profileId, data);
+      if (onRemoteProfileData) {
+        onRemoteProfileData(profileId, data);
+      }
+    },
+    (err) => {
+      handleFirestoreError(err, OperationType.GET, `profiles/${profileId}`);
+    }
+  );
 }
 
 export function incrementProfileStat(

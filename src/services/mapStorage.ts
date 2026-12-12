@@ -339,7 +339,7 @@ export function invalidateMapsCloudCache(): void {
   exploreCacheTime = 0;
 }
 
-function getCachedExploreMaps(): GameMap[] {
+export function getCachedExploreMaps(): GameMap[] {
   try {
     const raw = localStorage.getItem(CACHED_EXPLORE_MAPS_KEY);
     if (!raw) return [];

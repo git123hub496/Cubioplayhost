@@ -143,8 +143,16 @@ import {
   completePendingFirebaseEmailLink,
   completePendingNovaIdCallback,
 } from './services/authService';
-import { getMyProfile, incrementProfileStat, saveMyProfile } from './services/profileService';
 import {
+  beginLocalAvatarEdit,
+  getMyProfile,
+  incrementProfileStat,
+  saveMyProfile,
+  subscribeMyCloudProfileAndWallet,
+  syncMyProfileFromCloud,
+} from './services/profileService';
+import {
+  applyCloudSnapshotToWallet,
   getEquippedPetInstances,
   isShacksAuthorized,
   syncPetWalletFromCloud,
@@ -163,7 +171,28 @@ import {
   subscribeIncomingChatAlerts,
 } from './services/chatNotificationService';
 import { testConnection } from './firebase';
-import { Lock, ArrowLeft, LogIn, MessageSquare, X, Cloud } from 'lucide-react';
+import {
+  Lock,
+  ArrowLeft,
+  LogIn,
+  MessageSquare,
+  X,
+  Cloud,
+  Infinity as InfinityIcon,
+  Coins,
+  Flag,
+  Timer,
+  Skull,
+  RotateCcw,
+} from 'lucide-react';
+import {
+  EndlessRunSession,
+  EndlessRunSummary,
+  createInitialEndlessSession,
+  getOfflineCapableEndlessPool,
+  loadEndlessMapPool,
+} from './services/endlessModeService';
+import { sounds } from './services/sound';
 import { DevOverlay } from './components/DevOverlay';
 import { toggleDevOverlay } from './services/devStatsService';
 import { isInputCaptureActive } from './services/controlsService';
@@ -212,6 +241,15 @@ export default function App() {
     stageNumber: number;
   } | null>(null);
   const [zubioLastMode, setZubioLastMode] = useState<'solo' | 'twin'>('solo');
+
+  // Endless Mode state (offline-capable, pure math map stitching)
+  const [endlessSession, setEndlessSession] = useState<EndlessRunSession | null>(null);
+  const [endlessCountdown, setEndlessCountdown] = useState<number | null>(null);
+  const [endlessCountdownTitle, setEndlessCountdownTitle] = useState<string>('Selecting first course...');
+  const [endlessSummary, setEndlessSummary] = useState<EndlessRunSummary | null>(null);
+  const endlessLaunchTokenRef = useRef(0);
+  const endlessPreparedRef = useRef<EndlessRunSession | null>(null);
+  const endlessPreferredPoolRef = useRef<GameMap[] | undefined>(undefined);
 
   // Party live state (in-memory only, zero cloud storage)
   const [activeParty, setActiveParty] = useState<PartyData | null>(null);
@@ -417,10 +455,12 @@ export default function App() {
     });
   }, []);
 
+  const [activeProfileId, setActiveProfileId] = useState<string>(() => getMyProfile().id);
   const avatarCloudSyncTimerRef = useRef<number | null>(null);
 
   // Save avatar changes to localStorage (keeping customSkinImg strictly local) and sync stripped avatar to Firestore
   const handleUpdateAvatar = (updated: AvatarConfig) => {
+    beginLocalAvatarEdit();
     saveLocalCubeSkin(updated.customSkinImg);
     setAvatar(updated);
     updateFaviconFromAvatar(updated);
@@ -502,6 +542,7 @@ export default function App() {
 
   // Start playing a map cleanly
   const startPlaying = useCallback((map: GameMap, preserveWorldContext = false) => {
+    setEndlessSession(null);
     if (!preserveWorldContext) {
       setWorldStageIndex(null);
       setActiveWorld(null);
@@ -522,6 +563,66 @@ export default function App() {
     incrementMapPlays(map.id);
     void recordPassportMapPlay(map);
   }, []);
+
+  // Launch Endless Mode with 3, 2, 1 blurred glass countdown & offline math stitching
+  const handleStartEndless = useCallback((preferredMaps?: GameMap[]) => {
+    const token = endlessLaunchTokenRef.current + 1;
+    endlessLaunchTokenRef.current = token;
+    endlessPreferredPoolRef.current = preferredMaps;
+    setEndlessSummary(null);
+    setVictoryData(null);
+
+    const immediatePool = getOfflineCapableEndlessPool(preferredMaps);
+    const immediateSession = createInitialEndlessSession(immediatePool);
+    endlessPreparedRef.current = immediateSession;
+    setEndlessCountdownTitle(immediateSession.chunks[0]?.sourceTitle || 'Random Course');
+    setEndlessCountdown(3);
+    sounds.playJump();
+
+    // Enrich with cloud community maps if online while countdown animates (offline safe)
+    loadEndlessMapPool(preferredMaps, 1800)
+      .then((fullPool) => {
+        if (endlessLaunchTokenRef.current !== token) return;
+        if (fullPool.length > immediatePool.length) {
+          const upgraded = createInitialEndlessSession(fullPool);
+          endlessPreparedRef.current = upgraded;
+          setEndlessCountdownTitle(upgraded.chunks[0]?.sourceTitle || 'Random Course');
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    if (endlessCountdown === null) return;
+    const token = endlessLaunchTokenRef.current;
+    if (endlessCountdown > 1) {
+      const timer = window.setTimeout(() => {
+        if (endlessLaunchTokenRef.current !== token) return;
+        sounds.playJump();
+        setEndlessCountdown(endlessCountdown - 1);
+      }, 850);
+      return () => window.clearTimeout(timer);
+    }
+    const launchTimer = window.setTimeout(() => {
+      if (endlessLaunchTokenRef.current !== token) return;
+      const prepared =
+        endlessPreparedRef.current ||
+        createInitialEndlessSession(getOfflineCapableEndlessPool(endlessPreferredPoolRef.current));
+      endlessPreparedRef.current = null;
+      setEndlessCountdown(null);
+      sounds.playVictory();
+      setWorldStageIndex(null);
+      setActiveWorld(null);
+      setEndlessSession(prepared);
+      setActiveMap(prepared.initialMap);
+      setIsVerificationMode(false);
+      setIsEditorPlaytest(false);
+      setVictoryData(null);
+      setGameRunId((prev) => prev + 1);
+      setCurrentView('play');
+    }, 850);
+    return () => window.clearTimeout(launchTimer);
+  }, [endlessCountdown]);
 
   // Launch Map in Play mode with Addon requirement verification
   const handlePlayMap = useCallback(
@@ -1008,6 +1109,7 @@ export default function App() {
         void ensureOfficialZubioAccount();
       }
     });
+    syncMyProfileFromCloud().catch(() => {});
     syncPetWalletFromCloud().catch(() => {});
 
     if (sessionStorage.getItem('cag_skip_secure_account') !== 'true') {
@@ -1019,6 +1121,7 @@ export default function App() {
     }
 
     const handleAuthChange = () => {
+      setActiveProfileId(getMyProfile().id);
       try {
         const savedAvatarRaw = localStorage.getItem(AVATAR_STORAGE_KEY);
         if (savedAvatarRaw) {
@@ -1028,6 +1131,7 @@ export default function App() {
           }
         }
       } catch {}
+      syncMyProfileFromCloud().catch(() => {});
       syncPetWalletFromCloud().catch(() => {});
       if (sessionStorage.getItem('cag_skip_secure_account') !== 'true') {
         checkCurrentAccountHasPassword().then((res) => {
@@ -1044,6 +1148,7 @@ export default function App() {
     };
 
     const handleProfileUpdate = () => {
+      setActiveProfileId(getMyProfile().id);
       try {
         const savedAvatarRaw = localStorage.getItem(AVATAR_STORAGE_KEY);
         if (savedAvatarRaw) {
@@ -1055,13 +1160,37 @@ export default function App() {
       } catch {}
     };
 
+    let lastFocusSyncAt = 0;
+    const handleForegroundSync = () => {
+      if (document.visibilityState === 'hidden') return;
+      const now = Date.now();
+      if (now - lastFocusSyncAt < 3000) return;
+      lastFocusSyncAt = now;
+      syncMyProfileFromCloud().catch(() => {});
+      syncPetWalletFromCloud().catch(() => {});
+    };
+
     window.addEventListener('cag_auth_changed', handleAuthChange);
     window.addEventListener('cag_profile_update', handleProfileUpdate);
+    window.addEventListener('focus', handleForegroundSync);
+    window.addEventListener('online', handleForegroundSync);
+    document.addEventListener('visibilitychange', handleForegroundSync);
     return () => {
       window.removeEventListener('cag_auth_changed', handleAuthChange);
       window.removeEventListener('cag_profile_update', handleProfileUpdate);
+      window.removeEventListener('focus', handleForegroundSync);
+      window.removeEventListener('online', handleForegroundSync);
+      document.removeEventListener('visibilitychange', handleForegroundSync);
     };
   }, [syncRouteFromLocation]);
+
+  // Real-time cloud profile & pet wallet listener so simultaneous signed-in devices stay synced
+  useEffect(() => {
+    if (!activeProfileId) return;
+    return subscribeMyCloudProfileAndWallet(activeProfileId, (pid, data) => {
+      applyCloudSnapshotToWallet(pid, data);
+    });
+  }, [activeProfileId]);
 
   // Global live chat monitor (unread count + notifications across tabs/maps while tab is open)
   const currentViewRef = useRef(currentView);
@@ -1202,7 +1331,11 @@ export default function App() {
   );
 
   const handleExitGame = useCallback(() => {
-    if (isVerificationMode || isEditorPlaytest) {
+    if (endlessSession) {
+      setEndlessSession(null);
+      setExploreSection('maps');
+      navigateTo('explore', '/explore');
+    } else if (isVerificationMode || isEditorPlaytest) {
       setIsVerificationMode(false);
       setIsEditorPlaytest(false);
       const editId = editorMap?.id || activeMap.id;
@@ -1223,6 +1356,7 @@ export default function App() {
       goHomeScreen();
     }
   }, [
+    endlessSession,
     isVerificationMode,
     isEditorPlaytest,
     editorMap?.id,
@@ -1712,6 +1846,19 @@ export default function App() {
             }
             isVerificationMode={isVerificationMode}
             isEditorPlaytest={isEditorPlaytest}
+            endlessConfig={
+              endlessSession
+                ? {
+                    session: endlessSession,
+                    onEndRun: (summary) => {
+                      setEndlessSession(null);
+                      setEndlessSummary(summary);
+                      setExploreSection('maps');
+                      navigateTo('explore', '/explore');
+                    },
+                  }
+                : null
+            }
             onOpenChat={
               !isVerificationMode
                 ? (roomId) => {
@@ -1720,11 +1867,15 @@ export default function App() {
                   }
                 : undefined
             }
-            onLiveMapSync={(updatedMap) => {
-              setActiveMap((prev) => (prev.id === updatedMap.id ? updatedMap : prev));
-              setEditorMap((prev) => (prev && prev.id === updatedMap.id ? updatedMap : prev));
-              saveLocalMap(updatedMap);
-            }}
+            onLiveMapSync={
+              endlessSession
+                ? undefined
+                : (updatedMap) => {
+                    setActiveMap((prev) => (prev.id === updatedMap.id ? updatedMap : prev));
+                    setEditorMap((prev) => (prev && prev.id === updatedMap.id ? updatedMap : prev));
+                    saveLocalMap(updatedMap);
+                  }
+            }
             party={activeParty}
             onLeaveParty={() => {
               if (isMashupActive()) void leaveMashup();
@@ -1737,7 +1888,7 @@ export default function App() {
               setCurrentView('wifi-party');
             }}
             onVictory={handleVictory}
-            onPlayAnother={worldStageIndex === null && !activeParty ? handlePlayAnotherInGame : undefined}
+            onPlayAnother={worldStageIndex === null && !activeParty && !endlessSession ? handlePlayAnotherInGame : undefined}
             onExit={handleExitGame}
           />
         ))}
@@ -1750,6 +1901,7 @@ export default function App() {
           onUpdateAvatar={handleUpdateAvatar}
           onPlayMap={handlePlayMap}
           onPlayWorld={handleOpenWorld}
+          onStartEndless={handleStartEndless}
           onEditWorld={(worldToEdit) => {
             setWorldEditorInitial(worldToEdit);
             navigateTo('world-editor', `#/world/edit/${worldToEdit.id}`);
@@ -2507,6 +2659,175 @@ export default function App() {
             >
               <X className="w-3.5 h-3.5" />
             </button>
+          </div>
+        </div>
+      )}
+
+      {/* Endless Mode 3, 2, 1 Countdown Overlay (Blurred Transparent Glass) */}
+      {endlessCountdown !== null && (
+        <div className="fixed inset-0 z-[75] flex items-center justify-center p-4 backdrop-blur-2xl bg-slate-950/35">
+          <div className="w-full max-w-sm rounded-3xl backdrop-blur-3xl bg-white/15 border border-white/30 shadow-2xl p-8 text-center text-white space-y-4">
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl backdrop-blur-xl bg-white/10 border border-white/25 text-xs font-black uppercase tracking-widest text-emerald-200 mx-auto">
+              <InfinityIcon className="w-4 h-4 text-emerald-300" />
+              <span>Endless Mode</span>
+            </div>
+            <div className="text-8xl font-mono font-black tracking-tight tabular-nums text-white drop-shadow-lg animate-pulse">
+              {endlessCountdown}
+            </div>
+            <div className="space-y-1">
+              <div className="text-xs font-bold text-white/75 uppercase tracking-wider">
+                Starting Map
+              </div>
+              <div className="text-sm font-black text-white truncate px-2">
+                {endlessCountdownTitle}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                endlessLaunchTokenRef.current += 1;
+                endlessPreparedRef.current = null;
+                setEndlessCountdown(null);
+              }}
+              className="px-4 py-2 rounded-2xl backdrop-blur-xl bg-white/15 hover:bg-white/25 border border-white/25 text-xs font-bold text-white transition cursor-pointer"
+            >
+              Cancel
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* Endless Run Complete Summary Modal (Blurred Transparent Glass) */}
+      {endlessSummary && (
+        <div
+          className="fixed inset-0 z-[75] flex items-center justify-center p-4 backdrop-blur-2xl bg-slate-950/45"
+          onClick={() => setEndlessSummary(null)}
+        >
+          <div
+            className="w-full max-w-md rounded-3xl backdrop-blur-3xl bg-white/20 dark:bg-slate-900/55 border border-white/30 shadow-2xl p-6 space-y-5 text-white"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="flex items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <div className="p-3 rounded-2xl backdrop-blur-xl bg-emerald-500/25 border border-emerald-300/40 text-emerald-200">
+                  <Flag className="w-5 h-5" />
+                </div>
+                <div>
+                  <h2 className="text-xl font-black tracking-tight">Endless Run Finished</h2>
+                  <p className="text-xs text-white/75">
+                    All collected coins have been added to your wallet
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setEndlessSummary(null);
+                }}
+                className="p-2 rounded-xl backdrop-blur-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white/80 hover:text-white transition cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-white/10 border border-white/20">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-white/70 flex items-center gap-1.5">
+                  <InfinityIcon className="w-3.5 h-3.5 text-emerald-300" />
+                  <span>Maps Reached</span>
+                </div>
+                <div className="text-2xl font-black font-mono tabular-nums mt-1">
+                  {Math.max(1, endlessSummary.mapsSeen.length)}
+                </div>
+                <div className="text-[11px] text-white/70">
+                  {endlessSummary.mapsCleared} checkpoints crossed
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-white/10 border border-white/20">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-white/70 flex items-center gap-1.5">
+                  <Coins className="w-3.5 h-3.5 text-amber-300" />
+                  <span>Coins Earned</span>
+                </div>
+                <div className="text-2xl font-black font-mono tabular-nums text-amber-200 mt-1">
+                  +{endlessSummary.coinsCollected}
+                </div>
+                <div className="text-[11px] text-white/70">Saved to wallet</div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-white/10 border border-white/20">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-white/70 flex items-center gap-1.5">
+                  <Timer className="w-3.5 h-3.5 text-white/80" />
+                  <span>Run Time</span>
+                </div>
+                <div className="text-lg font-black font-mono tabular-nums mt-1">
+                  {(() => {
+                    const totalSec = Math.floor(endlessSummary.elapsedMs / 1000);
+                    const m = Math.floor(totalSec / 60);
+                    const s = totalSec % 60;
+                    const cs = Math.floor((endlessSummary.elapsedMs % 1000) / 10);
+                    return `${m > 0 ? `${m}:` : ''}${s < 10 && m > 0 ? '0' : ''}${s}.${cs < 10 ? '0' : ''}${cs}s`;
+                  })()}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-white/10 border border-white/20">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-white/70 flex items-center gap-1.5">
+                  <Skull className="w-3.5 h-3.5 text-rose-300" />
+                  <span>Deaths</span>
+                </div>
+                <div className="text-lg font-black font-mono tabular-nums text-rose-200 mt-1">
+                  {endlessSummary.deaths}
+                </div>
+              </div>
+            </div>
+
+            {endlessSummary.mapsSeen.length > 0 && (
+              <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-white/10 border border-white/20 space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider text-white/75">
+                  Stitched Courses ({endlessSummary.mapsSeen.length})
+                </div>
+                <div className="max-h-28 overflow-y-auto flex flex-wrap gap-1.5">
+                  {endlessSummary.mapsSeen.map((title, idx) => (
+                    <span
+                      key={`${title}-${idx}`}
+                      className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/10 border border-white/20 text-[11px] font-bold text-white"
+                    >
+                      {idx + 1}. {title}
+                    </span>
+                  ))}
+                </div>
+              </div>
+            )}
+
+            <div className="flex flex-col sm:flex-row gap-2.5">
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setEndlessSummary(null);
+                  handleStartEndless();
+                }}
+                className="flex-1 py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-300/45 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-lg transition cursor-pointer"
+              >
+                <RotateCcw className="w-4 h-4" />
+                <span>Play Endless Again</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setEndlessSummary(null);
+                }}
+                className="flex-1 py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-white/15 hover:bg-white/25 border border-white/25 text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <ArrowLeft className="w-4 h-4" />
+                <span>Back to Community Maps</span>
+              </button>
+            </div>
           </div>
         </div>
       )}

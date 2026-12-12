@@ -11,6 +11,11 @@ import {
 import { auth, db, handleFirestoreError, OperationType } from '../firebase';
 import { getMyProfile } from './profileService';
 import { attachLocalSkinToAvatar, stripLocalSkinFromAvatar } from './avatarStyle';
+import {
+  clearAvatarLocalDirty,
+  clearWalletLocalDirty,
+  setLastSyncedAvatarMeta,
+} from './syncClientState';
 import { PlayerProfile, AvatarConfig } from '../types';
 
 export type AuthProviderType = 'password' | 'google' | 'apple' | 'microsoft' | 'novaid';
@@ -409,6 +414,7 @@ export async function loginWithAccount(
       } catch {}
       avatar = attachLocalSkinToAvatar({ ...stripLocalSkinFromAvatar(avatar), name: data.username });
 
+      const avatarTs = String(pData.avatarUpdatedAt || pData.updatedAt || new Date().toISOString());
       loadedProfile = {
         id: profileId,
         name: data.username,
@@ -419,8 +425,10 @@ export async function loginWithAccount(
         partiesPlayed: Number(pData.partiesPlayed || 0),
         partiesWon: Number(pData.partiesWon || 0),
         addonsCreated: Number(pData.addonsCreated || 0),
-        updatedAt: String(pData.updatedAt || new Date().toISOString()),
+        avatarUpdatedAt: avatarTs,
+        updatedAt: String(pData.updatedAt || avatarTs),
       };
+      setLastSyncedAvatarMeta(profileId, Date.parse(avatarTs) || 0, pData.avatarWriterId ? String(pData.avatarWriterId) : undefined);
     } else {
       const defaultAvatar: AvatarConfig = attachLocalSkinToAvatar({
         name: data.username,
@@ -429,6 +437,7 @@ export async function loginWithAccount(
         hat: 'none',
         trail: 'none',
       });
+      const nowIso = new Date().toISOString();
       loadedProfile = {
         id: profileId,
         name: data.username,
@@ -439,9 +448,14 @@ export async function loginWithAccount(
         partiesPlayed: 0,
         partiesWon: 0,
         addonsCreated: 0,
-        updatedAt: new Date().toISOString(),
+        avatarUpdatedAt: nowIso,
+        updatedAt: nowIso,
       };
     }
+
+    // Clear stale local dirty flags before adopting cloud profile & wallet
+    clearAvatarLocalDirty(profileId);
+    clearWalletLocalDirty(profileId);
 
     // Persist login to local session
     localStorage.setItem('cag_party_player_id', profileId);
@@ -1436,6 +1450,7 @@ export async function loginWithEmailCode(
       } catch {}
       avatar = attachLocalSkinToAvatar({ ...stripLocalSkinFromAvatar(avatar), name: data.username });
 
+      const avatarTs = String(pData.avatarUpdatedAt || pData.updatedAt || new Date().toISOString());
       loadedProfile = {
         id: profileId,
         name: data.username,
@@ -1446,9 +1461,12 @@ export async function loginWithEmailCode(
         partiesPlayed: Number(pData.partiesPlayed || 0),
         partiesWon: Number(pData.partiesWon || 0),
         addonsCreated: Number(pData.addonsCreated || 0),
-        updatedAt: String(pData.updatedAt || new Date().toISOString()),
+        avatarUpdatedAt: avatarTs,
+        updatedAt: String(pData.updatedAt || avatarTs),
       };
+      setLastSyncedAvatarMeta(profileId, Date.parse(avatarTs) || 0, pData.avatarWriterId ? String(pData.avatarWriterId) : undefined);
     } else {
+      const nowIso = new Date().toISOString();
       loadedProfile = {
         id: profileId,
         name: data.username,
@@ -1465,10 +1483,13 @@ export async function loginWithEmailCode(
         partiesPlayed: 0,
         partiesWon: 0,
         addonsCreated: 0,
-        updatedAt: new Date().toISOString(),
+        avatarUpdatedAt: nowIso,
+        updatedAt: nowIso,
       };
     }
 
+    clearAvatarLocalDirty(profileId);
+    clearWalletLocalDirty(profileId);
     localStorage.setItem('cag_party_player_id', profileId);
     localStorage.setItem('cag_my_creator_id', profileId);
     localStorage.setItem('cag_player_profile', JSON.stringify(loadedProfile));
@@ -1700,6 +1721,7 @@ export async function completePendingFirebaseEmailLink(): Promise<{
       } catch {}
       avatar = attachLocalSkinToAvatar({ ...stripLocalSkinFromAvatar(avatar), name: data.username });
 
+      const avatarTs = String(pData.avatarUpdatedAt || pData.updatedAt || new Date().toISOString());
       const loadedProfile: PlayerProfile = {
         id: profileId,
         name: data.username,
@@ -1710,8 +1732,14 @@ export async function completePendingFirebaseEmailLink(): Promise<{
         partiesPlayed: Number(pData.partiesPlayed || 0),
         partiesWon: Number(pData.partiesWon || 0),
         addonsCreated: Number(pData.addonsCreated || 0),
-        updatedAt: String(pData.updatedAt || new Date().toISOString()),
+        avatarUpdatedAt: avatarTs,
+        updatedAt: String(pData.updatedAt || avatarTs),
       };
+      if (profileSnap.exists()) {
+        setLastSyncedAvatarMeta(profileId, Date.parse(avatarTs) || 0, pData.avatarWriterId ? String(pData.avatarWriterId) : undefined);
+      }
+      clearAvatarLocalDirty(profileId);
+      clearWalletLocalDirty(profileId);
       localStorage.setItem('cag_party_player_id', profileId);
       localStorage.setItem('cag_my_creator_id', profileId);
       localStorage.setItem('cag_player_profile', JSON.stringify(loadedProfile));
@@ -1833,6 +1861,7 @@ async function signInWithFederatedProvider(
           if (pData.avatarJson) avatar = JSON.parse(pData.avatarJson);
         } catch {}
 
+        const avatarTs = String(pData.avatarUpdatedAt || pData.updatedAt || now);
         loadedProfile = {
           id: profileId,
           name: resolvedName,
@@ -1843,8 +1872,10 @@ async function signInWithFederatedProvider(
           partiesPlayed: Number(pData.partiesPlayed || 0),
           partiesWon: Number(pData.partiesWon || 0),
           addonsCreated: Number(pData.addonsCreated || 0),
-          updatedAt: String(pData.updatedAt || now),
+          avatarUpdatedAt: avatarTs,
+          updatedAt: String(pData.updatedAt || avatarTs),
         };
+        setLastSyncedAvatarMeta(profileId, Date.parse(avatarTs) || 0, pData.avatarWriterId ? String(pData.avatarWriterId) : undefined);
       }
     } catch (err) {
       handleFirestoreError(err, OperationType.GET, `profiles/${profileId}`);
@@ -1869,6 +1900,7 @@ async function signInWithFederatedProvider(
         partiesPlayed: 0,
         partiesWon: 0,
         addonsCreated: 0,
+        avatarUpdatedAt: now,
         updatedAt: now,
       };
 
@@ -1897,6 +1929,7 @@ async function signInWithFederatedProvider(
             partiesPlayed: 0,
             partiesWon: 0,
             addonsCreated: 0,
+            avatarUpdatedAt: now,
             createdAt: now,
             updatedAt: now,
           }),
@@ -1925,6 +1958,8 @@ async function signInWithFederatedProvider(
       }
     }
 
+    clearAvatarLocalDirty(profileId);
+    clearWalletLocalDirty(profileId);
     localStorage.setItem('cag_party_player_id', profileId);
     localStorage.setItem('cag_my_creator_id', profileId);
     localStorage.setItem('cag_player_profile', JSON.stringify(loadedProfile));
@@ -2607,6 +2642,8 @@ async function finalizeNovaIdSignInSession(
   onProgress?: AuthProgressCallback,
   progressLabel = 'Signed in with NovaID!'
 ): Promise<{ success: true; profile: PlayerProfile }> {
+  clearAvatarLocalDirty(profileId);
+  clearWalletLocalDirty(profileId);
   localStorage.setItem('cag_party_player_id', profileId);
   localStorage.setItem('cag_my_creator_id', profileId);
   localStorage.setItem('cag_player_profile', JSON.stringify(loadedProfile));
@@ -2699,6 +2736,7 @@ export async function signInWithNovaIdUser(
         }
       } catch {}
 
+      const avatarTs = String(pData.avatarUpdatedAt || pData.updatedAt || now);
       loadedProfile = {
         id: profileId,
         name: resolvedName,
@@ -2709,8 +2747,10 @@ export async function signInWithNovaIdUser(
         partiesPlayed: Number(pData.partiesPlayed || 0),
         partiesWon: Number(pData.partiesWon || 0),
         addonsCreated: Number(pData.addonsCreated || 0),
-        updatedAt: String(pData.updatedAt || now),
+        avatarUpdatedAt: avatarTs,
+        updatedAt: String(pData.updatedAt || avatarTs),
       };
+      setLastSyncedAvatarMeta(profileId, Date.parse(avatarTs) || 0, pData.avatarWriterId ? String(pData.avatarWriterId) : undefined);
     } else {
       const defaultAvatar: AvatarConfig = attachLocalSkinToAvatar({
         name: fallbackName,
@@ -2729,6 +2769,7 @@ export async function signInWithNovaIdUser(
         partiesPlayed: 0,
         partiesWon: 0,
         addonsCreated: 0,
+        avatarUpdatedAt: now,
         updatedAt: now,
       };
     }
@@ -4649,6 +4690,7 @@ export async function loginWithQrToken(
         ...stripLocalSkinFromAvatar(avatar),
         name: String(pData.name || targetUsername),
       });
+      const avatarTs = String(pData.avatarUpdatedAt || pData.updatedAt || new Date().toISOString());
       loadedProfile = {
         id: targetProfileId,
         name: String(pData.name || targetUsername),
@@ -4659,9 +4701,12 @@ export async function loginWithQrToken(
         partiesPlayed: Number(pData.partiesPlayed || 0),
         partiesWon: Number(pData.partiesWon || 0),
         addonsCreated: Number(pData.addonsCreated || 0),
-        updatedAt: String(pData.updatedAt || new Date().toISOString()),
+        avatarUpdatedAt: avatarTs,
+        updatedAt: String(pData.updatedAt || avatarTs),
       };
+      setLastSyncedAvatarMeta(targetProfileId, Date.parse(avatarTs) || 0, pData.avatarWriterId ? String(pData.avatarWriterId) : undefined);
     } else {
+      const nowIso = new Date().toISOString();
       loadedProfile = {
         id: targetProfileId,
         name: targetUsername,
@@ -4678,10 +4723,13 @@ export async function loginWithQrToken(
         partiesPlayed: 0,
         partiesWon: 0,
         addonsCreated: 0,
-        updatedAt: new Date().toISOString(),
+        avatarUpdatedAt: nowIso,
+        updatedAt: nowIso,
       };
     }
 
+    clearAvatarLocalDirty(targetProfileId);
+    clearWalletLocalDirty(targetProfileId);
     localStorage.setItem('cag_party_player_id', targetProfileId);
     localStorage.setItem('cag_my_creator_id', targetProfileId);
     localStorage.setItem('cag_player_profile', JSON.stringify(loadedProfile));

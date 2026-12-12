@@ -53,6 +53,7 @@ import {
   Pin,
   Menu,
   Calendar,
+  Infinity as InfinityIcon,
 } from 'lucide-react';
 import {
   fetchTodayDailyMap,
@@ -90,6 +91,7 @@ interface ExploreViewProps {
   onEditWorld?: (world: GameWorld) => void;
   onCreateWorld?: () => void;
   onOpenCubio?: () => void;
+  onStartEndless?: (loadedMaps?: GameMap[]) => void;
   onBack: () => void;
   onEditMap?: (map: GameMap) => void;
   onRemixMap?: (map: GameMap) => void;
@@ -104,6 +106,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   onEditWorld,
   onCreateWorld,
   onOpenCubio,
+  onStartEndless,
   onBack,
   onEditMap,
   onRemixMap,
@@ -599,6 +602,19 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
               <MapIcon className="w-3.5 h-3.5" />
               <span>Worlds ({visibleWorlds.length})</span>
             </button>
+            {onStartEndless && (
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  onStartEndless(maps);
+                }}
+                className="px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 backdrop-blur-xl bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-300/45 text-emerald-950 dark:text-emerald-100 shadow-sm transition cursor-pointer"
+              >
+                <InfinityIcon className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
+                <span>Endless</span>
+              </button>
+            )}
           </div>
         </div>
 

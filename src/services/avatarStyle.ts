@@ -12,6 +12,25 @@ export interface AvatarBodyPalette {
 }
 
 export const LOCAL_CUBE_SKIN_STORAGE_KEY = 'cag_local_cube_skin';
+const LOCAL_CUBE_SKIN_OWNER_KEY = 'cag_local_cube_skin_owner';
+
+function getActiveSkinProfileId(): string {
+  try {
+    const rawAuth = localStorage.getItem('cag_account_auth');
+    if (rawAuth) {
+      const parsed = JSON.parse(rawAuth);
+      if (parsed?.profileId && typeof parsed.profileId === 'string') return parsed.profileId;
+    }
+  } catch {}
+  try {
+    const rawProf = localStorage.getItem('cag_player_profile');
+    if (rawProf) {
+      const parsed = JSON.parse(rawProf);
+      if (parsed?.id && typeof parsed.id === 'string') return parsed.id;
+    }
+  } catch {}
+  return '';
+}
 
 export const SKIN_CUBE_ACCENT = {
   whiteBase: '#ffffff',
@@ -32,6 +51,17 @@ export function isValidCubeSkinDataUrl(src?: string | null): src is string {
 
 export function getLocalCubeSkin(): string | undefined {
   try {
+    const pid = getActiveSkinProfileId();
+    if (pid) {
+      const scoped = localStorage.getItem(`${LOCAL_CUBE_SKIN_STORAGE_KEY}_${pid}`);
+      if (isValidCubeSkinDataUrl(scoped)) {
+        return scoped;
+      }
+    }
+    const owner = localStorage.getItem(LOCAL_CUBE_SKIN_OWNER_KEY) || '';
+    if (owner && pid && owner !== pid) {
+      return undefined;
+    }
     const raw = localStorage.getItem(LOCAL_CUBE_SKIN_STORAGE_KEY);
     if (isValidCubeSkinDataUrl(raw)) {
       return raw;
@@ -42,10 +72,21 @@ export function getLocalCubeSkin(): string | undefined {
 
 export function saveLocalCubeSkin(dataUrl?: string | null): void {
   try {
+    const pid = getActiveSkinProfileId();
     if (isValidCubeSkinDataUrl(dataUrl)) {
+      if (pid) {
+        localStorage.setItem(`${LOCAL_CUBE_SKIN_STORAGE_KEY}_${pid}`, dataUrl);
+        localStorage.setItem(LOCAL_CUBE_SKIN_OWNER_KEY, pid);
+      }
       localStorage.setItem(LOCAL_CUBE_SKIN_STORAGE_KEY, dataUrl);
     } else {
-      localStorage.removeItem(LOCAL_CUBE_SKIN_STORAGE_KEY);
+      if (pid) {
+        localStorage.removeItem(`${LOCAL_CUBE_SKIN_STORAGE_KEY}_${pid}`);
+      }
+      const owner = localStorage.getItem(LOCAL_CUBE_SKIN_OWNER_KEY) || '';
+      if (!owner || !pid || owner === pid) {
+        localStorage.removeItem(LOCAL_CUBE_SKIN_STORAGE_KEY);
+      }
     }
   } catch {}
 }

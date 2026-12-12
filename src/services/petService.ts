@@ -32,7 +32,15 @@ import { getMyProfile, lookupUserAvatarByUsername } from './profileService';
 import { isCurrentUserCubio } from './cubioService';
 import { getStoredAuthSession } from './authService';
 import { getCurrentUsername } from './mapStorage';
-import { stripLocalSkinFromAvatar } from './avatarStyle';
+import {
+  CLIENT_WRITER_ID,
+  clearWalletLocalDirty,
+  getLastSyncedWalletWriter,
+  isWalletLocalDirty,
+  markWalletLocalDirty,
+  nextMonotonicTimestamp,
+  setLastSyncedWalletMeta,
+} from './syncClientState';
 
 const WALLET_KEY_PREFIX = 'cag_pet_wallet_v1_';
 const MAX_EQUIPPED_PETS = 2;
@@ -122,6 +130,7 @@ function createEmptyWallet(): PlayerPetWallet {
     starterClaimedIds: [],
     starterChoiceCompleted: false,
     unlockedCosmetics: [],
+    walletUpdatedAt: '',
     updatedAt: '',
   };
 }
@@ -172,6 +181,7 @@ function sanitizeWallet(raw: Partial<PlayerPetWallet> | null | undefined): Playe
       ).slice(0, MAX_EQUIPPED_PETS)
     : [];
 
+  const resolvedUpdatedAt = String(raw.updatedAt || '');
   return {
     coins: Math.max(0, Math.floor(Number(raw.coins || 0))),
     ownedPets,
@@ -186,7 +196,8 @@ function sanitizeWallet(raw: Partial<PlayerPetWallet> | null | undefined): Playe
     unlockedCosmetics: Array.isArray(raw.unlockedCosmetics)
       ? Array.from(new Set(raw.unlockedCosmetics.map((x) => String(x)).filter(Boolean)))
       : [],
-    updatedAt: String(raw.updatedAt || ''),
+    walletUpdatedAt: String(raw.walletUpdatedAt || resolvedUpdatedAt),
+    updatedAt: resolvedUpdatedAt,
   };
 }
 
@@ -211,6 +222,7 @@ function saveWalletLocally(
   const normalized = sanitizeWallet(wallet);
   if (incrementEpoch) {
     bumpMutationEpoch(profileId);
+    markWalletLocalDirty(profileId);
   }
   walletMemoryCache.set(profileId, normalized);
   writeWalletToStorageSafe(profileId, JSON.stringify(normalized));
@@ -252,25 +264,17 @@ export function persistWalletToCloud(
   const nextChain = prevChain
     .catch(() => ({ ok: false }))
     .then(async (): Promise<{ ok: boolean; error?: string }> => {
+      const targetEpoch = getMutationEpoch(profileId);
       const latest = walletMemoryCache.get(profileId) || normalized;
-      const profile = getMyProfile();
-      const resolvedName = (profile.name || resolveActiveAccountUsername() || 'Player').trim() || 'Player';
-      const avatarJson = JSON.stringify(
-        stripLocalSkinFromAvatar({
-          ...profile.avatar,
-          name: profile.avatar?.name || resolvedName,
-        })
-      );
+      const walletUpdatedAt =
+        latest.walletUpdatedAt || latest.updatedAt || new Date().toISOString();
       const path = `profiles/${profileId}`;
       try {
+        // Persist ONLY wallet/pet fields so wallet writes NEVER overwrite avatarJson/name from stale device cache
         await setDoc(
           doc(db, 'profiles', profileId),
           {
             id: profileId,
-            name: resolvedName,
-            nameLower: resolvedName.toLowerCase(),
-            avatarJson,
-            isPublic: profile.isPublic !== undefined ? Boolean(profile.isPublic) : true,
             coins: latest.coins,
             petsJson: JSON.stringify(latest.ownedPets),
             equippedPetIdsJson: JSON.stringify(latest.equippedPetIds),
@@ -280,10 +284,20 @@ export function persistWalletToCloud(
             starterClaimedIdsJson: JSON.stringify(latest.starterClaimedIds),
             starterChoiceCompleted: latest.starterChoiceCompleted,
             unlockedCosmeticsJson: JSON.stringify(latest.unlockedCosmetics || []),
-            updatedAt: latest.updatedAt || new Date().toISOString(),
+            walletUpdatedAt,
+            walletWriterId: CLIENT_WRITER_ID,
+            updatedAt: latest.updatedAt || walletUpdatedAt,
           },
           { merge: true }
         );
+        if (getMutationEpoch(profileId) === targetEpoch) {
+          clearWalletLocalDirty(profileId);
+          setLastSyncedWalletMeta(
+            profileId,
+            Date.parse(walletUpdatedAt) || Date.now(),
+            CLIENT_WRITER_ID
+          );
+        }
         return { ok: true };
       } catch (err) {
         const info = handleFirestoreError(err, OperationType.UPDATE, path);
@@ -382,6 +396,115 @@ export function subscribePetWallet(callback: (wallet: PlayerPetWallet) => void):
   };
 }
 
+function parseCloudWalletFromDocData(data: Record<string, any>): {
+  wallet: PlayerPetWallet;
+  cloudWalletUpdatedAt: string;
+  cloudWriterId: string;
+} {
+  let cloudPets: OwnedPetInstance[] = [];
+  if (typeof data.petsJson === 'string' && data.petsJson) {
+    try {
+      const parsed = JSON.parse(data.petsJson);
+      if (Array.isArray(parsed)) cloudPets = parsed;
+    } catch {}
+  }
+  let cloudEquipped: string[] = [];
+  if (typeof data.equippedPetIdsJson === 'string' && data.equippedPetIdsJson) {
+    try {
+      const parsed = JSON.parse(data.equippedPetIdsJson);
+      if (Array.isArray(parsed)) cloudEquipped = parsed;
+    } catch {}
+  }
+  let cloudStarterClaimed: string[] = [];
+  if (typeof data.starterClaimedIdsJson === 'string' && data.starterClaimedIdsJson) {
+    try {
+      const parsed = JSON.parse(data.starterClaimedIdsJson);
+      if (Array.isArray(parsed)) cloudStarterClaimed = parsed;
+    } catch {}
+  }
+  let cloudUnlockedCosmetics: string[] = [];
+  if (typeof data.unlockedCosmeticsJson === 'string' && data.unlockedCosmeticsJson) {
+    try {
+      const parsed = JSON.parse(data.unlockedCosmeticsJson);
+      if (Array.isArray(parsed)) cloudUnlockedCosmetics = parsed;
+    } catch {}
+  }
+
+  const cloudWalletUpdatedAt = String(data.walletUpdatedAt || data.updatedAt || '');
+  const cloudWriterId = String(data.walletWriterId || '');
+
+  const wallet = sanitizeWallet({
+    coins: Math.max(0, Math.floor(Number(data.coins || 0))),
+    ownedPets: cloudPets,
+    equippedPetIds: cloudEquipped,
+    lastDailyRewardDay: String(data.lastDailyRewardDay || ''),
+    lastDailyRewardAt: String(data.lastDailyRewardAt || ''),
+    dailyStreak: Math.max(0, Math.floor(Number(data.dailyStreak || 0))),
+    starterClaimedIds: cloudStarterClaimed,
+    starterChoiceCompleted: Boolean(data.starterChoiceCompleted),
+    unlockedCosmetics: cloudUnlockedCosmetics,
+    walletUpdatedAt: cloudWalletUpdatedAt,
+    updatedAt: String(data.updatedAt || cloudWalletUpdatedAt),
+  });
+
+  return { wallet, cloudWalletUpdatedAt, cloudWriterId };
+}
+
+function walletsContentDiffer(a: PlayerPetWallet, b: PlayerPetWallet): boolean {
+  if (a.coins !== b.coins) return true;
+  if (a.equippedPetIds.join(',') !== b.equippedPetIds.join(',')) return true;
+  if (a.ownedPets.length !== b.ownedPets.length) return true;
+  if (a.lastDailyRewardDay !== b.lastDailyRewardDay) return true;
+  if (a.dailyStreak !== b.dailyStreak) return true;
+  if (a.starterChoiceCompleted !== b.starterChoiceCompleted) return true;
+  if ((a.unlockedCosmetics || []).length !== (b.unlockedCosmetics || []).length) return true;
+  const aPets = a.ownedPets.map((p) => `${p.instanceId}:${p.petId}`).join('|');
+  const bPets = b.ownedPets.map((p) => `${p.instanceId}:${p.petId}`).join('|');
+  return aPets !== bPets;
+}
+
+export function applyCloudSnapshotToWallet(
+  profileId: string,
+  data: Record<string, any>
+): { adopted: boolean; wallet: PlayerPetWallet } {
+  const currentProfile = getMyProfile();
+  if (!profileId || currentProfile.id !== profileId) {
+    return { adopted: false, wallet: getPetWallet() };
+  }
+  const freshLocal = getPetWallet();
+  const { wallet: cloudWallet, cloudWalletUpdatedAt, cloudWriterId } =
+    parseCloudWalletFromDocData(data);
+
+  const localHas = walletHasProgress(freshLocal);
+  const cloudHas = walletHasProgress(cloudWallet);
+  const localDirty = isWalletLocalDirty(profileId);
+  const localTime = Date.parse(freshLocal.walletUpdatedAt || freshLocal.updatedAt || '') || 0;
+  const cloudTime = Date.parse(cloudWalletUpdatedAt) || 0;
+  const lastWriter = getLastSyncedWalletWriter(profileId);
+  const differs = walletsContentDiffer(freshLocal, cloudWallet);
+
+  const remoteWriterUpdated =
+    Boolean(cloudWriterId) &&
+    cloudWriterId !== CLIENT_WRITER_ID &&
+    cloudWriterId !== lastWriter;
+
+  const shouldAdoptCloud =
+    (!localHas && cloudHas) ||
+    (cloudHas &&
+      ((!localDirty &&
+        (cloudTime > localTime || (remoteWriterUpdated && differs))) ||
+        cloudTime > localTime + 1500));
+
+  if (shouldAdoptCloud) {
+    saveWalletLocally(profileId, cloudWallet, false);
+    clearWalletLocalDirty(profileId);
+    setLastSyncedWalletMeta(profileId, cloudTime || Date.now(), cloudWriterId || undefined);
+    return { adopted: true, wallet: getPetWallet() };
+  }
+
+  return { adopted: false, wallet: freshLocal };
+}
+
 export async function syncPetWalletFromCloud(): Promise<PlayerPetWallet> {
   const profile = getMyProfile();
   const startEpoch = getMutationEpoch(profile.id);
@@ -410,61 +533,19 @@ export async function syncPetWalletFromCloud(): Promise<PlayerPetWallet> {
     }
 
     const data = snap.data();
-    let cloudPets: OwnedPetInstance[] = [];
-    if (typeof data.petsJson === 'string' && data.petsJson) {
-      try {
-        const parsed = JSON.parse(data.petsJson);
-        if (Array.isArray(parsed)) cloudPets = parsed;
-      } catch {}
-    }
-    let cloudEquipped: string[] = [];
-    if (typeof data.equippedPetIdsJson === 'string' && data.equippedPetIdsJson) {
-      try {
-        const parsed = JSON.parse(data.equippedPetIdsJson);
-        if (Array.isArray(parsed)) cloudEquipped = parsed;
-      } catch {}
-    }
-    let cloudStarterClaimed: string[] = [];
-    if (typeof data.starterClaimedIdsJson === 'string' && data.starterClaimedIdsJson) {
-      try {
-        const parsed = JSON.parse(data.starterClaimedIdsJson);
-        if (Array.isArray(parsed)) cloudStarterClaimed = parsed;
-      } catch {}
-    }
-
-    let cloudUnlockedCosmetics: string[] = [];
-    if (typeof data.unlockedCosmeticsJson === 'string' && data.unlockedCosmeticsJson) {
-      try {
-        const parsed = JSON.parse(data.unlockedCosmeticsJson);
-        if (Array.isArray(parsed)) cloudUnlockedCosmetics = parsed;
-      } catch {}
-    }
-
-    const cloudCoins = Math.max(0, Math.floor(Number(data.coins || 0)));
-    const cloudDailyDay = String(data.lastDailyRewardDay || '');
-    const cloudDailyAt = String(data.lastDailyRewardAt || '');
-    const cloudDailyStreak = Math.max(0, Math.floor(Number(data.dailyStreak || 0)));
-    const cloudStarterCompleted = Boolean(data.starterChoiceCompleted);
-    const cloudUpdatedAt = String(data.updatedAt || '');
-
-    const cloudWallet = sanitizeWallet({
-      coins: cloudCoins,
-      ownedPets: cloudPets,
-      equippedPetIds: cloudEquipped,
-      lastDailyRewardDay: cloudDailyDay,
-      lastDailyRewardAt: cloudDailyAt,
-      dailyStreak: cloudDailyStreak,
-      starterClaimedIds: cloudStarterClaimed,
-      starterChoiceCompleted: cloudStarterCompleted,
-      unlockedCosmetics: cloudUnlockedCosmetics,
-      updatedAt: cloudUpdatedAt,
-    });
+    const { wallet: cloudWallet, cloudWalletUpdatedAt, cloudWriterId } =
+      parseCloudWalletFromDocData(data);
 
     const localHas = walletHasProgress(freshLocal);
     const cloudHas = walletHasProgress(cloudWallet);
+    const localDirty = isWalletLocalDirty(profile.id);
+    const localTime = Date.parse(freshLocal.walletUpdatedAt || freshLocal.updatedAt || '') || 0;
+    const cloudTime = Date.parse(cloudWalletUpdatedAt) || 0;
 
     if (!localHas && cloudHas) {
       saveWalletLocally(profile.id, cloudWallet, false);
+      clearWalletLocalDirty(profile.id);
+      setLastSyncedWalletMeta(profile.id, cloudTime || Date.now(), cloudWriterId || undefined);
       return getPetWallet();
     }
 
@@ -473,31 +554,50 @@ export async function syncPetWalletFromCloud(): Promise<PlayerPetWallet> {
       return freshLocal;
     }
 
+    if (!localDirty) {
+      // No un-pushed local edits -> cloud state is authoritative when newer or written by another device
+      const res = applyCloudSnapshotToWallet(profile.id, data);
+      if (res.adopted) {
+        return res.wallet;
+      }
+      // If cloud had an older doc missing wallet fields while local has progress & cloud matches
+      if (localTime > cloudTime && walletsContentDiffer(freshLocal, cloudWallet)) {
+        await persistWalletToCloud(profile.id, freshLocal);
+      }
+      return getPetWallet();
+    }
+
+    // Local has un-pushed offline mutations
+    if (cloudTime > localTime) {
+      saveWalletLocally(profile.id, cloudWallet, false);
+      clearWalletLocalDirty(profile.id);
+      setLastSyncedWalletMeta(profile.id, cloudTime || Date.now(), cloudWriterId || undefined);
+      return getPetWallet();
+    }
+
     const removedSet = getRemovedInstances(profile.id);
     const mergedByInstance = new Map<string, OwnedPetInstance>();
     for (const p of freshLocal.ownedPets) {
       if (p?.instanceId) mergedByInstance.set(p.instanceId, p);
     }
     for (const p of cloudWallet.ownedPets) {
-      if (p?.instanceId && !mergedByInstance.has(p.instanceId) && !removedSet.has(p.instanceId)) {
+      if (
+        p?.instanceId &&
+        !mergedByInstance.has(p.instanceId) &&
+        !removedSet.has(p.instanceId)
+      ) {
         mergedByInstance.set(p.instanceId, p);
       }
     }
 
-    const localTime = Date.parse(freshLocal.updatedAt || '') || 0;
-    const cloudTime = Date.parse(cloudUpdatedAt) || 0;
-    const localNewer = localTime > cloudTime;
+    const mergedUpdated = nextMonotonicTimestamp(
+      localTime >= cloudTime ? freshLocal.walletUpdatedAt || freshLocal.updatedAt : cloudWalletUpdatedAt
+    );
 
     const merged = sanitizeWallet({
-      coins: localNewer
-        ? freshLocal.coins
-        : Math.max(freshLocal.coins, cloudWallet.coins),
+      coins: freshLocal.coins,
       ownedPets: Array.from(mergedByInstance.values()),
-      equippedPetIds: localNewer
-        ? freshLocal.equippedPetIds
-        : freshLocal.equippedPetIds.length > 0
-        ? freshLocal.equippedPetIds
-        : cloudWallet.equippedPetIds,
+      equippedPetIds: freshLocal.equippedPetIds,
       lastDailyRewardDay:
         freshLocal.lastDailyRewardDay || cloudWallet.lastDailyRewardDay,
       lastDailyRewardAt:
@@ -514,10 +614,8 @@ export async function syncPetWalletFromCloud(): Promise<PlayerPetWallet> {
           ...(cloudWallet.unlockedCosmetics || []),
         ])
       ),
-      updatedAt:
-        localTime >= cloudTime
-          ? freshLocal.updatedAt || new Date().toISOString()
-          : cloudUpdatedAt || new Date().toISOString(),
+      walletUpdatedAt: mergedUpdated,
+      updatedAt: mergedUpdated,
     });
 
     if (getMutationEpoch(profile.id) !== startEpoch) {
@@ -525,21 +623,10 @@ export async function syncPetWalletFromCloud(): Promise<PlayerPetWallet> {
     }
 
     saveWalletLocally(profile.id, merged, false);
-
-    // Push back up to cloud if local had anything missing on cloud
-    const cloudNeedsUpdate =
-      merged.coins !== cloudWallet.coins ||
-      merged.ownedPets.length !== cloudWallet.ownedPets.length ||
-      merged.equippedPetIds.join(',') !== cloudWallet.equippedPetIds.join(',') ||
-      merged.lastDailyRewardDay !== cloudWallet.lastDailyRewardDay ||
-      merged.dailyStreak !== cloudWallet.dailyStreak ||
-      merged.starterChoiceCompleted !== cloudWallet.starterChoiceCompleted ||
-      merged.starterClaimedIds.length !== cloudWallet.starterClaimedIds.length ||
-      (merged.unlockedCosmetics || []).length !==
-        (cloudWallet.unlockedCosmetics || []).length;
-
-    if (cloudNeedsUpdate) {
+    if (walletsContentDiffer(merged, cloudWallet)) {
       await persistWalletToCloud(profile.id, merged);
+    } else {
+      clearWalletLocalDirty(profile.id);
     }
 
     return getPetWallet();
@@ -577,10 +664,12 @@ export function addCoinsToWallet(amount: number): PlayerPetWallet {
   const profile = getMyProfile();
   const current = getPetWallet();
   if (delta <= 0) return current;
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const next: PlayerPetWallet = {
     ...current,
     coins: current.coins + delta,
-    updatedAt: new Date().toISOString(),
+    walletUpdatedAt: nowIso,
+    updatedAt: nowIso,
   };
   saveWalletLocally(profile.id, next, true);
   scheduleWalletCloudSync(profile.id, next);
@@ -595,10 +684,12 @@ export function addCoinsImmediate(amount: number): {
   const profile = getMyProfile();
   const current = getPetWallet();
   if (delta <= 0) return { wallet: current };
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const next: PlayerPetWallet = {
     ...current,
     coins: current.coins + delta,
-    updatedAt: new Date().toISOString(),
+    walletUpdatedAt: nowIso,
+    updatedAt: nowIso,
   };
   saveWalletLocally(profile.id, next, true);
   const cloudSyncPromise = persistWalletToCloud(profile.id, next);
@@ -627,7 +718,7 @@ export function claimFreePetsFromShacks(petIds: string[]): {
     };
   }
 
-  const nowIso = new Date().toISOString();
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const newInstances: OwnedPetInstance[] = defs.map((def, idx) => ({
     instanceId: `${createInstanceId()}_${idx}`,
     petId: def.id,
@@ -638,6 +729,7 @@ export function claimFreePetsFromShacks(petIds: string[]): {
   const next: PlayerPetWallet = {
     ...current,
     ownedPets: [...newInstances, ...current.ownedPets],
+    walletUpdatedAt: nowIso,
     updatedAt: nowIso,
   };
 
@@ -694,10 +786,12 @@ export function toggleEquipPet(instanceId: string): {
     nextEquipped = [...current.equippedPetIds, instanceId];
   }
 
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const next: PlayerPetWallet = {
     ...current,
     equippedPetIds: nextEquipped,
-    updatedAt: new Date().toISOString(),
+    walletUpdatedAt: nowIso,
+    updatedAt: nowIso,
   };
   saveWalletLocally(profile.id, next, true);
   const cloudSyncPromise = persistWalletToCloud(profile.id, next);
@@ -727,10 +821,11 @@ export function buyAndHatchEgg(eggId: PetEggId): {
   }
 
   const rolled = rollEggDrop(eggId);
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const instance: OwnedPetInstance = {
     instanceId: createInstanceId(),
     petId: rolled.id,
-    acquiredAt: new Date().toISOString(),
+    acquiredAt: nowIso,
     source: 'egg',
   };
 
@@ -738,7 +833,8 @@ export function buyAndHatchEgg(eggId: PetEggId): {
     ...current,
     coins: current.coins - egg.cost,
     ownedPets: [instance, ...current.ownedPets],
-    updatedAt: new Date().toISOString(),
+    walletUpdatedAt: nowIso,
+    updatedAt: nowIso,
   };
   saveWalletLocally(profile.id, next, true);
   const cloudSyncPromise = persistWalletToCloud(profile.id, next);
@@ -817,7 +913,7 @@ export function claimDailyReward(): {
     });
   }
 
-  const nowIso = new Date().toISOString();
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const next: PlayerPetWallet = {
     ...current,
     coins: current.coins + status.step.coins,
@@ -825,6 +921,7 @@ export function claimDailyReward(): {
     lastDailyRewardDay: today,
     lastDailyRewardAt: nowIso,
     dailyStreak: status.nextStreakDay,
+    walletUpdatedAt: nowIso,
     updatedAt: nowIso,
   };
 
@@ -880,7 +977,7 @@ export function claimCustomStarterPets(
     };
   }
 
-  const nowIso = new Date().toISOString();
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const newInstances: OwnedPetInstance[] = validIds.map((petId, idx) => ({
     instanceId: `${createInstanceId()}_${idx}`,
     petId,
@@ -897,6 +994,7 @@ export function claimCustomStarterPets(
       ...validIds.map((id) => `${prefix}_pick:${id}`),
     ],
     starterChoiceCompleted: true,
+    walletUpdatedAt: nowIso,
     updatedAt: nowIso,
   };
 
@@ -984,12 +1082,14 @@ export async function sendPlayerGift(params: {
 
   const removedSet = new Set(instanceIds);
   instanceIds.forEach((id) => markInstanceRemoved(profile.id, id));
+  const nowIso = nextMonotonicTimestamp(fresh.walletUpdatedAt || fresh.updatedAt);
   const next: PlayerPetWallet = {
     ...fresh,
     coins: fresh.coins - coinGift,
     ownedPets: fresh.ownedPets.filter((p) => !removedSet.has(p.instanceId)),
     equippedPetIds: fresh.equippedPetIds.filter((id) => !removedSet.has(id)),
-    updatedAt: new Date().toISOString(),
+    walletUpdatedAt: nowIso,
+    updatedAt: nowIso,
   };
   saveWalletLocally(profile.id, next, true);
   await persistWalletToCloud(profile.id, next);
@@ -1156,11 +1256,13 @@ export async function claimGift(gift: PetGiftRecord): Promise<{
     }));
 
     const latestWallet = getPetWallet();
+    const nextIso = nextMonotonicTimestamp(latestWallet.walletUpdatedAt || latestWallet.updatedAt || claimedAt);
     const next: PlayerPetWallet = {
       ...latestWallet,
       coins: latestWallet.coins + fresh.coins,
       ownedPets: [...grantedPets, ...latestWallet.ownedPets],
-      updatedAt: claimedAt,
+      walletUpdatedAt: nextIso,
+      updatedAt: nextIso,
     };
 
     saveWalletLocally(profile.id, next, true);
@@ -1268,7 +1370,7 @@ export async function grantCubiomas2026Rewards(): Promise<{
     currentUnlocked.includes('event_cubiomas_2026');
   const hasPetAlready = current.ownedPets.some((p) => p.petId === 'cubiomas_spirit');
 
-  const nowIso = new Date().toISOString();
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const nextUnlocked = Array.from(
     new Set([...currentUnlocked, 'hat:cubiomas2026', 'event_cubiomas_2026'])
   );
@@ -1294,6 +1396,7 @@ export async function grantCubiomas2026Rewards(): Promise<{
     ownedPets: nextOwned,
     equippedPetIds: nextEquipped,
     unlockedCosmetics: nextUnlocked,
+    walletUpdatedAt: nowIso,
     updatedAt: nowIso,
   };
 
@@ -1321,7 +1424,7 @@ export async function grantCubiofestReward(params: {
 }> {
   const profile = getMyProfile();
   const current = getPetWallet();
-  const nowIso = new Date().toISOString();
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
 
   const coinBonus = Math.max(0, Math.floor(params.coins || 0));
   const nextOwned = [...current.ownedPets];
@@ -1354,6 +1457,7 @@ export async function grantCubiofestReward(params: {
     coins: current.coins + coinBonus,
     ownedPets: nextOwned,
     unlockedCosmetics: Array.from(new Set(cosmeticTokens)),
+    walletUpdatedAt: nowIso,
     updatedAt: nowIso,
   };
 
@@ -1391,11 +1495,13 @@ export async function purchaseShopCosmetic(itemId: string): Promise<{
   }
 
   const nextUnlocked = Array.from(new Set([...currentUnlocked, item.id, token]));
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const next: PlayerPetWallet = {
     ...current,
     coins: current.coins - item.price,
     unlockedCosmetics: nextUnlocked,
-    updatedAt: new Date().toISOString(),
+    walletUpdatedAt: nowIso,
+    updatedAt: nowIso,
   };
 
   saveWalletLocally(profile.id, next, true);
@@ -1450,12 +1556,13 @@ export function sellPetForRefund(instanceId: string): {
   }
 
   markInstanceRemoved(profile.id, instanceId);
-  const nowIso = new Date().toISOString();
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const next: PlayerPetWallet = {
     ...current,
     coins: current.coins + refundCoins,
     ownedPets: current.ownedPets.filter((p) => p.instanceId !== instanceId),
     equippedPetIds: current.equippedPetIds.filter((id) => id !== instanceId),
+    walletUpdatedAt: nowIso,
     updatedAt: nowIso,
   };
 
@@ -1482,11 +1589,13 @@ export function applyEscrowListingRemovalLocally(instanceId: string): {
     return { ok: false, wallet: current };
   }
   markInstanceRemoved(profile.id, instanceId);
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const next: PlayerPetWallet = {
     ...current,
     ownedPets: current.ownedPets.filter((p) => p.instanceId !== instanceId),
     equippedPetIds: current.equippedPetIds.filter((id) => id !== instanceId),
-    updatedAt: new Date().toISOString(),
+    walletUpdatedAt: nowIso,
+    updatedAt: nowIso,
   };
   saveWalletLocally(profile.id, next, true);
   return { ok: true, removedPet: target, wallet: next };
@@ -1498,10 +1607,12 @@ export function applyEscrowUnlistRestoreLocally(pet: OwnedPetInstance): PlayerPe
   const removedSet = getRemovedInstances(profile.id);
   removedSet.delete(pet.instanceId);
   const exists = current.ownedPets.some((p) => p.instanceId === pet.instanceId);
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const next: PlayerPetWallet = {
     ...current,
     ownedPets: exists ? current.ownedPets : [pet, ...current.ownedPets],
-    updatedAt: new Date().toISOString(),
+    walletUpdatedAt: nowIso,
+    updatedAt: nowIso,
   };
   saveWalletLocally(profile.id, next, true);
   return next;
@@ -1516,11 +1627,13 @@ export function applyMarketPurchaseLocally(
   const removedSet = getRemovedInstances(profile.id);
   removedSet.delete(acquiredPet.instanceId);
   const exists = current.ownedPets.some((p) => p.instanceId === acquiredPet.instanceId);
+  const nowIso = nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const next: PlayerPetWallet = {
     ...current,
     coins: Math.max(0, current.coins - Math.max(0, Math.floor(price))),
     ownedPets: exists ? current.ownedPets : [acquiredPet, ...current.ownedPets],
-    updatedAt: new Date().toISOString(),
+    walletUpdatedAt: nowIso,
+    updatedAt: nowIso,
   };
   saveWalletLocally(profile.id, next, true);
   return next;
@@ -1537,10 +1650,12 @@ export function applyIncomingSaleCoinsLocally(
     return { wallet: current, coinDelta: 0 };
   }
   const coinDelta = safeCloudCoins - current.coins;
+  const nextIso = cloudUpdatedAt || nextMonotonicTimestamp(current.walletUpdatedAt || current.updatedAt);
   const next: PlayerPetWallet = {
     ...current,
     coins: safeCloudCoins,
-    updatedAt: cloudUpdatedAt || new Date().toISOString(),
+    walletUpdatedAt: nextIso,
+    updatedAt: nextIso,
   };
   saveWalletLocally(profile.id, next, true);
   return { wallet: next, coinDelta };

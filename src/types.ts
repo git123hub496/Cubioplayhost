@@ -146,6 +146,7 @@ export interface LevelElement {
   pluginUseCustomCode?: boolean;
   pluginBaseBehavior?: 'solid' | 'hazard' | 'spring' | 'decor' | 'coin';
   portalChannel?: 'A' | 'B' | 'C' | 'D';
+  portalScopeId?: string;
   flipDirection?: 'toggle' | 'up' | 'down';
   keyColor?: KeyColor;
   boostDir?: 'left' | 'right';
@@ -686,6 +687,7 @@ export interface PlayerProfile {
   addonsCreated: number;
   cubiomas2026Completed?: boolean;
   isLocalAccount?: boolean;
+  avatarUpdatedAt?: string;
   updatedAt: string;
 }
 
@@ -755,6 +757,7 @@ export interface PlayerPetWallet {
   starterClaimedIds: string[];
   starterChoiceCompleted: boolean;
   unlockedCosmetics?: string[];
+  walletUpdatedAt?: string;
   updatedAt: string;
 }
 
