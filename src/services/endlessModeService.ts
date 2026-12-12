@@ -10,12 +10,19 @@ import {
 // Exact Cubio physics constants from GameCanvas.tsx
 const PLAYER_HEIGHT = 30;
 const GRAVITY = 0.52;
-const JUMP_VEL = 11.2;
-const SAFE_STEP_RISE = 70; // comfortable upward climb per jump without spring
-const SAFE_STEP_GAP_X = 110; // comfortable horizontal gap between ledges
-const SAFE_WORLD_MIN_Y = -1400;
-const SAFE_WORLD_MAX_Y = 1280; // well inside GameCanvas kill bounds (-2200 .. 1800)
+const JUMP_VY = -11.2;
+const SPRING_VY = -16.5;
+const RUN_MAX_VX = 5.6;
 
+// Conservative player-comfort limits (well inside physical maxes so transitions never feel tight)
+const COMFORT_SINGLE_GAP_X = 86;
+const COMFORT_STEP_GAP_X = 82;
+const COMFORT_STEP_RISE = 64;
+const COMFORT_SAFE_DROP_Y = 140;
+const SAFE_WORLD_MIN_Y = -1400;
+const SAFE_WORLD_MAX_Y = 1280; // safely inside GameCanvas kill bounds (-2200 .. 1800)
+
+// Full solid blocks (matches GameCanvas.tsx solid + platform physics)
 const SOLID_SURFACE_TYPES = new Set<string>([
   'ground',
   'grass',
@@ -24,16 +31,40 @@ const SOLID_SURFACE_TYPES = new Set<string>([
   'brick',
   'wood',
   'metal',
-  'glass',
+  'girder',
+  'scaffold',
+  'glassblock',
   'ice',
-  'cloud',
+  'slime',
+  'haybale',
+  'cloudpad',
   'conveyor',
+]);
+
+// Transient / moving surfaces that a map author may place spawn/flag/springs upon
+const ALL_STANDABLE_TYPES = new Set<string>([
+  ...SOLID_SURFACE_TYPES,
+  'movingplatform',
+  'fallingplatform',
+  'crumble',
+  'gravitypipe',
+  'trapdoor',
+]);
+
+const FRAGILE_SURFACE_TYPES = new Set<string>([
+  'movingplatform',
+  'fallingplatform',
+  'crumble',
+  'gravitypipe',
+  'trapdoor',
 ]);
 
 const HAZARD_TYPES = new Set<string>([
   'spike',
+  'lava',
   'sawblade',
   'laserbeam',
+  'blackhole',
   'chaser',
   'hopper',
   'flyer',
@@ -98,8 +129,10 @@ interface AnalyzedMap {
   minY: number;
   maxY: number;
   entryX: number;
+  entryLandingX: number; // left edge of the solid entry landing pad
   entryFloorY: number;
   exitX: number;
+  exitTakeoffX: number; // right edge of the solid exit takeoff ledge
   exitFloorY: number;
   hasGravityFlip: boolean;
 }
@@ -110,6 +143,23 @@ function clamp(v: number, min: number, max: number): number {
 
 function lerp(a: number, b: number, t: number): number {
   return a + (b - a) * t;
+}
+
+function computeJumpComfortReachX(dy: number): number {
+  // Solve 0.5 * g * t^2 + JUMP_VY * t - dy = 0 for positive landing time t
+  const disc = JUMP_VY * JUMP_VY + 2 * GRAVITY * dy;
+  if (disc < 0) return 0;
+  const tAir = (-JUMP_VY + Math.sqrt(disc)) / GRAVITY;
+  // Use conservative 65% of max horizontal run velocity for reliable player comfort
+  return Math.max(0, tAir * RUN_MAX_VX * 0.65);
+}
+
+function canCubioComfortablyReach(gapX: number, dy: number): boolean {
+  if (gapX < -30) return true;
+  if (dy < -COMFORT_STEP_RISE) return false;
+  if (dy > COMFORT_SAFE_DROP_Y) return false;
+  if (gapX > COMFORT_SINGLE_GAP_X) return false;
+  return gapX <= computeJumpComfortReachX(dy);
 }
 
 function mapNeedsDisabledAddon(map: GameMap): boolean {
@@ -157,7 +207,7 @@ export function isValidEndlessSourceMap(map: GameMap | null | undefined): map is
   if (mapNeedsDisabledAddon(map)) return false;
   let solidCount = 0;
   for (const el of map.elements) {
-    if (el && SOLID_SURFACE_TYPES.has(el.type) && Number(el.width) > 10 && Number(el.height) > 6) {
+    if (el && ALL_STANDABLE_TYPES.has(el.type) && Number(el.width) > 10 && Number(el.height) > 6) {
       solidCount++;
     }
   }
@@ -242,7 +292,26 @@ function pickNextMapFromSession(session: EndlessRunSession): GameMap {
 }
 
 function isSolidStandable(el: LevelElement): boolean {
+  return ALL_STANDABLE_TYPES.has(el.type) && Number(el.width) >= 12 && Number(el.height) >= 6;
+}
+
+function isPermanentSolid(el: LevelElement): boolean {
   return SOLID_SURFACE_TYPES.has(el.type) && Number(el.width) >= 12 && Number(el.height) >= 6;
+}
+
+function hasSupportBeneath(
+  surfaces: LevelElement[],
+  targetX: number,
+  targetW: number,
+  targetBottomY: number
+): boolean {
+  const left = targetX - 6;
+  const right = targetX + targetW + 6;
+  return surfaces.some((s) => {
+    const overlapX = Math.min(right, s.x + s.width) - Math.max(left, s.x);
+    if (overlapX <= 4) return false;
+    return s.y >= targetBottomY - 8 && s.y <= targetBottomY + 24;
+  });
 }
 
 function findSupportingSurface(
@@ -257,13 +326,13 @@ function findSupportingSurface(
     const left = s.x;
     const right = s.x + s.width;
     const top = s.y;
-    const dx =
-      targetX < left ? left - targetX : targetX > right ? targetX - right : 0;
+    const dx = targetX < left ? left - targetX : targetX > right ? targetX - right : 0;
     const dy = top - targetBottomY;
-    // Prefer surfaces underneath or directly adjacent vertically to anchor
-    if (dx > 240) continue;
-    const verticalPenalty = dy >= -18 ? dy : Math.abs(dy) * 3.5 + 140;
-    const score = dx * 2.2 + Math.max(0, verticalPenalty);
+    if (dx > 200) continue;
+    // Strongly prefer surfaces directly beneath or touching the target's bottom edge
+    const verticalPenalty = dy >= -18 && dy <= 160 ? Math.abs(dy) : Math.abs(dy) * 3.5 + 160;
+    const fragilePenalty = FRAGILE_SURFACE_TYPES.has(s.type) ? 35 : 0;
+    const score = dx * 2.4 + verticalPenalty + fragilePenalty;
     if (score < bestScore) {
       bestScore = score;
       best = s;
@@ -312,6 +381,56 @@ function computeBoundingBox(elements: LevelElement[]): {
   return { minX, maxX, minY, maxY };
 }
 
+/**
+ * Walks forward along connected/jumpable platforms near the goal so exitTakeoffX lands on
+ * the true outer ledge of the exit island rather than inside the middle of a block.
+ */
+function findExitIslandLedge(
+  solids: LevelElement[],
+  anchor: LevelElement | null,
+  fallbackX: number,
+  fallbackY: number
+): { takeoffX: number; takeoffY: number; surface: LevelElement | null } {
+  if (!anchor) {
+    return { takeoffX: fallbackX, takeoffY: fallbackY, surface: null };
+  }
+
+  let current = anchor;
+  const visited = new Set<string>([current.id]);
+
+  // Step forward up to 4 hops if the author placed small continuation platforms/caps after the flag
+  for (let step = 0; step < 4; step++) {
+    const curRight = current.x + current.width;
+    const curTop = current.y;
+    let nextCandidate: LevelElement | null = null;
+    let bestRight = curRight;
+
+    for (const s of solids) {
+      if (visited.has(s.id)) continue;
+      if (FRAGILE_SURFACE_TYPES.has(s.type)) continue;
+      const sLeft = s.x;
+      const sRight = s.x + s.width;
+      const gapX = sLeft - curRight;
+      const dy = s.y - curTop;
+      // Only follow right-edge extensions that sit comfortably reachable and close to exit
+      if (sRight > bestRight && gapX >= -40 && gapX <= 90 && dy >= -65 && dy <= 95) {
+        bestRight = sRight;
+        nextCandidate = s;
+      }
+    }
+
+    if (!nextCandidate) break;
+    visited.add(nextCandidate.id);
+    current = nextCandidate;
+  }
+
+  return {
+    takeoffX: Math.round(current.x + current.width),
+    takeoffY: Math.round(current.y),
+    surface: current,
+  };
+}
+
 function analyzeAndNormalizeMap(sourceMap: GameMap): AnalyzedMap {
   const cloned: LevelElement[] = JSON.parse(JSON.stringify(sourceMap.elements || []));
   const zones: ThemeZone[] = Array.isArray(sourceMap.themeZones)
@@ -343,137 +462,201 @@ function analyzeAndNormalizeMap(sourceMap: GameMap): AnalyzedMap {
     bbox = computeBoundingBox(cloned);
   }
 
-  const solids = cloned.filter(isSolidStandable);
+  const allStandable = cloned.filter(isSolidStandable);
+  const permanentSolids = cloned.filter(isPermanentSolid);
   const normSpawn = cloned.find((e) => e.type === 'spawn');
   const normGoal =
     cloned.find((e) => e.type === 'flag') || cloned.find((e) => e.type === 'coinvault');
 
-  // Entry Anchor
+  // Entry Anchor + true left landing edge
   let entryX = bbox.minX + 32;
   let entryFloorY = 480;
+  let entrySupport: LevelElement | null = null;
   if (normSpawn) {
     const spBottom = normSpawn.y + normSpawn.height;
-    const support = findSupportingSurface(solids, normSpawn.x + normSpawn.width * 0.5, spBottom);
-    if (support) {
-      entryFloorY = support.y;
-      entryX = Math.max(support.x + 16, Math.min(normSpawn.x, support.x + support.width - 20));
+    entrySupport = findSupportingSurface(allStandable, normSpawn.x + normSpawn.width * 0.5, spBottom);
+    if (entrySupport) {
+      entryFloorY = entrySupport.y;
+      entryX = clamp(
+        normSpawn.x,
+        entrySupport.x + 12,
+        Math.max(entrySupport.x + 12, entrySupport.x + entrySupport.width - 20)
+      );
     } else {
       entryFloorY = spBottom;
       entryX = normSpawn.x;
     }
-  } else if (solids.length > 0) {
-    const leftmost = [...solids].sort((a, b) => a.x - b.x)[0];
-    entryX = leftmost.x + 24;
-    entryFloorY = leftmost.y;
+  } else if (allStandable.length > 0) {
+    entrySupport = [...allStandable].sort((a, b) => a.x - b.x)[0];
+    entryX = entrySupport.x + 24;
+    entryFloorY = entrySupport.y;
   }
 
-  // Exit Anchor
+  let entryLandingX = entrySupport ? Math.round(entrySupport.x) : Math.round(entryX - 50);
+
+  // Guarantee solid permanent entry pad so players don't land onto falling/crumbling entry blocks
+  const needsEntryPad =
+    !entrySupport ||
+    FRAGILE_SURFACE_TYPES.has(entrySupport.type) ||
+    !hasSupportBeneath(permanentSolids, entryX - 10, 32, entryFloorY);
+  if (needsEntryPad) {
+    const padX = Math.round(Math.min(entryLandingX, entryX - 48));
+    const padW = Math.max(120, Math.round(entryX - padX + 56));
+    const entryPad: LevelElement = {
+      id: `endless_entry_pad_${Math.round(entryX)}`,
+      type: 'platform',
+      x: padX,
+      y: entryFloorY,
+      width: padW,
+      height: 24,
+    };
+    cloned.push(entryPad);
+    permanentSolids.push(entryPad);
+    allStandable.push(entryPad);
+    entryLandingX = Math.min(entryLandingX, padX);
+  }
+
+  // Exit Anchor + true right takeoff ledge
   let exitX = bbox.maxX - 32;
   let exitFloorY = entryFloorY;
+  let exitSupport: LevelElement | null = null;
   if (normGoal) {
     const glCenter = normGoal.x + normGoal.width * 0.5;
     const glBottom = normGoal.y + normGoal.height;
-    const support = findSupportingSurface(solids, glCenter, glBottom);
-    if (support) {
-      exitFloorY = support.y;
-      exitX = clamp(glCenter, support.x + 12, support.x + support.width - 12);
+    exitSupport = findSupportingSurface(allStandable, glCenter, glBottom);
+    if (exitSupport) {
+      exitFloorY = exitSupport.y;
+      exitX = clamp(
+        glCenter,
+        exitSupport.x + 12,
+        Math.max(exitSupport.x + 12, exitSupport.x + exitSupport.width - 12)
+      );
     } else {
       exitFloorY = glBottom;
       exitX = glCenter;
     }
-  } else if (solids.length > 0) {
-    const rightmost = [...solids].sort((a, b) => b.x + b.width - (a.x + a.width))[0];
-    exitX = rightmost.x + rightmost.width - 24;
-    exitFloorY = rightmost.y;
+  } else if (allStandable.length > 0) {
+    exitSupport = [...allStandable].sort((a, b) => b.x + b.width - (a.x + a.width))[0];
+    exitX = exitSupport.x + exitSupport.width - 24;
+    exitFloorY = exitSupport.y;
   }
 
-  // Ensure a clean exit platform exists under exitX if the flag was floating in mid-air
-  const hasExitSupport = solids.some(
-    (s) =>
-      exitX >= s.x - 10 &&
-      exitX <= s.x + s.width + 10 &&
-      Math.abs(s.y - exitFloorY) <= 44
-  );
-  if (!hasExitSupport) {
-    cloned.push({
+  const ledge = findExitIslandLedge(allStandable, exitSupport, exitX + 40, exitFloorY);
+  let exitTakeoffX = ledge.takeoffX;
+  exitFloorY = ledge.takeoffY;
+  const activeExitSurface = ledge.surface || exitSupport;
+
+  // Guarantee solid permanent takeoff pad at the exit (never leave player taking off from falling/crumble/floating goal)
+  const needsExitPad =
+    !activeExitSurface ||
+    FRAGILE_SURFACE_TYPES.has(activeExitSurface.type) ||
+    !hasSupportBeneath(permanentSolids, exitX - 10, 32, exitFloorY);
+  if (needsExitPad) {
+    const padX = Math.round(exitX - 36);
+    const padW = Math.max(120, Math.round(exitTakeoffX - padX + 20));
+    const exitPad: LevelElement = {
       id: `endless_exit_pad_${Math.round(exitX)}`,
       type: 'platform',
-      x: exitX - 60,
+      x: padX,
       y: exitFloorY,
-      width: 120,
+      width: padW,
       height: 24,
-    });
+    };
+    cloned.push(exitPad);
+    permanentSolids.push(exitPad);
+    allStandable.push(exitPad);
+    exitTakeoffX = Math.max(exitTakeoffX, padX + padW);
   }
 
-  // Ensure a clean entry platform exists under entryX if spawn floated
-  const hasEntrySupport = solids.some(
-    (s) =>
-      entryX >= s.x - 10 &&
-      entryX <= s.x + s.width + 10 &&
-      Math.abs(s.y - entryFloorY) <= 44
-  );
-  if (!hasEntrySupport) {
-    cloned.push({
-      id: `endless_entry_pad_${Math.round(entryX)}`,
-      type: 'platform',
-      x: entryX - 50,
-      y: entryFloorY,
-      width: 120,
-      height: 24,
-    });
-  }
+  // Compute main play band so orphan abyss springs / floating debris don't create confusing visual junk
+  const sortedY = allStandable.map((s) => s.y).sort((a, b) => a - b);
+  const medianY = sortedY.length > 0 ? sortedY[Math.floor(sortedY.length / 2)] : exitFloorY;
+  const playLowY = Math.max(entryFloorY, exitFloorY, medianY);
 
-  // Carve safe entry & exit corridors so tall enclosing walls / traps never soft-lock a stitch
+  // Sanitize hazards near entry/exit, clear enclosing walls, ground floating springs, prune abyss orphan springs
   const sanitized: LevelElement[] = [];
+  const addedSupportPads: LevelElement[] = [];
+
   for (const el of cloned) {
-    // Strip traps / enemies very close to spawn or goal seams
+    // Discard trailing post-goal elements so they never overlap seam bridges or the checkpoint island
+    if (normGoal && el.x > exitTakeoffX + 140) {
+      continue;
+    }
+
+    // Ground or prune ungrounded springs (prevents springs floating midair in empty sky)
+    if (el.type === 'spring') {
+      const springBottom = el.y + el.height;
+      const supported = hasSupportBeneath(allStandable, el.x, el.width, springBottom);
+      if (!supported) {
+        // If isolated way below the whole level's play band with no platform beneath it, remove the orphan spring
+        if (springBottom > playLowY + 320) {
+          continue;
+        }
+        // Otherwise synthesize a solid platform right underneath the spring base
+        const padW = Math.max(76, Math.round(el.width + 40));
+        const padX = Math.round(el.x + el.width * 0.5 - padW * 0.5);
+        addedSupportPads.push({
+          id: `endless_sp_pad_${el.id}`,
+          type: 'platform',
+          x: padX,
+          y: Math.round(springBottom),
+          width: padW,
+          height: 22,
+        });
+      }
+    }
+
+    // Strip traps / enemies very close to spawn, entry landing edge, goal, or exit takeoff edge
     if (HAZARD_TYPES.has(el.type)) {
       const cx = el.x + el.width * 0.5;
       const cy = el.y + el.height * 0.5;
       const nearEntry =
-        Math.abs(cx - entryX) < 68 && Math.abs(cy - (entryFloorY - 16)) < 75;
+        (Math.abs(cx - entryX) < 76 || Math.abs(cx - entryLandingX) < 76) &&
+        Math.abs(cy - (entryFloorY - 16)) < 85;
       const nearExit =
-        Math.abs(cx - exitX) < 68 && Math.abs(cy - (exitFloorY - 16)) < 75;
+        (Math.abs(cx - exitX) < 76 || Math.abs(cx - exitTakeoffX) < 84) &&
+        Math.abs(cy - (exitFloorY - 16)) < 85;
       if (nearEntry || nearExit) {
         continue;
       }
     }
 
-    // Carve doorway out of solid vertical walls blocking the entry approach (from left) or exit departure (to right)
-    if (isSolidStandable(el) && el.type !== 'platform' && el.type !== 'cloud') {
+    // Carve doorway out of solid vertical walls blocking entry approach or exit departure
+    if (isSolidStandable(el) && el.type !== 'platform' && el.type !== 'cloudpad') {
       const elRight = el.x + el.width;
       const elBottom = el.y + el.height;
       const blocksExitCorridor =
-        el.x >= exitX - 8 &&
-        el.x <= bbox.maxX + 10 &&
+        el.x >= exitTakeoffX - 24 &&
+        el.x <= exitTakeoffX + 180 &&
         el.y < exitFloorY - 26 &&
-        elBottom > exitFloorY - 96;
+        elBottom > exitFloorY - 100;
       const blocksEntryCorridor =
-        elRight >= bbox.minX - 10 &&
+        elRight >= entryLandingX - 160 &&
         elRight <= entryX + 8 &&
         el.y < entryFloorY - 26 &&
-        elBottom > entryFloorY - 96;
+        elBottom > entryFloorY - 100;
 
       if (blocksExitCorridor || blocksEntryCorridor) {
         const corridorY = blocksExitCorridor ? exitFloorY : entryFloorY;
-        // If wall runs down below floor, lower its top to leave an open doorway (>= 96px tall)
         if (elBottom >= corridorY) {
-          const cutTop = corridorY;
-          const remainingH = elBottom - cutTop;
+          const remainingH = elBottom - corridorY;
           if (remainingH >= 16) {
-            el.y = cutTop;
+            el.y = corridorY;
             el.height = remainingH;
           } else {
             continue;
           }
         } else {
-          // Wall sits completely above floor blocking head clearance; drop it from corridor zone
           continue;
         }
       }
     }
 
     sanitized.push(el);
+  }
+
+  for (const pad of addedSupportPads) {
+    sanitized.push(pad);
   }
 
   bbox = computeBoundingBox(sanitized);
@@ -487,8 +670,10 @@ function analyzeAndNormalizeMap(sourceMap: GameMap): AnalyzedMap {
     minY: bbox.minY,
     maxY: bbox.maxY,
     entryX,
+    entryLandingX,
     entryFloorY,
     exitX,
+    exitTakeoffX,
     exitFloorY,
     hasGravityFlip,
   };
@@ -496,108 +681,123 @@ function analyzeAndNormalizeMap(sourceMap: GameMap): AnalyzedMap {
 
 /**
  * Pure physics-based bridge synthesizer.
- * Solves step count using Cubio's jump parabola (v = 11.2, g = 0.52, max rise ~120px)
- * and builds reachable intermediate platforms (+ springs when climbing high gaps).
+ * Measures TRUE ledge-edge to ledge-edge distance, tests ballistic jump comfort,
+ * builds guaranteed reachable stepping platforms (and well-supported springs for steep climbs),
+ * and adds guiding coins so players always see the route forward.
  */
 function buildReachableBridge(
   prefix: string,
-  fromX: number,
+  fromEdgeX: number,
   fromY: number,
-  toX: number,
+  toEdgeX: number,
   toY: number,
   includeCoins: boolean
 ): LevelElement[] {
   const result: LevelElement[] = [];
-  const dx = Math.max(0, toX - fromX);
+  const gapX = Math.max(0, toEdgeX - fromEdgeX);
   const dy = toY - fromY; // negative = climb upward
 
-  // If practically touching with safe step, no intermediate stepping pads needed
-  if (dx <= SAFE_STEP_GAP_X && dy >= -SAFE_STEP_RISE && dy <= 240) {
-    if (includeCoins && dx > 30) {
-      const midX = (fromX + toX) * 0.5;
-      const midY = Math.min(fromY, toY) - 42;
+  // Only skip platforms if a normal casual jump comfortably crosses edge-to-edge
+  if (canCubioComfortablyReach(gapX, dy)) {
+    if (includeCoins && gapX > 22) {
+      const midX = (fromEdgeX + toEdgeX) * 0.5;
+      const peakY = Math.min(fromY, toY) - 46;
       result.push({
         id: `${prefix}_coin_mid`,
         type: 'coin',
-        x: midX - 10,
-        y: midY,
-        width: 20,
-        height: 20,
+        x: Math.round(midX - 11),
+        y: Math.round(peakY),
+        width: 22,
+        height: 22,
       });
     }
     return result;
   }
 
-  // If steep upward climb (> 180px climb) over short/medium distance, place a Spring launch pad at takeoff
-  if (dy < -180) {
-    const springBaseX = fromX + 18;
-    const springPadW = 76;
+  // Steep upward climb (> 130px climb) over short/medium span -> anchored spring takeoff + catch shelves
+  if (dy < -130) {
+    const springBaseW = 92;
+    const springTakeoffGap = clamp(Math.round(gapX * 0.16), 24, 56);
+    const springBaseX = Math.round(fromEdgeX + springTakeoffGap);
+    // Keep spring base close to takeoff Y (within easy step-down or level!) — NEVER far below in abyss
+    const springBaseY = Math.round(fromY + Math.min(20, Math.max(0, gapX > 120 ? 12 : 0)));
+
     result.push({
       id: `${prefix}_spring_base`,
       type: 'platform',
       x: springBaseX,
-      y: fromY,
-      width: springPadW,
-      height: 20,
+      y: springBaseY,
+      width: springBaseW,
+      height: 22,
     });
     result.push({
       id: `${prefix}_spring_pad`,
       type: 'spring',
-      x: springBaseX + 20,
-      y: fromY - 18,
+      x: springBaseX + Math.round(springBaseW * 0.5 - 18),
+      y: springBaseY - 18,
       width: 36,
       height: 18,
     });
-    // One spring gives vy = -16.5 => apex ~261px. Add catch platforms upward if climb is even larger.
-    const climbNeeded = Math.abs(dy);
-    const steps = Math.max(1, Math.ceil(climbNeeded / 210));
-    for (let i = 1; i < steps; i++) {
-      const t = i / steps;
-      const px = lerp(springBaseX + springPadW, toX - 50, t);
-      const py = lerp(fromY, toY, t);
+
+    // Spring apex = SPRING_VY^2 / (2 * GRAVITY) ~= 261px; place catch steps every <= 190px climb
+    const climbNeeded = Math.max(1, springBaseY - toY);
+    const maxSafeSpringRise = Math.min(190, Math.round((SPRING_VY * SPRING_VY) / (2 * GRAVITY) * 0.72));
+    const segments = Math.max(1, Math.ceil(climbNeeded / maxSafeSpringRise));
+    const startLaunchX = springBaseX + springBaseW;
+
+    for (let i = 1; i < segments; i++) {
+      const t = i / segments;
+      const padW = 114;
+      const cx = Math.round(lerp(startLaunchX + 24, toEdgeX - 42, t));
+      const cy = Math.round(lerp(springBaseY, toY, t));
       result.push({
         id: `${prefix}_climb_${i}`,
         type: 'platform',
-        x: px - 55,
-        y: py,
-        width: 110,
+        x: Math.round(cx - padW * 0.5),
+        y: cy,
+        width: padW,
         height: 22,
       });
-      if (i < steps - 1) {
+      if (i < segments - 1) {
         result.push({
           id: `${prefix}_climb_sp_${i}`,
           type: 'spring',
-          x: px - 18,
-          y: py - 18,
+          x: Math.round(cx - 18),
+          y: cy - 18,
           width: 36,
           height: 18,
         });
       }
     }
+
     if (includeCoins) {
       result.push({
         id: `${prefix}_spring_coin`,
         type: 'coin',
-        x: springBaseX + 28,
-        y: fromY - 96,
-        width: 20,
-        height: 20,
+        x: springBaseX + Math.round(springBaseW * 0.5 - 11),
+        y: springBaseY - 96,
+        width: 22,
+        height: 22,
       });
     }
     return result;
   }
 
-  // Otherwise solve step count from BOTH horizontal span and upward climb constraints
-  const padWidth = 104;
-  const horizontalSteps = Math.ceil(Math.max(0, dx - 70) / (padWidth + SAFE_STEP_GAP_X));
-  const verticalSteps = dy < 0 ? Math.ceil(Math.abs(dy) / SAFE_STEP_RISE) : 1;
-  const totalSegments = Math.max(2, horizontalSteps + 1, verticalSteps);
-  const padCount = Math.max(1, totalSegments - 1);
+  // Standard or descending / gentle-climbing stepping bridge:
+  // Ensure EVERY gap between consecutive pads <= COMFORT_STEP_GAP_X (82px) & climb <= COMFORT_STEP_RISE (64px)
+  const padWidth = 112;
+  const horizontalPadsNeeded = Math.max(
+    1,
+    Math.ceil(Math.max(0, gapX - COMFORT_STEP_GAP_X) / (padWidth + COMFORT_STEP_GAP_X))
+  );
+  const verticalClimbPads = dy < 0 ? Math.max(1, Math.ceil(Math.abs(dy) / COMFORT_STEP_RISE) - 1) : 0;
+  const verticalDropPads = dy > COMFORT_SAFE_DROP_Y ? Math.max(1, Math.ceil(dy / COMFORT_SAFE_DROP_Y) - 1) : 0;
+  const padCount = Math.max(1, horizontalPadsNeeded, verticalClimbPads, verticalDropPads);
 
+  // Place pads evenly between fromEdgeX and toEdgeX so gaps on BOTH ends stay <= 82px
   for (let i = 1; i <= padCount; i++) {
     const t = i / (padCount + 1);
-    const centerX = lerp(fromX, toX, t);
-    // Smooth cosine ease for elevation interpolation
+    const centerX = lerp(fromEdgeX, toEdgeX, t);
     const easeT = 0.5 - 0.5 * Math.cos(Math.PI * t);
     const padY = Math.round(lerp(fromY, toY, easeT));
     const padX = Math.round(centerX - padWidth * 0.5);
@@ -611,14 +811,14 @@ function buildReachableBridge(
       height: 22,
     });
 
-    if (includeCoins && (i % 2 === 1 || padCount <= 2)) {
+    if (includeCoins) {
       result.push({
         id: `${prefix}_bcoin_${i}`,
         type: 'coin',
-        x: Math.round(centerX - 10),
-        y: padY - 38,
-        width: 20,
-        height: 20,
+        x: Math.round(centerX - 11),
+        y: padY - 40,
+        width: 22,
+        height: 22,
       });
     }
   }
@@ -629,7 +829,7 @@ function buildReachableBridge(
 function stitchSourceMapChunk(
   sourceMap: GameMap,
   chunkIndex: number,
-  prevExitX: number,
+  prevExitEdgeX: number,
   prevExitY: number,
   prevContentMaxX: number,
   prevHadGravityFlip: boolean
@@ -647,8 +847,8 @@ function stitchSourceMapChunk(
   let checkpointY = 460 - PLAYER_HEIGHT;
 
   if (chunkIndex === 0) {
-    // Anchor Chunk 0 cleanly so spawn starts near world X ~ 100..220, safe Y range
-    const desiredEntryY = clamp(analyzed.entryFloorY, 220, 620);
+    // Anchor Chunk 0 cleanly near world X ~ 100..220, safe Y range
+    const desiredEntryY = clamp(analyzed.entryFloorY, 220, 580);
     const rawShiftY = desiredEntryY - analyzed.entryFloorY;
     const minShiftY = SAFE_WORLD_MIN_Y - analyzed.minY;
     const maxShiftY = SAFE_WORLD_MAX_Y - analyzed.maxY;
@@ -665,7 +865,6 @@ function stitchSourceMapChunk(
 
     for (const el of analyzed.elements) {
       if (el.type === 'flag' || el.type === 'coinvault') {
-        // Convert goal into a burst of 3 reward coins so the player keeps running forward
         for (let c = 0; c < 3; c++) {
           addedElements.push({
             id: `${chunkPrefix}_goalcoin_${el.id}_${c}`,
@@ -709,7 +908,6 @@ function stitchSourceMapChunk(
       addedElements.push(nextEl);
     }
 
-    // Add Chunk 0's checkpoint near its exit if none was authored near the end, or keep chunk start clean
     for (const z of analyzed.themeZones) {
       addedThemeZones.push({
         ...z,
@@ -736,7 +934,7 @@ function stitchSourceMapChunk(
     checkpointY = transformedSpawn ? transformedSpawn.y : seamY - PLAYER_HEIGHT;
 
     const endX = Math.round(analyzed.maxX + shiftX);
-    const nextExitX = Math.round(analyzed.exitX + shiftX);
+    const nextExitEdgeX = Math.round(analyzed.exitTakeoffX + shiftX);
     const nextExitY = Math.round(analyzed.exitFloorY + shiftY);
 
     return {
@@ -753,36 +951,35 @@ function stitchSourceMapChunk(
       },
       addedElements,
       addedThemeZones,
-      nextExitX,
+      nextExitX: nextExitEdgeX,
       nextExitY,
       nextContentMaxX: endX,
       hadGravityFlip: analyzed.hasGravityFlip,
     };
   }
 
-  // CHUNK >= 1: Math Seam + Checkpoint Island + Physics Bridge + Normalized Map
-  const islandWidth = 176;
+  // CHUNK >= 1: True Edge Takeoff + Physics Bridge + Checkpoint Island + Incoming Landing Bridge
+  const islandWidth = 184;
   const islandHeight = 40;
-  // Pull vertical drift smoothly back toward the middle comfort band so infinite runs stay balanced
-  seamY = Math.round(clamp(lerp(prevExitY, 440, 0.25), 160, 660));
-  seamX = Math.round(Math.max(prevExitX + 100, prevContentMaxX + 95));
+  // Pull seamY cleanly toward prevExitY (with mild central drift) so seams never create sudden vertical cliffs
+  seamY = Math.round(clamp(lerp(prevExitY, 420, 0.18), 160, 640));
 
-  // If the outgoing map was wider past its flag, ensure the bridge takeoff sits right at the rightmost solid ground or exitX
-  const takeoffX = Math.round(prevExitX);
-  const takeoffY = Math.round(prevExitY);
+  // Ensure takeoff is truly clear of any unused trailing scenery but close enough for natural flow
+  const maxUsefulTailX = Math.min(prevContentMaxX, prevExitEdgeX + 180);
+  seamX = Math.round(Math.max(prevExitEdgeX + 120, maxUsefulTailX + 95));
 
-  // Bridge from previous map's exit anchor -> seam checkpoint island left edge
+  // Bridge from TRUE outgoing ledge edge -> seam checkpoint island left edge
   const incomingBridge = buildReachableBridge(
     `${chunkPrefix}_in`,
-    takeoffX,
-    takeoffY,
+    Math.round(prevExitEdgeX),
+    Math.round(prevExitY),
     seamX,
     seamY,
     true
   );
   addedElements.push(...incomingBridge);
 
-  // Reset gravity cleanly at the seam if the previous map had gravity flips
+  // Reset gravity cleanly at the seam if the previous map used gravity flips
   if (prevHadGravityFlip) {
     addedElements.push({
       id: `${chunkPrefix}_grav_reset`,
@@ -817,11 +1014,10 @@ function stitchSourceMapChunk(
     height: 48,
   });
 
-  // Compute target alignment for the incoming stitched map after the checkpoint island
-  const chunkDesiredMinX = seamX + islandWidth + 95;
+  // Compute alignment for the incoming stitched map past the checkpoint island
+  const chunkDesiredMinX = seamX + islandWidth + 115;
   const shiftX = chunkDesiredMinX - analyzed.minX;
 
-  // Target aligning incoming map's entry floor to seamY, clamped within global safe vertical bounds
   const desiredShiftY = seamY - analyzed.entryFloorY;
   const minAllowedShiftY = SAFE_WORLD_MIN_Y - analyzed.minY;
   const maxAllowedShiftY = SAFE_WORLD_MAX_Y - analyzed.maxY;
@@ -830,15 +1026,15 @@ function stitchSourceMapChunk(
       ? clamp(desiredShiftY, minAllowedShiftY, maxAllowedShiftY)
       : (SAFE_WORLD_MIN_Y + SAFE_WORLD_MAX_Y) * 0.5 - (analyzed.minY + analyzed.maxY) * 0.5;
 
-  const transformedEntryX = Math.round(analyzed.entryX + shiftX);
+  const transformedLandingEdgeX = Math.round(analyzed.entryLandingX + shiftX);
   const transformedEntryY = Math.round(analyzed.entryFloorY + shiftY);
 
-  // Bridge from seam island right edge -> next map's transformed entry anchor
+  // Bridge from checkpoint island right edge -> TRUE incoming map landing left edge
   const outgoingBridge = buildReachableBridge(
     `${chunkPrefix}_out`,
     seamX + islandWidth,
     seamY,
-    transformedEntryX,
+    Math.max(seamX + islandWidth + 40, transformedLandingEdgeX),
     transformedEntryY,
     true
   );
@@ -850,15 +1046,36 @@ function stitchSourceMapChunk(
     idMap.set(el.id, `${chunkPrefix}_${el.id}`);
   }
 
+  // Collect hazards clearance bounds around checkpoint island
+  const cpSafeLeft = seamX - 64;
+  const cpSafeRight = seamX + islandWidth + 64;
+  const cpSafeTop = seamY - 120;
+  const cpSafeBottom = seamY + 90;
+
   for (const el of analyzed.elements) {
-    if (el.type === 'spawn') continue; // only chunk 0 has spawn
+    if (el.type === 'spawn') continue;
+
+    const nx = Math.round(el.x + shiftX);
+    const ny = Math.round(el.y + shiftY);
+
+    // Prevent hazards from intruding onto Checkpoint Island zone
+    if (
+      HAZARD_TYPES.has(el.type) &&
+      nx < cpSafeRight &&
+      nx + el.width > cpSafeLeft &&
+      ny < cpSafeBottom &&
+      ny + el.height > cpSafeTop
+    ) {
+      continue;
+    }
+
     if (el.type === 'flag' || el.type === 'coinvault') {
       for (let c = 0; c < 3; c++) {
         addedElements.push({
           id: `${chunkPrefix}_goalcoin_${el.id}_${c}`,
           type: 'coin',
-          x: Math.round(el.x + shiftX + c * 28),
-          y: Math.round(el.y + shiftY + Math.max(0, el.height - 46)),
+          x: nx + c * 28,
+          y: ny + Math.max(0, el.height - 46),
           width: 22,
           height: 22,
         });
@@ -869,8 +1086,8 @@ function stitchSourceMapChunk(
     const nextEl: LevelElement = {
       ...el,
       id: idMap.get(el.id) || `${chunkPrefix}_${el.id}`,
-      x: Math.round(el.x + shiftX),
-      y: Math.round(el.y + shiftY),
+      x: nx,
+      y: ny,
       ...(el.type === 'portal' ? { portalScopeId: chunkPrefix } : {}),
       ...(el.triggerTargetBlockId
         ? {
@@ -918,7 +1135,7 @@ function stitchSourceMapChunk(
   }
 
   const endX = Math.round(analyzed.maxX + shiftX);
-  const nextExitX = Math.round(analyzed.exitX + shiftX);
+  const nextExitEdgeX = Math.round(analyzed.exitTakeoffX + shiftX);
   const nextExitY = Math.round(analyzed.exitFloorY + shiftY);
 
   return {
@@ -936,7 +1153,7 @@ function stitchSourceMapChunk(
     },
     addedElements,
     addedThemeZones,
-    nextExitX,
+    nextExitX: nextExitEdgeX,
     nextExitY,
     nextContentMaxX: endX,
     hadGravityFlip: analyzed.hasGravityFlip,
