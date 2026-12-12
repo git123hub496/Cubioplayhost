@@ -72,6 +72,14 @@ interface VictoryModalProps {
     bestTimeMs?: number;
   } | null;
   onNextRetroLevel?: () => void;
+  zubioInfo?: {
+    stageNumber: number;
+    totalStages: number;
+    placeTitle: string;
+    hasNextStage: boolean;
+    bestTimeMs?: number;
+  } | null;
+  onNextZubioStage?: () => void;
   onReplay: () => void;
   onPlayAnother?: () => void;
   onSeeCubioMaps?: () => void;
@@ -101,6 +109,8 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   onNextNewWorldLevel,
   retroInfo = null,
   onNextRetroLevel,
+  zubioInfo = null,
+  onNextZubioStage,
   onReplay,
   onPlayAnother,
   onSeeCubioMaps,
@@ -205,6 +215,10 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
     ? 'Retro Campaign Complete!'
     : retroInfo
     ? `Retro ${retroInfo.stageCode} Clear!`
+    : zubioInfo && !zubioInfo.hasNextStage
+    ? 'Zubio World Complete!'
+    : zubioInfo
+    ? `Place ${zubioInfo.stageNumber} Clear!`
     : 'Course Clear!';
 
   const activeWrTimeMs = isPetWrRun
@@ -243,6 +257,8 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           ? 'Party Lobby'
           : worldProgress
           ? 'World Timeline'
+          : zubioInfo
+          ? 'Zubio World'
           : retroInfo
           ? 'Cubio Retro'
           : paperWhiteInfo || newWorldInfo
@@ -300,6 +316,10 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               ? `You conquered all ${retroInfo.totalLevels} stages of Cubio Retro!`
               : retroInfo
               ? `Cleared Stage ${retroInfo.stageCode} · World ${retroInfo.worldNumber}: ${retroInfo.worldTitle}.`
+              : zubioInfo && !zubioInfo.hasNextStage
+              ? `You reached the end of Zubio's ordered world path (${zubioInfo.totalStages} places)!`
+              : zubioInfo
+              ? `Cleared Place ${zubioInfo.stageNumber} of ${zubioInfo.totalStages} · ${zubioInfo.placeTitle} as Zubio.`
               : `You conquered "${map.title}" made by ${formatMapAuthors(map)}`}
           </p>
         </div>
@@ -453,8 +473,32 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           </div>
         )}
 
+        {/* Zubio Campaign Status Bar */}
+        {!isVerificationMode && zubioInfo && (
+          <div
+            className="px-4 py-3 rounded-2xl backdrop-blur-xl flex items-center justify-between gap-3 text-xs shadow-sm"
+            style={{
+              backgroundColor: 'rgba(147, 51, 234, 0.22)',
+              border: '1px solid rgba(192, 132, 252, 0.6)',
+              color: '#f3e8ff',
+            }}
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <Sparkles className="w-4 h-4 shrink-0" style={{ color: '#e9d5ff' }} />
+              <span className="font-bold truncate text-slate-900 dark:text-white">
+                Zubio World · Place {zubioInfo.stageNumber} of {zubioInfo.totalStages} ({zubioInfo.placeTitle})
+              </span>
+            </div>
+            {typeof zubioInfo.bestTimeMs === 'number' && zubioInfo.bestTimeMs > 0 && (
+              <span className="font-mono font-black shrink-0" style={{ color: '#c084fc' }}>
+                Best {formattedTime(zubioInfo.bestTimeMs)}
+              </span>
+            )}
+          </div>
+        )}
+
         {/* Map World Record / Pet WR Status Bar (when not won, still checking, or blocked for local accounts) */}
-        {!isVerificationMode && !paperWhiteInfo && !newWorldInfo && !retroInfo && !wonWorldRecord && (checkingWorldRecord || activeWrTimeMs > 0 || localAccountBlockedWr) && (
+        {!isVerificationMode && !paperWhiteInfo && !newWorldInfo && !retroInfo && !zubioInfo && !wonWorldRecord && (checkingWorldRecord || activeWrTimeMs > 0 || localAccountBlockedWr) && (
           <div className="px-4 py-3 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/[0.07] border border-white/80 dark:border-white/15 flex items-center justify-between gap-3 text-xs shadow-sm">
             {localAccountBlockedWr ? (
               <div className="w-full flex items-center justify-center gap-2 text-slate-700 dark:text-slate-200 font-bold">
@@ -826,6 +870,50 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
                 className="flex-1 py-2.5 rounded-2xl bg-[#0f380f] hover:bg-[#306230] text-[#9bbc0f] border border-[#8bac0f]/50 font-bold text-xs flex items-center justify-center gap-1.5 transition shadow cursor-pointer"
               >
                 <span>Cubio Retro</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
+          </div>
+        ) : zubioInfo ? (
+          <div className="flex flex-col gap-3">
+            {zubioInfo.hasNextStage && onNextZubioStage && (
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  onNextZubioStage();
+                }}
+                className="w-full py-3.5 rounded-2xl backdrop-blur-xl text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+                style={{
+                  background: 'linear-gradient(135deg, #a855f7, #7e22ce)',
+                  border: '1px solid rgba(216, 180, 254, 0.55)',
+                }}
+              >
+                <ArrowRight className="w-4 h-4" />
+                <span>Next Place (Place {zubioInfo.stageNumber + 1})</span>
+              </button>
+            )}
+
+            <div className="flex items-center gap-2.5">
+              <button
+                type="button"
+                onClick={onReplay}
+                className="flex-1 py-2.5 rounded-2xl bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-white/90 dark:border-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Replay Place</span>
+              </button>
+
+              <button
+                type="button"
+                onClick={onBackToMenu}
+                className="flex-1 py-2.5 rounded-2xl text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow cursor-pointer"
+                style={{
+                  backgroundColor: '#7e22ce',
+                  border: '1px solid rgba(192, 132, 252, 0.6)',
+                }}
+              >
+                <span>Zubio World</span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </button>
             </div>

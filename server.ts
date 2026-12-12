@@ -8013,6 +8013,9 @@ Return ONLY valid JSON with:
   void mergeElsbethIntoElizabethOnServer(getServerFirestoreDb()).catch((err) =>
     console.warn('[account-merge] elsbeth->elizabeth notice:', err?.message || err)
   );
+  void ensureOfficialZubioAccountOnServer(getServerFirestoreDb()).catch((err) =>
+    console.warn('[official-zubio] seed notice:', err?.message || err)
+  );
   setInterval(() => {
     const day = getChatDayStartMs();
     if (day !== lastChatDay) {
@@ -8664,6 +8667,58 @@ async function mergeElsbethIntoElizabethOnServer(fdb: ReturnType<typeof getServe
   }
 
   await Promise.all(migrationWrites);
+}
+
+async function ensureOfficialZubioAccountOnServer(fdb: ReturnType<typeof getServerFirestoreDb>) {
+  const now = new Date().toISOString();
+  const zubioAvatar = {
+    name: 'Zubio',
+    color: '#9333ea',
+    eyeStyle: 'happy',
+    hat: 'crown',
+    trail: 'stardust',
+  };
+  const avatarJson = JSON.stringify(zubioAvatar);
+
+  const [profSnap, accSnap] = await Promise.all([
+    getDoc(doc(fdb, 'profiles', 'zubio')).catch(() => null),
+    getDoc(doc(fdb, 'accounts', 'zubio')).catch(() => null),
+  ]);
+
+  if (!profSnap || !profSnap.exists()) {
+    await setDoc(
+      doc(fdb, 'profiles', 'zubio'),
+      {
+        id: 'zubio',
+        name: 'Zubio',
+        nameLower: 'zubio',
+        avatarJson,
+        isPublic: true,
+        mapsCleared: 0,
+        mapsCreated: 0,
+        partiesPlayed: 0,
+        partiesWon: 0,
+        addonsCreated: 0,
+        updatedAt: now,
+      },
+      { merge: true }
+    ).catch(() => {});
+  }
+
+  if (!accSnap || !accSnap.exists()) {
+    await setDoc(
+      doc(fdb, 'accounts', 'zubio'),
+      {
+        username: 'Zubio',
+        usernameLower: 'zubio',
+        profileId: 'zubio',
+        avatarJson,
+        createdAt: now,
+        updatedAt: now,
+      },
+      { merge: true }
+    ).catch(() => {});
+  }
 }
 
 startServer();

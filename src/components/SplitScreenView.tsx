@@ -40,6 +40,14 @@ interface SplitScreenViewProps {
   initialMap?: GameMap | null;
   initialWorld?: GameWorld | null;
   initialStageIndex?: number;
+  customP1Avatar?: AvatarConfig | null;
+  customP2Avatar?: AvatarConfig | null;
+  twinMode?: boolean;
+  stageBadgeText?: string;
+  onTwinStageCleared?: (p1TimeMs: number, p2TimeMs: number) => void;
+  hasNextTwinStage?: boolean;
+  nextTwinStageLabel?: string;
+  onNextTwinStage?: () => void;
   onExit: () => void;
 }
 
@@ -53,6 +61,14 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
   initialMap = null,
   initialWorld = null,
   initialStageIndex = 0,
+  customP1Avatar = null,
+  customP2Avatar = null,
+  twinMode = false,
+  stageBadgeText,
+  onTwinStageCleared,
+  hasNextTwinStage = false,
+  nextTwinStageLabel = 'Next Place on World Path',
+  onNextTwinStage,
   onExit,
 }) => {
   const [activeWorld, setActiveWorld] = useState<GameWorld | null>(initialWorld);
@@ -80,16 +96,18 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
   // Live in-memory positions shared between Left (WASD) & Right (Arrows) canvases
   const p1PosRef = useRef<PlayerPosition | null>(null);
   const p2PosRef = useRef<PlayerPosition | null>(null);
+  const twinClearReportedRef = useRef(false);
 
-  const p1Avatar = useMemo<AvatarConfig>(
-    () => ({
+  const p1Avatar = useMemo<AvatarConfig>(() => {
+    if (customP1Avatar) return customP1Avatar;
+    return {
       ...avatar,
       name: avatar.name?.trim() ? `${avatar.name.trim()} (P1)` : 'Player 1',
-    }),
-    [avatar]
-  );
+    };
+  }, [avatar, customP1Avatar]);
 
   const p2Avatar = useMemo<AvatarConfig>(() => {
+    if (customP2Avatar) return customP2Avatar;
     const baseColor = (avatar.color || '#ffffff').toLowerCase();
     const p2Color =
       baseColor === '#38bdf8' || baseColor === '#0ea5e9' ? '#f43f5e' : '#38bdf8';
@@ -98,10 +116,29 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
       name: 'Player 2',
       color: p2Color,
     });
-  }, [avatar]);
+  }, [avatar, customP2Avatar]);
 
-  const p1Meta = useMemo(() => ({ name: p1Avatar.name || 'Player 1', avatar: p1Avatar }), [p1Avatar]);
-  const p2Meta = useMemo(() => ({ name: p2Avatar.name || 'Player 2', avatar: p2Avatar }), [p2Avatar]);
+  const p1Meta = useMemo(
+    () => ({ name: p1Avatar.name || (twinMode ? 'Cubio' : 'Player 1'), avatar: p1Avatar }),
+    [p1Avatar, twinMode]
+  );
+  const p2Meta = useMemo(
+    () => ({ name: p2Avatar.name || (twinMode ? 'Zubio' : 'Player 2'), avatar: p2Avatar }),
+    [p2Avatar, twinMode]
+  );
+
+  useEffect(() => {
+    if (initialMap) {
+      setActiveMap(initialMap);
+      p1PosRef.current = null;
+      p2PosRef.current = null;
+      setP1Result(null);
+      setP2Result(null);
+      setShowResultsModal(false);
+      twinClearReportedRef.current = false;
+      setRunId((prev) => prev + 1);
+    }
+  }, [initialMap]);
 
   // If mounted with an initialWorld and no initialMap, resolve first stage map
   useEffect(() => {
@@ -153,6 +190,7 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
     setP1Result(null);
     setP2Result(null);
     setShowResultsModal(false);
+    twinClearReportedRef.current = false;
     setRunId((prev) => prev + 1);
   }, []);
 
@@ -211,12 +249,16 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
 
   useEffect(() => {
     if (p1Result && p2Result) {
+      if (twinMode && !twinClearReportedRef.current) {
+        twinClearReportedRef.current = true;
+        onTwinStageCleared?.(p1Result.timeMs, p2Result.timeMs);
+      }
       const t = window.setTimeout(() => {
         setShowResultsModal(true);
       }, 450);
       return () => window.clearTimeout(t);
     }
-  }, [p1Result, p2Result]);
+  }, [p1Result, p2Result, twinMode, onTwinStageCleared]);
 
   const handleP1Pos = useCallback((pos: PlayerPosition) => {
     p1PosRef.current = pos;
@@ -266,15 +308,18 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
   );
 
   const winnerLabel = useMemo(() => {
+    const p1Label = twinMode ? 'Cubio (WASD)' : 'Player 1 (WASD)';
+    const p2Label = twinMode ? 'Zubio (Arrows)' : 'Player 2 (Arrows)';
     if (p1Result && p2Result) {
-      if (p1Result.timeMs < p2Result.timeMs) return 'Player 1 (WASD) Wins';
-      if (p2Result.timeMs < p1Result.timeMs) return 'Player 2 (Arrows) Wins';
+      if (twinMode) return 'Cubio & Zubio Cleared the Place!';
+      if (p1Result.timeMs < p2Result.timeMs) return `${p1Label} Wins`;
+      if (p2Result.timeMs < p1Result.timeMs) return `${p2Label} Wins`;
       return 'Tie Run';
     }
-    if (p1Result) return 'Player 1 (WASD) Finished First';
-    if (p2Result) return 'Player 2 (Arrows) Finished First';
-    return 'Split Screen Results';
-  }, [p1Result, p2Result]);
+    if (p1Result) return `${p1Label} Finished First`;
+    if (p2Result) return `${p2Label} Finished First`;
+    return twinMode ? 'Cubio & Zubio Results' : 'Split Screen Results';
+  }, [p1Result, p2Result, twinMode]);
   const appTheme = useAppTheme();
 
   return (
@@ -299,9 +344,21 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
             <span className="text-xs font-black text-slate-900 dark:text-white truncate max-w-[160px] sm:max-w-[240px]">
               {activeWorld ? `${activeWorld.title} · ${activeMap.title}` : activeMap.title}
             </span>
-            <span className="hidden sm:inline-block px-2 py-0.5 rounded-lg bg-sky-500/20 border border-sky-400/40 text-[10px] font-black uppercase text-sky-800 dark:text-sky-200 shrink-0">
-              2P Split Screen
-            </span>
+            {twinMode ? (
+              <span
+                className="hidden sm:inline-block px-2 py-0.5 rounded-lg text-[10px] font-black uppercase text-white shrink-0"
+                style={{
+                  background: 'linear-gradient(135deg, rgba(249,115,22,0.85), rgba(147,51,234,0.85))',
+                  border: '1px solid rgba(255,255,255,0.45)',
+                }}
+              >
+                {stageBadgeText || 'Cubio & Zubio'}
+              </span>
+            ) : (
+              <span className="hidden sm:inline-block px-2 py-0.5 rounded-lg bg-sky-500/20 border border-sky-400/40 text-[10px] font-black uppercase text-sky-800 dark:text-sky-200 shrink-0">
+                2P Split Screen
+              </span>
+            )}
           </div>
         </div>
 
@@ -395,8 +452,8 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
             <Flag className="w-3.5 h-3.5 text-emerald-300" />
             <span>
               {p1Result
-                ? `Player 1 finished in ${formatRecordTimeMs(p1Result.timeMs)} · Waiting for Player 2`
-                : `Player 2 finished in ${formatRecordTimeMs(p2Result!.timeMs)} · Waiting for Player 1`}
+                ? `${twinMode ? 'Cubio' : 'Player 1'} finished in ${formatRecordTimeMs(p1Result.timeMs)} · Waiting for ${twinMode ? 'Zubio' : 'Player 2'}`
+                : `${twinMode ? 'Zubio' : 'Player 2'} finished in ${formatRecordTimeMs(p2Result!.timeMs)} · Waiting for ${twinMode ? 'Cubio' : 'Player 1'}`}
             </span>
           </div>
         </div>
@@ -411,7 +468,7 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
             map={activeMap}
             avatar={p1Avatar}
             controlScheme="wasd"
-            splitBadge="P1 · WASD"
+            splitBadge={twinMode ? 'Cubio · WASD' : 'P1 · WASD'}
             splitPeerRef={p2PosRef}
             splitPeerMeta={p2Meta}
             onSplitLocalPos={handleP1Pos}
@@ -421,8 +478,15 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
           />
           {p1Result && !showResultsModal && (
             <div className="absolute inset-x-0 bottom-3 flex justify-center pointer-events-none z-20">
-              <div className="px-3.5 py-1.5 rounded-2xl backdrop-blur-2xl bg-emerald-950/75 border border-emerald-400/50 text-emerald-200 text-xs font-black shadow-lg">
-                P1 Cleared: {formatRecordTimeMs(p1Result.timeMs)}
+              <div
+                className="px-3.5 py-1.5 rounded-2xl backdrop-blur-2xl text-xs font-black shadow-lg"
+                style={{
+                  backgroundColor: twinMode ? 'rgba(249, 115, 22, 0.85)' : 'rgba(6, 78, 59, 0.78)',
+                  border: '1px solid rgba(255, 255, 255, 0.45)',
+                  color: '#ffffff',
+                }}
+              >
+                {twinMode ? 'Cubio' : 'P1'} Cleared: {formatRecordTimeMs(p1Result.timeMs)}
               </div>
             </div>
           )}
@@ -435,7 +499,7 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
             map={activeMap}
             avatar={p2Avatar}
             controlScheme="arrows"
-            splitBadge="P2 · Arrows"
+            splitBadge={twinMode ? 'Zubio · Arrows' : 'P2 · Arrows'}
             splitPeerRef={p1PosRef}
             splitPeerMeta={p1Meta}
             onSplitLocalPos={handleP2Pos}
@@ -445,8 +509,15 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
           />
           {p2Result && !showResultsModal && (
             <div className="absolute inset-x-0 bottom-3 flex justify-center pointer-events-none z-20">
-              <div className="px-3.5 py-1.5 rounded-2xl backdrop-blur-2xl bg-sky-950/75 border border-sky-400/50 text-sky-200 text-xs font-black shadow-lg">
-                P2 Cleared: {formatRecordTimeMs(p2Result.timeMs)}
+              <div
+                className="px-3.5 py-1.5 rounded-2xl backdrop-blur-2xl text-xs font-black shadow-lg"
+                style={{
+                  backgroundColor: twinMode ? 'rgba(147, 51, 234, 0.85)' : 'rgba(12, 74, 110, 0.78)',
+                  border: '1px solid rgba(255, 255, 255, 0.45)',
+                  color: '#ffffff',
+                }}
+              >
+                {twinMode ? 'Zubio' : 'P2'} Cleared: {formatRecordTimeMs(p2Result.timeMs)}
               </div>
             </div>
           )}
@@ -455,11 +526,11 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
 
       {/* Bottom Glass Control Legend */}
       <div className="shrink-0 px-4 py-1.5 backdrop-blur-2xl bg-white/35 dark:bg-slate-900/50 border-t border-white/50 dark:border-white/15 flex items-center justify-between text-[11px] font-bold text-slate-700 dark:text-slate-300">
-        <span>Left Screen: W / A / S / D</span>
+        <span>{twinMode ? 'Left Screen: Cubio (W / A / S / D)' : 'Left Screen: W / A / S / D'}</span>
         <span className="hidden sm:inline text-slate-500 dark:text-slate-400">
-          Same-Device 2-Player Split Screen
+          {twinMode ? 'Cubio & Zubio Split-Screen Co-op' : 'Same-Device 2-Player Split Screen'}
         </span>
-        <span>Right Screen: Arrow Keys</span>
+        <span>{twinMode ? 'Right Screen: Zubio (Arrow Keys)' : 'Right Screen: Arrow Keys'}</span>
       </div>
 
       {/* Blurred Transparent Glass Completion Overlay */}
@@ -498,9 +569,12 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
             <div className="grid grid-cols-2 gap-3">
               <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/60 dark:bg-white/10 border border-white/80 dark:border-white/15 text-center space-y-1">
                 <div className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-300">
-                  P1 · WASD
+                  {twinMode ? 'Cubio · WASD' : 'P1 · WASD'}
                 </div>
-                <div className="text-xl font-mono font-black text-emerald-600 dark:text-emerald-300 tabular-nums">
+                <div
+                  className="text-xl font-mono font-black tabular-nums"
+                  style={{ color: twinMode ? '#f97316' : '#10b981' }}
+                >
                   {p1Result ? formatRecordTimeMs(p1Result.timeMs) : 'In Progress'}
                 </div>
                 {p1Result && (
@@ -512,9 +586,12 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
 
               <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/60 dark:bg-white/10 border border-white/80 dark:border-white/15 text-center space-y-1">
                 <div className="text-[11px] font-black uppercase tracking-wider text-slate-500 dark:text-slate-300">
-                  P2 · Arrows
+                  {twinMode ? 'Zubio · Arrows' : 'P2 · Arrows'}
                 </div>
-                <div className="text-xl font-mono font-black text-sky-600 dark:text-sky-300 tabular-nums">
+                <div
+                  className="text-xl font-mono font-black tabular-nums"
+                  style={{ color: twinMode ? '#a855f7' : '#0284c7' }}
+                >
                   {p2Result ? formatRecordTimeMs(p2Result.timeMs) : 'In Progress'}
                 </div>
                 {p2Result && (
@@ -524,6 +601,23 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
                 )}
               </div>
             </div>
+
+            {twinMode && hasNextTwinStage && onNextTwinStage && (
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  onNextTwinStage();
+                }}
+                className="w-full py-3 px-4 rounded-2xl text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-lg transition cursor-pointer"
+                style={{
+                  background: 'linear-gradient(135deg, #f97316, #9333ea)',
+                }}
+              >
+                <span>{nextTwinStageLabel}</span>
+                <ChevronRight className="w-4 h-4" />
+              </button>
+            )}
 
             {/* World Back-and-Forth Controls inside Results */}
             {activeWorld && (
@@ -562,18 +656,20 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
                 <span>Play Again</span>
               </button>
 
-              <button
-                type="button"
-                onClick={() => {
-                  sounds.playClick();
-                  setShowResultsModal(false);
-                  setShowCatalogModal(true);
-                }}
-                className="flex-1 py-2.5 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-md transition cursor-pointer"
-              >
-                <Compass className="w-3.5 h-3.5" />
-                <span>Switch Map / World</span>
-              </button>
+              {!twinMode && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setShowResultsModal(false);
+                    setShowCatalogModal(true);
+                  }}
+                  className="flex-1 py-2.5 px-4 rounded-2xl bg-indigo-600 hover:bg-indigo-500 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-md transition cursor-pointer"
+                >
+                  <Compass className="w-3.5 h-3.5" />
+                  <span>Switch Map / World</span>
+                </button>
+              )}
 
               <button
                 type="button"
@@ -583,7 +679,7 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
                 }}
                 className="py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-800 dark:text-rose-200 text-xs font-black transition cursor-pointer"
               >
-                Exit
+                {twinMode ? 'Back to /Zubio World' : 'Exit'}
               </button>
             </div>
           </div>

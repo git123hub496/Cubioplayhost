@@ -3,11 +3,13 @@ import { BadgeCheck, Snowflake } from 'lucide-react';
 
 interface OfficialTagProps {
   size?: 'xs' | 'sm' | 'md';
+  variant?: 'cubio' | 'zubio';
   className?: string;
 }
 
 export const OfficialTag: React.FC<OfficialTagProps> = ({
   size = 'xs',
+  variant = 'cubio',
   className = '',
 }) => {
   const sizeClasses =
@@ -19,6 +21,26 @@ export const OfficialTag: React.FC<OfficialTagProps> = ({
 
   const iconClass =
     size === 'md' ? 'w-3.5 h-3.5' : size === 'sm' ? 'w-3 h-3' : 'w-2.5 h-2.5';
+
+  if (variant === 'zubio') {
+    return (
+      <span
+        title="Official Zubio Account"
+        style={{
+          backgroundColor: 'rgba(147, 51, 234, 0.24)',
+          borderColor: 'rgba(192, 132, 252, 0.65)',
+          color: '#f3e8ff',
+        }}
+        className={`inline-flex items-center rounded-full backdrop-blur-md border font-black tracking-wide shrink-0 ${sizeClasses} ${className}`}
+      >
+        <BadgeCheck
+          className={`${iconClass} shrink-0`}
+          style={{ color: '#d8b4fe' }}
+        />
+        <span>Official Twin</span>
+      </span>
+    );
+  }
 
   return (
     <span

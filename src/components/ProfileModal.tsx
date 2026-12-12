@@ -61,7 +61,13 @@ import {
 import { AvatarRenderer, AvatarHatSvg, AvatarFaceSvg, AvatarTrailSvg } from './AvatarRenderer';
 import { AvatarCustomizer } from './AvatarCustomizer';
 import { BtTag, Cubiomas2026Tag, OfficialTag } from './OfficialTag';
-import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
+import {
+  isBtUser,
+  isOfficialCubioUser,
+  isOfficialZubioUser,
+  ZUBIO_DEFAULT_AVATAR,
+  ensureOfficialZubioAccount,
+} from '../services/cubioService';
 import { hasCompletedCubiomas2026 } from '../services/cubiomasService';
 import { getAvatarBodyPalette } from '../services/avatarStyle';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
@@ -426,18 +432,24 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       });
     } else {
       setIsSelf(false);
-      const fallbackName = cleanTargetName || 'Creator';
-      const fallbackId = cleanTargetId || fallbackName;
+      const isTargetZubio = isOfficialZubioUser(cleanTargetName, cleanTargetId);
+      const fallbackName = isTargetZubio ? 'Zubio' : cleanTargetName || 'Creator';
+      const fallbackId = isTargetZubio ? 'zubio' : cleanTargetId || fallbackName;
+      if (isTargetZubio) {
+        void ensureOfficialZubioAccount();
+      }
       setProfile({
         id: fallbackId,
         name: fallbackName,
-        avatar: {
-          name: fallbackName,
-          color: '#ffffff',
-          eyeStyle: 'normal',
-          hat: 'none',
-          trail: 'none',
-        },
+        avatar: isTargetZubio
+          ? ZUBIO_DEFAULT_AVATAR
+          : {
+              name: fallbackName,
+              color: '#ffffff',
+              eyeStyle: 'normal',
+              hat: 'none',
+              trail: 'none',
+            },
         isPublic: true,
         mapsCleared: 0,
         mapsCreated: 0,
@@ -448,7 +460,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       });
       setNameInput(fallbackName);
 
-      fetchPublicProfile(cleanTargetId, cleanTargetName).then((res) => {
+      fetchPublicProfile(fallbackId, fallbackName).then((res) => {
         if (res) {
           setProfile(res);
           setNameInput(res.name);
@@ -857,7 +869,10 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     <div className="flex items-center justify-center gap-2 flex-wrap">
                       <span className="text-lg font-black text-slate-900 dark:text-white">{profile.name}</span>
                       {isOfficialCubioUser(profile.name, profile.id) && (
-                        <OfficialTag size="sm" />
+                        <OfficialTag size="sm" variant="cubio" />
+                      )}
+                      {isOfficialZubioUser(profile.name, profile.id) && (
+                        <OfficialTag size="sm" variant="zubio" />
                       )}
                       {isBtUser(profile.name, profile.id) && (
                         <BtTag size="sm" />

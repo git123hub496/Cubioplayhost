@@ -95,6 +95,23 @@ import {
   isRetroMapId,
   markRetroLevelCleared,
 } from './services/retroCampaign';
+import {
+  ZUBIO_TOTAL_STAGES,
+  ZUBIO_WORLD_NODES,
+  getZubioProgress,
+  getZubioStageByNumber,
+  getZubioStageNumber,
+  isZubioMapId,
+  markZubioStageCleared,
+} from './services/zubioCampaign';
+import {
+  CUBIO_DEFAULT_AVATAR,
+  ZUBIO_DEFAULT_AVATAR,
+  ensureOfficialZubioAccount,
+} from './services/cubioService';
+import { ZubioWorldView } from './components/ZubioWorldView';
+import { PassportView } from './components/PassportView';
+import { recordPassportMapPlay, recordPassportMapClear } from './services/passportService';
 import { CampaignCutsceneModal, CampaignCutsceneMode } from './components/CampaignCutsceneModal';
 import {
   fetchMapById,
@@ -190,6 +207,11 @@ export default function App() {
   const [activeWorld, setActiveWorld] = useState<GameWorld | null>(null);
   const [worldEditorInitial, setWorldEditorInitial] = useState<GameWorld | null>(null);
   const [worldStageIndex, setWorldStageIndex] = useState<number | null>(null);
+  const [zubioSplitConfig, setZubioSplitConfig] = useState<{
+    map: GameMap;
+    stageNumber: number;
+  } | null>(null);
+  const [zubioLastMode, setZubioLastMode] = useState<'solo' | 'twin'>('solo');
 
   // Party live state (in-memory only, zero cloud storage)
   const [activeParty, setActiveParty] = useState<PartyData | null>(null);
@@ -498,6 +520,7 @@ export default function App() {
       }
     }
     incrementMapPlays(map.id);
+    void recordPassportMapPlay(map);
   }, []);
 
   // Launch Map in Play mode with Addon requirement verification
@@ -788,6 +811,27 @@ export default function App() {
       return;
     }
 
+    if (
+      cleanLowerPath === '/zubio' ||
+      cleanLowerHash === '#zubio' ||
+      cleanLowerHash === '#/zubio'
+    ) {
+      setEditAccessDenied(null);
+      setZubioSplitConfig(null);
+      setCurrentView('zubio');
+      return;
+    }
+
+    if (
+      cleanLowerPath === '/passport' ||
+      cleanLowerHash === '#passport' ||
+      cleanLowerHash === '#/passport'
+    ) {
+      setEditAccessDenied(null);
+      setCurrentView('passport');
+      return;
+    }
+
     const normalizedPath = path.replace(/\/+$/, '').toLowerCase();
     const normalizedHash = hash.replace(/\/+$/, '').toLowerCase();
     if (
@@ -961,6 +1005,7 @@ export default function App() {
     testConnection().then((connected) => {
       if (connected) {
         console.log('Connected to Firebase Firestore successfully.');
+        void ensureOfficialZubioAccount();
       }
     });
     syncPetWalletFromCloud().catch(() => {});
@@ -1172,6 +1217,8 @@ export default function App() {
       navigateTo('world-play', `#/world/${activeWorld.id}`);
     } else if (isRetroMapId(activeMap.id)) {
       navigateTo('retro', '/retro');
+    } else if (isZubioMapId(activeMap.id)) {
+      navigateTo('zubio', '/Zubio');
     } else {
       goHomeScreen();
     }
@@ -1256,12 +1303,14 @@ export default function App() {
       const isPaperWhite = isPaperWhiteMapId(targetMap.id);
       const isNewWorld = isNewWorldMapId(targetMap.id);
       const isRetro = isRetroMapId(targetMap.id);
+      const isZubio = isZubioMapId(targetMap.id);
       const canClaimWorldRecord =
         !isVerificationMode &&
         !localAccountBlockedWr &&
         !isPaperWhite &&
         !isNewWorld &&
         !isRetro &&
+        !isZubio &&
         clearTimeMs > 0 &&
         Boolean(targetMap.verified);
 
@@ -1275,6 +1324,7 @@ export default function App() {
         saveLocalMap(verifiedMap);
       } else if (!isVerificationMode) {
         incrementMapClears(targetMap.id);
+        void recordPassportMapClear(targetMap, clearTimeMs);
         incrementProfileStat('mapsCleared');
         const pwLevel = getPaperWhiteLevelNumber(targetMap.id);
         if (pwLevel !== null) {
@@ -1290,6 +1340,10 @@ export default function App() {
         const retroLevel = getRetroLevelNumber(targetMap.id);
         if (retroLevel !== null) {
           markRetroLevelCleared(retroLevel, clearTimeMs, extra?.starCoinsCollected ?? 0);
+        }
+        const zubioStage = getZubioStageNumber(targetMap.id);
+        if (zubioStage !== null) {
+          markZubioStageCleared('solo', zubioStage, clearTimeMs);
         }
         if (activeParty && activeParty.gameMode !== 'free') {
           incrementProfileStat('partiesPlayed');
@@ -1399,7 +1453,9 @@ export default function App() {
     currentView === 'embed' ||
     currentView === 'feedback' ||
     currentView === 'forums' ||
-    currentView === 'cubioshare';
+    currentView === 'cubioshare' ||
+    currentView === 'zubio' ||
+    currentView === 'passport';
 
   return (
     <div className="w-screen h-screen flex overflow-hidden bg-gradient-to-br from-sky-200 via-indigo-100 to-rose-100 dark:from-slate-900 dark:via-indigo-950 dark:to-purple-950 font-sans">
@@ -1501,6 +1557,13 @@ export default function App() {
           }}
           onOpenCubioShare={() => {
             navigateTo('cubioshare', '/cubioshare');
+          }}
+          onOpenZubio={() => {
+            setZubioSplitConfig(null);
+            navigateTo('zubio', '/Zubio');
+          }}
+          onOpenPassport={() => {
+            navigateTo('passport', '/passport');
           }}
           activePartyCode={activeParty?.id || null}
         />
@@ -1639,7 +1702,14 @@ export default function App() {
           <GameCanvas
             key={`${activeMap.id}-${gameRunId}-${activeParty?.roundId || 0}`}
             map={activeMap}
-            avatar={avatar}
+            avatar={
+              isZubioMapId(activeMap.id) &&
+              !isVerificationMode &&
+              worldStageIndex === null &&
+              !activeParty
+                ? ZUBIO_DEFAULT_AVATAR
+                : avatar
+            }
             isVerificationMode={isVerificationMode}
             isEditorPlaytest={isEditorPlaytest}
             onOpenChat={
@@ -1876,12 +1946,103 @@ export default function App() {
         />
       )}
 
+      {/* 10D. Zubio World & Twin Ordered Path (/Zubio) */}
+      {currentView === 'zubio' && (
+        <ZubioWorldView
+          avatar={avatar}
+          initialMode={zubioLastMode}
+          onPlaySoloZubio={(map) => {
+            setZubioLastMode('solo');
+            setZubioSplitConfig(null);
+            handlePlayMap(map);
+          }}
+          onPlayCubioZubioSplitScreen={(map, stageNumber) => {
+            setZubioLastMode('twin');
+            setZubioSplitConfig({ map, stageNumber });
+            setCurrentView('split-screen');
+          }}
+          onPlayAnyMap={handlePlayMap}
+          onBack={goHomeScreen}
+        />
+      )}
+
+      {/* 10E. My Cubio Passport (/passport) */}
+      {currentView === 'passport' && (
+        <PassportView
+          avatar={avatar}
+          onUpdateAvatar={handleUpdateAvatar}
+          onPlayMap={handlePlayMap}
+          onEditMap={(mapToEdit) => {
+            setEditorMap(mapToEdit);
+            navigateTo('editor', getMapEditPath(mapToEdit.id));
+          }}
+          onPlayWorld={handleOpenWorld}
+          onCreateMap={() => {
+            setEditorMap(null);
+            navigateTo('editor', '/edit');
+          }}
+          onOpenExplore={() => {
+            setExploreSection('maps');
+            navigateTo('explore', '/explore');
+          }}
+          onOpenPets={() => {
+            setPetsInitialTab('storage');
+            navigateTo('pets', '/pets');
+          }}
+          onBack={goHomeScreen}
+        />
+      )}
+
       {/* 11. Local 2-Player Split Screen (Left = WASD, Right = Arrows) */}
       {currentView === 'split-screen' && (
         <SplitScreenView
           avatar={avatar}
+          initialMap={zubioSplitConfig ? zubioSplitConfig.map : null}
+          customP1Avatar={zubioSplitConfig ? CUBIO_DEFAULT_AVATAR : null}
+          customP2Avatar={zubioSplitConfig ? ZUBIO_DEFAULT_AVATAR : null}
+          twinMode={Boolean(zubioSplitConfig)}
+          stageBadgeText={
+            zubioSplitConfig
+              ? `Place ${zubioSplitConfig.stageNumber} / ${ZUBIO_TOTAL_STAGES}`
+              : undefined
+          }
+          onTwinStageCleared={
+            zubioSplitConfig
+              ? (p1TimeMs, p2TimeMs) => {
+                  markZubioStageCleared(
+                    'twin',
+                    zubioSplitConfig.stageNumber,
+                    Math.max(p1TimeMs, p2TimeMs)
+                  );
+                }
+              : undefined
+          }
+          hasNextTwinStage={
+            Boolean(zubioSplitConfig && zubioSplitConfig.stageNumber < ZUBIO_TOTAL_STAGES)
+          }
+          nextTwinStageLabel={
+            zubioSplitConfig
+              ? `Next Place (Place ${zubioSplitConfig.stageNumber + 1})`
+              : undefined
+          }
+          onNextTwinStage={
+            zubioSplitConfig && zubioSplitConfig.stageNumber < ZUBIO_TOTAL_STAGES
+              ? () => {
+                  const nextStage = zubioSplitConfig.stageNumber + 1;
+                  setZubioSplitConfig({
+                    map: getZubioStageByNumber(nextStage),
+                    stageNumber: nextStage,
+                  });
+                }
+              : undefined
+          }
           onExit={() => {
-            navigateTo('title', '/');
+            if (zubioSplitConfig) {
+              setZubioSplitConfig(null);
+              navigateTo('zubio', '/Zubio');
+            } else {
+              navigateTo('title', '/');
+            }
           }}
         />
       )}
@@ -1927,6 +2088,13 @@ export default function App() {
         const retroNextMap =
           retroLevelNum !== null && retroLevelNum < RETRO_TOTAL_LEVELS
             ? getRetroMapByLevel(retroLevelNum + 1)
+            : null;
+        const zubioStageNum = !activeParty && worldStageIndex === null ? getZubioStageNumber(activeMap.id) : null;
+        const zubioSoloProgress = zubioStageNum !== null ? getZubioProgress('solo') : null;
+        const zubioNode = zubioStageNum !== null ? ZUBIO_WORLD_NODES[zubioStageNum - 1] : null;
+        const zubioNextMap =
+          zubioStageNum !== null && zubioStageNum < ZUBIO_TOTAL_STAGES
+            ? getZubioStageByNumber(zubioStageNum + 1)
             : null;
         return (
         <VictoryModal
@@ -2047,6 +2215,25 @@ export default function App() {
                 }
               : undefined
           }
+          zubioInfo={
+            zubioStageNum !== null && zubioNode
+              ? {
+                  stageNumber: zubioStageNum,
+                  totalStages: ZUBIO_TOTAL_STAGES,
+                  placeTitle: zubioNode.placeTitle,
+                  hasNextStage: zubioStageNum < ZUBIO_TOTAL_STAGES,
+                  bestTimeMs: zubioSoloProgress?.clearedStages[zubioStageNum]?.bestTimeMs,
+                }
+              : null
+          }
+          onNextZubioStage={
+            zubioNextMap
+              ? () => {
+                  setVictoryData(null);
+                  handlePlayMap(zubioNextMap);
+                }
+              : undefined
+          }
           onReplay={() => {
             if (activeParty && activeParty.hostId === getPartyPlayerId()) {
               setVictoryData(null);
@@ -2065,7 +2252,8 @@ export default function App() {
             !activeParty &&
             pwLevelNum === null &&
             nwLevelNum === null &&
-            retroLevelNum === null
+            retroLevelNum === null &&
+            zubioStageNum === null
               ? () => {
                   setVictoryData(null);
                   handlePlayRandomMap(activeMap.id);
@@ -2073,7 +2261,11 @@ export default function App() {
               : undefined
           }
           onSeeCubioMaps={
-            !isVerificationMode && pwLevelNum === null && nwLevelNum === null && retroLevelNum === null
+            !isVerificationMode &&
+            pwLevelNum === null &&
+            nwLevelNum === null &&
+            retroLevelNum === null &&
+            zubioStageNum === null
               ? () => {
                   setVictoryData(null);
                   setWorldStageIndex(null);
@@ -2094,6 +2286,8 @@ export default function App() {
               navigateTo('world-play', `#/world/${activeWorld.id}`);
             } else if (retroLevelNum !== null) {
               navigateTo('retro', '/retro');
+            } else if (zubioStageNum !== null) {
+              navigateTo('zubio', '/Zubio');
             } else if (pwLevelNum !== null || nwLevelNum !== null) {
               goHomeScreen();
             } else {

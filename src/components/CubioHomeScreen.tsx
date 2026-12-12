@@ -46,6 +46,7 @@ import {
   Blocks,
   BookOpen,
   Palette,
+  IdCard,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -58,6 +59,7 @@ import { AvatarRenderer } from './AvatarRenderer';
 import { AvatarCustomizer } from './AvatarCustomizer';
 import { BtTag, OfficialTag } from './OfficialTag';
 import { MapThumbnail } from './MapThumbnail';
+import { ChristmasPassportWidget } from './ChristmasPassportWidget';
 import { SettingsModal } from './SettingsModal';
 import { ProfileModal } from './ProfileModal';
 import { AuthModal } from './AuthModal';
@@ -77,8 +79,11 @@ import { PartyScope } from '../services/partyService';
 import { useAdvancedPluginsEnabled } from '../services/pluginService';
 import {
   CUBIO_DEFAULT_AVATAR,
+  CUBIO_DESCRIPTION,
+  ZUBIO_DEFAULT_AVATAR,
   fetchCubioAvatar,
   fetchCubioShowcase,
+  fetchZubioAvatar,
   isBtUser,
   isOfficialCubioUser,
 } from '../services/cubioService';
@@ -114,6 +119,10 @@ import {
   getRetroProgress,
   getRetroStageCode,
 } from '../services/retroCampaign';
+import {
+  ZUBIO_TOTAL_STAGES,
+  getZubioProgress,
+} from '../services/zubioCampaign';
 import { CampaignCutsceneModal, CampaignCutsceneMode } from './CampaignCutsceneModal';
 import { getPetWallet, subscribePetWallet } from '../services/petService';
 import {
@@ -154,6 +163,8 @@ interface CubioHomeScreenProps {
   onOpenFeedback?: () => void;
   onOpenForums?: () => void;
   onOpenCubioShare?: () => void;
+  onOpenZubio?: () => void;
+  onOpenPassport?: () => void;
   activePartyCode?: string | null;
   forceRetroOpen?: boolean;
   onEnterRetroRoute?: () => void;
@@ -187,6 +198,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenFeedback,
   onOpenForums,
   onOpenCubioShare,
+  onOpenZubio,
+  onOpenPassport,
   activePartyCode,
   forceRetroOpen = false,
   onEnterRetroRoute,
@@ -198,6 +211,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const myMapsSectionRef = useRef<HTMLElement | null>(null);
 
   const [cubioAvatar, setCubioAvatar] = useState<AvatarConfig>(CUBIO_DEFAULT_AVATAR);
+  const [zubioAvatar, setZubioAvatar] = useState<AvatarConfig>(ZUBIO_DEFAULT_AVATAR);
   const [cubioMaps, setCubioMaps] = useState<GameMap[]>(DEFAULT_MAPS);
   const [wallet, setWallet] = useState(() => getPetWallet());
   const [isMuted, setIsMuted] = useState(() => sounds.getMuted());
@@ -226,6 +240,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const [retroRange, setRetroRange] = useState<'all' | 'w1' | 'w2' | 'w3' | 'w4' | 'w5' | 'bosses'>('all');
   const [retroSearch, setRetroSearch] = useState('');
   const [retroProgress, setRetroProgress] = useState(() => getRetroProgress());
+  const [zubioSoloProgress, setZubioSoloProgress] = useState(() => getZubioProgress('solo'));
+  const [zubioTwinProgress, setZubioTwinProgress] = useState(() => getZubioProgress('twin'));
   const [activeCutscene, setActiveCutscene] = useState<CampaignCutsceneMode | null>(null);
   const [showCreatePicker, setShowCreatePicker] = useState(false);
   const [showEditorChoice, setShowEditorChoice] = useState(false);
@@ -258,17 +274,23 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     const syncPw = () => setPwProgress(getPaperWhiteProgress());
     const syncNw = () => setNwProgress(getNewWorldProgress());
     const syncRetro = () => setRetroProgress(getRetroProgress());
+    const syncZubio = () => {
+      setZubioSoloProgress(getZubioProgress('solo'));
+      setZubioTwinProgress(getZubioProgress('twin'));
+    };
     window.addEventListener('cag_cubiomas_update', syncEvent);
     window.addEventListener('cag_cubiofest_update', syncFest);
     window.addEventListener('cag_paperwhite_progress_updated', syncPw);
     window.addEventListener('cag_newworld_progress_updated', syncNw);
     window.addEventListener('cag_retro_progress_updated', syncRetro);
+    window.addEventListener('cag_zubio_progress_updated', syncZubio);
     return () => {
       window.removeEventListener('cag_cubiomas_update', syncEvent);
       window.removeEventListener('cag_cubiofest_update', syncFest);
       window.removeEventListener('cag_paperwhite_progress_updated', syncPw);
       window.removeEventListener('cag_newworld_progress_updated', syncNw);
       window.removeEventListener('cag_retro_progress_updated', syncRetro);
+      window.removeEventListener('cag_zubio_progress_updated', syncZubio);
     };
   }, []);
 
@@ -338,12 +360,14 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const loadCubioAndExploreMaps = useCallback(async () => {
     setLoadingRandomMaps(true);
     try {
-      const [cAv, showcase, exploreMaps] = await Promise.all([
+      const [cAv, zAv, showcase, exploreMaps] = await Promise.all([
         fetchCubioAvatar(),
+        fetchZubioAvatar(),
         fetchCubioShowcase(),
         fetchAllExploreMaps(false),
       ]);
       setCubioAvatar(cAv);
+      setZubioAvatar(zAv);
 
       const mapById = new Map<string, GameMap>();
       DEFAULT_MAPS.forEach((m) => mapById.set(m.id, m));
@@ -524,6 +548,14 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     () => Object.keys(retroProgress.clearedLevels).length,
     [retroProgress]
   );
+  const zubioSoloClearedCount = useMemo(
+    () => Object.keys(zubioSoloProgress.clearedStages).length,
+    [zubioSoloProgress]
+  );
+  const zubioTwinClearedCount = useMemo(
+    () => Object.keys(zubioTwinProgress.clearedStages).length,
+    [zubioTwinProgress]
+  );
   const nextRetroLevel = useMemo(() => {
     for (let i = 1; i <= RETRO_TOTAL_LEVELS; i++) {
       if (!retroProgress.clearedLevels[i]) return retroLevels[i - 1];
@@ -591,6 +623,18 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         sounds.playClick();
         setEditorInitialView('open');
         setShowEditorChoice(true);
+      },
+    },
+    {
+      id: 'passport',
+      title: 'My Cubio Passport',
+      subtitle: `${avatar.name || 'Your'}'s stats & maps`,
+      icon: IdCard,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        onOpenPassport?.();
       },
     },
     {
@@ -826,13 +870,25 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     {
       id: 'cubio-showcase',
       title: 'Cubio',
-      subtitle: 'Official mascot & worlds',
+      subtitle: 'Official orange mascot & worlds',
       icon: Sparkles,
       tint: softTileTint,
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
         onOpenCubioProfile();
+      },
+    },
+    {
+      id: 'zubio-world',
+      title: 'Zubio',
+      subtitle: "Cubio's purple twin & path",
+      icon: Sparkles,
+      tint: softTileTint,
+      iconColor: 'text-[#9333ea] dark:text-[#c084fc]',
+      onClick: () => {
+        sounds.playClick();
+        onOpenZubio?.();
       },
     },
     {
@@ -1151,6 +1207,15 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               <ArrowRight className="w-4 h-4 opacity-50 group-hover:translate-x-0.5 transition shrink-0" />
             </button>
           </div>
+
+          {/* Christmas Frosted Glass Passport Book above Daily Map */}
+          <ChristmasPassportWidget
+            avatar={avatar}
+            onOpenPassport={() => onOpenPassport?.()}
+            onPlayMap={onPlayMap}
+            onCreateMap={() => onStartEditor?.(null)}
+            onOpenExplore={onOpenExplore}
+          />
 
           {/* Featured Daily Generated Cloud Map Showcase */}
           <div className="rounded-3xl backdrop-blur-2xl bg-white/25 dark:bg-white/[0.06] border border-white/55 dark:border-white/20 p-4 sm:p-5">
@@ -1857,6 +1922,66 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                       </span>
                     </div>
                   </button>
+
+                  {/* Zubio & Cubio Twin World Card */}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setShowLevelPicker(false);
+                      onOpenZubio?.();
+                    }}
+                    className="md:col-span-2 group rounded-3xl backdrop-blur-2xl p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 text-left shadow-sm transition cursor-pointer"
+                    style={{
+                      background:
+                        'linear-gradient(135deg, rgba(147,51,234,0.24), rgba(249,115,22,0.18))',
+                      border: '1px solid rgba(192, 132, 252, 0.55)',
+                    }}
+                  >
+                    <div className="flex items-center gap-4 min-w-0">
+                      <div
+                        className="p-2.5 rounded-2xl backdrop-blur-xl flex items-center gap-1.5 shrink-0"
+                        style={{
+                          backgroundColor: 'rgba(255, 255, 255, 0.16)',
+                          border: '1px solid rgba(192, 132, 252, 0.55)',
+                        }}
+                      >
+                        <DancingAvatar avatar={cubioAvatar} size={38} rank={0} />
+                        <DancingAvatar avatar={zubioAvatar} size={42} rank={1} />
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <h3 className="text-xl font-black tracking-tight">Zubio &amp; Cubio</h3>
+                          <OfficialTag size="xs" variant="zubio" />
+                        </div>
+                        <p className="text-xs opacity-85 leading-relaxed">
+                          Ordered world map path from Place 1 to Place 10. Play solo as purple Zubio or 2P split-screen as Cubio &amp; Zubio!
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="flex sm:flex-col items-center sm:items-end justify-between gap-2 shrink-0">
+                      <span
+                        className="px-2.5 py-1 rounded-xl backdrop-blur-md text-[11px] font-bold"
+                        style={{
+                          backgroundColor: 'rgba(147, 51, 234, 0.28)',
+                          border: '1px solid rgba(192, 132, 252, 0.55)',
+                          color: '#f3e8ff',
+                        }}
+                      >
+                        Solo {zubioSoloClearedCount}/{ZUBIO_TOTAL_STAGES} · Twin {zubioTwinClearedCount}/{ZUBIO_TOTAL_STAGES}
+                      </span>
+                      <span
+                        className="px-3.5 py-2 rounded-xl text-white text-xs font-black flex items-center gap-1.5 shadow-md"
+                        style={{
+                          background: 'linear-gradient(135deg, #a855f7, #f97316)',
+                        }}
+                      >
+                        <span>Open /Zubio</span>
+                        <ArrowRight className="w-3.5 h-3.5" />
+                      </span>
+                    </div>
+                  </button>
                 </div>
               </>
             )}
@@ -1877,8 +2002,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                       <span>Back</span>
                     </button>
                     <div>
-                      <h2 className="text-lg font-bold">Choose a Cubio Level</h2>
-                      <p className="text-xs opacity-70">Select any featured Cubio level to play</p>
+                      <h2 className="text-lg font-bold">Cubio Levels</h2>
+                      <p className="text-xs opacity-70">Meet orange Cubio and play his featured world path</p>
                     </div>
                   </div>
                   <button
@@ -1890,17 +2015,88 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   </button>
                 </div>
 
+                {/* Hero Cubio Showcase shown right when Play Cubio Levels is opened */}
+                <div
+                  className="rounded-3xl backdrop-blur-2xl p-4 sm:p-5 flex flex-col sm:flex-row sm:items-center justify-between gap-4 shadow-lg"
+                  style={{
+                    background:
+                      'linear-gradient(135deg, rgba(249,115,22,0.24), rgba(234,88,12,0.12))',
+                    border: '1px solid rgba(251, 146, 60, 0.55)',
+                  }}
+                >
+                  <div className="flex items-center gap-4 min-w-0">
+                    <div
+                      className="p-3 rounded-3xl backdrop-blur-xl shrink-0"
+                      style={{
+                        backgroundColor: 'rgba(249, 115, 22, 0.22)',
+                        border: '1px solid rgba(251, 146, 60, 0.65)',
+                        boxShadow: '0 8px 24px rgba(249, 115, 22, 0.28)',
+                      }}
+                    >
+                      <DancingAvatar avatar={cubioAvatar} size={62} rank={0} showMusicNotes={true} />
+                    </div>
+                    <div className="min-w-0 space-y-1.5">
+                      <div className="flex flex-wrap items-center gap-2">
+                        <h3 className="text-xl font-black tracking-tight">Cubio</h3>
+                        <OfficialTag size="sm" variant="cubio" />
+                      </div>
+                      <p className="text-xs opacity-85 leading-relaxed max-w-md">
+                        {CUBIO_DESCRIPTION}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col gap-2 shrink-0 sm:w-48">
+                    {cubioMaps[0] && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setShowLevelPicker(false);
+                          onPlayMap(cubioMaps[0]);
+                        }}
+                        className="w-full py-2.5 px-4 rounded-2xl text-white font-black text-xs flex items-center justify-center gap-1.5 shadow-md transition hover:scale-[1.02] cursor-pointer"
+                        style={{
+                          background: 'linear-gradient(135deg, #f97316, #ea580c)',
+                        }}
+                      >
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Play First Level</span>
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setShowLevelPicker(false);
+                        onOpenCubioProfile();
+                      }}
+                      className="w-full py-2 px-3 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/20 border border-white/65 dark:border-white/20 text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Sparkles className="w-3.5 h-3.5" />
+                      <span>Cubio Hub</span>
+                    </button>
+                  </div>
+                </div>
+
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                  {cubioMaps.map((m) => (
+                  {cubioMaps.map((m, idx) => (
                     <button
                       key={m.id}
                       type="button"
                       onClick={() => {
+                        sounds.playClick();
                         setShowLevelPicker(false);
                         onPlayMap(m);
                       }}
                       className="rounded-2xl backdrop-blur-xl bg-white/50 hover:bg-white/70 dark:bg-[#3b1803]/65 dark:hover:bg-[#4d2004]/80 border border-white/65 dark:border-[#9e4708]/45 p-3 flex items-center gap-3 text-left transition cursor-pointer"
                     >
+                      <span
+                        className="w-7 h-7 rounded-xl text-white text-xs font-black flex items-center justify-center shrink-0"
+                        style={{ backgroundColor: '#f97316' }}
+                      >
+                        {idx + 1}
+                      </span>
                       <div className="w-24 h-16 rounded-xl overflow-hidden shrink-0 border border-white/50">
                         <MapThumbnail map={m} compact className="w-full h-full object-cover" />
                       </div>

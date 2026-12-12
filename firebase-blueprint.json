@@ -1074,6 +1074,28 @@
         "generatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["dayKey", "mapId", "title", "theme", "mechanicName", "twist", "generatedAt"]
+    },
+    "UserMapPlay": {
+      "title": "UserMapPlay",
+      "description": "Per-user map play count, clears count, best clear time, and map snapshot metadata for My Cubio Passport",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "userId": { "type": "string", "maxLength": 128 },
+        "userKey": { "type": "string", "maxLength": 64 },
+        "username": { "type": "string", "maxLength": 64 },
+        "mapId": { "type": "string", "maxLength": 64 },
+        "mapTitle": { "type": "string", "maxLength": 80 },
+        "mapTheme": { "type": "string", "maxLength": 60 },
+        "mapDifficulty": { "type": "string", "maxLength": 24 },
+        "authorName": { "type": "string", "maxLength": 64 },
+        "playsCount": { "type": "number" },
+        "clearsCount": { "type": "number" },
+        "bestTimeMs": { "type": "number" },
+        "firstPlayedAt": { "type": "string", "maxLength": 40 },
+        "lastPlayedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "userId", "userKey", "mapId", "playsCount", "clearsCount", "lastPlayedAt"]
     }
   },
   "firestore": {
@@ -1226,6 +1248,12 @@
         "$ref": "#/entities/DailyMapRecord"
       },
       "description": "Midnight AI-generated Daily Levels keyed by YYYY-MM-DD"
+    },
+    "/user_map_plays/{playId}": {
+      "schema": {
+        "$ref": "#/entities/UserMapPlay"
+      },
+      "description": "Per-user map play count, clears, and best time records for My Cubio Passport"
     }
   }
 }

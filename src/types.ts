@@ -491,6 +491,8 @@ export type AppView =
   | 'forums'
   | 'cubioshare'
   | 'retro'
+  | 'zubio'
+  | 'passport'
   | 'views';
 
 export type LeaderboardCategory =

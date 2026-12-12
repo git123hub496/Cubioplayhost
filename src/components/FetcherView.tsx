@@ -33,7 +33,7 @@ import {
   isRawAccountIdString,
 } from '../services/authService';
 import { BtTag, OfficialTag } from './OfficialTag';
-import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
+import { isBtUser, isOfficialCubioUser, isOfficialZubioUser } from '../services/cubioService';
 
 interface FetcherViewProps {
   onBack: () => void;
@@ -630,6 +630,7 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
                   >
                     <span>{acc.name}</span>
                     {isOfficialCubioUser(acc.name, ...acc.accountIds) && <OfficialTag size="xs" />}
+                    {isOfficialZubioUser(acc.name, ...acc.accountIds) && <OfficialTag size="xs" variant="zubio" />}
                     {isBtUser(acc.name, ...acc.accountIds) && <BtTag size="xs" />}
                     <span>
                       · {acc.ownedMaps.length} maps · {acc.ownedPets.length} pets
@@ -722,6 +723,7 @@ export const FetcherView: React.FC<FetcherViewProps> = ({ onBack }) => {
                     <div className="flex items-center gap-1.5 flex-wrap">
                       <h3 className="text-base font-black">{acc.name}</h3>
                       {isOfficialCubioUser(acc.name, ...acc.accountIds) && <OfficialTag size="xs" />}
+                      {isOfficialZubioUser(acc.name, ...acc.accountIds) && <OfficialTag size="xs" variant="zubio" />}
                       {isBtUser(acc.name, ...acc.accountIds) && <BtTag size="xs" />}
                     </div>
                     <p className="text-[11px] font-mono opacity-65">
