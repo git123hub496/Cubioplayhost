@@ -22,6 +22,7 @@ import {
   useLowRamMode,
 } from '../services/fpsService';
 import {
+  MobileControlStyle,
   MobileControlsDefault,
   updateGameplayPreferences,
   useGameplayPreferences,
@@ -421,7 +422,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Mobile On-Screen Controls
                   </div>
                   <div className="text-xs text-slate-600 dark:text-slate-300">
-                    Choose whether virtual joystick starts Off, Auto on touchscreens, or Always On
+                    Choose whether touch controls start Off, Auto on touchscreens, or Always On
                   </div>
                 </div>
                 <div className="flex items-center gap-1 p-1 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
@@ -448,14 +449,57 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 </div>
               </div>
 
-              {/* Mobile Joystick Side */}
+              {/* Mobile Control Style */}
+              <div className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <div className="text-sm font-black text-slate-900 dark:text-white">
+                    Mobile Control Style
+                  </div>
+                  <div className="text-xs text-slate-600 dark:text-slate-300">
+                    Use a floating joystick or side-by-side Left/Right buttons with a Jump button
+                  </div>
+                </div>
+                <div className="flex items-center gap-1 p-1 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
+                  {([
+                    { id: 'joystick', label: 'Joystick' },
+                    { id: 'side_by_side', label: 'Side-by-Side' },
+                  ] as Array<{ id: MobileControlStyle; label: string }>).map((opt) => {
+                    const selected = gameplayPrefs.mobileControlStyle === opt.id;
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          updateGameplayPreferences({
+                            mobileControlStyle: opt.id,
+                            ...(opt.id === 'side_by_side' &&
+                            gameplayPrefs.mobileControlsDefault === 'off'
+                              ? { mobileControlsDefault: 'on' }
+                              : {}),
+                          });
+                        }}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                          selected
+                            ? 'bg-indigo-600 text-white shadow-sm'
+                            : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Mobile Controls Side */}
               <div className="px-5 py-3.5 flex items-center justify-between gap-4">
                 <div className="min-w-0">
                   <div className="text-sm font-black text-slate-900 dark:text-white">
-                    Mobile Joystick Side
+                    Mobile Controls Side
                   </div>
                   <div className="text-xs text-slate-600 dark:text-slate-300">
-                    Which corner holds the touch joystick when Mobile Controls are on
+                    Which side holds the joystick or Left/Right buttons; Jump sits opposite
                   </div>
                 </div>
                 <div className="flex items-center gap-1 p-1 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">

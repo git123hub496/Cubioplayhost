@@ -20,6 +20,25 @@ class SoundController {
     }
   }
 
+  public unlock(): void {
+    if (this.isMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+    try {
+      if (this.ctx.state === 'suspended') {
+        this.ctx.resume().catch(() => {});
+      }
+      const buffer = this.ctx.createBuffer(1, 1, 22050);
+      const source = this.ctx.createBufferSource();
+      const gain = this.ctx.createGain();
+      gain.gain.value = 0;
+      source.buffer = buffer;
+      source.connect(gain);
+      gain.connect(this.ctx.destination);
+      source.start(0);
+    } catch {}
+  }
+
   public getMuted(): boolean {
     return this.isMuted;
   }
