@@ -1101,7 +1101,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 </div>
               ) : (
                 <div className="py-8 text-center text-xs text-slate-600 dark:text-slate-300">
-                  Play or like a few maps to unlock personalized picks here.
+                  {visibleMaps.length > 0
+                    ? 'You have played all available maps in your feed right now.'
+                    : 'Play or like a few maps to unlock personalized picks here.'}
                 </div>
               )}
             </section>

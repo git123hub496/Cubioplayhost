@@ -204,6 +204,7 @@ import {
   pickNextRandomMapFromFeed,
   recordFeedKSkip,
   recordFeedMapCompleted,
+  recordFeedMapPlayed,
   recordFeedMapReplayed,
   recordFeedQuit,
   recordFeedWorldCompleted,
@@ -597,6 +598,7 @@ export default function App() {
       }
     }
     incrementMapPlays(map.id);
+    recordFeedMapPlayed(map);
     void recordPassportMapPlay(map);
   }, []);
 

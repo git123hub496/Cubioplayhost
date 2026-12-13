@@ -89,6 +89,7 @@ export interface FeedPreferencesState {
   followedCreators: Record<string, string>;
   positiveMapProfiles: PositiveMapSnapshot[];
   dislikedMapIds: Record<string, number>;
+  playedMapIds: Record<string, number>;
   mapAffinityAdjust: Record<string, number>;
   totalSignals: number;
   updatedAt: string;
@@ -133,6 +134,7 @@ function createDefaultFeedState(): FeedPreferencesState {
     followedCreators: {},
     positiveMapProfiles: [],
     dislikedMapIds: {},
+    playedMapIds: {},
     mapAffinityAdjust: {},
     totalSignals: 0,
     updatedAt: '',
@@ -166,9 +168,41 @@ function normalizeCreatorKey(creatorId?: string, creatorName?: string): string {
   return '';
 }
 
+function sanitizePlayedMapIds(
+  rawPlayed: unknown,
+  fallbackDisliked?: Record<string, number>
+): Record<string, number> {
+  const entries: Array<[string, number]> = [];
+  if (rawPlayed && typeof rawPlayed === 'object' && !Array.isArray(rawPlayed)) {
+    for (const [k, v] of Object.entries(rawPlayed as Record<string, unknown>)) {
+      const id = String(k || '').trim();
+      const ts = Number(v);
+      if (id && Number.isFinite(ts) && ts > 0) {
+        entries.push([id, ts]);
+      }
+    }
+  } else if (fallbackDisliked && typeof fallbackDisliked === 'object') {
+    for (const [k, v] of Object.entries(fallbackDisliked)) {
+      const id = String(k || '').trim();
+      const ts = Number(v) || Date.now();
+      if (id) entries.push([id, ts]);
+    }
+  }
+  entries.sort((a, b) => b[1] - a[1]);
+  const out: Record<string, number> = {};
+  for (const [id, ts] of entries.slice(0, 400)) {
+    out[id] = ts;
+  }
+  return out;
+}
+
 function sanitizeFeedState(raw: any): FeedPreferencesState {
   const base = createDefaultFeedState();
   if (!raw || typeof raw !== 'object') return base;
+  const dislikedMapIds =
+    raw.dislikedMapIds && typeof raw.dislikedMapIds === 'object'
+      ? raw.dislikedMapIds
+      : {};
   return {
     difficultyScores:
       raw.difficultyScores && typeof raw.difficultyScores === 'object'
@@ -208,10 +242,8 @@ function sanitizeFeedState(raw: any): FeedPreferencesState {
     positiveMapProfiles: Array.isArray(raw.positiveMapProfiles)
       ? raw.positiveMapProfiles.slice(0, 25)
       : [],
-    dislikedMapIds:
-      raw.dislikedMapIds && typeof raw.dislikedMapIds === 'object'
-        ? raw.dislikedMapIds
-        : {},
+    dislikedMapIds,
+    playedMapIds: sanitizePlayedMapIds(raw.playedMapIds, dislikedMapIds),
     mapAffinityAdjust:
       raw.mapAffinityAdjust && typeof raw.mapAffinityAdjust === 'object'
         ? raw.mapAffinityAdjust
@@ -288,8 +320,18 @@ export function hydrateFeedFromCloudProfile(
     const localState = getFeedPreferencesState(profileId);
     const cloudTs = Date.parse(String(data.feedUpdatedAt || cloudState.updatedAt || '')) || 0;
     const localTs = Date.parse(localState.updatedAt || '') || 0;
-    if (localState.totalSignals === 0 || cloudTs > localTs + 1000) {
-      localStorage.setItem(getStorageKey(profileId), JSON.stringify(cloudState));
+    const hasLocalActivity =
+      localState.totalSignals > 0 || Object.keys(localState.playedMapIds).length > 0;
+    if (!hasLocalActivity || cloudTs > localTs + 1000) {
+      const mergedPlayed = sanitizePlayedMapIds({
+        ...cloudState.playedMapIds,
+        ...localState.playedMapIds,
+      });
+      const mergedState: FeedPreferencesState = {
+        ...cloudState,
+        playedMapIds: mergedPlayed,
+      };
+      localStorage.setItem(getStorageKey(profileId), JSON.stringify(mergedState));
       window.dispatchEvent(new CustomEvent(FEED_UPDATED_EVENT));
     }
   } catch {}
@@ -436,6 +478,7 @@ function applySignalDelta(
   options?: {
     recordPositiveSnapshot?: boolean;
     markSkipCooldown?: boolean;
+    markPlayed?: boolean;
     signalDeltaCount?: number;
   }
 ): FeedPreferencesState {
@@ -506,17 +549,38 @@ function applySignalDelta(
     next.dislikedMapIds[map.id] = Date.now();
   }
 
+  if (options?.markPlayed) {
+    next.playedMapIds = sanitizePlayedMapIds({
+      ...next.playedMapIds,
+      [map.id]: Date.now(),
+    });
+  }
+
   next.totalSignals = Math.max(0, next.totalSignals + (options?.signalDeltaCount ?? 1));
   return next;
 }
 
-// ---------- Positive Signal Recorders ----------
+// ---------- Positive & Play History Recorders ----------
+
+export function recordFeedMapPlayed(map: GameMap): void {
+  if (!map?.id) return;
+  const state = getFeedPreferencesState();
+  const next: FeedPreferencesState = {
+    ...state,
+    playedMapIds: sanitizePlayedMapIds({
+      ...state.playedMapIds,
+      [map.id]: Date.now(),
+    }),
+  };
+  saveFeedPreferencesState(next);
+}
 
 export function recordFeedMapCompleted(map: GameMap, clearTimeMs: number): void {
   const state = getFeedPreferencesState();
   const timeBonus = clearTimeMs >= 25000 ? 1.2 : 0;
   const next = applySignalDelta(state, map, 4.2 + timeBonus, {
     recordPositiveSnapshot: true,
+    markPlayed: true,
     signalDeltaCount: 1,
   });
   saveFeedPreferencesState(next);
@@ -526,6 +590,7 @@ export function recordFeedMapReplayed(map: GameMap): void {
   const state = getFeedPreferencesState();
   const next = applySignalDelta(state, map, 2.4, {
     recordPositiveSnapshot: true,
+    markPlayed: true,
     signalDeltaCount: 1,
   });
   saveFeedPreferencesState(next);
@@ -576,6 +641,7 @@ export function recordFeedTimePlayed(map: GameMap, elapsedMs: number): void {
   const weight = Math.min(3.4, 1.2 + (elapsedMs / 60000) * 1.8);
   const next = applySignalDelta(state, map, weight, {
     recordPositiveSnapshot: elapsedMs >= 35000,
+    markPlayed: true,
     signalDeltaCount: 1,
   });
   saveFeedPreferencesState(next);
@@ -671,6 +737,7 @@ export function recordFeedKSkip(
   }
   const next = applySignalDelta(state, map, penalty, {
     markSkipCooldown: true,
+    markPlayed: true,
     signalDeltaCount: 1,
   });
   saveFeedPreferencesState(next);
@@ -700,6 +767,7 @@ export function recordFeedQuit(
 
   const next = applySignalDelta(state, map, penalty, {
     markSkipCooldown: elapsedMs < 8000,
+    markPlayed: true,
     signalDeltaCount: 1,
   });
   saveFeedPreferencesState(next);
@@ -840,7 +908,11 @@ export function rankMapsByFeedCategory(
   const exclude = options?.excludeIds;
 
   const pool = maps.filter((m) => m && m.verified && (!exclude || !exclude.has(m.id)));
-  const candidates = pool.length > 0 ? pool : maps.filter((m) => m && (!exclude || !exclude.has(m.id)));
+  const verifiedOrAll = pool.length > 0 ? pool : maps.filter((m) => m && (!exclude || !exclude.has(m.id)));
+  const candidates = verifiedOrAll.filter((m) => !state.playedMapIds[m.id]);
+  if (candidates.length === 0) {
+    return [];
+  }
 
   // Precompute creator total quality for Top Creators tab
   const creatorPrestige = new Map<string, number>();
@@ -989,7 +1061,7 @@ export function getSimilarMapsToMap(
 
   const scored: FeedRankedItem[] = [];
   for (const m of candidateMaps) {
-    if (!m || m.id === targetMap.id || !m.verified) continue;
+    if (!m || m.id === targetMap.id || !m.verified || state.playedMapIds[m.id]) continue;
     const f = extractMapFeatures(m);
     let sim = 0;
     const matchReasons: string[] = [];
@@ -1039,16 +1111,23 @@ export function pickNextRandomMapFromFeed(
 ): GameMap | null {
   const excluded = new Set(excludeIds || []);
   const state = getFeedPreferencesState();
-  const eligible = allMaps.filter((m) => m && !excluded.has(m.id));
-  const pool = eligible.length > 0 ? eligible : allMaps;
+  const unplayed = allMaps.filter((m) => m && !excluded.has(m.id) && !state.playedMapIds[m.id]);
+  const notExcluded = allMaps.filter((m) => m && !excluded.has(m.id));
+  const pool = unplayed.length > 0 ? unplayed : notExcluded.length > 0 ? notExcluded : allMaps;
   if (pool.length === 0) return null;
 
   const ranked = pool
     .map((m) => ({
       map: m,
       score: scoreMapForMyFeed(m, state).score,
+      playedAt: state.playedMapIds[m.id] || 0,
     }))
-    .sort((a, b) => b.score - a.score);
+    .sort((a, b) => {
+      if (unplayed.length === 0 && a.playedAt !== b.playedAt) {
+        return a.playedAt - b.playedAt;
+      }
+      return b.score - a.score;
+    });
 
   // Pick using temperature-weighted sampling from top candidates so skips visibly adapt the feed while keeping variety
   const topSlice = ranked.slice(0, Math.min(12, ranked.length));

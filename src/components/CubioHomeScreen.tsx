@@ -1226,76 +1226,82 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             })}
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-            {myFeedRecommendations.map((item) => {
-              const m = item.map;
-              const isFav = isFeedFavoriteMap(m.id);
-              return (
-                <div
-                  key={m.id}
-                  onClick={() => {
-                    sounds.playClick();
-                    onPlayMap(m);
-                  }}
-                  className="group rounded-3xl backdrop-blur-2xl bg-white/30 hover:bg-white/48 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/60 dark:border-white/20 p-4 flex flex-col justify-between gap-3.5 shadow-md hover:shadow-xl transition cursor-pointer"
-                >
-                  <div className="space-y-3">
-                    <div className="relative rounded-2xl overflow-hidden border border-white/55 dark:border-white/20">
-                      <MapThumbnail map={m} className="w-full h-36 object-cover group-hover:scale-[1.02] transition" />
+          {myFeedRecommendations.length > 0 ? (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+              {myFeedRecommendations.map((item) => {
+                const m = item.map;
+                const isFav = isFeedFavoriteMap(m.id);
+                return (
+                  <div
+                    key={m.id}
+                    onClick={() => {
+                      sounds.playClick();
+                      onPlayMap(m);
+                    }}
+                    className="group rounded-3xl backdrop-blur-2xl bg-white/30 hover:bg-white/48 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/60 dark:border-white/20 p-4 flex flex-col justify-between gap-3.5 shadow-md hover:shadow-xl transition cursor-pointer"
+                  >
+                    <div className="space-y-3">
+                      <div className="relative rounded-2xl overflow-hidden border border-white/55 dark:border-white/20">
+                        <MapThumbnail map={m} className="w-full h-36 object-cover group-hover:scale-[1.02] transition" />
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            sounds.playCoin();
+                            toggleFeedFavoriteMap(m);
+                          }}
+                          title={isFav ? 'Remove from favorites' : 'Favorite map for My Feed'}
+                          className={`absolute top-2.5 right-2.5 p-2 rounded-xl backdrop-blur-xl border transition cursor-pointer ${
+                            isFav
+                              ? 'bg-amber-500/80 border-amber-200/70 text-white'
+                              : 'bg-slate-950/35 hover:bg-slate-950/55 border-white/35 text-white'
+                          }`}
+                        >
+                          <Bookmark className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                        </button>
+                      </div>
+
+                      <div className="space-y-1">
+                        <h3 className="text-base font-black tracking-tight truncate group-hover:text-[#b34d00] dark:group-hover:text-[#ffae52] transition">
+                          {m.title}
+                        </h3>
+                        <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] opacity-80">
+                          <span>{m.theme || 'Grassland'}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{m.difficulty || 'Normal'}</span>
+                          <span aria-hidden="true">·</span>
+                          <span>{item.primaryTag}</span>
+                        </div>
+                        <p className="text-[11px] opacity-75 truncate">{item.reason}</p>
+                      </div>
+                    </div>
+
+                    <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/40 dark:border-white/15">
+                      <span className="text-[11px] opacity-75 truncate">
+                        By {formatMapAuthors(m)}
+                      </span>
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          sounds.playCoin();
-                          toggleFeedFavoriteMap(m);
+                          sounds.playClick();
+                          onPlayMap(m);
                         }}
-                        title={isFav ? 'Remove from favorites' : 'Favorite map for My Feed'}
-                        className={`absolute top-2.5 right-2.5 p-2 rounded-xl backdrop-blur-xl border transition cursor-pointer ${
-                          isFav
-                            ? 'bg-amber-500/80 border-amber-200/70 text-white'
-                            : 'bg-slate-950/35 hover:bg-slate-950/55 border-white/35 text-white'
-                        }`}
+                        className={`px-4 py-2 rounded-xl ${primaryActionBtn} text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer shrink-0`}
                       >
-                        <Bookmark className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>Quick Play</span>
                       </button>
                     </div>
-
-                    <div className="space-y-1">
-                      <h3 className="text-base font-black tracking-tight truncate group-hover:text-[#b34d00] dark:group-hover:text-[#ffae52] transition">
-                        {m.title}
-                      </h3>
-                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] opacity-80">
-                        <span>{m.theme || 'Grassland'}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{m.difficulty || 'Normal'}</span>
-                        <span aria-hidden="true">·</span>
-                        <span>{item.primaryTag}</span>
-                      </div>
-                      <p className="text-[11px] opacity-75 truncate">{item.reason}</p>
-                    </div>
                   </div>
-
-                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/40 dark:border-white/15">
-                    <span className="text-[11px] opacity-75 truncate">
-                      By {formatMapAuthors(m)}
-                    </span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        sounds.playClick();
-                        onPlayMap(m);
-                      }}
-                      className={`px-4 py-2 rounded-xl ${primaryActionBtn} text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer shrink-0`}
-                    >
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>Quick Play</span>
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
+                );
+              })}
+            </div>
+          ) : (
+            <div className="py-8 text-center text-xs opacity-75">
+              You have played all available maps in your feed right now. Check Explore for more levels as they are published.
+            </div>
+          )}
         </section>
 
         <section className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 p-5 sm:p-7 shadow-xl space-y-6">
