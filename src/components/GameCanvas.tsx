@@ -2521,16 +2521,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     attackPressed: false,
   });
 
-  // Mobile Virtual Joystick & Side-by-Side Pad state & refs
+  // Mobile Virtual Joystick & Jump Button state & refs
   const joystickZoneRef = useRef<HTMLDivElement | null>(null);
   const joystickPointerIdRef = useRef<number | null>(null);
   const joystickAxisRef = useRef<{ x: number; y: number }>({ x: 0, y: 0 });
   const prevJoyUpRef = useRef(false);
   const [joystickKnob, setJoystickKnob] = useState<{ x: number; y: number }>({ x: 0, y: 0 });
-  const sidePadZoneRef = useRef<HTMLDivElement | null>(null);
-  const sidePadPointerIdRef = useRef<number | null>(null);
-  const sidePadAxisRef = useRef<-1 | 0 | 1>(0);
-  const [sidePadDir, setSidePadDir] = useState<-1 | 0 | 1>(0);
   const touchJumpPointerIdRef = useRef<number | null>(null);
   const touchJumpHeldRef = useRef(false);
   const prevTouchJumpHeldRef = useRef(false);
@@ -2541,12 +2537,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     joystickAxisRef.current = { x: 0, y: 0 };
     prevJoyUpRef.current = false;
     setJoystickKnob({ x: 0, y: 0 });
-  }, []);
-
-  const resetSidePad = useCallback(() => {
-    sidePadPointerIdRef.current = null;
-    sidePadAxisRef.current = 0;
-    setSidePadDir(0);
   }, []);
 
   const resetTouchJump = useCallback(() => {
@@ -2576,15 +2566,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     setJoystickKnob({ x: dx, y: dy });
   }, []);
 
-  const updateSidePadFromPoint = useCallback((clientX: number) => {
-    const zone = sidePadZoneRef.current;
-    if (!zone) return;
-    const rect = zone.getBoundingClientRect();
-    const dir: -1 | 1 = clientX < rect.left + rect.width / 2 ? -1 : 1;
-    sidePadAxisRef.current = dir;
-    setSidePadDir(dir);
-  }, []);
-
   useEffect(() => {
     if (isFoldedLayout) {
       setTouchEnabled(true);
@@ -2594,16 +2575,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   useEffect(() => {
     if (!touchEnabled && !isFoldedLayout) {
       resetMobileJoystick();
-      resetSidePad();
       resetTouchJump();
     }
-  }, [touchEnabled, isFoldedLayout, resetMobileJoystick, resetSidePad, resetTouchJump]);
+  }, [touchEnabled, isFoldedLayout, resetMobileJoystick, resetTouchJump]);
 
   useEffect(() => {
     resetMobileJoystick();
-    resetSidePad();
     resetTouchJump();
-  }, [gameplayPrefs.mobileControlStyle, resetMobileJoystick, resetSidePad, resetTouchJump]);
+  }, [gameplayPrefs.mobileControlStyle, resetMobileJoystick, resetTouchJump]);
 
   // Sound mute handler
   const handleToggleMute = useCallback(() => {
@@ -4232,7 +4211,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       petInputRef.current.down = false;
       petInputRef.current.attackPressed = false;
       resetMobileJoystick();
-      resetSidePad();
       resetTouchJump();
     };
 
@@ -6669,11 +6647,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         prevGamepadJump = false;
       }
 
-      // Mobile Virtual Joystick input (push up to jump, push left/right to move)
+      // Mobile Virtual Joystick input (push up to jump in single-joystick mode; left/right in all modes)
       const joyX = joystickAxisRef.current.x;
       const joyY = joystickAxisRef.current.y;
       const joyActive = Math.abs(joyX) > 0.16;
-      const joyUpNow = joyY <= -0.42;
+      const joyUpNow =
+        gameplayPrefsRef.current.mobileControlStyle !== 'side_by_side' && joyY <= -0.42;
       if (joyUpNow && !prevJoyUpRef.current) {
         inputRef.current.jumpPressed = true;
       } else if (!joyUpNow && prevJoyUpRef.current && !inputRef.current.up && !touchJumpHeldRef.current && player.vy * gravityDir < -3) {
@@ -6681,7 +6660,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       prevJoyUpRef.current = joyUpNow;
 
-      // Dedicated Mobile Jump Button input (Foldable L-Shape Mode)
+      // Dedicated Mobile Jump Button input (Side-by-Side & Foldable L-Shape Mode)
       const touchJumpNow = touchJumpHeldRef.current;
       if (touchJumpNow && !prevTouchJumpHeldRef.current) {
         inputRef.current.jumpPressed = true;
@@ -6719,16 +6698,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const maxSpeed = (inWater ? 3.8 : touchingSlime ? 2.55 : standingOnIce ? 6.2 : 5.6) * speedScale;
       const friction = inWater ? 0.9 : touchingSlime ? 0.65 : standingOnIce ? 0.985 : boostMomentumTimer > 0 ? 0.965 : 0.82;
 
-      const sideDir = sidePadAxisRef.current;
       if (
         inputRef.current.left ||
         ctrlMoveLeftBtn ||
-        sideDir < 0 ||
         (stickActive && gp.moveX < -stickDeadzone) ||
         (joyActive && joyX < -0.16)
       ) {
         const analogRatio =
-          inputRef.current.left || ctrlMoveLeftBtn || sideDir < 0
+          inputRef.current.left || ctrlMoveLeftBtn
             ? 1
             : Math.max(
                 stickActive && gp.moveX < -stickDeadzone
@@ -6746,12 +6723,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       } else if (
         inputRef.current.right ||
         ctrlMoveRightBtn ||
-        sideDir > 0 ||
         (stickActive && gp.moveX > stickDeadzone) ||
         (joyActive && joyX > 0.16)
       ) {
         const analogRatio =
-          inputRef.current.right || ctrlMoveRightBtn || sideDir > 0
+          inputRef.current.right || ctrlMoveRightBtn
             ? 1
             : Math.max(
                 stickActive && gp.moveX > stickDeadzone
@@ -14892,7 +14868,6 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           petInputRef.current.down = false;
           petInputRef.current.attackPressed = false;
           resetMobileJoystick();
-          resetSidePad();
           resetTouchJump();
         }
       } else if (pauseStartedAt !== null) {
@@ -15546,133 +15521,91 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 joystickSide === 'right' ? 'flex-row-reverse' : 'flex-row'
               }`}
             >
-              {/* Left / Right Controls (Joystick or Side-by-Side) */}
-              {gameplayPrefs.mobileControlStyle === 'side_by_side' ? (
-                <div className="pointer-events-auto select-none">
-                  <div
-                    ref={sidePadZoneRef}
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      sounds.unlock();
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      sidePadPointerIdRef.current = e.pointerId;
-                      updateSidePadFromPoint(e.clientX);
-                    }}
-                    onPointerMove={(e) => {
-                      if (sidePadPointerIdRef.current !== e.pointerId) return;
-                      e.preventDefault();
-                      updateSidePadFromPoint(e.clientX);
-                    }}
-                    onPointerUp={(e) => {
-                      if (sidePadPointerIdRef.current !== e.pointerId) return;
-                      e.preventDefault();
-                      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                        e.currentTarget.releasePointerCapture(e.pointerId);
-                      }
-                      resetSidePad();
-                    }}
-                    onPointerCancel={(e) => {
-                      if (sidePadPointerIdRef.current !== e.pointerId) return;
-                      resetSidePad();
-                    }}
-                    style={{ touchAction: 'none' }}
-                    className="flex items-center gap-2.5 sm:gap-3 p-1.5 rounded-3xl backdrop-blur-2xl bg-white/[0.06] border border-white/20 shadow-2xl cursor-pointer"
-                  >
-                    <div
-                      aria-label="Move Left"
-                      className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl backdrop-blur-2xl border-2 shadow-xl flex items-center justify-center transition-transform pointer-events-none ${
-                        sidePadDir === -1
-                          ? 'bg-sky-400/35 border-cyan-300 text-white scale-95 shadow-cyan-500/30'
-                          : 'bg-white/[0.10] border-white/30 text-white'
-                      }`}
-                    >
-                      <ChevronLeft
-                        className={`w-9 h-9 sm:w-10 sm:h-10 transition-colors ${
-                          sidePadDir === -1 ? 'text-cyan-200' : 'text-white'
-                        }`}
-                      />
-                    </div>
-                    <div
-                      aria-label="Move Right"
-                      className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl backdrop-blur-2xl border-2 shadow-xl flex items-center justify-center transition-transform pointer-events-none ${
-                        sidePadDir === 1
-                          ? 'bg-sky-400/35 border-cyan-300 text-white scale-95 shadow-cyan-500/30'
-                          : 'bg-white/[0.10] border-white/30 text-white'
-                      }`}
-                    >
-                      <ChevronRight
-                        className={`w-9 h-9 sm:w-10 sm:h-10 transition-colors ${
-                          sidePadDir === 1 ? 'text-cyan-200' : 'text-white'
-                        }`}
-                      />
-                    </div>
-                  </div>
-                </div>
-              ) : (
-                <div className="pointer-events-auto select-none">
-                  <div
-                    ref={joystickZoneRef}
-                    onPointerDown={(e) => {
-                      e.preventDefault();
-                      sounds.unlock();
-                      e.currentTarget.setPointerCapture(e.pointerId);
-                      joystickPointerIdRef.current = e.pointerId;
-                      updateMobileJoystickFromPoint(e.clientX, e.clientY);
-                    }}
-                    onPointerMove={(e) => {
-                      if (joystickPointerIdRef.current !== e.pointerId) return;
-                      e.preventDefault();
-                      updateMobileJoystickFromPoint(e.clientX, e.clientY);
-                    }}
-                    onPointerUp={(e) => {
-                      if (joystickPointerIdRef.current !== e.pointerId) return;
-                      e.preventDefault();
-                      if (e.currentTarget.hasPointerCapture(e.pointerId)) {
-                        e.currentTarget.releasePointerCapture(e.pointerId);
-                      }
-                      resetMobileJoystick();
-                    }}
-                    onPointerCancel={(e) => {
-                      if (joystickPointerIdRef.current !== e.pointerId) return;
-                      resetMobileJoystick();
-                    }}
-                    style={{ touchAction: 'none' }}
-                    className="relative w-36 h-36 sm:w-44 sm:h-44 rounded-full backdrop-blur-2xl bg-white/[0.08] border-2 border-white/25 shadow-2xl flex items-center justify-center cursor-pointer"
-                  >
-                    <div className="absolute inset-4 rounded-full border border-white/15 bg-white/[0.03] pointer-events-none" />
+              {/* Left / Right Virtual Joystick */}
+              <div className="pointer-events-auto select-none">
+                <div
+                  ref={joystickZoneRef}
+                  onPointerDown={(e) => {
+                    e.preventDefault();
+                    sounds.unlock();
+                    e.currentTarget.setPointerCapture(e.pointerId);
+                    joystickPointerIdRef.current = e.pointerId;
+                    updateMobileJoystickFromPoint(e.clientX, e.clientY);
+                  }}
+                  onPointerMove={(e) => {
+                    if (joystickPointerIdRef.current !== e.pointerId) return;
+                    e.preventDefault();
+                    updateMobileJoystickFromPoint(e.clientX, e.clientY);
+                  }}
+                  onPointerUp={(e) => {
+                    if (joystickPointerIdRef.current !== e.pointerId) return;
+                    e.preventDefault();
+                    if (e.currentTarget.hasPointerCapture(e.pointerId)) {
+                      e.currentTarget.releasePointerCapture(e.pointerId);
+                    }
+                    resetMobileJoystick();
+                  }}
+                  onPointerCancel={(e) => {
+                    if (joystickPointerIdRef.current !== e.pointerId) return;
+                    resetMobileJoystick();
+                  }}
+                  style={{ touchAction: 'none' }}
+                  className="relative w-36 h-36 sm:w-44 sm:h-44 rounded-full backdrop-blur-2xl bg-white/[0.08] border-2 border-white/25 shadow-2xl flex items-center justify-center cursor-pointer"
+                >
+                  <div className="absolute inset-4 rounded-full border border-white/15 bg-white/[0.03] pointer-events-none" />
+                  {gameplayPrefs.mobileControlStyle !== 'side_by_side' && (
                     <ArrowUp
                       className={`absolute top-2.5 sm:top-3 w-5 h-5 pointer-events-none transition-colors ${
                         joystickKnob.y <= -18 ? 'text-cyan-300' : 'text-white/40'
                       }`}
                     />
-                    <ChevronLeft
-                      className={`absolute left-2.5 sm:left-3 w-5 h-5 pointer-events-none transition-colors ${
-                        joystickKnob.x <= -14 ? 'text-cyan-300' : 'text-white/40'
-                      }`}
-                    />
-                    <ChevronRight
-                      className={`absolute right-2.5 sm:right-3 w-5 h-5 pointer-events-none transition-colors ${
-                        joystickKnob.x >= 14 ? 'text-cyan-300' : 'text-white/40'
-                      }`}
-                    />
-                    <div
-                      style={{
-                        transform: `translate3d(${joystickKnob.x}px, ${joystickKnob.y}px, 0)`,
-                      }}
-                      className={`w-14 h-14 sm:w-[70px] sm:h-[70px] rounded-full backdrop-blur-xl bg-white/25 border-2 border-white/50 shadow-2xl pointer-events-none flex items-center justify-center ${
-                        joystickKnob.x === 0 && joystickKnob.y === 0
-                          ? 'transition-transform duration-150 ease-out'
-                          : ''
-                      }`}
-                    >
-                      <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-white/25 border border-white/40" />
-                    </div>
+                  )}
+                  <ChevronLeft
+                    className={`absolute left-2.5 sm:left-3 w-5 h-5 pointer-events-none transition-colors ${
+                      joystickKnob.x <= -14 ? 'text-cyan-300' : 'text-white/40'
+                    }`}
+                  />
+                  <ChevronRight
+                    className={`absolute right-2.5 sm:right-3 w-5 h-5 pointer-events-none transition-colors ${
+                      joystickKnob.x >= 14 ? 'text-cyan-300' : 'text-white/40'
+                    }`}
+                  />
+                  <div
+                    style={{
+                      transform: `translate3d(${joystickKnob.x}px, ${joystickKnob.y}px, 0)`,
+                    }}
+                    className={`w-14 h-14 sm:w-[70px] sm:h-[70px] rounded-full backdrop-blur-xl bg-white/25 border-2 border-white/50 shadow-2xl pointer-events-none flex items-center justify-center ${
+                      joystickKnob.x === 0 && joystickKnob.y === 0
+                        ? 'transition-transform duration-150 ease-out'
+                        : ''
+                    }`}
+                  >
+                    <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-white/25 border border-white/40" />
                   </div>
                 </div>
-              )}
+              </div>
 
-              {/* Dedicated Jump Button (Blurred Transparent Glass) */}
-              <div className="pointer-events-auto select-none">
+              {/* Dedicated Jump Button + Tiny Play Random Map Button (Blurred Transparent Glass) */}
+              <div className="pointer-events-auto select-none flex items-end gap-2">
+                {!isVerificationMode && !party && !endlessConfig && onPlayAnother && (
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      sounds.unlock();
+                      sounds.playClick();
+                      onPlayAnother();
+                    }}
+                    style={{ touchAction: 'none' }}
+                    aria-label="Play Random Map"
+                    className="px-2.5 py-2 rounded-2xl backdrop-blur-2xl bg-white/[0.10] hover:bg-white/[0.18] active:scale-95 border border-white/30 text-white shadow-xl flex items-center gap-1.5 text-[10px] sm:text-[11px] font-black leading-tight cursor-pointer transition"
+                  >
+                    <Shuffle className="w-3.5 h-3.5 shrink-0 text-cyan-200" />
+                    <span className="max-w-[68px] sm:max-w-none text-left">
+                      Play Random Map
+                    </span>
+                  </button>
+                )}
                 <button
                   type="button"
                   onPointerDown={(e) => {
@@ -15722,78 +15655,93 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       {!isFoldedLayout && touchEnabled && !consoleMode && (
         gameplayPrefs.mobileControlStyle === 'side_by_side' ? (
           <>
-            {/* Side-by-Side Left / Right Blurred Transparent Glass Buttons */}
+            {/* Side-by-Side Left / Right Blurred Transparent Glass Joystick */}
             <div
               className={`absolute ${
                 joystickSide === 'right' ? 'right-5' : 'left-5'
               } bottom-5 z-30 pointer-events-auto select-none`}
             >
               <div
-                ref={sidePadZoneRef}
+                ref={joystickZoneRef}
                 onPointerDown={(e) => {
                   e.preventDefault();
                   sounds.unlock();
                   e.currentTarget.setPointerCapture(e.pointerId);
-                  sidePadPointerIdRef.current = e.pointerId;
-                  updateSidePadFromPoint(e.clientX);
+                  joystickPointerIdRef.current = e.pointerId;
+                  updateMobileJoystickFromPoint(e.clientX, e.clientY);
                 }}
                 onPointerMove={(e) => {
-                  if (sidePadPointerIdRef.current !== e.pointerId) return;
+                  if (joystickPointerIdRef.current !== e.pointerId) return;
                   e.preventDefault();
-                  updateSidePadFromPoint(e.clientX);
+                  updateMobileJoystickFromPoint(e.clientX, e.clientY);
                 }}
                 onPointerUp={(e) => {
-                  if (sidePadPointerIdRef.current !== e.pointerId) return;
+                  if (joystickPointerIdRef.current !== e.pointerId) return;
                   e.preventDefault();
                   if (e.currentTarget.hasPointerCapture(e.pointerId)) {
                     e.currentTarget.releasePointerCapture(e.pointerId);
                   }
-                  resetSidePad();
+                  resetMobileJoystick();
                 }}
                 onPointerCancel={(e) => {
-                  if (sidePadPointerIdRef.current !== e.pointerId) return;
-                  resetSidePad();
+                  if (joystickPointerIdRef.current !== e.pointerId) return;
+                  resetMobileJoystick();
                 }}
                 style={{ touchAction: 'none' }}
-                className="flex items-center gap-2.5 sm:gap-3 p-1.5 rounded-3xl backdrop-blur-2xl bg-white/[0.08] border border-white/25 shadow-2xl cursor-pointer"
+                aria-label="Left and Right Joystick"
+                className="relative w-36 h-36 sm:w-44 sm:h-44 rounded-full backdrop-blur-2xl bg-white/[0.08] border-2 border-white/25 shadow-2xl flex items-center justify-center cursor-pointer"
               >
+                <div className="absolute inset-4 rounded-full border border-white/15 bg-white/[0.03] pointer-events-none" />
+                <ChevronLeft
+                  className={`absolute left-2.5 sm:left-3 w-5 h-5 pointer-events-none transition-colors ${
+                    joystickKnob.x <= -14 ? 'text-cyan-300' : 'text-white/45'
+                  }`}
+                />
+                <ChevronRight
+                  className={`absolute right-2.5 sm:right-3 w-5 h-5 pointer-events-none transition-colors ${
+                    joystickKnob.x >= 14 ? 'text-cyan-300' : 'text-white/45'
+                  }`}
+                />
                 <div
-                  aria-label="Move Left"
-                  className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl backdrop-blur-2xl border-2 shadow-xl flex items-center justify-center transition-transform pointer-events-none ${
-                    sidePadDir === -1
-                      ? 'bg-sky-400/35 border-cyan-300 text-white scale-95 shadow-cyan-500/30'
-                      : 'bg-white/[0.10] border-white/30 text-white'
+                  style={{
+                    transform: `translate3d(${joystickKnob.x}px, ${joystickKnob.y}px, 0)`,
+                  }}
+                  className={`w-14 h-14 sm:w-[70px] sm:h-[70px] rounded-full backdrop-blur-xl bg-white/25 border-2 border-white/50 shadow-2xl pointer-events-none flex items-center justify-center ${
+                    joystickKnob.x === 0 && joystickKnob.y === 0
+                      ? 'transition-transform duration-150 ease-out'
+                      : ''
                   }`}
                 >
-                  <ChevronLeft
-                    className={`w-9 h-9 sm:w-10 sm:h-10 transition-colors ${
-                      sidePadDir === -1 ? 'text-cyan-200' : 'text-white'
-                    }`}
-                  />
-                </div>
-                <div
-                  aria-label="Move Right"
-                  className={`w-20 h-20 sm:w-24 sm:h-24 rounded-2xl backdrop-blur-2xl border-2 shadow-xl flex items-center justify-center transition-transform pointer-events-none ${
-                    sidePadDir === 1
-                      ? 'bg-sky-400/35 border-cyan-300 text-white scale-95 shadow-cyan-500/30'
-                      : 'bg-white/[0.10] border-white/30 text-white'
-                  }`}
-                >
-                  <ChevronRight
-                    className={`w-9 h-9 sm:w-10 sm:h-10 transition-colors ${
-                      sidePadDir === 1 ? 'text-cyan-200' : 'text-white'
-                    }`}
-                  />
+                  <div className="w-5 h-5 sm:w-6 sm:h-6 rounded-full bg-white/25 border border-white/40" />
                 </div>
               </div>
             </div>
 
-            {/* Dedicated Jump Button (Blurred Transparent Glass, Opposite Side) */}
+            {/* Dedicated Jump Button + Tiny Play Random Map Button (Blurred Transparent Glass, Opposite Side) */}
             <div
               className={`absolute ${
                 joystickSide === 'right' ? 'left-5' : 'right-5'
-              } bottom-5 z-30 pointer-events-auto select-none`}
+              } bottom-5 z-30 pointer-events-auto select-none flex items-end gap-2`}
             >
+              {!isVerificationMode && !party && !endlessConfig && onPlayAnother && (
+                <button
+                  type="button"
+                  onClick={(e) => {
+                    e.stopPropagation();
+                    sounds.unlock();
+                    sounds.playClick();
+                    onPlayAnother();
+                  }}
+                  style={{ touchAction: 'none' }}
+                  aria-label="Play Random Map"
+                  className="px-2.5 py-2 rounded-2xl backdrop-blur-2xl bg-white/[0.10] hover:bg-white/[0.18] active:scale-95 border border-white/30 text-white shadow-xl flex items-center gap-1.5 text-[10px] sm:text-[11px] font-black leading-tight cursor-pointer transition"
+                >
+                  <Shuffle className="w-3.5 h-3.5 shrink-0 text-cyan-200" />
+                  <span className="max-w-[68px] sm:max-w-none text-left">
+                    Play Random Map
+                  </span>
+                </button>
+              )}
               <button
                 type="button"
                 onPointerDown={(e) => {
@@ -16318,7 +16266,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                           <div className="min-w-0">
                             <div className="text-sm font-black text-white">Mobile Control Style</div>
                             <div className="text-[11px] text-slate-300">
-                              Floating joystick or side-by-side Left/Right buttons with a Jump button
+                              Single joystick or Left/Right joystick with a Jump button
                             </div>
                           </div>
                           <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
@@ -16362,7 +16310,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                           <div className="min-w-0">
                             <div className="text-sm font-black text-white">Mobile Controls Side</div>
                             <div className="text-[11px] text-slate-300">
-                              Side for joystick or Left/Right buttons (Jump goes opposite)
+                              Side for the movement joystick (Jump sits opposite)
                             </div>
                           </div>
                           <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">

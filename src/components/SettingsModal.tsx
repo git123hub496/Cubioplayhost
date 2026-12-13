@@ -456,7 +456,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Mobile Control Style
                   </div>
                   <div className="text-xs text-slate-600 dark:text-slate-300">
-                    Use a floating joystick or side-by-side Left/Right buttons with a Jump button
+                    Use a single joystick or a Left/Right joystick paired with a Jump button
                   </div>
                 </div>
                 <div className="flex items-center gap-1 p-1 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
@@ -499,7 +499,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                     Mobile Controls Side
                   </div>
                   <div className="text-xs text-slate-600 dark:text-slate-300">
-                    Which side holds the joystick or Left/Right buttons; Jump sits opposite
+                    Which side holds the movement joystick; Jump sits opposite
                   </div>
                 </div>
                 <div className="flex items-center gap-1 p-1 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/20 shrink-0">
