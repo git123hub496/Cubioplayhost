@@ -10,7 +10,7 @@ export const CUBIO_DEFAULT_AVATAR: AvatarConfig = {
   name: 'Cubio',
   color: '#f97316',
   eyeStyle: 'happy',
-  hat: 'crown',
+  hat: 'none',
   trail: 'sparkle',
 };
 
@@ -18,7 +18,7 @@ export const ZUBIO_DEFAULT_AVATAR: AvatarConfig = {
   name: 'Zubio',
   color: '#9333ea',
   eyeStyle: 'happy',
-  hat: 'crown',
+  hat: 'none',
   trail: 'stardust',
 };
 
@@ -171,6 +171,7 @@ export async function fetchCubioAvatar(): Promise<AvatarConfig> {
         ...CUBIO_DEFAULT_AVATAR,
         ...profile.avatar,
         color: legacySky ? CUBIO_DEFAULT_AVATAR.color : profile.avatar.color || CUBIO_DEFAULT_AVATAR.color,
+        hat: profile.avatar.hat === 'crown' ? 'none' : profile.avatar.hat || 'none',
         name: 'Cubio',
       };
     }
@@ -186,6 +187,7 @@ export async function fetchZubioAvatar(): Promise<AvatarConfig> {
         ...ZUBIO_DEFAULT_AVATAR,
         ...profile.avatar,
         color: profile.avatar.color || ZUBIO_DEFAULT_AVATAR.color,
+        hat: profile.avatar.hat === 'crown' ? 'none' : profile.avatar.hat || 'none',
         name: 'Zubio',
       };
     }

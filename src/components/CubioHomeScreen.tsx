@@ -47,6 +47,11 @@ import {
   BookOpen,
   Palette,
   IdCard,
+  Infinity as InfinityIcon,
+  Target,
+  Flame,
+  Award,
+  Bookmark,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -134,6 +139,14 @@ import { hasCompletedCubiomas2026 } from '../services/cubiomasService';
 import { getCubiofestStatus } from '../services/cubiofestService';
 import { CubiofestModal } from './CubiofestModal';
 import { sounds } from '../services/sound';
+import {
+  FEED_CATEGORIES,
+  FEED_UPDATED_EVENT,
+  FeedCategory,
+  isFeedFavoriteMap,
+  rankMapsByFeedCategory,
+  toggleFeedFavoriteMap,
+} from '../services/myFeedService';
 
 interface CubioHomeScreenProps {
   avatar: AvatarConfig;
@@ -164,6 +177,7 @@ interface CubioHomeScreenProps {
   onOpenCubioShare?: () => void;
   onOpenZubio?: () => void;
   onOpenPassport?: () => void;
+  onStartProjectStitch?: () => void;
   activePartyCode?: string | null;
   forceRetroOpen?: boolean;
   onEnterRetroRoute?: () => void;
@@ -199,6 +213,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenCubioShare,
   onOpenZubio,
   onOpenPassport,
+  onStartProjectStitch,
   activePartyCode,
   forceRetroOpen = false,
   onEnterRetroRoute,
@@ -221,6 +236,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const [explorePool, setExplorePool] = useState<GameMap[]>(() => DEFAULT_MAPS);
   const [randomFiveMaps, setRandomFiveMaps] = useState<GameMap[]>(() => DEFAULT_MAPS.slice(0, 5));
   const [loadingRandomMaps, setLoadingRandomMaps] = useState(false);
+  const [feedCategory, setFeedCategory] = useState<FeedCategory>('my_feed');
+  const [feedTick, setFeedTick] = useState(0);
   const [todayDaily, setTodayDaily] = useState<TodayDailyMapResponse | null>(null);
   const [dailyHistory, setDailyHistory] = useState<DailyMapHistoryEntry[]>([]);
   const [dailyLoading, setDailyLoading] = useState(true);
@@ -277,12 +294,14 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       setZubioSoloProgress(getZubioProgress('solo'));
       setZubioTwinProgress(getZubioProgress('twin'));
     };
+    const syncFeed = () => setFeedTick((t) => t + 1);
     window.addEventListener('cag_cubiomas_update', syncEvent);
     window.addEventListener('cag_cubiofest_update', syncFest);
     window.addEventListener('cag_paperwhite_progress_updated', syncPw);
     window.addEventListener('cag_newworld_progress_updated', syncNw);
     window.addEventListener('cag_retro_progress_updated', syncRetro);
     window.addEventListener('cag_zubio_progress_updated', syncZubio);
+    window.addEventListener(FEED_UPDATED_EVENT, syncFeed);
     return () => {
       window.removeEventListener('cag_cubiomas_update', syncEvent);
       window.removeEventListener('cag_cubiofest_update', syncFest);
@@ -290,8 +309,33 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       window.removeEventListener('cag_newworld_progress_updated', syncNw);
       window.removeEventListener('cag_retro_progress_updated', syncRetro);
       window.removeEventListener('cag_zubio_progress_updated', syncZubio);
+      window.removeEventListener(FEED_UPDATED_EVENT, syncFeed);
     };
   }, []);
+
+  const myFeedRecommendations = useMemo(
+    () => rankMapsByFeedCategory(explorePool, feedCategory).slice(0, 6),
+    [explorePool, feedCategory, feedTick]
+  );
+
+  const renderFeedCategoryIcon = (id: FeedCategory) => {
+    switch (id) {
+      case 'my_feed':
+        return <Target className="w-3.5 h-3.5" />;
+      case 'trending':
+        return <Flame className="w-3.5 h-3.5" />;
+      case 'cubio_ai':
+        return <Bot className="w-3.5 h-3.5" />;
+      case 'hidden_gems':
+        return <Rocket className="w-3.5 h-3.5" />;
+      case 'similar':
+        return <Star className="w-3.5 h-3.5" />;
+      case 'top_creators':
+        return <Award className="w-3.5 h-3.5" />;
+      case 'newly_published':
+        return <Sparkles className="w-3.5 h-3.5" />;
+    }
+  };
 
   useEffect(() => {
     if (forceRetroOpen) {
@@ -661,6 +705,22 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         onOpenExplore();
       },
     },
+    ...(onStartProjectStitch
+      ? [
+          {
+            id: 'project-stitch',
+            title: 'Project Stitch',
+            subtitle: 'Endless math-stitched run',
+            icon: InfinityIcon,
+            tint: softTileTint,
+            iconColor: softIconTone,
+            onClick: () => {
+              sounds.playClick();
+              onStartProjectStitch();
+            },
+          },
+        ]
+      : []),
     {
       id: 'daily-maps',
       title: 'Daily Generated Maps',
@@ -1114,6 +1174,130 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       </header>
 
       <main className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-16">
+        {/* My Feed: Personalized Recommendations at the Very Top of Home */}
+        <section className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 p-5 sm:p-6 shadow-xl space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5 min-w-0">
+              <div className="p-2.5 rounded-2xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/60 dark:border-white/20 text-[#b34d00] dark:text-[#ffae52] shrink-0">
+                <Target className="w-5 h-5" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="text-lg sm:text-xl font-black tracking-tight truncate">My Feed</h2>
+                <p className="text-xs opacity-75 truncate">
+                  {FEED_CATEGORIES.find((c) => c.id === feedCategory)?.subtitle}
+                </p>
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                onOpenExplore();
+              }}
+              className="px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/20 border border-white/55 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <span>Open Full Feed</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-1.5">
+            {FEED_CATEGORIES.map((cat) => {
+              const active = feedCategory === cat.id;
+              return (
+                <button
+                  key={cat.id}
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setFeedCategory(cat.id);
+                  }}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition cursor-pointer ${
+                    active
+                      ? primaryActionBtn
+                      : 'backdrop-blur-xl bg-white/30 hover:bg-white/50 dark:bg-white/[0.08] dark:hover:bg-white/[0.16] border-white/55 dark:border-white/20'
+                  }`}
+                >
+                  {renderFeedCategoryIcon(cat.id)}
+                  <span>{cat.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {myFeedRecommendations.map((item) => {
+              const m = item.map;
+              const isFav = isFeedFavoriteMap(m.id);
+              return (
+                <div
+                  key={m.id}
+                  onClick={() => {
+                    sounds.playClick();
+                    onPlayMap(m);
+                  }}
+                  className="group rounded-3xl backdrop-blur-2xl bg-white/30 hover:bg-white/48 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/60 dark:border-white/20 p-4 flex flex-col justify-between gap-3.5 shadow-md hover:shadow-xl transition cursor-pointer"
+                >
+                  <div className="space-y-3">
+                    <div className="relative rounded-2xl overflow-hidden border border-white/55 dark:border-white/20">
+                      <MapThumbnail map={m} className="w-full h-36 object-cover group-hover:scale-[1.02] transition" />
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          sounds.playCoin();
+                          toggleFeedFavoriteMap(m);
+                        }}
+                        title={isFav ? 'Remove from favorites' : 'Favorite map for My Feed'}
+                        className={`absolute top-2.5 right-2.5 p-2 rounded-xl backdrop-blur-xl border transition cursor-pointer ${
+                          isFav
+                            ? 'bg-amber-500/80 border-amber-200/70 text-white'
+                            : 'bg-slate-950/35 hover:bg-slate-950/55 border-white/35 text-white'
+                        }`}
+                      >
+                        <Bookmark className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                      </button>
+                    </div>
+
+                    <div className="space-y-1">
+                      <h3 className="text-base font-black tracking-tight truncate group-hover:text-[#b34d00] dark:group-hover:text-[#ffae52] transition">
+                        {m.title}
+                      </h3>
+                      <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] opacity-80">
+                        <span>{m.theme || 'Grassland'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{m.difficulty || 'Normal'}</span>
+                        <span aria-hidden="true">·</span>
+                        <span>{item.primaryTag}</span>
+                      </div>
+                      <p className="text-[11px] opacity-75 truncate">{item.reason}</p>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/40 dark:border-white/15">
+                    <span className="text-[11px] opacity-75 truncate">
+                      By {formatMapAuthors(m)}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        sounds.playClick();
+                        onPlayMap(m);
+                      }}
+                      className={`px-4 py-2 rounded-xl ${primaryActionBtn} text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer shrink-0`}
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>Quick Play</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+        </section>
+
         <section className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 p-5 sm:p-7 shadow-xl space-y-6">
           {/* Primary Home Actions: Play, Create, Community Maps, Daily Generated Maps */}
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
@@ -1715,25 +1899,18 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       )}
 
       {showLevelPicker && (
-        <div className="fixed inset-0 z-40 flex items-center justify-center p-4 backdrop-blur-xl bg-[#1a0901]/65">
-          <div
-            className={`w-full ${
-              levelPickerView === 'paperwhite' ||
-              levelPickerView === 'newworld' ||
-              levelPickerView === 'retro' ||
-              levelPickerView === 'choice'
-                ? 'max-w-5xl'
-                : 'max-w-3xl'
-            } max-h-[86vh] overflow-y-auto rounded-3xl backdrop-blur-3xl ${
-              levelPickerView === 'paperwhite'
-                ? 'bg-white/75 dark:bg-zinc-900/75 border border-zinc-300/70 dark:border-zinc-700/70 text-zinc-900 dark:text-zinc-100'
-                : levelPickerView === 'newworld'
-                ? 'bg-fuchsia-950/75 border border-pink-400/45 text-white'
-                : levelPickerView === 'retro'
-                ? 'bg-[#9bbc0f]/80 dark:bg-[#0f380f]/85 border border-[#306230]/75 dark:border-[#8bac0f]/55 text-[#0f380f] dark:text-[#9bbc0f]'
-                : 'bg-[#ffd9b3]/80 dark:bg-[#291002]/80 border border-[#ffaa55]/65 dark:border-[#9e4708]/60'
-            } p-5 sm:p-6 shadow-2xl space-y-5`}
-          >
+        <div
+          className={`fixed inset-0 z-40 w-screen h-screen overflow-y-auto backdrop-blur-2xl ${
+            levelPickerView === 'paperwhite'
+              ? 'bg-white/75 dark:bg-zinc-950/75 text-zinc-900 dark:text-zinc-100'
+              : levelPickerView === 'newworld'
+              ? 'bg-fuchsia-950/75 text-white'
+              : levelPickerView === 'retro'
+              ? 'bg-[#9bbc0f]/82 dark:bg-[#0f380f]/85 text-[#0f380f] dark:text-[#9bbc0f]'
+              : 'bg-[#ffd9b3]/72 dark:bg-[#291002]/78'
+          }`}
+        >
+          <div className="w-full max-w-7xl mx-auto min-h-full p-5 sm:p-8 space-y-6">
             {levelPickerView === 'choice' && (
               <>
                 <div className="flex items-center justify-between gap-3">
@@ -2234,7 +2411,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[54vh] overflow-y-auto pr-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 pb-6">
                   {filteredPaperWhiteLevels.map((m) => {
                     const lvlNum = Number(m.id.replace('PAPERWHITE-', ''));
                     const isBoss = lvlNum % 10 === 0;
@@ -2400,7 +2577,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[54vh] overflow-y-auto pr-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 pb-6">
                   {filteredNewWorldLevels.map((m) => {
                     const lvlNum = Number(m.id.replace('NEWWORLD-', ''));
                     const isBoss = lvlNum % 10 === 0;
@@ -2563,7 +2740,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                   </div>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 max-h-[54vh] overflow-y-auto pr-1">
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4 gap-3.5 pb-6">
                   {filteredRetroLevels.map((m) => {
                     const lvlNum = Number(m.id.replace('RETRO-', ''));
                     const stageCode = getRetroStageCode(lvlNum);

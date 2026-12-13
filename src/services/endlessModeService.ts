@@ -1731,9 +1731,9 @@ export function createInitialEndlessSession(sourcePool: GameMap[]): EndlessRunSe
     chunks: [],
     initialMap: {
       id: runId,
-      title: 'Endless Mode',
-      description: 'Continuous math-stitched endless run across community and classic courses.',
-      authorName: 'Endless Engine',
+      title: 'Project Stitch',
+      description: 'Continuous math-stitched run across community and classic courses.',
+      authorName: 'Project Stitch Engine',
       authorId: 'endless',
       elements: [],
       verified: true,

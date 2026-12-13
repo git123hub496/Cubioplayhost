@@ -321,6 +321,7 @@ interface GameCanvasProps {
   compactSplitHud?: boolean;
   disableEscapeExit?: boolean;
   disableKShortcut?: boolean;
+  onFirstCheckpoint?: () => void;
   endlessConfig?: {
     session: EndlessRunSession;
     onEndRun: (summary: EndlessRunSummary) => void;
@@ -1831,6 +1832,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   compactSplitHud = false,
   disableEscapeExit = false,
   disableKShortcut = false,
+  onFirstCheckpoint,
   endlessConfig = null,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -1852,7 +1854,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   }>(() => ({
     mapsCleared: 0,
     currentMapNumber: 1,
-    currentMapTitle: endlessConfig?.session.chunks[0]?.sourceTitle || map.title || 'Endless Run',
+    currentMapTitle: endlessConfig?.session.chunks[0]?.sourceTitle || map.title || 'Project Stitch',
     totalMapsLoaded: endlessConfig?.session.chunks.length || 1,
   }));
   const onVictoryRef = useRef(onVictory);
@@ -1861,6 +1863,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   onExitRef.current = onExit;
   const onPlayAnotherRef = useRef(onPlayAnother);
   onPlayAnotherRef.current = onPlayAnother;
+  const onFirstCheckpointRef = useRef(onFirstCheckpoint);
+  onFirstCheckpointRef.current = onFirstCheckpoint;
   const onSelectPartyMapRef = useRef(onSelectPartyMap);
   onSelectPartyMapRef.current = onSelectPartyMap;
   const onLiveMapSyncRef = useRef(onLiveMapSync);
@@ -8291,6 +8295,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y < elem.y + elem.height &&
             player.y + player.height > elem.y
           ) {
+            if (reachedCheckpoints.size === 0) {
+              onFirstCheckpointRef.current?.();
+            }
             reachedCheckpoints.add(elem.id);
             respawnX = elem.x;
             respawnY = elem.y;
@@ -9484,6 +9491,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   sim.respawnX = elem.x;
                   sim.respawnY = elem.y;
                   if (sharedRoom) {
+                    if (reachedCheckpoints.size === 0) {
+                      onFirstCheckpointRef.current?.();
+                    }
                     reachedCheckpoints.add(elem.id);
                     respawnX = elem.x;
                     respawnY = elem.y;
@@ -14971,7 +14981,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               )}
               <span>
                 {endlessConfig
-                  ? `Endless #${endlessHudState.currentMapNumber} · ${endlessHudState.currentMapTitle}`
+                  ? `Project Stitch #${endlessHudState.currentMapNumber} · ${endlessHudState.currentMapTitle}`
                   : liveHudMap.title}
               </span>
             </span>
@@ -15357,7 +15367,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           </button>
         )}
 
-        {/* End Endless Run Button */}
+        {/* End Project Stitch Run Button */}
         {!compactSplitHud && endlessConfig && (
           <button
             type="button"
@@ -15365,11 +15375,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               sounds.playClick();
               endlessFinishRef.current?.();
             }}
-            title="End Endless Run & Claim Summary"
+            title="Finish Project Stitch & Claim Summary"
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-rose-500/30 hover:bg-rose-500/45 text-white font-bold text-xs sm:text-sm border border-rose-300/45 shadow-2xl transition cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]"
           >
             <Flag className="w-3.5 h-3.5 text-rose-200" />
-            <span>End Run</span>
+            <span>End Stitch</span>
           </button>
         )}
 
@@ -16460,7 +16470,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                       >
                         <Flag className="w-5 h-5 text-emerald-200" />
                         <div>
-                          <div className="text-sm sm:text-base font-black">Finish Endless Run</div>
+                          <div className="text-sm sm:text-base font-black">Finish Project Stitch</div>
                           <div className="text-[11px] text-emerald-100/85">Save stats &amp; exit run</div>
                         </div>
                       </button>
@@ -16520,9 +16530,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                     >
                       <LogOut className="w-5 h-5 text-rose-200" />
                       <div>
-                        <div className="text-sm sm:text-base font-black">{endlessConfig ? 'End Run' : 'Exit'}</div>
+                        <div className="text-sm sm:text-base font-black">{endlessConfig ? 'End Stitch' : 'Exit'}</div>
                         <div className="text-[11px] text-rose-100/85">
-                          {endlessConfig ? 'Finish & view Endless summary' : 'Back to main screen'}
+                          {endlessConfig ? 'Finish & view Project Stitch summary' : 'Back to main screen'}
                         </div>
                       </div>
                     </button>

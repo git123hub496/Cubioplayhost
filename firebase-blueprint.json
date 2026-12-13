@@ -430,6 +430,15 @@
           "type": "string",
           "description": "ISO timestamp of last acknowledged What's New update"
         },
+        "feedPrefsJson": {
+          "type": "string",
+          "description": "JSON serialized My Feed player preference weights and history",
+          "maxLength": 64000
+        },
+        "feedUpdatedAt": {
+          "type": "string",
+          "description": "ISO timestamp of last My Feed preference sync"
+        },
         "updatedAt": {
           "type": "string",
           "description": "Last profile update timestamp"

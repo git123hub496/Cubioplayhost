@@ -116,9 +116,11 @@ import { CampaignCutsceneModal, CampaignCutsceneMode } from './components/Campai
 import {
   fetchMapById,
   fetchMapForEdit,
+  fetchAllExploreMaps,
   incrementMapPlays,
   incrementMapClears,
   saveLocalMap,
+  getLocalMaps,
   getRandomMap,
   generateMapId,
   getMapEditPath,
@@ -197,6 +199,15 @@ import { DevOverlay } from './components/DevOverlay';
 import { toggleDevOverlay } from './services/devStatsService';
 import { isInputCaptureActive } from './services/controlsService';
 import { recordPageView } from './services/pageViewService';
+import {
+  getSimilarMapsToMap,
+  pickNextRandomMapFromFeed,
+  recordFeedKSkip,
+  recordFeedMapCompleted,
+  recordFeedMapReplayed,
+  recordFeedQuit,
+  recordFeedWorldCompleted,
+} from './services/myFeedService';
 
 const AVATAR_STORAGE_KEY = 'cag_player_avatar';
 
@@ -242,7 +253,7 @@ export default function App() {
   } | null>(null);
   const [zubioLastMode, setZubioLastMode] = useState<'solo' | 'twin'>('solo');
 
-  // Endless Mode state (offline-capable, pure math map stitching)
+  // Endless Mode / Project Stitch state (offline-capable, pure math map stitching)
   const [endlessSession, setEndlessSession] = useState<EndlessRunSession | null>(null);
   const [endlessCountdown, setEndlessCountdown] = useState<number | null>(null);
   const [endlessCountdownTitle, setEndlessCountdownTitle] = useState<string>('Selecting first course...');
@@ -250,6 +261,19 @@ export default function App() {
   const endlessLaunchTokenRef = useRef(0);
   const endlessPreparedRef = useRef<EndlessRunSession | null>(null);
   const endlessPreferredPoolRef = useRef<GameMap[] | undefined>(undefined);
+
+  // My Feed session tracking & candidate pool
+  const [feedPoolMaps, setFeedPoolMaps] = useState<GameMap[]>(() => [
+    ...DEFAULT_MAPS,
+    ...getLocalMaps(),
+  ]);
+  const activePlaySessionRef = useRef<{
+    map: GameMap;
+    startedAt: number;
+    reachedCheckpoint1: boolean;
+    completedThisRun: boolean;
+  } | null>(null);
+  const recentRandomIdsRef = useRef<string[]>([]);
 
   // Party live state (in-memory only, zero cloud storage)
   const [activeParty, setActiveParty] = useState<PartyData | null>(null);
@@ -547,6 +571,12 @@ export default function App() {
       setWorldStageIndex(null);
       setActiveWorld(null);
     }
+    activePlaySessionRef.current = {
+      map,
+      startedAt: Date.now(),
+      reachedCheckpoint1: false,
+      completedThisRun: false,
+    };
     setActiveMap(map);
     setIsVerificationMode(false);
     setIsEditorPlaytest(false);
@@ -1273,24 +1303,91 @@ export default function App() {
     };
   }, [avatar.name]);
 
-  // Play a random existing map
-  const handlePlayRandomMap = useCallback(
-    async (excludeId?: string) => {
-      const randomMap = await getRandomMap(excludeId);
-      handlePlayMap(randomMap);
+  const finalizePendingPlaySession = useCallback(
+    (viaKSkip: boolean) => {
+      const session = activePlaySessionRef.current;
+      activePlaySessionRef.current = null;
+      if (!session || session.completedThisRun || isVerificationMode) return;
+      const elapsedMs = Math.max(0, Date.now() - session.startedAt);
+      const hasCheckpoints = Boolean(
+        session.map.elements?.some((el) => el.type === 'checkpoint')
+      );
+      if (viaKSkip) {
+        recordFeedKSkip(
+          session.map,
+          elapsedMs,
+          session.reachedCheckpoint1,
+          hasCheckpoints
+        );
+      } else {
+        recordFeedQuit(
+          session.map,
+          elapsedMs,
+          session.reachedCheckpoint1,
+          hasCheckpoints
+        );
+      }
     },
-    [handlePlayMap]
+    [isVerificationMode]
+  );
+
+  useEffect(() => {
+    fetchAllExploreMaps(false)
+      .then((res) => {
+        if (res.length > 0) setFeedPoolMaps(res);
+      })
+      .catch(() => {});
+  }, []);
+
+  // Play a random existing map guided by My Feed learning signals
+  const handlePlayRandomMap = useCallback(
+    async (excludeId?: string, viaKSkip = false) => {
+      if (viaKSkip) {
+        finalizePendingPlaySession(true);
+      }
+      if (excludeId) {
+        recentRandomIdsRef.current = [
+          excludeId,
+          ...recentRandomIdsRef.current.filter((id) => id !== excludeId),
+        ].slice(0, 8);
+      }
+      let allMaps: GameMap[] = [];
+      try {
+        allMaps = await fetchAllExploreMaps(false);
+        if (allMaps.length > 0) setFeedPoolMaps(allMaps);
+      } catch {
+        allMaps = [...DEFAULT_MAPS, ...getLocalMaps()];
+      }
+      const picked =
+        pickNextRandomMapFromFeed(allMaps, recentRandomIdsRef.current) ||
+        (await getRandomMap(excludeId));
+      recentRandomIdsRef.current = [
+        picked.id,
+        ...recentRandomIdsRef.current.filter((id) => id !== picked.id),
+      ].slice(0, 8);
+      handlePlayMap(picked);
+    },
+    [handlePlayMap, finalizePendingPlaySession]
   );
 
   const handlePlayAnotherInGame = useCallback(() => {
-    handlePlayRandomMap(activeMap.id);
+    handlePlayRandomMap(activeMap.id, true);
   }, [handlePlayRandomMap, activeMap.id]);
 
   // Clean Replay current map
   const handleReplayCurrentMap = useCallback(() => {
+    if (!isVerificationMode) {
+      recordFeedMapReplayed(activeMap);
+      activePlaySessionRef.current = {
+        map: activeMap,
+        startedAt: Date.now(),
+        reachedCheckpoint1: false,
+        completedThisRun: false,
+      };
+    }
     setVictoryData(null);
     setGameRunId((prev) => prev + 1);
-  }, []);
+  }, [isVerificationMode, activeMap]);
 
   // Remix an existing community map into a fresh editable copy with attribution
   const handleRemixMap = useCallback(
@@ -1331,6 +1428,9 @@ export default function App() {
   );
 
   const handleExitGame = useCallback(() => {
+    if (!endlessSession) {
+      finalizePendingPlaySession(false);
+    }
     if (endlessSession) {
       setEndlessSession(null);
       setExploreSection('maps');
@@ -1357,6 +1457,7 @@ export default function App() {
     }
   }, [
     endlessSession,
+    finalizePendingPlaySession,
     isVerificationMode,
     isEditorPlaytest,
     editorMap?.id,
@@ -1396,10 +1497,10 @@ export default function App() {
       if (e.key === 'k' || e.key === 'K') {
         if (currentView === 'title') {
           e.preventDefault();
-          handlePlayRandomMap();
+          handlePlayRandomMap(undefined, false);
         } else if (currentView === 'play' && !isVerificationMode && worldStageIndex === null) {
           e.preventDefault();
-          handlePlayRandomMap(activeMap.id);
+          handlePlayRandomMap(activeMap.id, true);
         }
       }
     };
@@ -1457,6 +1558,10 @@ export default function App() {
         setEditorMap(verifiedMap);
         saveLocalMap(verifiedMap);
       } else if (!isVerificationMode) {
+        if (activePlaySessionRef.current && activePlaySessionRef.current.map.id === targetMap.id) {
+          activePlaySessionRef.current.completedThisRun = true;
+        }
+        recordFeedMapCompleted(targetMap, clearTimeMs);
         incrementMapClears(targetMap.id);
         void recordPassportMapClear(targetMap, clearTimeMs);
         incrementProfileStat('mapsCleared');
@@ -1492,6 +1597,7 @@ export default function App() {
           const clearedList = markWorldStageCleared(activeWorld.id, worldStageIndex);
           if (clearedList.length >= activeWorld.levels.length) {
             incrementWorldClears(activeWorld.id);
+            recordFeedWorldCompleted(activeWorld, [targetMap]);
           }
         }
       }
@@ -1699,6 +1805,7 @@ export default function App() {
           onOpenPassport={() => {
             navigateTo('passport', '/passport');
           }}
+          onStartProjectStitch={() => handleStartEndless()}
           activePartyCode={activeParty?.id || null}
         />
       )}
@@ -1886,6 +1993,11 @@ export default function App() {
             }}
             onSelectPartyMap={() => {
               setCurrentView('wifi-party');
+            }}
+            onFirstCheckpoint={() => {
+              if (activePlaySessionRef.current) {
+                activePlaySessionRef.current.reachedCheckpoint1 = true;
+              }
             }}
             onVictory={handleVictory}
             onPlayAnother={worldStageIndex === null && !activeParty && !endlessSession ? handlePlayAnotherInGame : undefined}
@@ -2451,6 +2563,19 @@ export default function App() {
             const editId = editorMap?.id || activeMap.id;
             navigateTo('editor', editId ? getMapEditPath(editId) : '/edit');
           }}
+          recommendedMaps={
+            !isVerificationMode &&
+            pwLevelNum === null &&
+            nwLevelNum === null &&
+            retroLevelNum === null &&
+            zubioStageNum === null
+              ? getSimilarMapsToMap(activeMap, feedPoolMaps, 4)
+              : []
+          }
+          onPlayRecommendedMap={(m) => {
+            setVictoryData(null);
+            handlePlayMap(m);
+          }}
         />
         );
       })()}
@@ -2663,13 +2788,13 @@ export default function App() {
         </div>
       )}
 
-      {/* Endless Mode 3, 2, 1 Countdown Overlay (Blurred Transparent Glass) */}
+      {/* Project Stitch 3, 2, 1 Countdown Overlay (Blurred Transparent Glass) */}
       {endlessCountdown !== null && (
         <div className="fixed inset-0 z-[75] flex items-center justify-center p-4 backdrop-blur-2xl bg-slate-950/35">
           <div className="w-full max-w-sm rounded-3xl backdrop-blur-3xl bg-white/15 border border-white/30 shadow-2xl p-8 text-center text-white space-y-4">
             <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-2xl backdrop-blur-xl bg-white/10 border border-white/25 text-xs font-black uppercase tracking-widest text-emerald-200 mx-auto">
               <InfinityIcon className="w-4 h-4 text-emerald-300" />
-              <span>Endless Mode</span>
+              <span>Project Stitch</span>
             </div>
             <div className="text-8xl font-mono font-black tracking-tight tabular-nums text-white drop-shadow-lg animate-pulse">
               {endlessCountdown}
@@ -2714,7 +2839,7 @@ export default function App() {
                   <Flag className="w-5 h-5" />
                 </div>
                 <div>
-                  <h2 className="text-xl font-black tracking-tight">Endless Run Finished</h2>
+                  <h2 className="text-xl font-black tracking-tight">Project Stitch Complete</h2>
                   <p className="text-xs text-white/75">
                     All collected coins have been added to your wallet
                   </p>
@@ -2814,7 +2939,7 @@ export default function App() {
                 className="flex-1 py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-300/45 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-lg transition cursor-pointer"
               >
                 <RotateCcw className="w-4 h-4" />
-                <span>Play Endless Again</span>
+                <span>Play Project Stitch Again</span>
               </button>
               <button
                 type="button"

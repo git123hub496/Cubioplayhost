@@ -16,6 +16,7 @@ import {
   saveLocalCubeSkin,
   stripLocalSkinFromAvatar,
 } from './avatarStyle';
+import { hydrateFeedFromCloudProfile } from './myFeedService';
 import {
   CLIENT_WRITER_ID,
   clearAvatarLocalDirty,
@@ -388,10 +389,17 @@ function hydrateProfileDoc(fallbackId: string, data: Record<string, any>): Playe
     }
   } catch {}
 
+  const isMascot =
+    resolvedId.toLowerCase() === 'cubio' ||
+    resolvedId.toLowerCase() === 'zubio' ||
+    resolvedName.toLowerCase() === 'cubio' ||
+    resolvedName.toLowerCase() === 'zubio';
+  const normalizedHat = isMascot && parsedAvatar.hat === 'crown' ? 'none' : parsedAvatar.hat;
+
   return {
     id: resolvedId,
     name: resolvedName,
-    avatar: { ...parsedAvatar, name: parsedAvatar.name || resolvedName },
+    avatar: { ...parsedAvatar, hat: normalizedHat, name: parsedAvatar.name || resolvedName },
     isPublic: true,
     mapsCleared: Number(data.mapsCleared || 0),
     mapsCreated: Number(data.mapsCreated || 0),
@@ -499,6 +507,7 @@ export function applyCloudProfileDataToLocal(
   if (!profileId || current.id !== profileId) {
     return { profile: current, changed: false };
   }
+  hydrateFeedFromCloudProfile(profileId, data);
 
   const resolvedName = String(data.name || current.name || 'Player').trim() || 'Player';
   let cloudAvatarParsed: AvatarConfig = { ...DEFAULT_AVATAR, name: resolvedName };

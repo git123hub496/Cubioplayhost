@@ -22,9 +22,19 @@ import {
   Pencil,
   Rocket,
   Gamepad2,
+  Target,
+  Bookmark,
+  Play,
 } from 'lucide-react';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
+import { MapThumbnail } from './MapThumbnail';
 import { PartyData, getPartyPlayerId } from '../services/partyService';
+import {
+  FEED_UPDATED_EVENT,
+  isFeedFavoriteMap,
+  recordFeedMapLiked,
+  toggleFeedFavoriteMap,
+} from '../services/myFeedService';
 
 interface VictoryModalProps {
   map: GameMap;
@@ -85,6 +95,8 @@ interface VictoryModalProps {
   onSeeCubioMaps?: () => void;
   onBackToMenu: () => void;
   onContinueToPublish?: () => void;
+  recommendedMaps?: Array<{ map: GameMap; reason: string; primaryTag: string }>;
+  onPlayRecommendedMap?: (map: GameMap) => void;
 }
 
 export const VictoryModal: React.FC<VictoryModalProps> = ({
@@ -116,12 +128,25 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   onSeeCubioMaps,
   onBackToMenu,
   onContinueToPublish,
+  recommendedMaps = [],
+  onPlayRecommendedMap,
 }) => {
   const [liked, setLiked] = useState(() => hasLikedMap(map.id));
+  const [favorited, setFavorited] = useState(() => isFeedFavoriteMap(map.id));
+  const [, setFeedVersion] = useState(0);
   const [copied, setCopied] = useState(false);
   const myPartyPlayerId = getPartyPlayerId();
   const isPartyHost = Boolean(party && party.hostId === myPartyPlayerId);
   const celebratedWrRef = useRef(false);
+
+  useEffect(() => {
+    const sync = () => {
+      setFavorited(isFeedFavoriteMap(map.id));
+      setFeedVersion((v) => v + 1);
+    };
+    window.addEventListener(FEED_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(FEED_UPDATED_EVENT, sync);
+  }, [map.id]);
 
   const wonWorldRecord = Boolean(!isVerificationMode && !localAccountBlockedWr && worldRecordResult?.wonWorldRecord);
   const isPetWrRun = Boolean(worldRecordResult?.isPetWorldRecord || petsEquippedBlockedWr);
@@ -181,6 +206,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
 
   const handleLike = async () => {
     sounds.playCoin();
+    recordFeedMapLiked(map);
     const success = await likeMap(map.id);
     if (success) setLiked(true);
   };
@@ -935,6 +961,22 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               </button>
 
               <button
+                onClick={() => {
+                  sounds.playCoin();
+                  const next = toggleFeedFavoriteMap(map);
+                  setFavorited(next);
+                }}
+                className={`px-4 py-2.5 rounded-2xl border text-xs font-bold flex items-center gap-1.5 transition cursor-pointer ${
+                  favorited
+                    ? 'bg-amber-500/20 text-amber-800 dark:text-amber-200 border-amber-400/55'
+                    : 'bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white border-white/90 dark:border-white/20'
+                }`}
+              >
+                <Bookmark className={`w-4 h-4 ${favorited ? 'fill-current' : ''}`} />
+                <span>{favorited ? 'Favorited' : 'Favorite'}</span>
+              </button>
+
+              <button
                 onClick={handleShare}
                 className="px-4 py-2.5 rounded-2xl bg-white/75 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white border border-white/90 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
               >
@@ -988,6 +1030,54 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
                 <Compass className="w-3.5 h-3.5 text-sky-600 dark:text-sky-300" />
                 <span>See Cubio Maps</span>
               </button>
+            )}
+
+            {recommendedMaps.length > 0 && onPlayRecommendedMap && (
+              <div className="pt-3 mt-1 border-t border-slate-300/40 dark:border-white/15 space-y-2.5 text-left">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-1.5">
+                    <Target className="w-4 h-4 text-indigo-600 dark:text-indigo-300" />
+                    <span className="text-xs font-black text-slate-900 dark:text-white">
+                      You Might Also Like
+                    </span>
+                  </div>
+                  <span className="text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+                    Powered by My Feed
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {recommendedMaps.slice(0, 4).map((rec) => (
+                    <button
+                      key={rec.map.id}
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        onPlayRecommendedMap(rec.map);
+                      }}
+                      className="group p-2.5 rounded-2xl backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-white/[0.08] dark:hover:bg-white/[0.16] border border-white/75 dark:border-white/20 flex items-center gap-2.5 text-left transition shadow-sm cursor-pointer"
+                    >
+                      <div className="w-16 h-12 rounded-xl overflow-hidden shrink-0 border border-white/70 dark:border-white/20">
+                        <MapThumbnail map={rec.map} compact className="w-full h-full object-cover" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-black text-slate-900 dark:text-white truncate group-hover:text-indigo-700 dark:group-hover:text-indigo-300">
+                          {rec.map.title}
+                        </div>
+                        <div className="text-[10px] text-slate-600 dark:text-slate-300 truncate">
+                          {rec.map.theme || 'Grassland'} · {rec.map.difficulty || 'Normal'}
+                        </div>
+                        <div className="text-[10px] text-indigo-700 dark:text-indigo-300 truncate">
+                          {rec.reason}
+                        </div>
+                      </div>
+                      <span className="p-2 rounded-xl bg-indigo-600/85 text-white shrink-0">
+                        <Play className="w-3 h-3 fill-current" />
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              </div>
             )}
           </div>
         )}

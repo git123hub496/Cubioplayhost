@@ -27,6 +27,8 @@ import {
   ShoppingBag,
   QrCode,
   GitMerge,
+  UserPlus,
+  UserCheck,
 } from 'lucide-react';
 import QRCode from 'qrcode';
 import { PetDefinition } from '../types';
@@ -72,6 +74,11 @@ import { hasCompletedCubiomas2026 } from '../services/cubiomasService';
 import { getAvatarBodyPalette } from '../services/avatarStyle';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { sounds } from '../services/sound';
+import {
+  FEED_UPDATED_EVENT,
+  isFollowingCreator,
+  toggleFollowCreator,
+} from '../services/myFeedService';
 import {
   fetchAllExploreMaps,
   fetchUserMaps,
@@ -226,6 +233,12 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   const [pluginVersion, setPluginVersion] = useState(0);
   const [addonVersion, setAddonVersion] = useState(0);
   const [saveStatus, setSaveStatus] = useState<string | null>(null);
+  const [, setFeedTick] = useState(0);
+  useEffect(() => {
+    const sync = () => setFeedTick((t) => t + 1);
+    window.addEventListener(FEED_UPDATED_EVENT, sync);
+    return () => window.removeEventListener(FEED_UPDATED_EVENT, sync);
+  }, []);
   const [profileCoins, setProfileCoins] = useState(0);
   const [profileEquippedPets, setProfileEquippedPets] = useState<PetDefinition[]>([]);
   const [profileTotalPets, setProfileTotalPets] = useState(0);
@@ -666,7 +679,30 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
               <Pencil className="w-3.5 h-3.5" />
               <span>Edit Look</span>
             </button>
-          ) : undefined
+          ) : (() => {
+            const followed = isFollowingCreator(profile.id, profile.name);
+            return (
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  toggleFollowCreator(profile.id, profile.name);
+                }}
+                className={`flex items-center gap-1.5 px-3.5 py-2 rounded-2xl backdrop-blur-xl text-xs font-black border shadow-md transition cursor-pointer ${
+                  followed
+                    ? 'bg-emerald-500/25 hover:bg-emerald-500/35 border-emerald-300/55 text-emerald-950 dark:text-emerald-100'
+                    : 'bg-indigo-600/85 hover:bg-indigo-500 border-indigo-400/50 text-white'
+                }`}
+              >
+                {followed ? (
+                  <UserCheck className="w-3.5 h-3.5" />
+                ) : (
+                  <UserPlus className="w-3.5 h-3.5" />
+                )}
+                <span>{followed ? 'Following Creator' : 'Follow Creator'}</span>
+              </button>
+            );
+          })()
         }
       >
         <div className="space-y-5">

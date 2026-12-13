@@ -54,6 +54,13 @@ import {
   Menu,
   Calendar,
   Infinity as InfinityIcon,
+  Target,
+  Rocket,
+  Star,
+  Award,
+  Bookmark,
+  UserPlus,
+  UserCheck,
 } from 'lucide-react';
 import {
   fetchTodayDailyMap,
@@ -81,6 +88,17 @@ import {
   isBtUser,
   isOfficialCubioUser,
 } from '../services/cubioService';
+import {
+  FEED_CATEGORIES,
+  FEED_UPDATED_EVENT,
+  FeedCategory,
+  isFeedFavoriteMap,
+  isFollowingCreator,
+  rankMapsByFeedCategory,
+  recordFeedMapLiked,
+  toggleFeedFavoriteMap,
+  toggleFollowCreator,
+} from '../services/myFeedService';
 
 interface ExploreViewProps {
   avatar: AvatarConfig;
@@ -144,6 +162,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [dailyHistory, setDailyHistory] = useState<DailyMapHistoryEntry[]>([]);
   const [dailyLoading, setDailyLoading] = useState(true);
   const [showDailyArchive, setShowDailyArchive] = useState(false);
+  const [feedCategory, setFeedCategory] = useState<FeedCategory>('my_feed');
+  const [feedVisibleCount, setFeedVisibleCount] = useState(6);
+  const [feedTick, setFeedTick] = useState(0);
+  const feedSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const myCreatorId = getMyCreatorId();
 
@@ -151,6 +173,12 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     fetchCubioAvatar()
       .then((a) => setCubioAvatar(a))
       .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    const syncFeed = () => setFeedTick((t) => t + 1);
+    window.addEventListener(FEED_UPDATED_EVENT, syncFeed);
+    return () => window.removeEventListener(FEED_UPDATED_EVENT, syncFeed);
   }, []);
 
   useEffect(() => {
@@ -298,6 +326,10 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const handleLike = async (e: React.MouseEvent, mapId: string) => {
     e.stopPropagation();
     sounds.playCoin();
+    const targetMap = maps.find((m) => m.id === mapId);
+    if (targetMap) {
+      recordFeedMapLiked(targetMap);
+    }
     const success = await likeMap(mapId);
     if (success) {
       setMaps((prev) =>
@@ -612,7 +644,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 className="px-3.5 py-1.5 rounded-xl text-xs font-black flex items-center gap-1.5 backdrop-blur-xl bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-300/45 text-emerald-950 dark:text-emerald-100 shadow-sm transition cursor-pointer"
               >
                 <InfinityIcon className="w-3.5 h-3.5 text-emerald-700 dark:text-emerald-300" />
-                <span>Endless</span>
+                <span>Project Stitch</span>
               </button>
             )}
           </div>
@@ -914,6 +946,211 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           </>
         ) : (
           <>
+        {/* Dedicated My Feed Section at the Top of Explore (with 7 Categories & Endless Scroll) */}
+        {(() => {
+          const allFeedItems = rankMapsByFeedCategory(visibleMaps, feedCategory);
+          const displayedFeedItems = allFeedItems.slice(0, feedVisibleCount);
+          const hasMoreFeed = feedVisibleCount < allFeedItems.length;
+          const renderCategoryIcon = (catId: FeedCategory) => {
+            switch (catId) {
+              case 'my_feed':
+                return <Target className="w-3.5 h-3.5" />;
+              case 'trending':
+                return <Flame className="w-3.5 h-3.5" />;
+              case 'cubio_ai':
+                return <Bot className="w-3.5 h-3.5" />;
+              case 'hidden_gems':
+                return <Rocket className="w-3.5 h-3.5" />;
+              case 'similar':
+                return <Star className="w-3.5 h-3.5" />;
+              case 'top_creators':
+                return <Award className="w-3.5 h-3.5" />;
+              case 'newly_published':
+                return <Sparkles className="w-3.5 h-3.5" />;
+            }
+          };
+
+          return (
+            <section
+              ref={(el) => {
+                // Attach infinite scroll observer cleanly to the bottom sentinel inside section
+                void el;
+              }}
+              className="rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/65 dark:border-white/20 p-4 sm:p-6 shadow-xl space-y-4"
+            >
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="p-2.5 rounded-2xl backdrop-blur-xl bg-indigo-500/20 border border-indigo-300/45 text-indigo-700 dark:text-indigo-300 shrink-0">
+                    <Target className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <h2 className="text-lg sm:text-xl font-black text-slate-900 dark:text-white tracking-tight truncate">
+                      My Feed
+                    </h2>
+                    <p className="text-xs text-slate-600 dark:text-slate-300 truncate">
+                      {FEED_CATEGORIES.find((c) => c.id === feedCategory)?.subtitle}
+                    </p>
+                  </div>
+                </div>
+                <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                  {allFeedItems.length} curated courses
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-1.5">
+                {FEED_CATEGORIES.map((cat) => {
+                  const active = feedCategory === cat.id;
+                  return (
+                    <button
+                      key={cat.id}
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setFeedCategory(cat.id);
+                        setFeedVisibleCount(6);
+                      }}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition cursor-pointer ${
+                        active
+                          ? 'bg-indigo-600/90 border-indigo-400/60 text-white shadow-md'
+                          : 'backdrop-blur-xl bg-white/45 hover:bg-white/70 dark:bg-white/[0.08] dark:hover:bg-white/[0.16] border-white/65 dark:border-white/20 text-slate-800 dark:text-slate-100'
+                      }`}
+                    >
+                      {renderCategoryIcon(cat.id)}
+                      <span>{cat.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+
+              {displayedFeedItems.length > 0 ? (
+                <div className="space-y-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {displayedFeedItems.map((entry) => {
+                      const m = entry.map;
+                      const isFav = isFeedFavoriteMap(m.id);
+                      const isLiked = hasLikedMap(m.id);
+                      return (
+                        <div
+                          key={`feed-${feedCategory}-${m.id}`}
+                          onClick={() => {
+                            sounds.playClick();
+                            onPlayMap(m);
+                          }}
+                          className="group rounded-3xl backdrop-blur-2xl bg-white/45 hover:bg-white/70 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/70 dark:border-white/20 p-4 flex flex-col justify-between gap-3 shadow-md hover:shadow-xl transition cursor-pointer"
+                        >
+                          <div className="space-y-2.5">
+                            <div className="relative rounded-2xl overflow-hidden border border-white/65 dark:border-white/20">
+                              <MapThumbnail
+                                map={m}
+                                className="w-full h-36 object-cover group-hover:scale-[1.02] transition"
+                              />
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  sounds.playCoin();
+                                  toggleFeedFavoriteMap(m);
+                                }}
+                                title={isFav ? 'Unfavorite' : 'Favorite map'}
+                                className={`absolute top-2.5 right-2.5 p-2 rounded-xl backdrop-blur-xl border transition cursor-pointer ${
+                                  isFav
+                                    ? 'bg-amber-500/85 border-amber-200/75 text-white'
+                                    : 'bg-slate-950/35 hover:bg-slate-950/55 border-white/35 text-white'
+                                }`}
+                              >
+                                <Bookmark className={`w-3.5 h-3.5 ${isFav ? 'fill-current' : ''}`} />
+                              </button>
+                            </div>
+
+                            <div className="space-y-1">
+                              <h3 className="font-black text-base text-slate-900 dark:text-white group-hover:text-indigo-700 dark:group-hover:text-indigo-300 transition truncate">
+                                {m.title}
+                              </h3>
+                              <div className="flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                                <span>{m.theme || 'Grassland'}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>{m.difficulty || 'Normal'}</span>
+                                <span aria-hidden="true">·</span>
+                                <span>{entry.primaryTag}</span>
+                              </div>
+                              <p className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                                {entry.reason}
+                              </p>
+                            </div>
+                          </div>
+
+                          <div className="flex items-center gap-2 pt-2 border-t border-white/50 dark:border-white/15">
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                sounds.playClick();
+                                onPlayMap(m);
+                              }}
+                              className="flex-1 py-2 px-3.5 rounded-xl backdrop-blur-xl bg-indigo-600/85 hover:bg-indigo-500/95 border border-indigo-400/40 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+                            >
+                              <Play className="w-3.5 h-3.5 fill-current" />
+                              <span>Quick Play</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={(e) => handleLike(e, m.id)}
+                              title={isLiked ? 'Liked' : 'Like map'}
+                              className={`p-2 rounded-xl backdrop-blur-xl border transition cursor-pointer ${
+                                isLiked
+                                  ? 'bg-rose-500/20 border-rose-400/50 text-rose-600 dark:text-rose-300'
+                                  : 'bg-white/60 hover:bg-white/85 dark:bg-white/10 dark:hover:bg-white/20 border-white/75 dark:border-white/20 text-slate-700 dark:text-slate-200'
+                              }`}
+                            >
+                              <Heart className={`w-3.5 h-3.5 ${isLiked ? 'fill-current' : ''}`} />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+
+                  {hasMoreFeed && (
+                    <div
+                      ref={(node) => {
+                        feedSentinelRef.current = node;
+                        if (node && typeof IntersectionObserver !== 'undefined') {
+                          const obs = new IntersectionObserver(
+                            (entries) => {
+                              if (entries.some((e) => e.isIntersecting)) {
+                                obs.disconnect();
+                                setFeedVisibleCount((c) => c + 6);
+                              }
+                            },
+                            { rootMargin: '120px' }
+                          );
+                          obs.observe(node);
+                        }
+                      }}
+                      className="flex items-center justify-center pt-1"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setFeedVisibleCount((c) => c + 6);
+                        }}
+                        className="px-5 py-2 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/70 dark:bg-white/10 dark:hover:bg-white/20 border border-white/65 dark:border-white/20 text-xs font-bold text-slate-800 dark:text-white transition cursor-pointer"
+                      >
+                        Load More Recommendations ({allFeedItems.length - displayedFeedItems.length} left)
+                      </button>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <div className="py-8 text-center text-xs text-slate-600 dark:text-slate-300">
+                  Play or like a few maps to unlock personalized picks here.
+                </div>
+              )}
+            </section>
+          );
+        })()}
+
         {/* Top Daily AI-Generated Cloud Map Spotlight */}
         {(todayDaily || dailyLoading) && (
           <section className="rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/65 dark:border-white/20 p-4 sm:p-5 shadow-xl">
@@ -1928,6 +2165,55 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                 {liveLikesCount}
               </span>
             </button>
+
+            {isMapMenu && (() => {
+              const fav = isFeedFavoriteMap(openCardMenu.item.id);
+              const followed = isFollowingCreator(openCardMenu.item.authorId, openCardMenu.item.authorName);
+              return (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      sounds.playCoin();
+                      toggleFeedFavoriteMap(openCardMenu.item);
+                      setOpenCardMenu(null);
+                    }}
+                    className="w-full px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-white/75 dark:hover:bg-white/15 transition duration-150 cursor-pointer"
+                  >
+                    <Bookmark
+                      className={`w-3.5 h-3.5 ${
+                        fav ? 'text-amber-500 fill-current' : 'text-slate-600 dark:text-slate-300'
+                      }`}
+                    />
+                    <span>{fav ? 'Favorited' : 'Favorite Map'}</span>
+                  </button>
+                  {!isMineItem && openCardMenu.item.authorName && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        sounds.playClick();
+                        toggleFollowCreator(openCardMenu.item.authorId, openCardMenu.item.authorName);
+                        setOpenCardMenu(null);
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 hover:bg-white/75 dark:hover:bg-white/15 transition duration-150 cursor-pointer"
+                    >
+                      {followed ? (
+                        <UserCheck className="w-3.5 h-3.5 text-emerald-500" />
+                      ) : (
+                        <UserPlus className="w-3.5 h-3.5 text-slate-600 dark:text-slate-300" />
+                      )}
+                      <span>
+                        {followed ? `Following ${openCardMenu.item.authorName}` : `Follow ${openCardMenu.item.authorName}`}
+                      </span>
+                    </button>
+                  )}
+                </>
+              );
+            })()}
 
             {isMapMenu && onRemixMap && (
               <button
