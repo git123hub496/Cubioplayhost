@@ -490,17 +490,23 @@ export default function App() {
     updateFaviconFromAvatar(updated);
     try {
       localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(updated));
-    } catch {}
+    } catch {
+      try {
+        localStorage.setItem(
+          AVATAR_STORAGE_KEY,
+          JSON.stringify(stripLocalSkinFromAvatar(updated))
+        );
+      } catch {}
+    }
 
-    const cloudSafeAvatar = stripLocalSkinFromAvatar(updated);
     if (avatarCloudSyncTimerRef.current !== null) {
       window.clearTimeout(avatarCloudSyncTimerRef.current);
     }
     avatarCloudSyncTimerRef.current = window.setTimeout(() => {
       avatarCloudSyncTimerRef.current = null;
       saveMyProfile(
-        { name: cloudSafeAvatar.name?.trim() || undefined },
-        cloudSafeAvatar
+        { name: updated.name?.trim() || undefined },
+        updated
       ).catch(() => {});
     }, 400);
   };
@@ -2569,7 +2575,7 @@ export default function App() {
             nwLevelNum === null &&
             retroLevelNum === null &&
             zubioStageNum === null
-              ? getSimilarMapsToMap(activeMap, feedPoolMaps, 4)
+              ? getSimilarMapsToMap(activeMap, feedPoolMaps, 3)
               : []
           }
           onPlayRecommendedMap={(m) => {

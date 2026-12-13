@@ -1046,8 +1046,8 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
                   </span>
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-                  {recommendedMaps.slice(0, 4).map((rec) => (
+                <div className="grid grid-cols-1 gap-2">
+                  {recommendedMaps.slice(0, 3).map((rec) => (
                     <button
                       key={rec.map.id}
                       type="button"

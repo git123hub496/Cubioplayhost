@@ -59,6 +59,7 @@ import {
   saveMyProfile,
   fetchPublicProfile,
   syncMyProfileFromCloud,
+  beginLocalAvatarEdit,
 } from '../services/profileService';
 import { AvatarRenderer, AvatarHatSvg, AvatarFaceSvg, AvatarTrailSvg } from './AvatarRenderer';
 import { AvatarCustomizer } from './AvatarCustomizer';
@@ -71,7 +72,13 @@ import {
   ensureOfficialZubioAccount,
 } from '../services/cubioService';
 import { hasCompletedCubiomas2026 } from '../services/cubiomasService';
-import { getAvatarBodyPalette } from '../services/avatarStyle';
+import {
+  getAvatarBodyPalette,
+  attachLocalSkinToAvatar,
+  isValidCubeSkinDataUrl,
+  saveLocalCubeSkin,
+  stripLocalSkinFromAvatar,
+} from '../services/avatarStyle';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { sounds } from '../services/sound';
 import {
@@ -511,14 +518,45 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   };
 
   const handleAvatarChangeFromProfile = (updatedAvatar: AvatarConfig) => {
-    onUpdateAvatar?.(updatedAvatar);
+    const explicitClear =
+      Object.prototype.hasOwnProperty.call(updatedAvatar, 'customSkinImg') &&
+      updatedAvatar.customSkinImg === undefined;
+    if (isValidCubeSkinDataUrl(updatedAvatar.customSkinImg)) {
+      saveLocalCubeSkin(updatedAvatar.customSkinImg);
+    } else if (explicitClear) {
+      saveLocalCubeSkin(undefined);
+    }
+    const normalizedAvatar = explicitClear
+      ? stripLocalSkinFromAvatar(updatedAvatar)
+      : attachLocalSkinToAvatar(updatedAvatar);
+
+    if (onUpdateAvatar) {
+      onUpdateAvatar(normalizedAvatar);
+    } else {
+      beginLocalAvatarEdit();
+      try {
+        localStorage.setItem('cag_player_avatar', JSON.stringify(normalizedAvatar));
+      } catch {
+        try {
+          localStorage.setItem(
+            'cag_player_avatar',
+            JSON.stringify(stripLocalSkinFromAvatar(normalizedAvatar))
+          );
+        } catch {}
+      }
+      saveMyProfile(
+        { name: normalizedAvatar.name?.trim() || profile.name },
+        normalizedAvatar
+      ).catch(() => {});
+    }
+
     setProfile((prev) => ({
       ...prev,
-      name: updatedAvatar.name?.trim() || prev.name,
-      avatar: updatedAvatar,
+      name: normalizedAvatar.name?.trim() || prev.name,
+      avatar: normalizedAvatar,
     }));
-    if (updatedAvatar.name?.trim()) {
-      setNameInput(updatedAvatar.name.trim());
+    if (normalizedAvatar.name?.trim()) {
+      setNameInput(normalizedAvatar.name.trim());
     }
   };
 

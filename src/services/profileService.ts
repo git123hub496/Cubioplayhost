@@ -13,6 +13,7 @@ import { PlayerProfile, AvatarConfig } from '../types';
 import { getPartyPlayerId } from './partyService';
 import {
   attachLocalSkinToAvatar,
+  isValidCubeSkinDataUrl,
   saveLocalCubeSkin,
   stripLocalSkinFromAvatar,
 } from './avatarStyle';
@@ -218,9 +219,25 @@ export async function saveMyProfile(
     markAvatarLocalDirty(targetId);
   }
 
+  const incomingAvatar = avatarOverride || updates.avatar;
+  const hasExplicitSkinClear = Boolean(
+    incomingAvatar &&
+      Object.prototype.hasOwnProperty.call(incomingAvatar, 'customSkinImg') &&
+      incomingAvatar.customSkinImg === undefined
+  );
+  const hasValidIncomingSkin = Boolean(
+    incomingAvatar && isValidCubeSkinDataUrl(incomingAvatar.customSkinImg)
+  );
+
+  if (hasValidIncomingSkin && incomingAvatar) {
+    saveLocalCubeSkin(incomingAvatar.customSkinImg);
+  } else if (hasExplicitSkinClear) {
+    saveLocalCubeSkin(undefined);
+  }
+
   const rawNextAvatar: AvatarConfig = {
     ...DEFAULT_AVATAR,
-    ...(avatarOverride || updates.avatar || current.avatar),
+    ...(incomingAvatar || current.avatar),
   };
 
   const resolvedName =
@@ -231,10 +248,9 @@ export async function saveMyProfile(
       'Player'
     ).trim() || 'Player';
 
-  const nextAvatar: AvatarConfig = {
-    ...rawNextAvatar,
-    name: resolvedName,
-  };
+  const nextAvatar: AvatarConfig = hasExplicitSkinClear
+    ? stripLocalSkinFromAvatar({ ...rawNextAvatar, name: resolvedName })
+    : attachLocalSkinToAvatar({ ...rawNextAvatar, name: resolvedName });
 
   const isLocal = Boolean(
     updates.isLocalAccount === true ||
@@ -266,9 +282,28 @@ export async function saveMyProfile(
   };
 
   try {
-    saveLocalCubeSkin(updated.avatar.customSkinImg);
-    localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(updated));
-    localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(updated.avatar));
+    if (isValidCubeSkinDataUrl(updated.avatar.customSkinImg)) {
+      saveLocalCubeSkin(updated.avatar.customSkinImg);
+    } else if (hasExplicitSkinClear) {
+      saveLocalCubeSkin(undefined);
+    }
+    try {
+      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(updated));
+    } catch {
+      const strippedProfile = {
+        ...updated,
+        avatar: stripLocalSkinFromAvatar(updated.avatar),
+      };
+      localStorage.setItem(PROFILE_STORAGE_KEY, JSON.stringify(strippedProfile));
+    }
+    try {
+      localStorage.setItem(AVATAR_STORAGE_KEY, JSON.stringify(updated.avatar));
+    } catch {
+      localStorage.setItem(
+        AVATAR_STORAGE_KEY,
+        JSON.stringify(stripLocalSkinFromAvatar(updated.avatar))
+      );
+    }
     localStorage.setItem(CREATOR_ID_KEY, updated.id);
     localStorage.setItem('cag_party_player_id', updated.id);
     window.dispatchEvent(new CustomEvent('cag_profile_update'));

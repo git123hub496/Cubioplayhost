@@ -163,9 +163,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [dailyLoading, setDailyLoading] = useState(true);
   const [showDailyArchive, setShowDailyArchive] = useState(false);
   const [feedCategory, setFeedCategory] = useState<FeedCategory>('my_feed');
-  const [feedVisibleCount, setFeedVisibleCount] = useState(6);
   const [feedTick, setFeedTick] = useState(0);
-  const feedSentinelRef = useRef<HTMLDivElement | null>(null);
 
   const myCreatorId = getMyCreatorId();
 
@@ -946,11 +944,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           </>
         ) : (
           <>
-        {/* Dedicated My Feed Section at the Top of Explore (with 7 Categories & Endless Scroll) */}
+        {/* Dedicated My Feed Section at the Top of Explore (max 3 maps per category) */}
         {(() => {
-          const allFeedItems = rankMapsByFeedCategory(visibleMaps, feedCategory);
-          const displayedFeedItems = allFeedItems.slice(0, feedVisibleCount);
-          const hasMoreFeed = feedVisibleCount < allFeedItems.length;
+          const displayedFeedItems = rankMapsByFeedCategory(visibleMaps, feedCategory).slice(0, 3);
           const renderCategoryIcon = (catId: FeedCategory) => {
             switch (catId) {
               case 'my_feed':
@@ -971,13 +967,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
           };
 
           return (
-            <section
-              ref={(el) => {
-                // Attach infinite scroll observer cleanly to the bottom sentinel inside section
-                void el;
-              }}
-              className="rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/65 dark:border-white/20 p-4 sm:p-6 shadow-xl space-y-4"
-            >
+            <section className="rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/65 dark:border-white/20 p-4 sm:p-6 shadow-xl space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5 min-w-0">
                   <div className="p-2.5 rounded-2xl backdrop-blur-xl bg-indigo-500/20 border border-indigo-300/45 text-indigo-700 dark:text-indigo-300 shrink-0">
@@ -993,7 +983,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                   </div>
                 </div>
                 <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-                  {allFeedItems.length} curated courses
+                  {displayedFeedItems.length} {displayedFeedItems.length === 1 ? 'pick' : 'picks'}
                 </div>
               </div>
 
@@ -1007,7 +997,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                       onClick={() => {
                         sounds.playClick();
                         setFeedCategory(cat.id);
-                        setFeedVisibleCount(6);
                       }}
                       className={`px-3 py-1.5 rounded-xl text-xs font-bold border flex items-center gap-1.5 transition cursor-pointer ${
                         active
@@ -1109,38 +1098,6 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                       );
                     })}
                   </div>
-
-                  {hasMoreFeed && (
-                    <div
-                      ref={(node) => {
-                        feedSentinelRef.current = node;
-                        if (node && typeof IntersectionObserver !== 'undefined') {
-                          const obs = new IntersectionObserver(
-                            (entries) => {
-                              if (entries.some((e) => e.isIntersecting)) {
-                                obs.disconnect();
-                                setFeedVisibleCount((c) => c + 6);
-                              }
-                            },
-                            { rootMargin: '120px' }
-                          );
-                          obs.observe(node);
-                        }
-                      }}
-                      className="flex items-center justify-center pt-1"
-                    >
-                      <button
-                        type="button"
-                        onClick={() => {
-                          sounds.playClick();
-                          setFeedVisibleCount((c) => c + 6);
-                        }}
-                        className="px-5 py-2 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/70 dark:bg-white/10 dark:hover:bg-white/20 border border-white/65 dark:border-white/20 text-xs font-bold text-slate-800 dark:text-white transition cursor-pointer"
-                      >
-                        Load More Recommendations ({allFeedItems.length - displayedFeedItems.length} left)
-                      </button>
-                    </div>
-                  )}
                 </div>
               ) : (
                 <div className="py-8 text-center text-xs text-slate-600 dark:text-slate-300">

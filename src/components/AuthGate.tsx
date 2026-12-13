@@ -7,6 +7,7 @@ import { TermsText } from './TermsView';
 import { DEFAULT_MAPS } from '../services/defaultMaps';
 import { completePendingNovaIdCallback, getStoredAuthSession } from '../services/authService';
 import { acceptTerms, hasAcceptedTerms } from '../services/tosService';
+import { attachLocalSkinToAvatar } from '../services/avatarStyle';
 import { AvatarConfig } from '../types';
 
 const LANDER_SEEN_KEY = 'cubio_lander_seen';
@@ -22,9 +23,9 @@ const DEFAULT_AVATAR: AvatarConfig = {
 function readAvatar(): AvatarConfig {
   try {
     const raw = localStorage.getItem('cag_player_avatar');
-    if (raw) return { ...DEFAULT_AVATAR, ...JSON.parse(raw) };
+    if (raw) return attachLocalSkinToAvatar({ ...DEFAULT_AVATAR, ...JSON.parse(raw) });
   } catch {}
-  return DEFAULT_AVATAR;
+  return attachLocalSkinToAvatar(DEFAULT_AVATAR);
 }
 
 function isSignedIn(): boolean {

@@ -314,7 +314,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   }, []);
 
   const myFeedRecommendations = useMemo(
-    () => rankMapsByFeedCategory(explorePool, feedCategory).slice(0, 6),
+    () => rankMapsByFeedCategory(explorePool, feedCategory).slice(0, 3),
     [explorePool, feedCategory, feedTick]
   );
 

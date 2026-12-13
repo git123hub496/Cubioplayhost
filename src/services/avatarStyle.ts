@@ -75,10 +75,23 @@ export function saveLocalCubeSkin(dataUrl?: string | null): void {
     const pid = getActiveSkinProfileId();
     if (isValidCubeSkinDataUrl(dataUrl)) {
       if (pid) {
-        localStorage.setItem(`${LOCAL_CUBE_SKIN_STORAGE_KEY}_${pid}`, dataUrl);
-        localStorage.setItem(LOCAL_CUBE_SKIN_OWNER_KEY, pid);
+        try {
+          localStorage.setItem(`${LOCAL_CUBE_SKIN_STORAGE_KEY}_${pid}`, dataUrl);
+          localStorage.setItem(LOCAL_CUBE_SKIN_OWNER_KEY, pid);
+        } catch {}
       }
-      localStorage.setItem(LOCAL_CUBE_SKIN_STORAGE_KEY, dataUrl);
+      try {
+        localStorage.setItem(LOCAL_CUBE_SKIN_STORAGE_KEY, dataUrl);
+      } catch {
+        // Keep the active profile's scoped copy if total storage is tight
+        if (pid) {
+          try {
+            localStorage.removeItem(LOCAL_CUBE_SKIN_STORAGE_KEY);
+            localStorage.setItem(`${LOCAL_CUBE_SKIN_STORAGE_KEY}_${pid}`, dataUrl);
+            localStorage.setItem(LOCAL_CUBE_SKIN_OWNER_KEY, pid);
+          } catch {}
+        }
+      }
     } else {
       if (pid) {
         localStorage.removeItem(`${LOCAL_CUBE_SKIN_STORAGE_KEY}_${pid}`);
@@ -113,7 +126,11 @@ export function attachLocalSkinToAvatar(avatar: AvatarConfig): AvatarConfig {
 
 export function processUploadedCubeSkinFile(file: File, targetSize = 192): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (!file || !file.type.startsWith('image/')) {
+    const looksLikeImage =
+      Boolean(file) &&
+      (file.type.startsWith('image/') ||
+        /\.(png|jpe?g|webp|gif|bmp|svg|avif)$/i.test(file.name || ''));
+    if (!looksLikeImage) {
       reject(new Error('Please select a valid image file (PNG, JPG, WebP, or GIF).'));
       return;
     }

@@ -297,15 +297,199 @@ export function buildAvatarFaviconDataUrl(avatar: AvatarConfig): string {
   return `data:image/svg+xml;charset=utf-8,${encodeURIComponent(svg)}`;
 }
 
-export function updateFaviconFromAvatar(avatar: AvatarConfig): void {
+function setDocumentFavicon(href: string, type: string): void {
   if (typeof document === 'undefined') return;
-  const href = buildAvatarFaviconDataUrl(avatar);
   let link = document.querySelector<HTMLLinkElement>('link[rel="icon"]');
   if (!link) {
     link = document.createElement('link');
     link.rel = 'icon';
     document.head.appendChild(link);
   }
-  link.type = 'image/svg+xml';
+  link.type = type;
   link.href = href;
+}
+
+function drawRoundedRectPath(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  r: number
+): void {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+}
+
+function loadImageElement(src: string): Promise<HTMLImageElement> {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => reject(new Error('Failed to load favicon image layer'));
+    img.src = src;
+  });
+}
+
+let faviconRenderSequence = 0;
+
+async function buildCanvasFaviconPngDataUrl(avatar: AvatarConfig): Promise<string> {
+  const canvas = document.createElement('canvas');
+  canvas.width = 64;
+  canvas.height = 64;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) {
+    return buildAvatarFaviconDataUrl(avatar);
+  }
+
+  const safeColor = /^#[0-9a-fA-F]{3,8}$/.test(avatar.color || '')
+    ? avatar.color
+    : '#ffffff';
+  const hasSkin = isValidCubeSkinDataUrl(avatar.customSkinImg);
+  const hasCustomHat = Boolean(
+    avatar.hat &&
+      avatar.hat !== 'none' &&
+      avatar.customHatImg &&
+      /^data:image\/(png|jpeg|webp|gif|svg\+xml);/i.test(avatar.customHatImg)
+  );
+  const palette = getAvatarBodyPalette(safeColor);
+
+  // 1. Background rounded tile
+  const bgGrad = ctx.createLinearGradient(0, 0, 64, 64);
+  bgGrad.addColorStop(0, '#e0f2fe');
+  bgGrad.addColorStop(1, '#ede9fe');
+  drawRoundedRectPath(ctx, 2, 2, 60, 60, 16);
+  ctx.fillStyle = bgGrad;
+  ctx.fill();
+
+  // 2. 3D bevel base
+  drawRoundedRectPath(ctx, 13, 19, 38, 39, 10);
+  ctx.fillStyle = hasSkin ? SKIN_CUBE_ACCENT.orangeBevel : palette.bevelColor;
+  ctx.fill();
+
+  // 3. Cube face (custom local skin or color gradient)
+  if (hasSkin && avatar.customSkinImg) {
+    drawRoundedRectPath(ctx, 13, 18, 38, 34, 10);
+    ctx.fillStyle = SKIN_CUBE_ACCENT.whiteBase;
+    ctx.fill();
+
+    try {
+      const skinImg = await loadImageElement(avatar.customSkinImg);
+      const iw = skinImg.naturalWidth || skinImg.width || 38;
+      const ih = skinImg.naturalHeight || skinImg.height || 34;
+      const scale = Math.max(38 / iw, 34 / ih);
+      const drawW = iw * scale;
+      const drawH = ih * scale;
+      const dx = 13 + (38 - drawW) / 2;
+      const dy = 18 + (34 - drawH) / 2;
+
+      ctx.save();
+      drawRoundedRectPath(ctx, 13, 18, 38, 34, 10);
+      ctx.clip();
+      ctx.drawImage(skinImg, dx, dy, drawW, drawH);
+      ctx.restore();
+    } catch {}
+
+    drawRoundedRectPath(ctx, 14, 19, 36, 32, 9);
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.65)';
+    ctx.lineWidth = 1;
+    ctx.stroke();
+
+    drawRoundedRectPath(ctx, 13, 18, 38, 34, 10);
+    ctx.strokeStyle = SKIN_CUBE_ACCENT.orangeOutline;
+    ctx.lineWidth = 1.6;
+    ctx.stroke();
+
+    drawRoundedRectPath(ctx, 15, 19.5, 34, 12, 6);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.4)';
+    ctx.fill();
+  } else {
+    const faceGrad = ctx.createLinearGradient(0, 18, 0, 52);
+    faceGrad.addColorStop(0, palette.faceHighlight);
+    faceGrad.addColorStop(0.3, palette.faceColor);
+    faceGrad.addColorStop(1, palette.faceLowlight);
+    drawRoundedRectPath(ctx, 13, 18, 38, 34, 10);
+    ctx.fillStyle = faceGrad;
+    ctx.fill();
+    ctx.strokeStyle = palette.outlineColor;
+    ctx.lineWidth = 1.2;
+    ctx.stroke();
+
+    drawRoundedRectPath(ctx, 15, 19.5, 34, 12, 6);
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.32)';
+    ctx.fill();
+  }
+
+  // 4. Vector eyes + standard vector hat overlay (no nested <image> elements inside SVG)
+  const eyesMarkup = renderFaviconEyes(
+    avatar.eyeStyle || 'normal',
+    hasSkin ? '#162436' : palette.inkColor,
+    hasSkin ? '#ffffff' : palette.catchlightColor
+  );
+  const vectorHatMarkup = hasCustomHat ? '' : renderFaviconHat(avatar);
+  if (eyesMarkup || vectorHatMarkup) {
+    const overlaySvg = `<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64">${eyesMarkup}${vectorHatMarkup}</svg>`;
+    try {
+      const overlayImg = await loadImageElement(
+        `data:image/svg+xml;charset=utf-8,${encodeURIComponent(overlaySvg)}`
+      );
+      ctx.drawImage(overlayImg, 0, 0, 64, 64);
+    } catch {}
+  }
+
+  // 5. Custom hat image overlay if present
+  if (hasCustomHat && avatar.customHatImg) {
+    try {
+      const hatImg = await loadImageElement(avatar.customHatImg);
+      const hw = hatImg.naturalWidth || hatImg.width || 36;
+      const hh = hatImg.naturalHeight || hatImg.height || 20;
+      const scale = Math.min(36 / hw, 20 / hh);
+      const drawW = hw * scale;
+      const drawH = hh * scale;
+      const dx = 14 + (36 - drawW) / 2;
+      const dy = 2 + (20 - drawH) / 2;
+      ctx.drawImage(hatImg, dx, dy, drawW, drawH);
+    } catch {}
+  }
+
+  return canvas.toDataURL('image/png');
+}
+
+export function updateFaviconFromAvatar(avatar: AvatarConfig): void {
+  if (typeof document === 'undefined') return;
+  const seq = ++faviconRenderSequence;
+  const hasNestedImages =
+    isValidCubeSkinDataUrl(avatar.customSkinImg) ||
+    Boolean(
+      avatar.hat &&
+        avatar.hat !== 'none' &&
+        avatar.customHatImg &&
+        /^data:image\/(png|jpeg|webp|gif|svg\+xml);/i.test(avatar.customHatImg)
+    );
+
+  if (!hasNestedImages) {
+    setDocumentFavicon(buildAvatarFaviconDataUrl(avatar), 'image/svg+xml');
+    return;
+  }
+
+  // Render to PNG on canvas so browsers display local custom skin & custom hat images in the tab icon
+  void buildCanvasFaviconPngDataUrl(avatar)
+    .then((pngDataUrl) => {
+      if (seq !== faviconRenderSequence) return;
+      const isPng = pngDataUrl.startsWith('data:image/png');
+      setDocumentFavicon(pngDataUrl, isPng ? 'image/png' : 'image/svg+xml');
+    })
+    .catch(() => {
+      if (seq !== faviconRenderSequence) return;
+      setDocumentFavicon(buildAvatarFaviconDataUrl(avatar), 'image/svg+xml');
+    });
 }
