@@ -548,7 +548,11 @@ export function renderFallbackVectorSvg(shapes: PluginCanvasShape[]): string {
 // Word Blocks -> Real Executable JavaScript Compiler
 // =========================================================================
 
-function compileConditionExpr(cond: PluginConditionType = 'touching_player', val = 3): string {
+function compileConditionExpr(
+  cond: PluginConditionType = 'touching_player',
+  val = 3,
+  keyCode = 'Space'
+): string {
   switch (cond) {
     case 'touching_player':
       return 'api.touchingPlayer()';
@@ -560,6 +564,8 @@ function compileConditionExpr(cond: PluginConditionType = 'touching_player', val
       return 'api.playerGrounded()';
     case 'player_near':
       return `api.distanceToPlayer() < ${Number(val || 140)}`;
+    case 'key_pressed':
+      return `api.keyPressed(${JSON.stringify(keyCode || 'Space')})`;
     case 'coins_at_least':
       return `api.coins() >= ${Number(val || 1)}`;
     case 'timer_greater_than':
@@ -583,16 +589,22 @@ function compileBlockList(blocks: PluginWordBlock[], indent = '  '): string[] {
   for (const b of blocks || []) {
     switch (b.type) {
       case 'if_then': {
-        lines.push(`${indent}if (${compileConditionExpr(b.condition, b.conditionValue)}) {`);
+        lines.push(`${indent}if (${compileConditionExpr(b.condition, b.conditionValue, b.keyCode)}) {`);
         lines.push(...compileBlockList(b.children || [], indent + '  '));
         lines.push(`${indent}}`);
         break;
       }
       case 'if_then_else': {
-        lines.push(`${indent}if (${compileConditionExpr(b.condition, b.conditionValue)}) {`);
+        lines.push(`${indent}if (${compileConditionExpr(b.condition, b.conditionValue, b.keyCode)}) {`);
         lines.push(...compileBlockList(b.children || [], indent + '  '));
         lines.push(`${indent}} else {`);
         lines.push(...compileBlockList(b.elseChildren || [], indent + '  '));
+        lines.push(`${indent}}`);
+        break;
+      }
+      case 'if_key_pressed': {
+        lines.push(`${indent}if (api.keyPressed(${JSON.stringify(b.keyCode || 'Space')})) {`);
+        lines.push(...compileBlockList(b.children || [], indent + '  '));
         lines.push(`${indent}}`);
         break;
       }
@@ -605,7 +617,11 @@ function compileBlockList(blocks: PluginWordBlock[], indent = '  '): string[] {
         break;
       }
       case 'repeat_until': {
-        const cond = compileConditionExpr(b.condition || 'touching_player', b.conditionValue);
+        const cond = compileConditionExpr(
+          b.condition || 'touching_player',
+          b.conditionValue,
+          b.keyCode
+        );
         lines.push(`${indent}await api.repeatUntil(() => (${cond}), async () => {`);
         lines.push(...compileBlockList(b.children || [], indent + '  '));
         lines.push(`${indent}});`);
@@ -745,6 +761,7 @@ export interface PluginRuntimeApi {
   playerFalling: () => boolean;
   playerGrounded: () => boolean;
   distanceToPlayer: () => number;
+  keyPressed: (keyCode: string) => boolean;
   stompCheck: () => boolean;
   itemX: () => number;
   itemY: () => number;

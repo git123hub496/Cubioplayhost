@@ -137,10 +137,32 @@ const BLOCK_CATEGORIES: Array<{
   },
 ];
 
+const PLUGIN_KEY_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'Space', label: 'Space' },
+  { value: 'KeyE', label: 'E' },
+  { value: 'KeyF', label: 'F' },
+  { value: 'KeyQ', label: 'Q' },
+  { value: 'KeyR', label: 'R' },
+  { value: 'KeyW', label: 'W' },
+  { value: 'KeyA', label: 'A' },
+  { value: 'KeyS', label: 'S' },
+  { value: 'KeyD', label: 'D' },
+  { value: 'ArrowUp', label: 'Up Arrow' },
+  { value: 'ArrowDown', label: 'Down Arrow' },
+  { value: 'ArrowLeft', label: 'Left Arrow' },
+  { value: 'ArrowRight', label: 'Right Arrow' },
+  { value: 'ShiftLeft', label: 'Shift' },
+  { value: 'Enter', label: 'Enter' },
+  { value: 'Digit1', label: '1' },
+  { value: 'Digit2', label: '2' },
+  { value: 'Digit3', label: '3' },
+];
+
 const CONDITION_OPTIONS: Array<{
   value: PluginConditionType;
   label: string;
   hasValue?: boolean;
+  hasKey?: boolean;
   valueLabel?: string;
 }> = [
   { value: 'touching_player', label: 'touching player' },
@@ -148,6 +170,7 @@ const CONDITION_OPTIONS: Array<{
   { value: 'player_falling', label: 'player is falling' },
   { value: 'player_grounded', label: 'player is on ground' },
   { value: 'player_near', label: 'distance to player <', hasValue: true, valueLabel: 'px' },
+  { value: 'key_pressed', label: 'key is pressed', hasKey: true },
   { value: 'coins_at_least', label: 'coins collected >=', hasValue: true, valueLabel: '' },
   { value: 'timer_greater_than', label: 'level timer >', hasValue: true, valueLabel: 's' },
   { value: 'counter_equals', label: 'item counter ==', hasValue: true, valueLabel: '' },
@@ -173,6 +196,7 @@ const BLOCK_CATALOG: Array<{
   { category: 'control', type: 'repeat_times', label: 'repeat N times' },
   { category: 'control', type: 'if_then', label: 'if <condition> then' },
   { category: 'control', type: 'if_then_else', label: 'if <condition> then / else' },
+  { category: 'control', type: 'if_key_pressed', label: 'if key <key> pressed' },
   { category: 'control', type: 'repeat_until', label: 'repeat until <condition>' },
   { category: 'control', type: 'forever', label: 'forever loop' },
   // Motion
@@ -208,6 +232,7 @@ const CONTAINER_TYPES = new Set<PluginWordBlockType>([
   'on_near',
   'if_then',
   'if_then_else',
+  'if_key_pressed',
   'repeat_times',
   'repeat_until',
   'forever',
@@ -232,16 +257,19 @@ function makeDefaultBlock(type: PluginWordBlockType): PluginWordBlock {
     case 'forever':
       return { id, type, children: [] };
     case 'if_then':
-      return { id, type, condition: 'touching_player', conditionValue: 140, children: [] };
+      return { id, type, condition: 'touching_player', conditionValue: 140, keyCode: 'Space', children: [] };
     case 'if_then_else':
       return {
         id,
         type,
         condition: 'touching_player',
         conditionValue: 140,
+        keyCode: 'Space',
         children: [],
         elseChildren: [],
       };
+    case 'if_key_pressed':
+      return { id, type, keyCode: 'Space', children: [] };
     case 'repeat_times':
       return { id, type, count: 5, children: [] };
     case 'repeat_until':
@@ -711,6 +739,8 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
     const handlesDamageInScript =
       activeScriptSource.includes('hurtPlayer') || activeScriptSource.includes('stompCheck');
 
+    const stageHeldKeys = new Set<string>();
+
     const api: PluginRuntimeApi = {
       alive: () => alive && isRunningRef.current,
       nextFrame: () =>
@@ -761,6 +791,13 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
         const ix = itemSim.x + itemSim.w / 2;
         const iy = itemSim.y + itemSim.h / 2;
         return Math.hypot(px - ix, py - iy);
+      },
+      keyPressed: (keyCode: string) => {
+        const k = String(keyCode || 'Space');
+        if (k === 'ShiftLeft') {
+          return stageHeldKeys.has('ShiftLeft') || stageHeldKeys.has('ShiftRight');
+        }
+        return stageHeldKeys.has(k);
       },
       stompCheck: () =>
         itemSim.visible &&
@@ -920,6 +957,7 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
         return;
       }
       if (!isRunningRef.current) return;
+      stageHeldKeys.add(e.code);
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') stageKeysRef.current.left = true;
       if (e.code === 'ArrowRight' || e.code === 'KeyD') stageKeysRef.current.right = true;
       if (e.code === 'ArrowUp' || e.code === 'KeyW' || e.code === 'Space') {
@@ -927,11 +965,16 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
       }
     };
     const onStageKeyUp = (e: KeyboardEvent) => {
+      stageHeldKeys.delete(e.code);
       if (e.code === 'ArrowLeft' || e.code === 'KeyA') stageKeysRef.current.left = false;
       if (e.code === 'ArrowRight' || e.code === 'KeyD') stageKeysRef.current.right = false;
     };
+    const onStageBlur = () => {
+      stageHeldKeys.clear();
+    };
     window.addEventListener('keydown', onStageKeyDown);
     window.addEventListener('keyup', onStageKeyUp);
+    window.addEventListener('blur', onStageBlur);
 
     let lastTime = performance.now();
     let statsTimer = 0;
@@ -1173,6 +1216,7 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
       cancelAnimationFrame(animId);
       window.removeEventListener('keydown', onStageKeyDown);
       window.removeEventListener('keyup', onStageKeyUp);
+      window.removeEventListener('blur', onStageBlur);
     };
   }, [isStageRunning, stageRunSeed, activeItemIndex]);
 
@@ -1329,9 +1373,39 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
                 className="w-14 px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 border border-white/90 dark:border-white/25 text-[11px] font-black text-slate-900 dark:text-white text-center tabular-nums"
               />
             )}
+            {selectedCondMeta?.hasKey && (
+              <select
+                value={b.keyCode || 'Space'}
+                onChange={(e) => patchThis({ keyCode: e.target.value })}
+                className="px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 border border-white/90 dark:border-white/25 text-[11px] font-black text-slate-900 dark:text-white focus:outline-none"
+              >
+                {PLUGIN_KEY_OPTIONS.map((k) => (
+                  <option key={k.value} value={k.value}>
+                    {k.label}
+                  </option>
+                ))}
+              </select>
+            )}
             {b.type === 'if_then' || b.type === 'if_then_else' ? (
               <span className="font-extrabold">then</span>
             ) : null}
+          </>
+        )}
+
+        {b.type === 'if_key_pressed' && (
+          <>
+            <select
+              value={b.keyCode || 'Space'}
+              onChange={(e) => patchThis({ keyCode: e.target.value })}
+              className="px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 border border-white/90 dark:border-white/25 text-[11px] font-black text-slate-900 dark:text-white focus:outline-none"
+            >
+              {PLUGIN_KEY_OPTIONS.map((k) => (
+                <option key={k.value} value={k.value}>
+                  {k.label}
+                </option>
+              ))}
+            </select>
+            <span className="font-extrabold">then</span>
           </>
         )}
 

@@ -207,6 +207,8 @@ export function resolvePageViewDescriptor(
       return { pageKey: 'terms', pageLabel: 'Terms of Service', lastPath: '/terms' };
     case 'download':
       return { pageKey: 'download', pageLabel: 'Download', lastPath: '/download' };
+    case 'not-found':
+      return { pageKey: 'not-found', pageLabel: '404 Not Found', lastPath: cleanPath || '/404' };
     default:
       return {
         pageKey: sanitizeKey(String(view), 48),

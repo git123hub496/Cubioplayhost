@@ -1753,7 +1753,7 @@ export async function fetchUserMaps(username: string, authorId?: string): Promis
   return result;
 }
 
-// Migrate and sync all authored maps to a new username
+// Migrate and sync all authored maps, world records, pet world records, and collaborators to a new username
 export async function updateAllMapsAuthor(
   oldUsername: string,
   newUsername: string,
@@ -1761,36 +1761,104 @@ export async function updateAllMapsAuthor(
 ): Promise<number> {
   let updatedCount = 0;
   const normalizedOld = (oldUsername || '').trim().toLowerCase();
-  const effectiveAuthorId = authorId || getMyCreatorId();
+  const effectiveAuthorId = (authorId || getMyCreatorId() || '').trim();
 
-  // 1. Update local storage maps
+  const matchesHolderOrAuthor = (idVal?: string, nameVal?: string): boolean => {
+    if (effectiveAuthorId && idVal && idVal.trim() === effectiveAuthorId) return true;
+    if (normalizedOld && (nameVal || '').trim().toLowerCase() === normalizedOld) return true;
+    return false;
+  };
+
+  const applyMapRename = (m: GameMap): { changed: boolean; isAuthor: boolean; next: GameMap } => {
+    let changed = false;
+    let isAuthor = false;
+    const next: GameMap = { ...m };
+
+    if (matchesHolderOrAuthor(m.authorId, m.authorName)) {
+      isAuthor = true;
+      if (next.authorName !== newUsername || (effectiveAuthorId && next.authorId !== effectiveAuthorId)) {
+        next.authorName = newUsername;
+        if (effectiveAuthorId) next.authorId = effectiveAuthorId;
+        changed = true;
+      }
+    }
+    if (matchesHolderOrAuthor(m.worldRecordHolderId, m.worldRecordHolderName)) {
+      if (
+        next.worldRecordHolderName !== newUsername ||
+        (effectiveAuthorId && next.worldRecordHolderId !== effectiveAuthorId)
+      ) {
+        next.worldRecordHolderName = newUsername;
+        if (effectiveAuthorId) next.worldRecordHolderId = effectiveAuthorId;
+        changed = true;
+      }
+    }
+    if (matchesHolderOrAuthor(m.petWorldRecordHolderId, m.petWorldRecordHolderName)) {
+      if (
+        next.petWorldRecordHolderName !== newUsername ||
+        (effectiveAuthorId && next.petWorldRecordHolderId !== effectiveAuthorId)
+      ) {
+        next.petWorldRecordHolderName = newUsername;
+        if (effectiveAuthorId) next.petWorldRecordHolderId = effectiveAuthorId;
+        changed = true;
+      }
+    }
+    if (Array.isArray(m.collaborators) && m.collaborators.length > 0) {
+      let collabChanged = false;
+      const nextCollabs = m.collaborators.map((c) => {
+        if (matchesHolderOrAuthor(c?.id, c?.name)) {
+          collabChanged = true;
+          return {
+            ...c,
+            ...(effectiveAuthorId ? { id: effectiveAuthorId } : {}),
+            name: newUsername,
+            ...(c.avatar ? { avatar: { ...c.avatar, name: newUsername } } : {}),
+          };
+        }
+        return c;
+      });
+      if (collabChanged) {
+        next.collaborators = nextCollabs;
+        changed = true;
+      }
+    }
+
+    return { changed, isAuthor, next };
+  };
+
+  // 1. Update local storage maps & cached explore maps
   try {
     const local = getLocalMaps();
     let localChanged = false;
-    local.forEach((m) => {
-      const authorMatch = (m.authorName || '').trim().toLowerCase() === normalizedOld;
-      const idMatch = authorId && m.authorId === authorId;
-      if (authorMatch || idMatch) {
-        m.authorName = newUsername;
-        if (effectiveAuthorId) m.authorId = effectiveAuthorId;
-        localChanged = true;
-        updatedCount++;
-      }
-      if (
-        (effectiveAuthorId && m.worldRecordHolderId === effectiveAuthorId) ||
-        (m.worldRecordHolderName || '').trim().toLowerCase() === normalizedOld
-      ) {
-        m.worldRecordHolderName = newUsername;
-        if (effectiveAuthorId) m.worldRecordHolderId = effectiveAuthorId;
-        localChanged = true;
-      }
+    const nextLocal = local.map((m) => {
+      const res = applyMapRename(m);
+      if (res.isAuthor) updatedCount += 1;
+      if (res.changed) localChanged = true;
+      return res.next;
     });
     if (localChanged) {
-      localStorage.setItem(LOCAL_MAPS_KEY, JSON.stringify(local));
+      localStorage.setItem(LOCAL_MAPS_KEY, JSON.stringify(nextLocal));
     }
   } catch {}
 
-  // 2. Update Firestore documents
+  try {
+    const cached = getCachedExploreMaps();
+    if (cached.length > 0) {
+      let cachedChanged = false;
+      const nextCached = cached.map((m) => {
+        const res = applyMapRename(m);
+        if (res.changed) cachedChanged = true;
+        return res.next;
+      });
+      if (cachedChanged) {
+        saveCachedExploreMaps(nextCached);
+      }
+    }
+    if (exploreCacheMaps) {
+      exploreCacheMaps = exploreCacheMaps.map((m) => applyMapRename(m).next);
+    }
+  } catch {}
+
+  // 2. Update Firestore documents (author, standard WR, pet WR, collaborators)
   try {
     const colRef = collection(db, 'maps');
     const snap = await getDocs(colRef);
@@ -1798,24 +1866,57 @@ export async function updateAllMapsAuthor(
 
     snap.forEach((docSnap) => {
       const data = docSnap.data();
-      const authorMatch = (data.authorName || '').trim().toLowerCase() === normalizedOld;
-      const idMatch = effectiveAuthorId && data.authorId === effectiveAuthorId;
-      const wrHolderMatch =
-        (effectiveAuthorId && data.worldRecordHolderId === effectiveAuthorId) ||
-        (data.worldRecordHolderName || '').trim().toLowerCase() === normalizedOld;
+      const authorMatch = matchesHolderOrAuthor(data.authorId, data.authorName);
+      const wrHolderMatch = matchesHolderOrAuthor(data.worldRecordHolderId, data.worldRecordHolderName);
+      const petWrHolderMatch = matchesHolderOrAuthor(
+        data.petWorldRecordHolderId,
+        data.petWorldRecordHolderName
+      );
 
-      if (authorMatch || idMatch || wrHolderMatch) {
+      let nextCollaboratorsJson: string | undefined;
+      if (typeof data.collaboratorsJson === 'string' && data.collaboratorsJson.trim()) {
+        const parsedCollabs = parseCollaboratorsJson(data.collaboratorsJson);
+        if (parsedCollabs && parsedCollabs.length > 0) {
+          let collabChanged = false;
+          const updatedCollabs = parsedCollabs.map((c) => {
+            if (matchesHolderOrAuthor(c?.id, c?.name)) {
+              collabChanged = true;
+              return {
+                ...c,
+                ...(effectiveAuthorId ? { id: effectiveAuthorId } : {}),
+                name: newUsername,
+                ...(c.avatar ? { avatar: { ...c.avatar, name: newUsername } } : {}),
+              };
+            }
+            return c;
+          });
+          if (collabChanged) {
+            nextCollaboratorsJson = JSON.stringify(updatedCollabs).slice(0, 16000);
+          }
+        }
+      }
+
+      if (authorMatch || wrHolderMatch || petWrHolderMatch || nextCollaboratorsJson !== undefined) {
         const ref = doc(db, 'maps', docSnap.id);
         const patch: Record<string, any> = {};
-        if (authorMatch || idMatch) {
+        if (authorMatch) {
           patch.authorName = newUsername;
-          patch.authorId = effectiveAuthorId || data.authorId;
+          if (effectiveAuthorId || data.authorId) {
+            patch.authorId = effectiveAuthorId || data.authorId;
+          }
         }
         if (wrHolderMatch) {
           patch.worldRecordHolderName = newUsername;
           if (effectiveAuthorId) patch.worldRecordHolderId = effectiveAuthorId;
         }
-        updatePromises.push(updateDoc(ref, patch));
+        if (petWrHolderMatch) {
+          patch.petWorldRecordHolderName = newUsername;
+          if (effectiveAuthorId) patch.petWorldRecordHolderId = effectiveAuthorId;
+        }
+        if (nextCollaboratorsJson !== undefined) {
+          patch.collaboratorsJson = nextCollaboratorsJson;
+        }
+        updatePromises.push(updateDoc(ref, patch).catch(() => {}));
       }
     });
 
@@ -1827,6 +1928,7 @@ export async function updateAllMapsAuthor(
     handleFirestoreError(err, OperationType.UPDATE, 'maps');
   }
 
+  window.dispatchEvent(new CustomEvent('cag_maps_updated'));
   return updatedCount;
 }
 

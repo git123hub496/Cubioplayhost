@@ -36,6 +36,11 @@ const REPEAT_INTERVAL_MS = 125;
 let currentFocusedEl: HTMLElement | null = null;
 let gameplayActiveCount = 0;
 let editorCanvasCheck: (() => boolean) | null = null;
+let consoleKeyboardOpen = false;
+
+export function setConsoleKeyboardOpen(open: boolean) {
+  consoleKeyboardOpen = Boolean(open);
+}
 
 export interface ConsoleEditorStatus {
   hasSelected: boolean;
@@ -523,7 +528,7 @@ export function startGlobalGamepadNavigator(): () => void {
     const snap = readGamepadSnapshot();
     updateControllerConnectedState(snap.connected);
 
-    if (isInputCaptureActive()) {
+    if (isInputCaptureActive() || consoleKeyboardOpen) {
       const pauseBtnIdx = getControlBindings().controller.pause;
       prevA = snap.jumpA;
       prevB = snap.backB;

@@ -978,24 +978,24 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 hover:bg-white/80 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-white/80 dark:border-white/20 shadow-lg text-left transition cursor-pointer"
             >
               <History className="w-5 h-5 text-indigo-600 dark:text-indigo-300 mb-2.5" />
-              <div className="text-sm font-black text-slate-900 dark:text-white">Release Log V3.0</div>
+              <div className="text-sm font-black text-slate-900 dark:text-white">Version History</div>
               <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5">
-                View recent updates
+                View chronological updates
               </div>
             </button>
           </div>
 
-          {/* Primary Site & Alternate Mirror Links */}
-          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg space-y-3">
+          {/* Other Links */}
+          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/70 dark:border-white/20 shadow-lg space-y-3">
             <div className="text-xs font-black uppercase tracking-wider text-slate-600 dark:text-slate-300">
-              Official Site &amp; Mirror Links
+              Other Links
             </div>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               <a
                 href="https://cubioplay.com"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between p-3.5 rounded-2xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/45 text-xs shadow-sm transition"
+                className="flex items-center justify-between p-3.5 rounded-2xl backdrop-blur-xl bg-sky-500/15 hover:bg-sky-500/25 border border-sky-400/45 text-xs shadow-sm transition"
               >
                 <div className="min-w-0">
                   <div className="font-black text-sky-900 dark:text-sky-200 flex items-center gap-1.5">
@@ -1009,14 +1009,48 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <ExternalLink className="w-4 h-4 text-sky-600 dark:text-sky-300 shrink-0 ml-2" />
               </a>
               <a
+                href="https://cubioplay.vercel.app"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between p-3.5 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/70 dark:border-white/20 text-xs shadow-sm transition"
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 shrink-0" />
+                    <span>CubioPlay Vercel</span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono truncate">
+                    https://cubioplay.vercel.app
+                  </div>
+                </div>
+                <ExternalLink className="w-4 h-4 text-indigo-600 dark:text-sky-300 shrink-0 ml-2" />
+              </a>
+              <a
+                href="https://levelcraft.ai.studio"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center justify-between p-3.5 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/70 dark:border-white/20 text-xs shadow-sm transition"
+              >
+                <div className="min-w-0">
+                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 shrink-0" />
+                    <span>LevelCraft AI Studio</span>
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono truncate">
+                    https://levelcraft.ai.studio
+                  </div>
+                </div>
+                <ExternalLink className="w-4 h-4 text-indigo-600 dark:text-sky-300 shrink-0 ml-2" />
+              </a>
+              <a
                 href="https://createagame.netlify.app/#"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between p-3.5 rounded-2xl bg-white/70 hover:bg-white dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/90 dark:border-white/20 text-xs shadow-sm transition"
+                className="flex items-center justify-between p-3.5 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/70 dark:border-white/20 text-xs shadow-sm transition"
               >
                 <div className="min-w-0">
                   <div className="font-bold text-slate-900 dark:text-white">Netlify Mirror</div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono truncate">
                     https://createagame.netlify.app/#
                   </div>
                 </div>
@@ -1026,11 +1060,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 href="https://createagame-alternate.vercel.app/#"
                 target="_blank"
                 rel="noopener noreferrer"
-                className="flex items-center justify-between p-3.5 rounded-2xl bg-white/70 hover:bg-white dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/90 dark:border-white/20 text-xs shadow-sm transition"
+                className="flex items-center justify-between p-3.5 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/70 dark:border-white/20 text-xs shadow-sm transition"
               >
                 <div className="min-w-0">
                   <div className="font-bold text-slate-900 dark:text-white">Vercel Mirror</div>
-                  <div className="text-[11px] text-slate-500 dark:text-slate-400 font-mono truncate">
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono truncate">
                     https://createagame-alternate.vercel.app/#
                   </div>
                 </div>

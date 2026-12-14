@@ -217,6 +217,11 @@ function getCachedExploreWorlds(): GameWorld[] {
   }
 }
 
+export function invalidateWorldsCache(): void {
+  worldsCache = null;
+  worldsCacheTime = 0;
+}
+
 export async function fetchAllExploreWorlds(forceRefresh = false): Promise<GameWorld[]> {
   if (!forceRefresh && worldsCache && Date.now() - worldsCacheTime < WORLDS_CACHE_TTL_MS) {
     return worldsCache;

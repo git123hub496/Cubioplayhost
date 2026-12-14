@@ -1464,7 +1464,7 @@ For each entry in "customObjects":
 
 const VALID_PLUGIN_BLOCK_TYPES = new Set([
   'on_start', 'on_tick', 'on_touch', 'on_jump', 'on_near',
-  'if_then', 'if_then_else', 'repeat_times', 'repeat_until', 'forever', 'wait_sec',
+  'if_then', 'if_then_else', 'if_key_pressed', 'repeat_times', 'repeat_until', 'forever', 'wait_sec',
   'move_item', 'oscillate_item', 'chase_player', 'launch_player', 'give_coin',
   'hurt_player', 'win_level', 'set_gravity', 'set_speed', 'grant_shield',
   'spawn_particles', 'play_sound', 'show_message', 'hide_item', 'show_item',
@@ -1473,7 +1473,7 @@ const VALID_PLUGIN_BLOCK_TYPES = new Set([
 
 const VALID_PLUGIN_CONDITIONS = new Set([
   'touching_player', 'not_touching_player', 'player_falling', 'player_grounded',
-  'player_near', 'coins_at_least', 'timer_greater_than', 'counter_equals',
+  'player_near', 'key_pressed', 'coins_at_least', 'timer_greater_than', 'counter_equals',
   'counter_greater_than', 'item_visible', 'random_chance', 'always',
 ]);
 
@@ -1489,6 +1489,9 @@ function sanitizeAiPluginBlocks(arr: any, depth = 0): any[] {
     };
     if (b.condition && VALID_PLUGIN_CONDITIONS.has(String(b.condition))) {
       cleaned.condition = String(b.condition);
+    }
+    if (typeof b.keyCode === 'string' && /^[A-Za-z0-9]{1,20}$/.test(b.keyCode)) {
+      cleaned.keyCode = b.keyCode;
     }
     if (typeof b.conditionValue === 'number') cleaned.conditionValue = b.conditionValue;
     if (typeof b.count === 'number') cleaned.count = clamp(Math.round(b.count), 1, 200);
@@ -3707,12 +3710,12 @@ Design a creative, playable custom item plugin OR coded bad guy (enemy/boss/trap
 1. Visual Design Studio vector shapes positioned in a 0..100 coordinate canvas (center is x=50, y=50). Use layered circles, rings, stars, triangles, and rects with vivid colors and zero emojis. For bad guys/enemies, draw expressive eyes, horns, armor, or glowing cores!
 2. Working visual Word Blocks that implement the requested behavior.
 Event root block types: on_start, on_tick, on_touch, on_jump, on_near (put child blocks inside "children").
-Control block types (nest inside events): if_then, if_then_else (uses children + elseChildren), repeat_times (count), repeat_until (condition + conditionValue + children), forever (children), wait_sec (seconds).
+Control block types (nest inside events): if_then, if_then_else (uses children + elseChildren), if_key_pressed (keyCode like 'Space'|'KeyE'|'KeyF' + children), repeat_times (count), repeat_until (condition + conditionValue + children), forever (children), wait_sec (seconds).
 Action block types: move_item (dx, dy), oscillate_item (axis: 'horizontal'|'vertical', range, speed), chase_player (speed), launch_player (vx, vy), give_coin (amount), hurt_player, win_level, set_gravity (scale 0.2..2.5), set_speed (scale 0.4..2.5), grant_shield (seconds), spawn_particles (color, amount), play_sound (soundName: 'jump'|'coin'|'spring'|'checkpoint'|'victory'|'hurt'), show_message (text, no emojis), hide_item, show_item, set_var (amount), change_var (amount), reset_position.
-Conditions: touching_player, not_touching_player, player_falling, player_grounded, player_near (conditionValue px), coins_at_least (conditionValue), timer_greater_than (conditionValue sec), counter_equals (conditionValue), counter_greater_than (conditionValue), item_visible, random_chance (conditionValue 0..100), always.
+Conditions: touching_player, not_touching_player, player_falling, player_grounded, player_near (conditionValue px), key_pressed (keyCode), coins_at_least (conditionValue), timer_greater_than (conditionValue sec), counter_equals (conditionValue), counter_greater_than (conditionValue), item_visible, random_chance (conditionValue 0..100), always.
 3. Executable JavaScript "code" (and "useCustomCode": true when building a bad guy, boss, multi-hit enemy, stompable enemy, dasher, or advanced custom logic) defining async/sync handlers: onStart(api), onTick(api), onTouch(api), onNear(api), onJump(api).
 Available api methods inside "code" (NEVER touch window/document/fetch):
-- api.alive(), api.wait(sec), api.forever(fn), api.touchingPlayer(), api.stompCheck() (true when player falls onto top of enemy!), api.playerFalling(), api.playerGrounded(), api.distanceToPlayer()
+- api.alive(), api.wait(sec), api.forever(fn), api.touchingPlayer(), api.stompCheck() (true when player falls onto top of enemy!), api.playerFalling(), api.playerGrounded(), api.distanceToPlayer(), api.keyPressed(keyCode)
 - api.itemX(), api.itemY(), api.itemW(), api.itemH(), api.setPosition(x, y), api.playerX(), api.playerY(), api.moveItem(dx, dy), api.oscillate('horizontal'|'vertical', range, speed), api.chasePlayer(speed), api.resetPosition()
 - api.bouncePlayer(vy), api.launchPlayer(vx, vy), api.hurtPlayer(), api.giveCoin(n), api.grantShield(sec), api.setGravity(scale), api.setSpeed(scale), api.winLevel()
 - api.spawnParticles(color, count), api.playSound('jump'|'coin'|'spring'|'checkpoint'|'victory'|'hurt'), api.showMessage(text), api.hideItem(), api.showItem(), api.isVisible(), api.getVar(), api.setVar(v), api.changeVar(d), api.timer(), api.coins()
@@ -5620,6 +5623,10 @@ Return ONLY valid JSON with:
     });
     app.use(vite.middlewares);
   } else {
+    app.get('/version.json', (_req, res) => {
+      res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+      res.sendFile(path.join(distDir, 'version.json'));
+    });
     app.use(express.static(distDir));
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));

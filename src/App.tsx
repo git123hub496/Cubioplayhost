@@ -24,6 +24,7 @@ import { TutorialModal } from './components/TutorialModal';
 import { WifiPartyModal } from './components/WifiPartyModal';
 import { RoomPhoneControllerView } from './components/RoomPhoneControllerView';
 import { ConsoleSidebar } from './components/ConsoleSidebar';
+import { ConsoleKeyboardOverlay } from './components/ConsoleKeyboardOverlay';
 import { PartyPickerModal } from './components/PartyPickerModal';
 import { SplitScreenView } from './components/SplitScreenView';
 import { CubioHomeScreen } from './components/CubioHomeScreen';
@@ -209,6 +210,10 @@ import {
   recordFeedQuit,
   recordFeedWorldCompleted,
 } from './services/myFeedService';
+import {
+  refreshForLatestVersion,
+  subscribeAppVersionUpdates,
+} from './services/versionService';
 
 const AVATAR_STORAGE_KEY = 'cag_player_avatar';
 
@@ -291,6 +296,7 @@ export default function App() {
 
   // Automatic Console Mode when a controller is detected
   const consoleMode = useConsoleMode();
+  const [updateRequired, setUpdateRequired] = useState(false);
 
   // Replay key: increments to cleanly re-instantiate GameCanvas
   const [gameRunId, setGameRunId] = useState(0);
@@ -871,8 +877,40 @@ export default function App() {
       cleanLowerHash === '#monitor' ||
       cleanLowerHash === '#/monitor'
     ) {
-      // MonitorView itself refuses anyone who is not signed in as Cubio.
+      // MonitorView itself refuses anyone who is not signed in as an authorized admin (Cubio or Adrian_).
       setCurrentView('monitor');
+      return;
+    }
+
+    if (
+      cleanLowerPath === '/edit' ||
+      cleanLowerHash === '#edit' ||
+      cleanLowerHash === '#/edit'
+    ) {
+      setEditAccessDenied(null);
+      setEditorMap(null);
+      setCurrentView('editor');
+      return;
+    }
+
+    if (
+      cleanLowerPath === '/split-screen' ||
+      cleanLowerHash === '#split-screen' ||
+      cleanLowerHash === '#/split-screen'
+    ) {
+      setEditAccessDenied(null);
+      setCurrentView('split-screen');
+      return;
+    }
+
+    if (
+      cleanLowerPath === '/world/create' ||
+      cleanLowerHash === '#world/create' ||
+      cleanLowerHash === '#/world/create'
+    ) {
+      setEditAccessDenied(null);
+      setWorldEditorInitial(null);
+      setCurrentView('world-editor');
       return;
     }
 
@@ -1019,6 +1057,28 @@ export default function App() {
       return;
     }
 
+    let worldEditTargetId: string | null = null;
+    if (path.toLowerCase().startsWith('/world/edit/')) {
+      worldEditTargetId = path.slice('/world/edit/'.length).replace(/^\/+|\/+$/g, '').trim();
+    } else if (hash.toLowerCase().startsWith('#/world/edit/')) {
+      worldEditTargetId = hash.slice('#/world/edit/'.length).replace(/^\/+|\/+$/g, '').trim();
+    } else if (hash.toLowerCase().startsWith('#world/edit/')) {
+      worldEditTargetId = hash.slice('#world/edit/'.length).replace(/^\/+|\/+$/g, '').trim();
+    }
+
+    if (worldEditTargetId) {
+      const world = await fetchWorldById(worldEditTargetId);
+      if (world) {
+        setEditAccessDenied(null);
+        setWorldEditorInitial(world);
+        setCurrentView('world-editor');
+      } else {
+        setEditAccessDenied(null);
+        setCurrentView('not-found');
+      }
+      return;
+    }
+
     let worldTargetId: string | null = null;
     if (path.startsWith('/world/')) {
       worldTargetId = path.replace('/world/', '').trim();
@@ -1036,6 +1096,9 @@ export default function App() {
         setActiveWorld(world);
         setWorldStageIndex(null);
         setCurrentView('world-play');
+      } else {
+        setEditAccessDenied(null);
+        setCurrentView('not-found');
       }
       return;
     }
@@ -1088,11 +1151,14 @@ export default function App() {
       const map = await fetchMapById(targetId);
       if (map) {
         handlePlayMap(map);
+      } else {
+        setEditAccessDenied(null);
+        setCurrentView('not-found');
       }
       return;
     }
 
-    if (path === '/' && !hash && !urlParams.toString()) {
+    if (path === '/' && (!hash || hash === '#' || hash === '#/') && !urlParams.toString()) {
       setEditAccessDenied(null);
       const pinned = getPinnedHomescreen();
       if (pinned === 'explore-worlds') {
@@ -1104,7 +1170,11 @@ export default function App() {
       } else {
         setCurrentView(pinned);
       }
+      return;
     }
+
+    setEditAccessDenied(null);
+    setCurrentView('not-found');
   }, [avatar.name, handlePlayMap]);
 
   useEffect(() => {
@@ -1127,6 +1197,14 @@ export default function App() {
       window.removeEventListener('hashchange', syncRouteFromLocation);
     };
   }, [syncRouteFromLocation]);
+
+  useEffect(() => {
+    return subscribeAppVersionUpdates((status) => {
+      if (status.updateRequired) {
+        setUpdateRequired(true);
+      }
+    });
+  }, []);
 
   // Track daily per-user page views across every page/view in the app
   useEffect(() => {
@@ -1703,7 +1781,8 @@ export default function App() {
     currentView === 'forums' ||
     currentView === 'cubioshare' ||
     currentView === 'zubio' ||
-    currentView === 'passport';
+    currentView === 'passport' ||
+    currentView === 'not-found';
 
   return (
     <div className="w-screen h-screen flex overflow-hidden bg-gradient-to-br from-sky-200 via-indigo-100 to-rose-100 dark:from-slate-900 dark:via-indigo-950 dark:to-purple-950 font-sans">
@@ -2317,6 +2396,32 @@ export default function App() {
             }
           }}
         />
+      )}
+
+      {/* 12. 404 Page Not Found */}
+      {currentView === 'not-found' && (
+        <div className="min-h-full w-full flex items-center justify-center p-6">
+          <div className="w-full max-w-md rounded-3xl backdrop-blur-2xl bg-white/45 dark:bg-white/10 border border-white/70 dark:border-white/20 shadow-2xl p-8 text-center text-slate-900 dark:text-white space-y-5">
+            <div className="inline-flex items-center justify-center px-4 py-1.5 rounded-2xl backdrop-blur-xl bg-rose-500/15 border border-rose-400/40 text-xs font-black uppercase tracking-widest text-rose-700 dark:text-rose-200">
+              Error 404
+            </div>
+            <div className="text-6xl font-black tracking-tight tabular-nums">404</div>
+            <div className="space-y-2">
+              <h1 className="text-2xl font-black tracking-tight">Page Not Found</h1>
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200 break-all">
+                The page &quot;{`${window.location.pathname}${window.location.hash}` || '/'}&quot; was not recognized.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={goHomeScreen}
+              className="w-full py-3 px-5 rounded-2xl backdrop-blur-xl bg-white/60 hover:bg-white/80 dark:bg-white/15 dark:hover:bg-white/25 border border-white/80 dark:border-white/25 text-sm font-black inline-flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+            >
+              <ArrowLeft className="w-4 h-4" />
+              <span>Back to Home</span>
+            </button>
+          </div>
+        </div>
       )}
 
       {/* Victory Modal Overlay with Replay & World Stage Progression */}
@@ -2985,6 +3090,30 @@ export default function App() {
         )}
       {/* Dev Status HUD Overlay (toggled with ' key) */}
       <DevOverlay currentView={currentView} />
+      <ConsoleKeyboardOverlay enabled={consoleMode} />
+      {updateRequired && (
+        <div
+          role="alert"
+          className="fixed top-4 left-1/2 -translate-x-1/2 z-[120] max-w-lg w-[calc(100vw-2rem)]"
+        >
+          <div className="rounded-2xl backdrop-blur-2xl bg-white/40 dark:bg-slate-900/65 border border-white/75 dark:border-white/25 px-4 py-3 shadow-2xl flex items-center justify-between gap-3 text-slate-900 dark:text-white">
+            <span className="text-xs sm:text-sm font-bold leading-snug">
+              Please refresh for the best viewing experience, an update is required.
+            </span>
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                void refreshForLatestVersion();
+              }}
+              className="px-3.5 py-1.5 rounded-xl backdrop-blur-xl bg-sky-500/80 hover:bg-sky-500 border border-sky-300/60 text-white text-xs font-black inline-flex items-center gap-1.5 shrink-0 transition cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Refresh</span>
+            </button>
+          </div>
+        </div>
+      )}
       </div>
     </div>
   );

@@ -494,7 +494,8 @@ export type AppView =
   | 'retro'
   | 'zubio'
   | 'passport'
-  | 'views';
+  | 'views'
+  | 'not-found';
 
 export type LeaderboardCategory =
   | 'worldRecords'
@@ -585,6 +586,7 @@ export type PluginConditionType =
   | 'player_falling'
   | 'player_grounded'
   | 'player_near'
+  | 'key_pressed'
   | 'coins_at_least'
   | 'timer_greater_than'
   | 'counter_equals'
@@ -601,6 +603,7 @@ export type PluginWordBlockType =
   | 'on_near'
   | 'if_then'
   | 'if_then_else'
+  | 'if_key_pressed'
   | 'repeat_times'
   | 'repeat_until'
   | 'forever'
@@ -629,6 +632,7 @@ export interface PluginWordBlock {
   type: PluginWordBlockType;
   condition?: PluginConditionType;
   conditionValue?: number;
+  keyCode?: string;
   count?: number;
   seconds?: number;
   dx?: number;

@@ -3982,6 +3982,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     window.addEventListener('cag_restart_level', handleRestartEvent);
 
     // Keyboard handlers (supports custom remappings in single-screen mode and isolated 'wasd' vs 'arrows' for 2P Split Screen)
+    const activePluginKeys = new Set<string>();
     const onKeyDown = (e: KeyboardEvent) => {
       const code = e.code;
       const scheme = controlSchemeRef.current;
@@ -3994,6 +3995,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           target.isContentEditable);
 
       if (isTypingTarget || isInputCaptureActive()) return;
+      activePluginKeys.add(code);
 
       if (scheme === 'all') {
         const kb = controlBindingsRef.current.keyboard;
@@ -4136,6 +4138,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const onKeyUp = (e: KeyboardEvent) => {
       const code = e.code;
+      activePluginKeys.delete(code);
       const scheme = controlSchemeRef.current;
 
       if (scheme === 'all') {
@@ -4200,6 +4203,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     const onBlur = () => {
+      activePluginKeys.clear();
       inputRef.current.left = false;
       inputRef.current.right = false;
       inputRef.current.up = false;
@@ -4406,6 +4410,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const ix = inst.elem.x + inst.elem.width / 2;
           const iy = inst.elem.y + inst.elem.height / 2;
           return Math.hypot(px - ix, py - iy);
+        },
+        keyPressed: (keyCode: string) => {
+          const k = String(keyCode || 'Space');
+          if (k === 'ShiftLeft') {
+            return activePluginKeys.has('ShiftLeft') || activePluginKeys.has('ShiftRight');
+          }
+          return activePluginKeys.has(k);
         },
         stompCheck: () =>
           !player.dead &&

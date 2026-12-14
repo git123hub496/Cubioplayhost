@@ -75,8 +75,8 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   if (!allowed) {
     // Do not reveal that a monitor exists.
     return (
-      <FullScreenGlassShell title="Not found" onBack={onBack} backLabel="Home">
-        <div className={card + ' text-sm font-bold'}>There is nothing here.</div>
+      <FullScreenGlassShell title="404 - Page Not Found" onBack={onBack} backLabel="Home">
+        <div className={card + ' text-sm font-bold'}>404 - Page Not Found.</div>
       </FullScreenGlassShell>
     );
   }
@@ -94,7 +94,7 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
   return (
     <FullScreenGlassShell
       title="Monitor"
-      subtitle="Cubio only: storage, accounts, passwordless edit & transfer, and device warnings"
+      subtitle="Cubio & Adrian_: storage, accounts, passwordless edit & transfer, and device warnings"
       badge="Admin"
       icon={<Activity className="w-5 h-5" />}
       onBack={onBack}

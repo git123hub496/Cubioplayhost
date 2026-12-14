@@ -94,7 +94,7 @@ export async function listAllFeedback(): Promise<FeedbackEntry[]> {
 }
 
 export async function deleteFeedbackItem(id: string): Promise<void> {
-  if (!isCubioAdmin()) throw new Error('Only Cubio can delete feedback.');
+  if (!isCubioAdmin()) throw new Error('Only authorized admins can delete feedback.');
   try {
     await deleteDoc(doc(db, 'feedback', id));
   } catch (err) {
@@ -104,7 +104,7 @@ export async function deleteFeedbackItem(id: string): Promise<void> {
 }
 
 export async function deleteAllFeedback(ids: string[]): Promise<void> {
-  if (!isCubioAdmin()) throw new Error('Only Cubio can delete feedback.');
+  if (!isCubioAdmin()) throw new Error('Only authorized admins can delete feedback.');
   for (const id of ids) {
     try {
       await deleteDoc(doc(db, 'feedback', id));

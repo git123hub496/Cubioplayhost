@@ -869,7 +869,151 @@ export async function upgradeLocalAccountToPublic(
   }
 }
 
-// Change username and sync all authored maps and items to the new username
+function syncLocalCachesForUsernameChange(
+  oldUsername: string,
+  newUsername: string,
+  profileId: string
+): void {
+  const oldLower = (oldUsername || '').trim().toLowerCase();
+  const matches = (idVal?: unknown, nameVal?: unknown): boolean => {
+    const cid = String(idVal || '').trim();
+    const cname = String(nameVal || '').trim().toLowerCase();
+    return (Boolean(profileId) && cid === profileId) || (Boolean(oldLower) && cname === oldLower);
+  };
+  const mapNameList = (list: unknown): { changed: boolean; next: string[] } => {
+    if (!Array.isArray(list)) return { changed: false, next: [] };
+    let changed = false;
+    const next = list.map((n) => {
+      const s = String(n || '');
+      if (oldLower && s.trim().toLowerCase() === oldLower) {
+        changed = true;
+        return newUsername;
+      }
+      return s;
+    });
+    return { changed, next };
+  };
+
+  try {
+    for (const key of ['cag_local_worlds', 'cag_cached_explore_worlds']) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const next = parsed.map((w: any) =>
+          w && matches(w.authorId, w.authorName)
+            ? { ...w, authorName: newUsername, ...(profileId ? { authorId: profileId } : {}) }
+            : w
+        );
+        localStorage.setItem(key, JSON.stringify(next));
+      }
+    }
+  } catch {}
+
+  try {
+    for (const key of [
+      'cag_local_plugins_data',
+      'cag_cached_community_plugins',
+      'cag_installed_plugins_data',
+    ]) {
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (Array.isArray(parsed)) {
+        const next = parsed.map((p: any) =>
+          p && matches(p.authorId, p.authorName)
+            ? { ...p, authorName: newUsername, ...(profileId ? { authorId: profileId } : {}) }
+            : p
+        );
+        localStorage.setItem(key, JSON.stringify(next));
+      }
+    }
+  } catch {}
+
+  try {
+    const rawTracks = localStorage.getItem('cag_sound_editor_tracks');
+    if (rawTracks) {
+      const parsed = JSON.parse(rawTracks);
+      if (Array.isArray(parsed)) {
+        const next = parsed.map((t: any) =>
+          t && matches(t.authorId, t.authorName)
+            ? { ...t, authorName: newUsername, ...(profileId ? { authorId: profileId } : {}) }
+            : t
+        );
+        localStorage.setItem('cag_sound_editor_tracks', JSON.stringify(next));
+      }
+    }
+  } catch {}
+
+  try {
+    const rawRooms = localStorage.getItem('cag_local_chat_rooms_v1');
+    if (rawRooms) {
+      const parsed = JSON.parse(rawRooms);
+      if (Array.isArray(parsed)) {
+        const nextRooms = parsed.map((r: any) => {
+          if (!r || typeof r !== 'object') return r;
+          const nextRoom = { ...r };
+          if (matches(r.createdById, r.createdByName)) {
+            nextRoom.createdByName = newUsername;
+          }
+          if (matches(r.lastMessageSenderId, r.lastMessageSenderName)) {
+            nextRoom.lastMessageSenderName = newUsername;
+          }
+          const m = mapNameList(r.memberNames);
+          if (m.changed) nextRoom.memberNames = m.next;
+          const a = mapNameList(r.acceptedMemberNames);
+          if (a.changed) nextRoom.acceptedMemberNames = a.next;
+          const d = mapNameList(r.deniedMemberNames);
+          if (d.changed) nextRoom.deniedMemberNames = d.next;
+          const b = mapNameList(r.blockedByNames);
+          if (b.changed) nextRoom.blockedByNames = b.next;
+          if (!r.isGroup && oldLower && String(r.name || '').trim().toLowerCase() === oldLower) {
+            nextRoom.name = newUsername;
+          }
+          return nextRoom;
+        });
+        localStorage.setItem('cag_local_chat_rooms_v1', JSON.stringify(nextRooms));
+      }
+    }
+  } catch {}
+
+  try {
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (!key || !key.startsWith('cag_local_chat_msgs_v1_')) continue;
+      const raw = localStorage.getItem(key);
+      if (!raw) continue;
+      const parsed = JSON.parse(raw);
+      if (!Array.isArray(parsed)) continue;
+      let changed = false;
+      const nextMsgs = parsed.map((msg: any) => {
+        if (!msg || typeof msg !== 'object') return msg;
+        const nextMsg = { ...msg };
+        if (matches(msg.senderId, msg.senderName)) {
+          nextMsg.senderName = newUsername;
+          if (typeof msg.senderAvatarJson === 'string' && msg.senderAvatarJson) {
+            try {
+              const av = JSON.parse(msg.senderAvatarJson);
+              av.name = newUsername;
+              nextMsg.senderAvatarJson = JSON.stringify(av);
+            } catch {}
+          }
+          changed = true;
+        }
+        if (oldLower && String(msg.mapAuthor || '').trim().toLowerCase() === oldLower) {
+          nextMsg.mapAuthor = newUsername;
+          changed = true;
+        }
+        return nextMsg;
+      });
+      if (changed) {
+        localStorage.setItem(key, JSON.stringify(nextMsgs));
+      }
+    }
+  } catch {}
+}
+
+// Change username and sync all authored maps, world records, chat messages, and items to the new username
 export async function changeUsernameAndSyncAllMaps(
   oldUsername: string,
   newUsername: string
@@ -882,6 +1026,8 @@ export async function changeUsernameAndSyncAllMaps(
 
   const profile = getMyProfile();
   const profileId = profile.id;
+  const oldLower = (oldUsername || '').trim().toLowerCase();
+  const newLower = trimmedNew.toLowerCase();
   const now = new Date().toISOString();
   const newUserDocId = normalizeAccountId(trimmedNew);
 
@@ -901,30 +1047,9 @@ export async function changeUsernameAndSyncAllMaps(
     try {
       localStorage.setItem('cag_player_profile', JSON.stringify(updatedProfile));
       localStorage.setItem('cag_player_avatar', JSON.stringify(updatedProfile.avatar));
-      const rawMaps = localStorage.getItem('cag_local_saved_maps');
-      if (rawMaps) {
-        const parsed = JSON.parse(rawMaps);
-        if (Array.isArray(parsed)) {
-          const nextMaps = parsed.map((m: any) => {
-            if (m && m.authorId === profileId) {
-              updatedCount += 1;
-              return { ...m, authorName: trimmedNew };
-            }
-            return m;
-          });
-          localStorage.setItem('cag_local_saved_maps', JSON.stringify(nextMaps));
-        }
-      }
-      const rawWorlds = localStorage.getItem('cag_local_worlds');
-      if (rawWorlds) {
-        const parsedW = JSON.parse(rawWorlds);
-        if (Array.isArray(parsedW)) {
-          const nextWorlds = parsedW.map((w: any) =>
-            w && w.authorId === profileId ? { ...w, authorName: trimmedNew } : w
-          );
-          localStorage.setItem('cag_local_worlds', JSON.stringify(nextWorlds));
-        }
-      }
+      const { updateAllMapsAuthor } = await import('./mapStorage');
+      updatedCount = await updateAllMapsAuthor(oldUsername, trimmedNew, profileId);
+      syncLocalCachesForUsernameChange(oldUsername, trimmedNew, profileId);
     } catch {}
     const existingAuth = getStoredAuthSession();
     if (existingAuth) {
@@ -948,7 +1073,7 @@ export async function changeUsernameAndSyncAllMaps(
       doc(db, 'profiles', profileId),
       {
         name: trimmedNew,
-        nameLower: trimmedNew.toLowerCase(),
+        nameLower: newLower,
         avatarJson,
         updatedAt: now,
       },
@@ -968,7 +1093,7 @@ export async function changeUsernameAndSyncAllMaps(
     const existingData = oldAccountSnap.exists() ? (oldAccountSnap.data() as Partial<AccountRecord>) : {};
     const accountData: Partial<AccountRecord> & { avatarJson: string } = {
       username: trimmedNew,
-      usernameLower: trimmedNew.toLowerCase(),
+      usernameLower: newLower,
       passwordHash,
       profileId,
       ...(existingData.email ? { email: existingData.email } : {}),
@@ -979,7 +1104,6 @@ export async function changeUsernameAndSyncAllMaps(
     };
 
     await setDoc(doc(db, 'accounts', profileId), accountData, { merge: true });
-    // Remove legacy underscore alias doc for the old username if present
     const oldUserDocId = normalizeAccountId(oldUsername);
     if (oldUserDocId && oldUserDocId !== profileId) {
       deleteDoc(doc(db, 'accounts', oldUserDocId)).catch(() => {});
@@ -988,7 +1112,7 @@ export async function changeUsernameAndSyncAllMaps(
       deleteDoc(doc(db, 'accounts', newUserDocId)).catch(() => {});
     }
 
-    // 3. Update local profile & session
+    // 3. Update local profile, session & local caches immediately
     const updatedProfile: PlayerProfile = {
       ...profile,
       name: trimmedNew,
@@ -1001,6 +1125,7 @@ export async function changeUsernameAndSyncAllMaps(
 
     localStorage.setItem('cag_player_profile', JSON.stringify(updatedProfile));
     localStorage.setItem('cag_player_avatar', JSON.stringify(updatedProfile.avatar));
+    syncLocalCachesForUsernameChange(oldUsername, trimmedNew, profileId);
 
     const existingAuth = getStoredAuthSession();
     if (existingAuth) {
@@ -1010,13 +1135,350 @@ export async function changeUsernameAndSyncAllMaps(
       });
     }
 
-    // 4. Dynamically import mapStorage & addonService to avoid circular dependency
+    // 4. Dynamically import services & sync maps, WRs, pet WRs, addons, worlds, plugins, sounds, chats, forums, market stands, gifts, devices, feedback
     const { updateAllMapsAuthor } = await import('./mapStorage');
     const { updateAllAddonsAuthor } = await import('./addonService');
+    const { invalidateWorldsCache } = await import('./worldStorage');
+    const { invalidatePluginsCloudCache } = await import('./pluginService');
 
-    const updatedMaps = await updateAllMapsAuthor(oldUsername, trimmedNew, profileId);
-    await updateAllAddonsAuthor(oldUsername, trimmedNew, profileId);
+    const [updatedMaps] = await Promise.all([
+      updateAllMapsAuthor(oldUsername, trimmedNew, profileId),
+      updateAllAddonsAuthor(oldUsername, trimmedNew, profileId),
+    ]);
 
+    const matchesUser = (idVal?: unknown, nameVal?: unknown): boolean => {
+      const cid = String(idVal || '').trim();
+      const cname = String(nameVal || '').trim().toLowerCase();
+      return (Boolean(profileId) && cid === profileId) || (Boolean(oldLower) && cname === oldLower);
+    };
+    const updateNameList = (arr: unknown): { changed: boolean; next: string[] } => {
+      if (!Array.isArray(arr)) return { changed: false, next: [] };
+      let changed = false;
+      const seen = new Set<string>();
+      const next: string[] = [];
+      for (const raw of arr) {
+        const s = String(raw || '').trim();
+        if (!s) continue;
+        const mapped = oldLower && s.toLowerCase() === oldLower ? trimmedNew : s;
+        if (mapped !== s) changed = true;
+        const k = mapped.toLowerCase();
+        if (!seen.has(k)) {
+          seen.add(k);
+          next.push(mapped);
+        }
+      }
+      return { changed, next };
+    };
+    const updateAvatarJsonName = (raw: unknown): string | undefined => {
+      if (typeof raw !== 'string' || !raw.trim()) return undefined;
+      try {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          parsed.name = trimmedNew;
+          return JSON.stringify(parsed).slice(0, 4000);
+        }
+      } catch {}
+      return undefined;
+    };
+
+    const syncWrites: Promise<unknown>[] = [];
+
+    const [
+      collabSnap,
+      worldsSnap,
+      pluginsSnap,
+      soundsSnap,
+      survivalSnap,
+      modsSnap,
+      standsSnap,
+      giftsSnap,
+      forumsSnap,
+      chatSnap,
+      devicesSnap,
+      feedbackSnap,
+    ] = await Promise.all([
+      getDocs(collection(db, 'map_collab')).catch(() => null),
+      getDocs(collection(db, 'worlds')).catch(() => null),
+      getDocs(collection(db, 'plugins')).catch(() => null),
+      getDocs(collection(db, 'sound_tracks')).catch(() => null),
+      getDocs(collection(db, 'survival_servers')).catch(() => null),
+      getDocs(collection(db, 'survival_mods')).catch(() => null),
+      getDocs(collection(db, 'market_stands')).catch(() => null),
+      getDocs(collection(db, 'gifts')).catch(() => null),
+      getDocs(collection(db, 'forums')).catch(() => null),
+      getDocs(collection(db, 'chat_rooms')).catch(() => null),
+      getDocs(collection(db, 'devices')).catch(() => null),
+      getDocs(collection(db, 'feedback')).catch(() => null),
+    ]);
+
+    collabSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      if (matchesUser(dt.ownerId, dt.ownerName) && dt.ownerName !== trimmedNew) {
+        syncWrites.push(
+          setDoc(
+            doc(db, 'map_collab', d.id),
+            { ownerName: trimmedNew, ...(profileId ? { ownerId: profileId } : {}) },
+            { merge: true }
+          ).catch(() => {})
+        );
+      }
+    });
+
+    worldsSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      if (matchesUser(dt.authorId, dt.authorName) && dt.authorName !== trimmedNew) {
+        syncWrites.push(
+          setDoc(
+            doc(db, 'worlds', d.id),
+            { authorName: trimmedNew, ...(profileId ? { authorId: profileId } : {}) },
+            { merge: true }
+          ).catch(() => {})
+        );
+      }
+    });
+
+    pluginsSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      if (matchesUser(dt.authorId, dt.authorName) && dt.authorName !== trimmedNew) {
+        syncWrites.push(
+          setDoc(
+            doc(db, 'plugins', d.id),
+            { authorName: trimmedNew, ...(profileId ? { authorId: profileId } : {}) },
+            { merge: true }
+          ).catch(() => {})
+        );
+      }
+    });
+
+    soundsSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      if (matchesUser(dt.authorId, dt.authorName)) {
+        let nextTrackJson = typeof dt.trackJson === 'string' ? dt.trackJson : undefined;
+        if (nextTrackJson) {
+          try {
+            const parsed = JSON.parse(nextTrackJson);
+            parsed.authorName = trimmedNew;
+            if (profileId) parsed.authorId = profileId;
+            nextTrackJson = JSON.stringify(parsed);
+          } catch {}
+        }
+        syncWrites.push(
+          setDoc(
+            doc(db, 'sound_tracks', d.id),
+            {
+              authorName: trimmedNew,
+              ...(profileId ? { authorId: profileId } : {}),
+              ...(nextTrackJson ? { trackJson: nextTrackJson } : {}),
+            },
+            { merge: true }
+          ).catch(() => {})
+        );
+      }
+    });
+
+    survivalSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      if (matchesUser(dt.ownerId, dt.ownerName) && dt.ownerName !== trimmedNew) {
+        syncWrites.push(
+          setDoc(
+            doc(db, 'survival_servers', d.id),
+            { ownerName: trimmedNew, ...(profileId ? { ownerId: profileId } : {}) },
+            { merge: true }
+          ).catch(() => {})
+        );
+      }
+    });
+
+    modsSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      if (matchesUser(dt.authorId, dt.authorName) && dt.authorName !== trimmedNew) {
+        syncWrites.push(
+          setDoc(
+            doc(db, 'survival_mods', d.id),
+            { authorName: trimmedNew, ...(profileId ? { authorId: profileId } : {}) },
+            { merge: true }
+          ).catch(() => {})
+        );
+      }
+    });
+
+    standsSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      if (d.id === profileId || matchesUser(dt.ownerId, dt.ownerName)) {
+        const nextAvJson = updateAvatarJsonName(dt.ownerAvatarJson);
+        syncWrites.push(
+          setDoc(
+            doc(db, 'market_stands', d.id),
+            {
+              ownerName: trimmedNew,
+              ...(profileId ? { ownerId: profileId } : {}),
+              ...(nextAvJson ? { ownerAvatarJson: nextAvJson } : {}),
+            },
+            { merge: true }
+          ).catch(() => {})
+        );
+      }
+    });
+
+    giftsSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      const patch: Record<string, any> = {};
+      if (matchesUser(dt.toUserId, dt.toUsername || dt.toUsernameLower)) {
+        patch.toUsername = trimmedNew;
+        patch.toUsernameLower = newLower;
+        if (profileId) patch.toUserId = profileId;
+      }
+      if (matchesUser(dt.fromUserId, dt.fromUsername)) {
+        patch.fromUsername = trimmedNew;
+        if (profileId) patch.fromUserId = profileId;
+      }
+      if (Object.keys(patch).length > 0) {
+        syncWrites.push(setDoc(doc(db, 'gifts', d.id), patch, { merge: true }).catch(() => {}));
+      }
+    });
+
+    const forumAnswerSyncs: Promise<void>[] = [];
+    forumsSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      if (matchesUser(dt.authorId, dt.authorName)) {
+        const nextAvJson = updateAvatarJsonName(dt.authorAvatarJson);
+        syncWrites.push(
+          setDoc(
+            doc(db, 'forums', d.id),
+            {
+              authorName: trimmedNew,
+              ...(profileId ? { authorId: profileId } : {}),
+              ...(nextAvJson ? { authorAvatarJson: nextAvJson } : {}),
+            },
+            { merge: true }
+          ).catch(() => {})
+        );
+      }
+      forumAnswerSyncs.push(
+        getDocs(collection(db, 'forums', d.id, 'answers'))
+          .then((ansSnap) => {
+            ansSnap.forEach((ansDoc) => {
+              const ans = ansDoc.data() || {};
+              if (matchesUser(ans.authorId, ans.authorName)) {
+                const nextAvJson = updateAvatarJsonName(ans.authorAvatarJson);
+                syncWrites.push(
+                  setDoc(
+                    doc(db, 'forums', d.id, 'answers', ansDoc.id),
+                    {
+                      authorName: trimmedNew,
+                      ...(profileId ? { authorId: profileId } : {}),
+                      ...(nextAvJson ? { authorAvatarJson: nextAvJson } : {}),
+                    },
+                    { merge: true }
+                  ).catch(() => {})
+                );
+              }
+            });
+          })
+          .catch(() => {})
+      );
+    });
+
+    const chatMessageSyncs: Promise<void>[] = [];
+    chatSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      const roomPatch: Record<string, any> = {};
+      if (matchesUser(dt.createdById, dt.createdByName) && dt.createdByName !== trimmedNew) {
+        roomPatch.createdByName = trimmedNew;
+      }
+      if (matchesUser(dt.lastMessageSenderId, dt.lastMessageSenderName) && dt.lastMessageSenderName !== trimmedNew) {
+        roomPatch.lastMessageSenderName = trimmedNew;
+      }
+      const mRes = updateNameList(dt.memberNames);
+      if (mRes.changed) roomPatch.memberNames = mRes.next;
+      const aRes = updateNameList(dt.acceptedMemberNames);
+      if (aRes.changed) roomPatch.acceptedMemberNames = aRes.next;
+      const dRes = updateNameList(dt.deniedMemberNames);
+      if (dRes.changed) roomPatch.deniedMemberNames = dRes.next;
+      const bRes = updateNameList(dt.blockedByNames);
+      if (bRes.changed) roomPatch.blockedByNames = bRes.next;
+      if (!dt.isGroup && oldLower && String(dt.name || '').trim().toLowerCase() === oldLower) {
+        roomPatch.name = trimmedNew;
+      }
+
+      if (Object.keys(roomPatch).length > 0) {
+        syncWrites.push(setDoc(doc(db, 'chat_rooms', d.id), roomPatch, { merge: true }).catch(() => {}));
+      }
+
+      const memberIds: string[] = Array.isArray(dt.memberIds) ? dt.memberIds.map(String) : [];
+      const memberNames: string[] = Array.isArray(dt.memberNames) ? dt.memberNames.map(String) : [];
+      const userLikelyInRoom =
+        matchesUser(dt.createdById, dt.createdByName) ||
+        (Boolean(profileId) && memberIds.includes(profileId)) ||
+        (Boolean(oldLower) && memberNames.some((n) => n.trim().toLowerCase() === oldLower));
+
+      if (userLikelyInRoom) {
+        chatMessageSyncs.push(
+          getDocs(collection(db, 'chat_rooms', d.id, 'messages'))
+            .then((msgsSnap) => {
+              msgsSnap.forEach((msgDoc) => {
+                const msg = msgDoc.data() || {};
+                const msgPatch: Record<string, any> = {};
+                if (matchesUser(msg.senderId, msg.senderName)) {
+                  msgPatch.senderName = trimmedNew;
+                  if (profileId) msgPatch.senderId = profileId;
+                  const nextAvJson = updateAvatarJsonName(msg.senderAvatarJson);
+                  if (nextAvJson) msgPatch.senderAvatarJson = nextAvJson;
+                }
+                if (oldLower && String(msg.mapAuthor || '').trim().toLowerCase() === oldLower) {
+                  msgPatch.mapAuthor = trimmedNew;
+                }
+                if (Object.keys(msgPatch).length > 0) {
+                  syncWrites.push(
+                    setDoc(
+                      doc(db, 'chat_rooms', d.id, 'messages', msgDoc.id),
+                      msgPatch,
+                      { merge: true }
+                    ).catch(() => {})
+                  );
+                }
+              });
+            })
+            .catch(() => {})
+        );
+      }
+    });
+
+    devicesSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      if (oldLower && String(dt.usernameLower || dt.username || '').trim().toLowerCase() === oldLower) {
+        syncWrites.push(
+          setDoc(
+            doc(db, 'devices', d.id),
+            { username: trimmedNew, usernameLower: newLower },
+            { merge: true }
+          ).catch(() => {})
+        );
+      }
+    });
+
+    feedbackSnap?.forEach((d) => {
+      const dt = d.data() || {};
+      if (matchesUser(dt.senderId, dt.senderName) && dt.senderName !== trimmedNew) {
+        syncWrites.push(
+          setDoc(
+            doc(db, 'feedback', d.id),
+            { senderName: trimmedNew, ...(profileId ? { senderId: profileId } : {}) },
+            { merge: true }
+          ).catch(() => {})
+        );
+      }
+    });
+
+    await Promise.allSettled([...forumAnswerSyncs, ...chatMessageSyncs]);
+    await Promise.allSettled(syncWrites);
+
+    invalidateWorldsCache();
+    invalidatePluginsCloudCache();
+
+    window.dispatchEvent(new CustomEvent('cag_maps_updated'));
+    window.dispatchEvent(new CustomEvent('cag_worlds_updated'));
+    window.dispatchEvent(new CustomEvent('cag_plugin_update'));
     window.dispatchEvent(new CustomEvent('cag_profile_update'));
     window.dispatchEvent(new CustomEvent('cag_auth_changed'));
 

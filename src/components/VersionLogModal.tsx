@@ -1,80 +1,151 @@
 import React from 'react';
-import { Sparkles, History, Check } from 'lucide-react';
+import { History, Check, Calendar } from 'lucide-react';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 
 interface VersionLogModalProps {
   onClose: () => void;
 }
 
+interface VersionEntry {
+  version: string;
+  date: string;
+  title: string;
+  current?: boolean;
+  items: string[];
+}
+
+const VERSION_HISTORY: VersionEntry[] = [
+  {
+    version: 'Version 3.6',
+    date: 'December 14, 2026',
+    title: 'Logic Plugins, Controller Keyboard, Name Sync & Navigation Updates',
+    current: true,
+    items: [
+      'Added If / Then, If / Then / Else, and If Key Pressed conditional logic blocks to Plugins Studio and runtime execution',
+      'Username changes now propagate across maps, world records, pet world records, collaborations, chat messages, rooms, forums, worlds, addons, plugins, and sound tracks',
+      'Added Controller Mode on-screen keyboard navigable with D-Pad and A when focusing text inputs',
+      'Added Adrian_ admin access to Monitor and added a 404 Page Not Found screen for unrecognized routes',
+      'Added cubioplay.vercel.app and levelcraft.ai.studio to Other Links and minimized the Home Screen App Grid',
+      'Added chronological Version History log and live outdated-version refresh prompt',
+    ],
+  },
+  {
+    version: 'Version 3.5',
+    date: 'December 13, 2026',
+    title: 'My Feed & Mobile Controls Update',
+    items: [
+      'Added My Feed personalized recommendations on Home, Explore, after completing maps, and K-skip learning (3 maps per section)',
+      'Filtered already-played maps out of My Feed recommendations so new levels surface first',
+      'Fixed local avatar icon persistence',
+      'Added side-by-side mobile touch layout with virtual analog joystick, Jump button with audio, and mobile Play Random Map button',
+    ],
+  },
+  {
+    version: 'Version 3.4',
+    date: 'December 12, 2026',
+    title: 'Campaigns, Passport & Multiplayer Modes',
+    items: [
+      'Added My Cubio Passport progress and stats showcase',
+      'Added Zubio World solo and twin co-op ordered campaign stages',
+      'Added Cubio PaperWhite (100 levels), Cubio New World (50 levels), and Cubio Retro (25 levels)',
+      'Added Project Stitch endless stitched courses, 2D Cloud Survival & Mods, Wi-Fi/Online Party Rooms, Split-Screen, Mashups, and CubioShare Wi-Fi drops',
+    ],
+  },
+  {
+    version: 'Version 3.3',
+    date: 'December 10, 2026',
+    title: 'Studio Suite, Social, Pets & Glass Interface',
+    items: [
+      'Added Plugins Hub & Visual Plugin Design Studio with block coding and JS preview',
+      'Added Sound Editor custom tracks and SFX integration for maps',
+      'Added Chat & Group Messenger, Forums, Feedback, Monitor, Page Views analytics, Data Fetcher, and /embed portal',
+      'Added Pets, Hatchery Eggs, Pet Market, Leaderboards, and Real Liquid Glass / frosted glass appearance settings',
+    ],
+  },
+  {
+    version: 'Version 3.2',
+    date: 'November 2026',
+    title: 'Worlds, Cosmic & Interactive Mechanics',
+    items: [
+      'Added Cosmic theme, Black Holes, Dragon Eggs, Star Coins, Pushable Crates, Fog Zones, Gravity Pipes, and Trapdoors',
+      'Added World Builder, World Play timelines, Map Collaboration, and AI-assisted Map, World, and Plugin creation',
+    ],
+  },
+  {
+    version: 'Version 3.0',
+    date: 'November 2026',
+    title: 'Addon Studio & Accounts',
+    items: [
+      'Added Add-on Studio for custom blocks and visual packs',
+      'Added Password Security, NovaID authentication, and Public Profiles',
+      'Added Christmas Add-on: hats, snowmen, presents, festive theme, and seasonal Home screen',
+    ],
+  },
+  {
+    version: 'Version 2.0',
+    date: 'October 2026',
+    title: 'Addons, Audio & Enemies',
+    items: [
+      'Added Add-ons support alongside Halloween and Thanksgiving packs',
+      'Added built-in Music Tracks, Moving Platforms, Bosses, Portals, and Gravity Flips',
+    ],
+  },
+  {
+    version: 'Version 1.0',
+    date: 'September 2026',
+    title: 'Initial Release',
+    items: [
+      'Launched Cubio base platformer engine, Play Mode, Avatar Customizer, Map Editor, Explore Community Maps, and World Records',
+    ],
+  },
+];
+
 export const VersionLogModal: React.FC<VersionLogModalProps> = ({ onClose }) => {
   return (
     <FullScreenGlassShell
-      title="Version Log"
-      subtitle="Release history and updates"
+      title="Version History"
+      subtitle="Chronological log of all additions and when they were released"
       icon={<History className="w-5 h-5 text-indigo-600 dark:text-indigo-300" />}
       onBack={onClose}
       backLabel="Back to Home"
       maxWidthClass="max-w-3xl"
     >
       <div className="flex flex-col gap-4">
-        {/* Version 3.0 (Current) */}
-        <div className="p-6 rounded-3xl backdrop-blur-2xl bg-white/65 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 shadow-xl">
-          <div className="flex items-center justify-between mb-3">
-            <div className="flex items-center gap-2.5">
-              <span className="text-base font-black text-indigo-700 dark:text-indigo-300">Version 3.0</span>
-              <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-400/40 text-[10px] font-black uppercase tracking-wider">
-                Current
+        {VERSION_HISTORY.map((entry) => (
+          <div
+            key={entry.version}
+            className="p-5 sm:p-6 rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/65 dark:border-white/20 shadow-lg space-y-3"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <span className="text-base font-black text-slate-900 dark:text-white">
+                  {entry.version}
+                </span>
+                <span className="text-xs font-bold text-slate-700 dark:text-slate-200">
+                  {entry.title}
+                </span>
+                {entry.current && (
+                  <span className="px-2.5 py-0.5 rounded-xl backdrop-blur-xl bg-emerald-500/20 text-emerald-800 dark:text-emerald-200 border border-emerald-400/45 text-[10px] font-black uppercase tracking-wider">
+                    Current
+                  </span>
+                )}
+              </div>
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/[0.08] border border-white/55 dark:border-white/15 text-[11px] font-bold text-slate-700 dark:text-slate-200">
+                <Calendar className="w-3.5 h-3.5 opacity-75" />
+                <span>{entry.date}</span>
               </span>
             </div>
-            <Sparkles className="w-4 h-4 text-indigo-500 dark:text-indigo-300" />
-          </div>
-          <ul className="text-sm text-slate-700 dark:text-slate-200 space-y-2 font-medium pl-1">
-            <li className="flex items-start gap-2.5">
-              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0 mt-0.5" />
-              <span>Added Addon Studio</span>
-            </li>
-            <li className="flex items-start gap-2.5">
-              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0 mt-0.5" />
-              <span>Added Password Security</span>
-            </li>
-            <li className="flex items-start gap-2.5">
-              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0 mt-0.5" />
-              <span>Public Profiles</span>
-            </li>
-            <li className="flex items-start gap-2.5">
-              <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0 mt-0.5" />
-              <span>Christmas Addon: Hats, Snowmen, Presents, Theme, and Home Screen</span>
-            </li>
-          </ul>
-        </div>
 
-        {/* Version 2.0 */}
-        <div className="p-6 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-base font-black text-slate-800 dark:text-white">Version 2.0</span>
-            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">October Update</span>
+            <ul className="text-sm text-slate-800 dark:text-slate-100 space-y-2 font-medium pl-1">
+              {entry.items.map((item) => (
+                <li key={item} className="flex items-start gap-2.5">
+                  <Check className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0 mt-0.5" />
+                  <span>{item}</span>
+                </li>
+              ))}
+            </ul>
           </div>
-          <ul className="text-sm text-slate-700 dark:text-slate-200 space-y-2 font-medium pl-1">
-            <li className="flex items-start gap-2.5">
-              <Check className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
-              <span>Added Addons and Halloween Addon</span>
-            </li>
-          </ul>
-        </div>
-
-        {/* Version 1.0 */}
-        <div className="p-6 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg">
-          <div className="flex items-center justify-between mb-3">
-            <span className="text-base font-black text-slate-800 dark:text-white">Version 1.0</span>
-            <span className="text-xs font-bold text-slate-500 dark:text-slate-400">Initial Release</span>
-          </div>
-          <ul className="text-sm text-slate-700 dark:text-slate-200 space-y-2 font-medium pl-1">
-            <li className="flex items-start gap-2.5">
-              <Check className="w-4 h-4 text-slate-500 dark:text-slate-400 shrink-0 mt-0.5" />
-              <span>Base game and Map Editor</span>
-            </li>
-          </ul>
-        </div>
+        ))}
       </div>
     </FullScreenGlassShell>
   );

@@ -25,10 +25,14 @@ import { getStoredAuthSession, resolveAccountRecord } from './authService';
  * hides the admin tools but cannot, by itself, stop a determined person who talks to
  * Firestore directly. See the README notes delivered with this update for the hardening path.
  */
+const ADMIN_USERNAMES = new Set(['cubio', 'adrian_']);
+
 export function isCubioAdmin(): boolean {
   const session = getStoredAuthSession();
   return Boolean(
-    session && session.authenticated && session.username.trim().toLowerCase() === 'cubio'
+    session &&
+      session.authenticated &&
+      ADMIN_USERNAMES.has(session.username.trim().toLowerCase())
   );
 }
 
@@ -97,9 +101,11 @@ export async function sendWarning(params: {
   message: string;
   severity: WarningSeverity;
 }): Promise<void> {
-  if (!isCubioAdmin()) throw new Error('Only Cubio can send warnings.');
+  if (!isCubioAdmin()) throw new Error('Only Cubio or Adrian_ can send warnings.');
   const message = params.message.trim().slice(0, 500);
   if (!message) throw new Error('Write a message first.');
+  const session = getStoredAuthSession();
+  const senderName = session?.username?.trim() || 'Cubio';
   const target =
     params.target === 'all'
       ? 'all'
@@ -114,7 +120,7 @@ export async function sendWarning(params: {
     message,
     severity: params.severity,
     createdAt: new Date().toISOString(),
-    from: 'Cubio',
+    from: senderName,
   };
   await setDoc(doc(db, 'device_warnings', id), warning);
 }
@@ -288,24 +294,24 @@ export function formatBytes(n: number): string {
 // ---------------------------------------------------------------- admin edit / transfer (no passwords)
 
 export async function adminReadDoc(col: string, id: string): Promise<Record<string, unknown> | null> {
-  if (!isCubioAdmin()) throw new Error('Only Cubio can do this.');
+  if (!isCubioAdmin()) throw new Error('Only Cubio or Adrian_ can do this.');
   const snap = await getDoc(doc(db, col, id));
   return snap.exists() ? (snap.data() as Record<string, unknown>) : null;
 }
 
 export async function adminWriteDoc(col: string, id: string, data: Record<string, unknown>): Promise<void> {
-  if (!isCubioAdmin()) throw new Error('Only Cubio can do this.');
+  if (!isCubioAdmin()) throw new Error('Only Cubio or Adrian_ can do this.');
   await setDoc(doc(db, col, id), data);
 }
 
 export async function adminDeleteDoc(col: string, id: string): Promise<void> {
-  if (!isCubioAdmin()) throw new Error('Only Cubio can do this.');
+  if (!isCubioAdmin()) throw new Error('Only Cubio or Adrian_ can do this.');
   await deleteDoc(doc(db, col, id));
 }
 
 /** Move a map to another player. Unlike the player-facing transfer, no ownership/password check. */
 export async function adminTransferMap(mapId: string, newOwnerName: string): Promise<string> {
-  if (!isCubioAdmin()) throw new Error('Only Cubio can do this.');
+  if (!isCubioAdmin()) throw new Error('Only Cubio or Adrian_ can do this.');
   const target = await resolveAccountRecord(newOwnerName);
   if (!target) throw new Error(`No account named "${newOwnerName}".`);
   const newId = String(target.data.profileId || target.id);
@@ -327,7 +333,7 @@ export async function adminTransferMap(mapId: string, newOwnerName: string): Pro
 
 /** Move a world to another player without ownership/password checks. */
 export async function adminTransferWorld(worldId: string, newOwnerName: string): Promise<string> {
-  if (!isCubioAdmin()) throw new Error('Only Cubio can do this.');
+  if (!isCubioAdmin()) throw new Error('Only Cubio or Adrian_ can do this.');
   const target = await resolveAccountRecord(newOwnerName);
   if (!target) throw new Error(`No account named "${newOwnerName}".`);
   const newId = String(target.data.profileId || target.id);
