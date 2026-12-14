@@ -35,6 +35,37 @@ export interface AiProviderInfo {
   configured: boolean;
 }
 
+export interface GameAiTrainingStats {
+  modelName: string;
+  engineType: 'in-house';
+  trainedSources: ['maps', 'users', 'storage'];
+  totalMapsCount: number;
+  cloudMapsCount: number;
+  localStorageMapsCount: number;
+  verifiedMapsCount: number;
+  humanVerifiedCount: number;
+  usersAnalyzedCount: number;
+  publicUsersCount: number;
+  totalUserClears: number;
+  totalUserMapsCreated: number;
+  localWorldsCount: number;
+  localAddonsCount: number;
+  localPluginsCount: number;
+  storageKeysCount: number;
+  storageBytes: number;
+  motifsLearnedCount: number;
+  transitionsLearnedCount: number;
+  avgElementCount: number;
+  avgSpanPx: number;
+  checkpointRatePct: number;
+  themeCounts: Record<string, number>;
+  topElements: Array<{ type: string; count: number }>;
+  sampleMapTitles: string[];
+  preferredThemes: string[];
+  preferredDifficulty: string;
+  updatedAt: string;
+}
+
 export interface GameAiQuotaStatus {
   provider: AiProviderId;
   providerLabel: string;
@@ -59,6 +90,7 @@ export interface GameAiQuotaStatus {
   lastErrorMessage: string | null;
   lastLatencyMs: number | null;
   lastCheckedAt: string;
+  trainingStats?: GameAiTrainingStats | null;
   providers?: Record<AiProviderId, AiProviderInfo>;
 }
 
@@ -102,24 +134,175 @@ async function parseAiResponsePayload(res: Response): Promise<Record<string, any
 }
 
 export function getSavedAiProvider(): AiProviderId {
-  try {
-    const raw = localStorage.getItem(PROVIDER_STORAGE_KEY);
-    if (raw === 'groq' || raw === 'chatgpt' || raw === 'gameai') {
-      return raw;
-    }
-  } catch {}
   return 'gameai';
 }
 
-export function saveAiProvider(provider: AiProviderId): void {
+export function saveAiProvider(_provider: AiProviderId): void {
   try {
-    localStorage.setItem(PROVIDER_STORAGE_KEY, provider);
+    localStorage.setItem(PROVIDER_STORAGE_KEY, 'gameai');
   } catch {}
 }
 
 export function resetAiProvider(): AiProviderId {
   saveAiProvider('gameai');
   return 'gameai';
+}
+
+export function collectStorageTrainingContext(): Record<string, any> {
+  const context: Record<string, any> = {
+    localMapsCount: 0,
+    localMaps: [],
+    localWorldsCount: 0,
+    localWorldThemes: [],
+    localAddonsCount: 0,
+    localPluginsCount: 0,
+    installedPluginsCount: 0,
+    preferredDifficulty: 'Normal',
+    preferredLength: 'medium',
+    preferredThemes: [],
+    preferredStyles: [],
+    storageKeysCount: 0,
+    storageBytes: 0,
+  };
+
+  try {
+    if (typeof localStorage === 'undefined') return context;
+    context.storageKeysCount = localStorage.length;
+    let totalBytes = 0;
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k) continue;
+      const v = localStorage.getItem(k) || '';
+      totalBytes += (k.length + v.length) * 2;
+    }
+    context.storageBytes = totalBytes;
+
+    // 1. Local Maps stored in browser storage
+    const rawMaps = localStorage.getItem('cag_local_saved_maps');
+    if (rawMaps) {
+      const parsed = JSON.parse(rawMaps);
+      if (Array.isArray(parsed)) {
+        context.localMapsCount = parsed.length;
+        context.localMaps = parsed.slice(0, 14).map((m: any) => ({
+          id: typeof m?.id === 'string' ? m.id : undefined,
+          title: typeof m?.title === 'string' ? m.title.slice(0, 50) : 'Local Map',
+          theme: typeof m?.theme === 'string' ? m.theme.slice(0, 32) : 'Grassland',
+          difficulty: typeof m?.difficulty === 'string' ? m.difficulty : 'Normal',
+          gameMode: typeof m?.gameMode === 'string' ? m.gameMode : 'classic',
+          elements: Array.isArray(m?.elements)
+            ? m.elements.slice(0, 100).map((e: any) => ({
+                type: String(e?.type || ''),
+                x: Math.round(Number(e?.x || 0)),
+                y: Math.round(Number(e?.y || 0)),
+                width: Math.round(Number(e?.width || 32)),
+                height: Math.round(Number(e?.height || 32)),
+                ...(e?.spikeDir ? { spikeDir: e.spikeDir } : {}),
+                ...(e?.portalChannel ? { portalChannel: e.portalChannel } : {}),
+                ...(e?.moveAxis ? { moveAxis: e.moveAxis } : {}),
+                ...(e?.moveRange ? { moveRange: e.moveRange } : {}),
+                ...(e?.keyColor ? { keyColor: e.keyColor } : {}),
+              }))
+            : [],
+        }));
+      }
+    }
+
+    // 2. Local Worlds stored in browser storage
+    const rawWorlds = localStorage.getItem('cag_local_worlds');
+    if (rawWorlds) {
+      const parsed = JSON.parse(rawWorlds);
+      if (Array.isArray(parsed)) {
+        context.localWorldsCount = parsed.length;
+        const themeSet = new Set<string>();
+        parsed.forEach((w: any) => {
+          if (typeof w?.theme === 'string' && w.theme.trim()) {
+            themeSet.add(w.theme.trim());
+          }
+        });
+        context.localWorldThemes = Array.from(themeSet).slice(0, 10);
+      }
+    }
+
+    // 3. Add-ons & Plugins stored in browser storage
+    const rawAddons = localStorage.getItem('cag_installed_addons_data');
+    if (rawAddons) {
+      const parsed = JSON.parse(rawAddons);
+      if (Array.isArray(parsed)) context.localAddonsCount = parsed.length;
+    }
+    const rawLocalPlugins = localStorage.getItem('cag_local_plugins_data');
+    if (rawLocalPlugins) {
+      const parsed = JSON.parse(rawLocalPlugins);
+      if (Array.isArray(parsed)) context.localPluginsCount = parsed.length;
+    }
+    const rawInstalledPlugins = localStorage.getItem('cag_installed_plugins_data');
+    if (rawInstalledPlugins) {
+      const parsed = JSON.parse(rawInstalledPlugins);
+      if (Array.isArray(parsed)) context.installedPluginsCount = parsed.length;
+    }
+
+    // 4. Player preferences from local My Feed storage (strictly non-secret preference scores)
+    for (let i = 0; i < localStorage.length; i++) {
+      const k = localStorage.key(i);
+      if (!k || !k.startsWith('cag_my_feed_state_v1_')) continue;
+      const rawFeed = localStorage.getItem(k);
+      if (!rawFeed) continue;
+      const feed = JSON.parse(rawFeed);
+      if (feed && typeof feed === 'object') {
+        if (feed.difficultyScores && typeof feed.difficultyScores === 'object') {
+          const topDiff = Object.entries(feed.difficultyScores).sort(
+            (a: any, b: any) => Number(b[1] || 0) - Number(a[1] || 0)
+          )[0];
+          if (topDiff && Number(topDiff[1]) > 0) {
+            context.preferredDifficulty = String(topDiff[0]);
+          }
+        }
+        if (feed.lengthScores && typeof feed.lengthScores === 'object') {
+          const topLen = Object.entries(feed.lengthScores).sort(
+            (a: any, b: any) => Number(b[1] || 0) - Number(a[1] || 0)
+          )[0];
+          if (topLen && Number(topLen[1]) > 0) {
+            context.preferredLength = String(topLen[0]);
+          }
+        }
+        if (feed.themeScores && typeof feed.themeScores === 'object') {
+          context.preferredThemes = Object.entries(feed.themeScores)
+            .filter((e: any) => Number(e[1] || 0) > 0)
+            .sort((a: any, b: any) => Number(b[1] || 0) - Number(a[1] || 0))
+            .slice(0, 6)
+            .map((e: any) => String(e[0]));
+        }
+        if (feed.styleScores && typeof feed.styleScores === 'object') {
+          context.preferredStyles = Object.entries(feed.styleScores)
+            .filter((e: any) => Number(e[1] || 0) > 0)
+            .sort((a: any, b: any) => Number(b[1] || 0) - Number(a[1] || 0))
+            .slice(0, 4)
+            .map((e: any) => String(e[0]));
+        }
+        break;
+      }
+    }
+  } catch {}
+
+  return context;
+}
+
+export async function fetchGameAiTrainingStats(
+  refresh = false
+): Promise<GameAiTrainingStats | null> {
+  try {
+    const res = await fetch(getAiApiUrl('/api/cubio-ai/training-stats'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        refresh,
+        storageContext: collectStorageTrainingContext(),
+      }),
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as GameAiTrainingStats;
+  } catch {
+    return null;
+  }
 }
 
 export async function fetchGameAiQuotaStatus(
@@ -204,6 +387,7 @@ export async function generateMapWithGameAi(
       selectedAddons: addonPayload,
       allowCustomProps: Boolean(allowCustomProps),
       ...(customTheme ? { customTheme } : {}),
+      storageContext: collectStorageTrainingContext(),
     }),
   });
 
@@ -455,6 +639,7 @@ export async function modifyMapWithGameAi(
       selectedAddons: addonPayload,
       allowCustomProps: Boolean(allowCustomProps),
       existingMap: existingMapPayload,
+      storageContext: collectStorageTrainingContext(),
     }),
   });
 
@@ -751,6 +936,7 @@ export async function generatePluginWithGameAi(
     body: JSON.stringify({
       provider: getSavedAiProvider(),
       prompt: trimmed,
+      storageContext: collectStorageTrainingContext(),
     }),
   });
 

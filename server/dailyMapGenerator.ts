@@ -61,7 +61,7 @@ export interface DailyMapRecordMeta {
   mechanicId: string;
   mechanicName: string;
   twist: string;
-  source: 'gemini' | 'corpus-fallback';
+  source: 'inhouse' | 'gemini' | 'corpus-fallback';
   generatedAt: string;
 }
 
@@ -82,7 +82,7 @@ export interface DailyMapGeneratorDeps {
     prompt: string
   ) => { promptSection: string; referenceTitles: string[] };
   requestLevelFromProvider: (
-    provider: 'gameai' | 'groq' | 'chatgpt',
+    provider: 'gameai',
     prompt: string,
     requestedTheme: string,
     requestedDifficulty: string,
@@ -986,7 +986,7 @@ export async function ensureDailyMapForDay(
               mechanicId: String(dData.mechanicId || ''),
               mechanicName: hydratedMap.dailyMechanic || 'Daily Challenge',
               twist: hydratedMap.dailyTwist || '',
-              source: dData.source === 'gemini' ? 'gemini' : 'corpus-fallback',
+              source: dData.source === 'inhouse' ? 'inhouse' : dData.source === 'gemini' ? 'gemini' : 'corpus-fallback',
               generatedAt: String(dData.generatedAt || hydratedMap.createdAt),
             };
             return { dayKey: safeDayKey, title, map: hydratedMap, meta };
@@ -1012,7 +1012,7 @@ export async function ensureDailyMapForDay(
     const recipe = selectDailyRecipe(safeDayKey, prevMeta);
     const title = formatDailyOrdinalTitle(safeDayKey);
 
-    // 3. Train off real player-made maps in Firestore + ai_training lessons
+    // 3. Train off real player-made Maps, Users, and Storage via the in-house model
     const corpus = await deps.loadCommunityCorpus(true);
     const training = deps.selectCommunityTrainingExamples(
       corpus,
@@ -1022,7 +1022,7 @@ export async function ensureDailyMapForDay(
     );
 
     let finalMapData: any = null;
-    let source: 'gemini' | 'corpus-fallback' = 'corpus-fallback';
+    let source: 'inhouse' | 'gemini' | 'corpus-fallback' = 'corpus-fallback';
 
     if (deps.isAiConfigured()) {
       try {
@@ -1118,11 +1118,11 @@ export async function ensureDailyMapForDay(
             gameMode: 'classic',
             elements: strictElements,
           };
-          source = 'gemini';
+          source = 'inhouse';
         }
       } catch (aiErr: any) {
         console.warn(
-          `[daily-map] Gemini generation fallback for ${safeDayKey}:`,
+          `[daily-map] In-house generation fallback for ${safeDayKey}:`,
           aiErr?.message || aiErr
         );
       }
@@ -1242,7 +1242,7 @@ export async function listDailyMapHistory(
       mechanicId: String(data.mechanicId || ''),
       mechanicName: String(data.mechanicName || 'Daily Challenge'),
       twist: String(data.twist || ''),
-      source: data.source === 'gemini' ? 'gemini' : 'corpus-fallback',
+      source: data.source === 'inhouse' ? 'inhouse' : data.source === 'gemini' ? 'gemini' : 'corpus-fallback',
       generatedAt: String(data.generatedAt || ''),
     });
   });

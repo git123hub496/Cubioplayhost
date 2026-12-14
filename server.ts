@@ -6,7 +6,16 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { WebSocketServer, WebSocket } from 'ws';
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import {
+  type CorpusMapInput,
+  type CorpusUserSummary,
+  type StorageTrainingContext,
+  type TrainedCorpusModel,
+  generateInHouseMap,
+  generateInHousePlugin,
+  normalizeStorageTrainingContext,
+  trainInHouseModel,
+} from './server/inHouseAi.ts';
 import { initializeApp, getApps, getApp } from 'firebase/app';
 import {
   getFirestore,
@@ -422,7 +431,7 @@ interface GeneratedElementRaw {
   emitterHiddenInPlay?: boolean;
 }
 
-type AiProviderId = 'gameai' | 'groq' | 'chatgpt';
+type AiProviderId = 'gameai';
 
 const PROVIDER_CONFIG: Record<
   AiProviderId,
@@ -439,84 +448,20 @@ const PROVIDER_CONFIG: Record<
   gameai: {
     id: 'gameai',
     label: 'CUBIO.AI',
-    model: 'gemini-4-hydrogen',
-    secretName: 'GEMINI_API_KEY',
-    rpmLimit: 15,
-    rpdLimit: 1500,
-    tpmLimit: 250000,
-  },
-  groq: {
-    id: 'groq',
-    label: 'Groq',
-    model: 'openai/gpt-oss-120b',
-    secretName: 'GROQ_API_KEY',
-    rpmLimit: 30,
-    rpdLimit: 1000,
-    tpmLimit: 12000,
-  },
-  chatgpt: {
-    id: 'chatgpt',
-    label: 'ChatGPT',
-    model: 'gpt-4o-mini',
-    secretName: 'OPENAI_API_KEY',
-    rpmLimit: 60,
-    rpdLimit: 1500,
-    tpmLimit: 200000,
+    model: 'cubio-inhouse-v1',
+    secretName: 'IN_HOUSE_CORPUS',
+    rpmLimit: 120,
+    rpdLimit: 10000,
+    tpmLimit: 1000000,
   },
 };
 
-function normalizeProviderId(raw: any): AiProviderId {
-  const s = String(raw || '').toLowerCase().trim();
-  if (s === 'groq') return 'groq';
-  if (s === 'chatgpt' || s === 'openai') return 'chatgpt';
-  if (s === 'cubioai' || s === 'cubio.ai' || s === 'gameai' || s === 'game.ai') return 'gameai';
+function normalizeProviderId(_raw: any): AiProviderId {
   return 'gameai';
 }
 
-function getProviderApiKey(provider: AiProviderId): string {
-  if (provider === 'groq') return (process.env.GROQ_API_KEY || '').trim();
-  if (provider === 'chatgpt') return (process.env.OPENAI_API_KEY || '').trim();
-  return (process.env.GEMINI_API_KEY || '').trim();
-}
-
-function isProviderConfigured(provider: AiProviderId): boolean {
-  return Boolean(getProviderApiKey(provider));
-}
-
-function getAiClient(): GoogleGenAI {
-  const apiKey = getProviderApiKey('gameai');
-  if (!apiKey) {
-    throw new Error(
-      'GEMINI_API_KEY is not configured. Please check your Secrets configuration.'
-    );
-  }
-  return new GoogleGenAI({
-    apiKey,
-    httpOptions: {
-      headers: {
-        'User-Agent': 'aistudio-build',
-      },
-    },
-  });
-}
-
-function extractJsonObjectFromText(rawText: string): any {
-  const trimmed = String(rawText || '').trim();
-  if (!trimmed) {
-    throw new Error('AI provider returned an empty response.');
-  }
-  const fenced = trimmed.match(/```(?:json)?\s*([\s\S]*?)```/i);
-  const candidate = fenced ? fenced[1].trim() : trimmed;
-  try {
-    return JSON.parse(candidate);
-  } catch {
-    const start = candidate.indexOf('{');
-    const end = candidate.lastIndexOf('}');
-    if (start >= 0 && end > start) {
-      return JSON.parse(candidate.slice(start, end + 1));
-    }
-    throw new Error('AI provider returned invalid JSON layout data.');
-  }
+function isProviderConfigured(_provider: AiProviderId): boolean {
+  return true;
 }
 
 function snapToGrid(val: number, grid = 16): number {
@@ -564,59 +509,17 @@ function buildAllowedTypeEnum(
   return Array.from(allowed);
 }
 
-interface CommunityMapRecord {
-  id: string;
-  title: string;
-  description: string;
-  theme: string;
-  difficulty: string;
-  verified: boolean;
-  isAiGenerated: boolean;
-  playCount: number;
-  clearCount: number;
-  likesCount: number;
-  createdAt: string;
-  elements: Array<Record<string, any>>;
-  span: number;
-}
-
-interface CommunityTrainingLessonRecord {
-  id: string;
-  authorName: string;
-  summary: string;
-  compiledPlaybook: string;
-  upvotes: number;
-  createdAt: string;
-}
-
-interface TrainingStatsSummary {
-  totalMapsCount: number;
-  verifiedMapsCount: number;
-  humanVerifiedCount: number;
-  communityLessonsCount: number;
-  avgElementCount: number;
-  avgSpanPx: number;
-  checkpointRatePct: number;
-  themeCounts: Record<string, number>;
-  topElements: Array<{ type: string; count: number }>;
-  sampleMapTitles: string[];
-  updatedAt: string;
-}
-
-interface CommunityCorpusCache {
-  maps: CommunityMapRecord[];
-  lessons: CommunityTrainingLessonRecord[];
-  stats: TrainingStatsSummary;
+interface CloudCorpusRawCache {
+  maps: CorpusMapInput[];
+  users: CorpusUserSummary;
   fetchedAt: number;
 }
 
-interface CorpusCacheHolder {
-  cache: CommunityCorpusCache | null;
-}
-
 const CORPUS_CACHE_TTL_MS = 90_000;
-let corpusCache: CommunityCorpusCache | null = null;
-let corpusInFlight: Promise<CommunityCorpusCache> | null = null;
+let cloudCorpusCache: CloudCorpusRawCache | null = null;
+let cloudCorpusInFlight: Promise<CloudCorpusRawCache> | null = null;
+let lastKnownStorageContext: StorageTrainingContext = normalizeStorageTrainingContext(null);
+let lastTrainedModel: TrainedCorpusModel | null = null;
 
 interface QuotaTrackerState {
   dayKey: string;
@@ -658,8 +561,6 @@ function createInitialTracker(provider: AiProviderId): QuotaTrackerState {
 
 const quotaTrackers: Record<AiProviderId, QuotaTrackerState> = {
   gameai: createInitialTracker('gameai'),
-  groq: createInitialTracker('groq'),
-  chatgpt: createInitialTracker('chatgpt'),
 };
 
 function pruneQuotaWindows(provider: AiProviderId) {
@@ -776,7 +677,7 @@ function getQuotaSnapshot(provider: AiProviderId = 'gameai') {
     provider: cfg.id,
     providerLabel: cfg.label,
     secretName: cfg.secretName,
-    configured: hasKey,
+    configured: true,
     model: cfg.model,
     status: tracker.status,
     rpmUsed,
@@ -802,21 +703,7 @@ function getQuotaSnapshot(provider: AiProviderId = 'gameai') {
         label: PROVIDER_CONFIG.gameai.label,
         model: PROVIDER_CONFIG.gameai.model,
         secretName: PROVIDER_CONFIG.gameai.secretName,
-        configured: isProviderConfigured('gameai'),
-      },
-      groq: {
-        id: 'groq',
-        label: PROVIDER_CONFIG.groq.label,
-        model: PROVIDER_CONFIG.groq.model,
-        secretName: PROVIDER_CONFIG.groq.secretName,
-        configured: isProviderConfigured('groq'),
-      },
-      chatgpt: {
-        id: 'chatgpt',
-        label: PROVIDER_CONFIG.chatgpt.label,
-        model: PROVIDER_CONFIG.chatgpt.model,
-        secretName: PROVIDER_CONFIG.chatgpt.secretName,
-        configured: isProviderConfigured('chatgpt'),
+        configured: true,
       },
     },
   };
@@ -904,95 +791,29 @@ function normalizeTrainingElements(rawElements: any[]): Array<Record<string, any
   return out;
 }
 
-function summarizeMapBlueprint(map: CommunityMapRecord): string {
-  // Keep a compact structural skeleton (terrain, dynamic platforms, portals, gravityflip, hazards, springs, checkpoints, enemies, goal, sample coins)
-  const priorityOrder = new Set([
-    'spawn',
-    'flag',
-    'coinvault',
-    'checkpoint',
-    'grass',
-    'ground',
-    'metal',
-    'brick',
-    'wood',
-    'stone',
-    'girder',
-    'scaffold',
-    'pillar',
-    'particleemitter',
-    'ice',
-    'water',
-    'platform',
-    'movingplatform',
-    'fallingplatform',
-    'crumble',
-    'lava',
-    'sawblade',
-    'spring',
-    'bouncewall',
-    'boostpad',
-    'portal',
-    'gravityflip',
-    'key',
-    'lockeddoor',
-    'chaser',
-    'hopper',
-    'flyer',
-    'turret',
-    'spikeball',
-    'spike',
-    'snowman',
-    'christmastree',
-    'candycane',
-    'pumpkin',
-    'jackolantern',
-    'turkey',
-    'haybale',
-  ]);
-  const structural = map.elements.filter((e) => priorityOrder.has(e.type));
-  const coins = map.elements
-    .filter((e) => e.type === 'coin' || e.type === 'present' || e.type === 'pumpkinpie')
-    .slice(0, 5);
-  const selected = [...structural.slice(0, 22), ...coins];
-
-  return JSON.stringify({
-    title: censorMapTitleForDisplay(stripEmojis(map.title), 'Community Map') || 'Community Map',
-    theme: map.theme,
-    difficulty: map.difficulty,
-    totalElements: map.elements.length,
-    spanPx: map.span,
-    sampleLayout: selected,
-  });
-}
-
-async function loadCommunityCorpus(forceRefresh = false): Promise<CommunityCorpusCache> {
+async function loadCloudMapsAndUsers(forceRefresh = false): Promise<CloudCorpusRawCache> {
   const now = Date.now();
   if (
     !forceRefresh &&
-    corpusCache &&
-    now - corpusCache.fetchedAt < CORPUS_CACHE_TTL_MS
+    cloudCorpusCache &&
+    now - cloudCorpusCache.fetchedAt < CORPUS_CACHE_TTL_MS
   ) {
-    return corpusCache;
+    return cloudCorpusCache;
   }
-  if (corpusInFlight) return corpusInFlight;
+  if (cloudCorpusInFlight) return cloudCorpusInFlight;
 
-  corpusInFlight = (async () => {
+  cloudCorpusInFlight = (async () => {
     try {
       const db = getServerFirestoreDb();
-      const snap = await getDocs(collection(db, 'maps'));
-      const maps: CommunityMapRecord[] = [];
+      // Train strictly off Maps and Users (profiles + non-secret accounts metadata), never unrelated collections
+      const [mapsSnap, profilesSnap, accountsSnap] = await Promise.all([
+        getDocs(query(collection(db, 'maps'), limit(250))),
+        getDocs(query(collection(db, 'profiles'), limit(250))).catch(() => null),
+        getDocs(query(collection(db, 'accounts'), limit(250))).catch(() => null),
+      ]);
 
-      const themeCounts: Record<string, number> = {};
-      const elementFreq = new Map<string, number>();
-      let verifiedMapsCount = 0;
-      let humanVerifiedCount = 0;
-      let elementCountSum = 0;
-      let spanSum = 0;
-      let spanCount = 0;
-      let checkpointMaps = 0;
-
-      snap.forEach((docSnap) => {
+      const maps: CorpusMapInput[] = [];
+      mapsSnap.forEach((docSnap) => {
         const data = docSnap.data() || {};
         let rawEls: any[] = [];
         try {
@@ -1000,37 +821,12 @@ async function loadCommunityCorpus(forceRefresh = false): Promise<CommunityCorpu
         } catch {
           rawEls = [];
         }
-        const elements = normalizeTrainingElements(
-          Array.isArray(rawEls) ? rawEls : []
-        );
+        const elements = normalizeTrainingElements(Array.isArray(rawEls) ? rawEls : []);
         if (elements.length < 3) return;
 
         const spawn = elements.find((e) => e.type === 'spawn');
-        const flag = elements.find((e) => e.type === 'flag');
-        const span =
-          spawn && flag ? Math.round(flag.x - spawn.x) : 0;
-
-        const theme = String(data.theme || 'Grassland');
-        const verified = Boolean(data.verified);
-        const isAiGenerated = Boolean(data.isAiGenerated);
-
-        themeCounts[theme] = (themeCounts[theme] || 0) + 1;
-        if (verified) verifiedMapsCount++;
-        if (verified && !isAiGenerated) {
-          humanVerifiedCount++;
-          elementCountSum += elements.length;
-          if (span > 100 && span < 6000) {
-            spanSum += span;
-            spanCount++;
-          }
-          if (elements.some((e) => e.type === 'checkpoint')) {
-            checkpointMaps++;
-          }
-        }
-
-        for (const e of elements) {
-          elementFreq.set(e.type, (elementFreq.get(e.type) || 0) + 1);
-        }
+        const flag = elements.find((e) => e.type === 'flag' || e.type === 'coinvault');
+        const span = spawn && flag ? Math.abs(Math.round(flag.x - spawn.x)) : 0;
 
         maps.push({
           id: docSnap.id,
@@ -1038,128 +834,127 @@ async function loadCommunityCorpus(forceRefresh = false): Promise<CommunityCorpu
             censorMapTitleForDisplay(stripEmojis(String(data.title || 'Untitled Map')), 'Community Map') ||
             'Community Map',
           description: stripEmojis(String(data.description || '')),
-          theme,
+          theme: String(data.theme || 'Grassland'),
           difficulty: String(data.difficulty || 'Normal'),
-          verified,
-          isAiGenerated,
+          gameMode: String(data.gameMode || 'classic'),
+          verified: Boolean(data.verified),
+          isAiGenerated: Boolean(data.isAiGenerated),
           playCount: Number(data.playCount || 0),
           clearCount: Number(data.clearCount || 0),
           likesCount: Number(data.likesCount || 0),
           createdAt: String(data.createdAt || ''),
           elements,
           span,
+          source: 'cloud',
         });
       });
 
-      const topElements = Array.from(elementFreq.entries())
-        .sort((a, b) => b[1] - a[1])
-        .slice(0, 12)
-        .map(([type, count]) => ({ type, count }));
+      let profilesCount = 0;
+      let publicProfilesCount = 0;
+      let totalClears = 0;
+      let totalMapsCreated = 0;
+      let totalAddonsCreated = 0;
+      let totalPartiesPlayed = 0;
+      const creatorLeaderboard: Array<{ name: string; mapsCreated: number; mapsCleared: number }> = [];
 
-      const topTitles = maps
-        .filter((m) => m.verified && !m.isAiGenerated && m.elements.length >= 12)
-        .sort((a, b) => b.likesCount * 20 + b.playCount - (a.likesCount * 20 + a.playCount))
-        .slice(0, 8)
-        .map((m) => m.title);
-
-      const lessons: CommunityTrainingLessonRecord[] = [];
-      try {
-        const lessonSnap = await getDocs(collection(db, 'ai_training'));
-        lessonSnap.forEach((docSnap) => {
-          const d = docSnap.data() || {};
-          const compiledPlaybook = stripEmojis(String(d.compiledPlaybook || '')).slice(0, 800);
-          const summary = stripEmojis(String(d.summary || '')).slice(0, 200);
-          if (!compiledPlaybook && !summary) return;
-          lessons.push({
-            id: docSnap.id,
-            authorName: stripEmojis(String(d.authorName || 'Player')).slice(0, 32),
-            summary,
-            compiledPlaybook,
-            upvotes: Number(d.upvotes || 0),
-            createdAt: String(d.createdAt || ''),
-          });
+      if (profilesSnap) {
+        profilesSnap.forEach((docSnap) => {
+          const p = docSnap.data() || {};
+          profilesCount++;
+          if (p.isPublic) publicProfilesCount++;
+          const mapsCleared = Math.max(0, Number(p.mapsCleared || 0));
+          const mapsCreated = Math.max(0, Number(p.mapsCreated || 0));
+          const addonsCreated = Math.max(0, Number(p.addonsCreated || 0));
+          const partiesPlayed = Math.max(0, Number(p.partiesPlayed || 0));
+          totalClears += mapsCleared;
+          totalMapsCreated += mapsCreated;
+          totalAddonsCreated += addonsCreated;
+          totalPartiesPlayed += partiesPlayed;
+          const cleanName = stripEmojis(String(p.name || '')).slice(0, 32);
+          if (cleanName && (mapsCreated > 0 || mapsCleared > 0)) {
+            creatorLeaderboard.push({ name: cleanName, mapsCreated, mapsCleared });
+          }
         });
-        lessons.sort(
-          (a, b) =>
-            b.upvotes - a.upvotes ||
-            new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime()
-        );
-      } catch {
-        // Optional collection if none saved yet
       }
 
-      const stats: TrainingStatsSummary = {
-        totalMapsCount: maps.length,
-        verifiedMapsCount,
-        humanVerifiedCount,
-        communityLessonsCount: lessons.length,
-        avgElementCount:
-          humanVerifiedCount > 0
-            ? Math.round(elementCountSum / humanVerifiedCount)
-            : 25,
-        avgSpanPx:
-          spanCount > 0 ? Math.round(spanSum / spanCount) : 1400,
-        checkpointRatePct:
-          humanVerifiedCount > 0
-            ? Math.round((checkpointMaps / humanVerifiedCount) * 100)
-            : 40,
-        themeCounts,
-        topElements,
-        sampleMapTitles: topTitles,
-        updatedAt: new Date().toISOString(),
+      let accountsCount = 0;
+      let publicAccountsCount = 0;
+      if (accountsSnap) {
+        accountsSnap.forEach((docSnap) => {
+          const acc = docSnap.data() || {};
+          // Strictly read public counts/flags only; never read passwordHash or credentials
+          accountsCount++;
+          if (!acc.isLocalAccount && !acc.localAccount) {
+            publicAccountsCount++;
+          }
+        });
+      }
+
+      creatorLeaderboard.sort(
+        (a, b) => b.mapsCreated * 5 + b.mapsCleared - (a.mapsCreated * 5 + a.mapsCleared)
+      );
+
+      const users: CorpusUserSummary = {
+        usersAnalyzed: Math.max(profilesCount, accountsCount),
+        profilesCount,
+        accountsCount,
+        publicUsersCount: Math.max(publicProfilesCount, publicAccountsCount),
+        totalClears,
+        totalMapsCreated,
+        totalAddonsCreated,
+        totalPartiesPlayed,
+        topCreators: creatorLeaderboard.slice(0, 10),
       };
 
-      corpusCache = { maps, lessons, stats, fetchedAt: Date.now() };
-      return corpusCache;
+      cloudCorpusCache = { maps, users, fetchedAt: Date.now() };
+      return cloudCorpusCache;
     } catch (err) {
-      console.warn('[Cubio.ai] Failed to refresh Firestore community training corpus:', err);
-      if (corpusCache) return corpusCache;
+      console.warn('[Cubio.ai] Failed to refresh Firestore Maps & Users corpus:', err);
+      if (cloudCorpusCache) return cloudCorpusCache;
       return {
         maps: [],
-        lessons: [],
-        stats: {
-          totalMapsCount: 0,
-          verifiedMapsCount: 0,
-          humanVerifiedCount: 0,
-          communityLessonsCount: 0,
-          avgElementCount: 25,
-          avgSpanPx: 1400,
-          checkpointRatePct: 40,
-          themeCounts: {},
-          topElements: [],
-          sampleMapTitles: [],
-          updatedAt: new Date().toISOString(),
+        users: {
+          usersAnalyzed: 0,
+          profilesCount: 0,
+          accountsCount: 0,
+          publicUsersCount: 0,
+          totalClears: 0,
+          totalMapsCreated: 0,
+          totalAddonsCreated: 0,
+          totalPartiesPlayed: 0,
+          topCreators: [],
         },
         fetchedAt: Date.now(),
       };
     } finally {
-      corpusInFlight = null;
+      cloudCorpusInFlight = null;
     }
   })();
 
-  return corpusInFlight;
+  return cloudCorpusInFlight;
+}
+
+async function loadCommunityCorpus(
+  forceRefresh = false,
+  storageContextRaw?: any
+): Promise<TrainedCorpusModel> {
+  if (storageContextRaw && typeof storageContextRaw === 'object') {
+    lastKnownStorageContext = normalizeStorageTrainingContext(storageContextRaw);
+  }
+  const cloud = await loadCloudMapsAndUsers(forceRefresh);
+  lastTrainedModel = trainInHouseModel(cloud.maps, cloud.users, lastKnownStorageContext);
+  return lastTrainedModel;
 }
 
 function selectCommunityTrainingExamples(
-  corpus: CommunityCorpusCache,
+  corpus: TrainedCorpusModel,
   requestedTheme: string,
   requestedDifficulty: string,
   prompt: string
 ): { promptSection: string; referenceTitles: string[] } {
-  const { maps, lessons, stats } = corpus;
-  const topCommunityLessons = lessons.slice(0, 6);
-  const communityLessonsText =
-    topCommunityLessons.length > 0
-      ? `\n=== COMMUNITY-TAUGHT CUBIO.AI ARCHITECT LESSONS (${lessons.length} lessons from players) ===\n${topCommunityLessons
-          .map(
-            (l, idx) =>
-              `Lesson ${idx + 1} (by ${l.authorName || 'Player'}): ${l.compiledPlaybook || l.summary}`
-          )
-          .join('\n')}`
-      : '';
-
+  const { maps, stats } = corpus;
   if (maps.length === 0) {
-    return { promptSection: communityLessonsText.trim(), referenceTitles: [] };
+    return { promptSection: '', referenceTitles: [] };
   }
 
   const promptWords = prompt
@@ -1168,298 +963,32 @@ function selectCommunityTrainingExamples(
     .filter((w) => w.length >= 3);
 
   const scored = maps
-    .filter((m) => m.elements.length >= 10 && m.span >= 300)
+    .filter((m) => m.elements.length >= 6)
     .map((m) => {
       let score = 0;
       if (m.verified) score += 6;
       if (!m.isAiGenerated) score += 5;
-      if (m.elements.length >= 14 && m.elements.length <= 120) score += 3;
-      if (m.span >= 700 && m.span <= 3600) score += 3;
+      if (m.source === 'storage') score += 4;
       score += Math.min(6, m.likesCount * 2 + Math.floor(m.playCount / 20));
-      if (
-        requestedTheme !== 'Auto' &&
-        m.theme.toLowerCase() === requestedTheme.toLowerCase()
-      ) {
+      if (requestedTheme !== 'Auto' && m.theme.toLowerCase() === requestedTheme.toLowerCase()) {
         score += 7;
       }
-      if (
-        requestedDifficulty !== 'Auto' &&
-        m.difficulty.toLowerCase() === requestedDifficulty.toLowerCase()
-      ) {
+      if (requestedDifficulty !== 'Auto' && m.difficulty.toLowerCase() === requestedDifficulty.toLowerCase()) {
         score += 2;
       }
       const haystack = `${m.title} ${m.description} ${m.theme}`.toLowerCase();
       for (const word of promptWords) {
         if (haystack.includes(word)) score += 3;
-        if (m.elements.some((e) => e.type.includes(word))) score += 2;
       }
       return { map: m, score };
     })
     .sort((a, b) => b.score - a.score);
 
-  const chosen: CommunityMapRecord[] = [];
-  const usedThemes = new Set<string>();
-  for (const item of scored) {
-    if (chosen.length >= 3) break;
-    // Encourage at least some variety while prioritizing highest relevance
-    if (chosen.length === 2 && usedThemes.has(item.map.theme) && scored.some((s) => !usedThemes.has(s.map.theme) && s.score >= item.score - 4)) {
-      continue;
-    }
-    chosen.push(item.map);
-    usedThemes.add(item.map.theme);
-  }
-
-  const topMechanicsText = stats.topElements
-    .slice(0, 8)
-    .map((t) => `${t.type} (${t.count})`)
-    .join(', ');
-
-  const blueprintLines = chosen
-    .map((m, idx) => `Example ${idx + 1}: ${summarizeMapBlueprint(m)}`)
-    .join('\n');
-
-  const promptSection = `=== LEARNED FROM REAL PLAYER-MADE COMMUNITY MAPS (${stats.totalMapsCount} total maps, ${stats.verifiedMapsCount} verified) ===
-- Real players average ~${stats.avgElementCount} elements and ~${stats.avgSpanPx}px courses; ${stats.checkpointRatePct}% of verified player maps place a mid-level "checkpoint".
-- Most-used community mechanics: ${topMechanicsText}.
-- Proven player design patterns observed across community maps:
-  1. Wide lava pits bridged by staggered "platform" islands with "spring" bounce pads on top.
-  2. Multi-elevation solid "grass"/"ground" stepping blocks with ceiling spikes (spikeDir="down") paired over floor spikes (spikeDir="up") for precision corridors.
-  3. Coin & collectible trails placed directly along jump arcs to guide players between ledges.
-  4. Mid-course "checkpoint" before vertical spring climbs or chaser arenas.
-- Study these top real player-made maps from CubioWorkshop's database (adapt their pacing and variety, do NOT copy coordinates blindly):
-${blueprintLines}${communityLessonsText}`;
-
+  const chosen = scored.slice(0, 3).map((s) => s.map);
   return {
-    promptSection,
+    promptSection: `In-house model (${stats.modelName}) trained on ${stats.totalMapsCount} maps, ${stats.usersAnalyzedCount} users, and ${stats.localStorageMapsCount} local storage maps.`,
     referenceTitles: chosen.map((c) => c.title),
   };
-}
-
-function buildGameAiSystemInstruction(
-  requestedTheme: string,
-  requestedDifficulty: string,
-  requestedGameMode: string,
-  selectedAddons: SelectedAddonInput[],
-  communityTrainingSection: string,
-  allowCustomProps: boolean,
-  allowCustomTheme: boolean,
-  requestedCustomThemeName?: string,
-  customTrainingSection?: string,
-  existingMapSummary?: string
-): string {
-  const addonInstructions: string[] = [];
-
-  for (const addon of selectedAddons) {
-    const isHalloween =
-      addon.id === 'builtin_halloween' || addon.id === 'halloween';
-    const isChristmas =
-      addon.id === 'builtin_christmas' || addon.id === 'christmas';
-    const isThanksgiving =
-      addon.id === 'builtin_thanksgiving' || addon.id === 'thanksgiving';
-
-    if (isHalloween) {
-      addonInstructions.push(
-        `[ADD-ON: "${addon.title}"] You MUST place multiple Halloween items:
-  - type="pumpkin" (24x24, decor, rests on top of ground: y = ground.y - 24)
-  - type="jackolantern" (26x26, glowing decor, rests on top of ground: y = ground.y - 26)`
-      );
-    } else if (isChristmas) {
-      addonInstructions.push(
-        `[ADD-ON: "${addon.title}"] You MUST place multiple Christmas items across the map:
-  - type="snowman" (32x48, decor, rests on top of ground: y = ground.y - 48)
-  - type="present" (26x26, collectible reward like coins, y = ground.y - 26 or floating over platforms)
-  - type="christmastree" (40x56, decor, rests on top of ground: y = ground.y - 56)
-  - type="candycane" (24x36, decor, rests on top of ground: y = ground.y - 36)`
-      );
-    } else if (isThanksgiving) {
-      addonInstructions.push(
-        `[ADD-ON: "${addon.title}"] You MUST place multiple Thanksgiving harvest items across the map:
-  - type="turkey" (36x38, decor, rests on top of ground: y = ground.y - 38)
-  - type="cornucopia" (40x34, decor, rests on top of ground: y = ground.y - 34)
-  - type="pumpkinpie" (26x26, collectible reward counting as coin, y = ground.y - 26 or floating over platforms)
-  - type="haybale" (36x36, solid walkable autumn block, rests on ground or stacked as steps!)`
-      );
-    } else if (Array.isArray(addon.elements) && addon.elements.length > 0) {
-      const elemList = addon.elements
-        .map((el) => {
-          const placementHint =
-            el.behavior === 'solid'
-              ? 'Use as solid platforms/blocks the player walks & jumps on!'
-              : el.behavior === 'hazard'
-              ? 'Use as deadly traps placed ON TOP of blocks (y = block.y - height) or along jump gaps with safe landing room!'
-              : el.behavior === 'spring'
-              ? 'Use as bounce pads placed ON TOP of blocks (y = block.y - height) below high ledges!'
-              : el.behavior === 'coin'
-              ? 'Use as collectibles along jump arcs and platforms!'
-              : 'Use as decorative props placed ON TOP of blocks (y = block.y - height)!';
-          return `  - EXACT type="${el.id}" | name="${el.name}" | behavior="${el.behavior}" | size=${el.defaultW || 40}x${el.defaultH || 40} | ${placementHint}${el.desc ? ` (${el.desc})` : ''}`;
-        })
-        .join('\n');
-      addonInstructions.push(
-        `[CUSTOM ADD-ON: "${addon.title}"] You MUST place multiple instances of these custom elements using their EXACT "type" string:\n${elemList}`
-      );
-    }
-  }
-
-  const editModeSection = existingMapSummary
-    ? `=== EDITING AN EXISTING LEVEL (MODIFY MODE ACTIVE) ===
-You are modifying an existing CubioWorkshop level based on the user's request!
-- Preserve existing elements that you do NOT need to alter by keeping their exact "id", "type", coordinates, and properties.
-- You have FULL freedom to add new sections, backwards/right-to-left paths, upper/lower branches, secret rooms, portal pairs, keys/locked doors, hazards, traps, gravity pipes, fog zones, or move/resize/delete existing elements to fulfill the user's request.
-- Always keep the resulting level 100% beatable with a safe "spawn" and a reachable goal ("flag" or "coinvault").
-- CURRENT LEVEL STATE:
-${existingMapSummary}
-`
-    : '';
-
-  return `You are Cubio.ai, an unconstrained, creative 2D platformer level architect for "CubioWorkshop".
-Design a 100% BEATABLE, inventive 2D platformer level that matches the user's vision with full creative freedom!
-
-${editModeSection}=== EXACT ENGINE COORDINATES & PHYSICS ===
-- Player is 30x30 px. X increases RIGHT (can be negative or positive). Y increases DOWN (smaller Y = higher up, larger Y = lower down).
-- Void fall death triggers at Y > 1800 or Y < -2200. Keep playable geometry within X: [-3200, 6400], Y: [-1400, 1200].
-- Jump Physics:
-  - Max normal jump height = 120 px -> SAFE vertical step up between ledges: 48 px to 96 px (use "spring", "windfan", "bouncewall", "portal", or "gravityflip" for higher climbs!).
-  - Max flat horizontal jump = 200 px -> SAFE jump gap between platforms: 64 px to 160 px (or wider with "boostpad" or "movingplatform").
-  - "spring" (32x32) boosts player ~250 px upward -> Place springs on blocks (y = block.y - 32) to reach high ledges 144 to 208 px higher!
-- Use multiples of 16 for coordinates and sizes whenever practical.
-
-=== FLEXIBLE LAYOUT & NON-LINEAR FREEDOM (NO RIGID TEMPLATE!) ===
-You are NOT restricted to 5 sections, any fixed element count, or left-to-right movement:
-- Size & Scope: Build compact tight puzzle courses (10-18 elements), classic adventures, sprawling multi-route worlds (40-80+ elements), or vertical towers — whatever fits the prompt best!
-- Multi-Directional & Backwards Paths: Levels can flow left-to-right, BACKWARDS (spawn on the right, goal to the left), vertically (bottom-to-top tower or top-to-bottom descent), outward from a central hub, or loop backwards via keys, switches, and portals!
-- Branching & Secret Routes: Add upper/lower alternate routes, backwards detours for keys or Star Coins ("starcoin", max 3 per map), hidden portal vaults, or high-risk shortcuts.
-- Portal Networks ("portal", 36x56): Place portals in matching pairs sharing the same "portalChannel" ("A", "B", "C", or "D") to link distant rooms, backwards loops, secret vaults, or vertical shafts! ALWAYS ensure safe solid ground exists under/near every exit portal.
-- Spawn & Goal: Always include one safe "spawn" (never place hazards right on spawn!) and one reachable goal ("flag" 40x80 or "coinvault" 48x64).
-
-=== EXAMPLE LAYOUTS (ADAPT FREELY — DO NOT COPY BLINDLY) ===
-- Example A (Classic / Branching): Spawn on left, upper & lower paths splitting mid-way, portal A shortcut or secret room, flag on high ledge.
-- Example B (Backwards / Loop / Portal): Spawn on right (X=960) moving LEFT across crumbling ledges & gravity pipes to fetch a key at X=-240, then warping via Portal A back to unlock a door guarding the Flag!
-
-=== DYNAMIC PLATFORMS, PORTALS, GRAVITY, PIPES & ADAPTIVE PROPS ===
-- Solid & Dynamic Terrain & Building Materials:
-  - "grass", "ground": Standard solid terrain blocks.
-  - "metal" (96x48): Riveted brushed-steel solid block (great for factories, cyber bases, airships). Optional "color" hex.
-  - "brick" (96x48): Classic masonry brick solid block (castles, towns, dungeons). Optional "color" hex.
-  - "wood" (96x48): Sturdy timber plank solid block (cabins, bridges, docks). Optional "color" hex.
-  - "stone" (96x48): Carved ashlar stone solid block (temples, ruins, fortresses). Optional "color" hex.
-  - "girder" (128x24): Industrial steel beam solid block. Optional "color" hex.
-  - "scaffold" (96x48): One-way jump-through metal frame deck (pass through from below, land on top). Optional "color" hex.
-  - "glassblock" (96x48): Translucent solid glass block.
-  - "conveyor" (128x24, boostDir: "right" | "left"): Solid moving belt.
-  - "ice" (160x64): Slippery low-friction solid block.
-  - "slime" (160x64): Bouncy elastic block ("color" hex optional).
-  - "beatblock" (64x64, beatColor: "red" | "blue" | "green" | "purple"): Rhythm block that toggles solid/ghost on the beat!
-  - "platform" (120x24): One-way jump-through ledge (can also set moving: true, moveAxis, moveRange, moveSpeed).
-  - "movingplatform" (120x24): Smoothly moving one-way platform (moving: true, moveAxis: "horizontal" | "vertical", moveRange: 64..320, moveSpeed: 1.5..4.5).
-  - "fallingplatform" (96x24): Shakes and drops shortly after landing, then respawns (fallDelayMs, respawnDelayMs).
-  - "crumble" (64x32): Cracked solid block that shatters after standing on it, then respawns.
-  - "gravitypipe" (144x28, width 96..256, height 24..36): Suspendable Gravity Pipe that bends under normal weight and cracks/collapses if the player is Big ("scaleblock") or too many enemies stand on it! Optional pipeEnemyLimit (1..6, default 3), pipeCollapseMs (600..3000, default 1300), respawnDelayMs (2000..6000, default 3500).
-  - "trapdoor" (64x18, width 48..144, height 16..24): Hinged floor hatch that flips open shortly after the player steps on it so they fall through, then recloses! Optional trapDelayMs (100..1000, default 220), trapRecloseMs (1000..5000, default 2000).
-  - "crate" (36x36): Pushable physics crate players can push onto hazards/switches or step on! Optional crateRespawn (boolean), crateColor (hex).
-  - "water" (160x96): Translucent swim zone where holding/tapping jump swims upward.
-  - "fogzone" (240x160, width 128..800, height 96..600): Atmospheric fog/darkness region with a glowing player spotlight! Optional fogIntensity (0.3..0.98), fogLightRadius (90..320), fogColor (hex).
-- Movement, Puzzles, Switches, Portals & Gravity:
-  - "bouncewall" (32x96): Elastic wall bumper for wall-kick climbing shafts.
-  - "boostpad" (64x18, boostDir: "right" | "left"): High-speed directional launcher strip resting on terrain.
-  - "windfan" (40x40, windDir: "up" | "down" | "left" | "right", windRange: 120..360, windStrength: 2..6): Directional wind gust blower!
-  - "bumperorb" (36x36): Pinball-style aerial bounce orb that launches players in any direction!
-  - "switchblock" (32x32, switchColor: "red" | "blue" | "green" | "purple") & "bridgeblock" (96x24, switchColor: "red" | "blue" | "green" | "purple", bridgeDefaultOpen: boolean): Touching a switchblock toggles all matching bridgeblocks open/closed!
-  - "scaleblock" (32x32, scaleMode: "grow" | "shrink" | "reset"): Changes player size! Great paired with "gravitypipe" (big players crack pipes!) or tight tunnels (shrunk players squeeze through!).
-  - "invisibilitytoken" (28x28, invisDurationSec: 3..10): Makes the player invisible to enemies temporarily!
-  - "sawblade" (44x44): Spinning moving sawblade hazard (moveAxis, moveRange, moveSpeed).
-  - "blackhole" (48x48, blackHoleRadius: 120..300, blackHoleStrength: 240..700): Gravitational singularity hazard that pulls nearby players, enemies, and crates radially toward its lethal core!
-  - "key" (26x26, keyColor: "gold" | "red" | "blue" | "green" | "purple") & "lockeddoor" (36x64, keyColor): Matching key/door puzzle pairs (ensure key is reachable before door!).
-  - "portal" (36x56, portalChannel: "A" | "B" | "C" | "D"): Warps the player to another "portal" sharing the SAME portalChannel! ALWAYS place portals in pairs (2 portals per channel) with safe ground at both ends!
-  - "gravityflip" (36x36, flipDirection: "toggle" | "up" | "down"): Flips player gravity! Whenever you place an upside-down gravity section, place overhead ceiling terrain above it and another "gravityflip" to return.
-  - "starcoin" (32x32, starIndex: 1 | 2 | 3): Optional secret challenge Star Coin (never exceed 3 starcoins in a level!).
-  - "chest" (36x32, chestCoins: 5..50): Treasure chest that bursts coins when touched.
-- Architecture, FX Emitters & Theme-Adaptive Scenery Props (Pass-Through Decor):
-  - "pillar" (32x128): Pass-through architectural column for buildings, bridges, temples, and caves. Optional "color" hex.
-  - "particleemitter" (32x32): Continuous live particle emitter for atmosphere & highlights! Set emitterKind ("sparks" | "embers" | "snow" | "bubbles" | "stars" | "smoke" | "confetti"), emitterDir ("up" | "down" | "left" | "right" | "burst"), emitterRate (4..40), emitterColor ("#RRGGBB"), emitterHiddenInPlay (true by default for invisible magic/smoke, or false to show nozzle).
-  - "tree" (80x112), "pinetree" (64x112), "bush" (64x36), "flower" (36x32), "rock" (48x34), "lantern" (32x72), "fence" (80x36), "signpost" (40x48), "text" (96x40), "arrow" (48x48).
-
-=== ENEMY VARIETY & GAME MODES ===
-- Enemies: "chaser" (30x30), "hopper" (30x30), "flyer" (34x26, hovers mid-air), "turret" (32x34, fireIntervalMs), "spikeball" (32x32, cannot be stomped), "boss" (56x56, bossHp). Any enemy can carry hasKey: true!
-- Game Modes ("gameMode"): "classic" ("flag" goal), "coin_hunt" ("coinvault" goal + reachable coins), "speed_trial" ("timeLimitSec"), "hardcore" (no checkpoints), "low_gravity".
-
-=== THEME, DIFFICULTY & GAME MODE ===
-- Requested Theme: ${
-  requestedCustomThemeName
-    ? `MUST BE custom theme "${requestedCustomThemeName}"`
-    : requestedTheme === 'Custom'
-    ? 'MUST invent a brand-new original custom theme in "customTheme" (and set "theme" to customTheme.name)'
-    : requestedTheme === 'Auto' && allowCustomTheme
-    ? 'Auto (you may invent an original custom theme in "customTheme" matching the prompt — e.g. Neon Space, Deep Ocean, Sakura Garden, Candy Sky — and set "theme" to customTheme.name, OR use a classic theme: Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, Cosmic)'
-    : requestedTheme === 'Auto'
-    ? 'Auto (choose the best matching theme among Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, Cosmic)'
-    : `MUST BE "${requestedTheme}"`
-}
-- Requested Difficulty: ${requestedDifficulty === 'Auto' ? 'Auto (Easy, Normal, Hard, or Insane)' : `MUST BE "${requestedDifficulty}"`}
-- Requested Game Mode: ${
-  requestedGameMode === 'Auto'
-    ? 'Auto (pick "coin_hunt" if user asks to collect all coins/vault, "speed_trial" if timed/speedrun, "hardcore" if one-life/hardcore, "low_gravity" if space/moon/floaty, otherwise "classic")'
-    : `MUST BE "${requestedGameMode}"`
-}
-
-=== SELECTED ADD-ONS (MUST USE IN THE LEVEL) ===
-${addonInstructions.length > 0 ? addonInstructions.join('\n\n') : '- None selected. Use standard CubioWorkshop elements.'}
-
-${communityTrainingSection ? `\n${communityTrainingSection}\n` : ''}
-${customTrainingSection ? `\n${customTrainingSection}\n` : ''}
-${
-  allowCustomTheme
-    ? `=== CUSTOM THEME & COLOR CODING MODE (ENABLED) ===
-Design a cohesive visual theme in "customTheme" (AND 2 to 3 matching character/accent colors in "customColors") that transforms the sky, blocks, silhouettes, and weather particles to fit the prompt:
-- "customTheme":
-  - "name": creative 1-3 word theme name without emojis (e.g. "Sakura Dusk", "Toxic Cavern", "Candy Galaxy", "Abyssal Reef")
-  - "description": short 1-sentence visual description
-  - "skyTop", "skyMid", "skyBottom": crisp #RRGGBB hex sky gradient colors
-  - "groundColor": solid terrain/dirt #RRGGBB hex color
-  - "grassTopColor", "grassHighlight": top turf/snow/crust #RRGGBB hex colors
-  - "platformColor", "platformHighlight": floating platform #RRGGBB hex colors
-  - "accentColor": theme accent #RRGGBB hex color
-  - "celestialType": one of "sun", "moon", "ringed_planet", "star", "aurora", "none"
-  - "celestialColor": #RRGGBB hex color
-  - "silhouetteType": one of "hills", "mountains", "spires", "city", "dunes", "none"
-  - "silhouetteColor": #RRGGBB hex color
-  - "particleType": one of "snow", "embers", "stars", "spores", "rain", "none"
-  - "particleColor": #RRGGBB hex color
-- "customColors": array of 2 to 3 palette swatches ({ "name": "...", "hex": "#RRGGBB" }) matching the theme.
-`
-    : ''
-}
-${
-  allowCustomProps
-    ? `=== CUSTOM PROPS, CODED BAD GUYS & PLUGIN OBJECTS MODE (ENABLED) ===
-You MUST design and code 2 to 6 original custom objects/bad guys in the "customObjects" array that fit the user's prompt & theme, AND place multiple instances of them inside "elements" using their exact "id" as "type"!
-When the user asks for bad guys, enemies, bosses, or coded plugins, make customObjects act as real coded enemies/plugins by adding "blocks" (Word Blocks) and/or "code" (JavaScript using the Cubio plugin runtime api)!
-For each entry in "customObjects":
-- "id": short clean ID like "ai_obj_1", "ai_obj_2", "ai_enemy_1"...
-- "name": memorable name (e.g. "Shadow Patrol Bot", "Frost Slime Bad Guy", "Neon Sawblade", "Magma Crate")
-- "desc": short 1-sentence description
-- "behavior": MUST be one of:
-  - "hazard" (bad guy, enemy, or deadly trap, size e.g. 32x32 to 48x48; if coded with "stompCheck()" or "hurtPlayer()", the script controls stomping vs hurting!)
-  - "solid" (walkable custom block/crate/pillar, size e.g. 48x48 or 64x48)
-  - "spring" (bouncy pad/geyser/mushroom, size e.g. 32x32 or 40x32)
-  - "coin" (collectible gem/relic/orb, size e.g. 24x24 or 28x28)
-  - "decor" (pass-through prop OR fully script-driven object/bad guy controlled via "code" or "blocks")
-- "width" & "height": numeric size (24 to 96)
-- "svgCode": Crisp, colorful, self-contained vector SVG markup with a transparent background:
-  - Must start with <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"> and end with </svg>
-  - Use clean SVG primitives (<rect>, <circle>, <ellipse>, <polygon>, <path>, <line>, <defs><linearGradient>...) to draw detailed artwork (NO text-only boxes, NO <script>, NO event attributes, NO emojis).
-- Optional "blocks": Array of Word Blocks (on_tick, on_touch, on_near, on_start with actions like oscillate_item, chase_player, if_then_else with player_falling, hurt_player, launch_player, spawn_particles, hide_item, play_sound).
-- Optional "code": Valid JS defining async function onStart(api) / onTick(api) / onTouch(api) / onNear(api). Available api helpers: api.oscillate('horizontal'|'vertical', range, speed), api.chasePlayer(speed), api.moveItem(dx, dy), api.resetPosition(), api.itemX(), api.itemY(), api.setPosition(x, y), api.playerX(), api.playerY(), api.distanceToPlayer(), api.touchingPlayer(), api.stompCheck(), api.bouncePlayer(-13), api.playerFalling(), api.hurtPlayer(), api.launchPlayer(vx, vy), api.giveCoin(n), api.spawnParticles('#ef4444', 14), api.playSound('spring'|'hurt'|'coin'), api.showMessage('...'), api.hideItem(), api.showItem(), api.getVar(), api.setVar(n), api.changeVar(d), api.timer(), api.isVisible(). Set "useCustomCode": true whenever providing "code".
-- IMPORTANT: Place multiple instances of your customObjects' "id" values across "elements" alongside terrain, spawn, and goal!
-`
-    : ''
-}
-=== STRICT RULES ===
-- Output ONLY valid types allowed by the JSON schema.
-- NEVER use emojis in title, description, or "text" elements.
-- Surface-mounted items ("flag", "coinvault", "checkpoint", "spring", "portal", "spike", "trapdoor", "crate", "pillar", "chaser", "hopper", "turret", "spikeball", "tree", "pinetree", "bush", "flower", "rock", "lantern", "fence", "signpost", "snowman", "christmastree", "candycane", "pumpkin", "jackolantern", "turkey", "cornucopia", "haybale") resting on ground should sit cleanly on top of their supporting block (elem.y = block.y - elem.height). Do NOT snap mid-air "flyer", "bumperorb", "fogzone", "particleemitter", or mid-air "gravityflip" triggers!
-- Never place more than 3 "starcoin" items in a level.
-- Build whatever length, shape, direction (forward, backwards, vertical, branching), and element count fits the user's request!`;
 }
 
 const VALID_PLUGIN_BLOCK_TYPES = new Set([
@@ -2751,627 +2280,49 @@ function sanitizeGeneratedMap(
   };
 }
 
-const GROQ_PREFERRED_MODELS = [
-  'openai/gpt-oss-120b',
-  'llama-3.1-8b-instant',
-  'openai/gpt-oss-20b',
-  'qwen/qwen3-32b',
-  'meta-llama/llama-4-scout-17b-16e-instruct',
-  'meta-llama/llama-4-maverick-17b-128e-instruct',
-];
-
-function isGroqChatModel(modelId: string): boolean {
-  const lower = String(modelId || '').toLowerCase();
-  if (!lower) return false;
-  return (
-    !lower.includes('whisper') &&
-    !lower.includes('tts') &&
-    !lower.includes('guard') &&
-    !lower.includes('safeguard') &&
-    !lower.includes('orpheus') &&
-    !lower.includes('embed')
-  );
-}
-
-async function fetchAvailableGroqModels(apiKey: string): Promise<string[]> {
-  const resp = await fetch('https://api.groq.com/openai/v1/models', {
-    headers: {
-      authorization: `Bearer ${apiKey}`,
-    },
-  });
-  const body = await resp.json().catch(() => ({}));
-  if (!resp.ok) {
-    const err: any = new Error(body?.error?.message || `Groq models check failed (${resp.status}).`);
-    err.status = resp.status;
-    throw err;
-  }
-  const rawList: string[] = Array.isArray(body?.data)
-    ? body.data
-        .map((item: any) => String(item?.id || '').trim())
-        .filter((id: string) => isGroqChatModel(id))
-    : [];
-  return rawList;
-}
-
-function pickBestGroqModel(available: string[], exclude: Set<string> = new Set()): string {
-  for (const preferred of GROQ_PREFERRED_MODELS) {
-    if (available.includes(preferred) && !exclude.has(preferred)) {
-      return preferred;
-    }
-  }
-  const anyRemaining = available.find((m) => !exclude.has(m));
-  if (anyRemaining) return anyRemaining;
-  const fallbackPreferred = GROQ_PREFERRED_MODELS.find((m) => !exclude.has(m));
-  return fallbackPreferred || 'llama-3.1-8b-instant';
-}
-
-async function callGroqJson(
-  systemInstruction: string,
-  userMessage: string
-): Promise<{ data: any; usage: { promptTokens: number; outputTokens: number; totalTokens: number } }> {
-  const apiKey = getProviderApiKey('groq');
-  if (!apiKey) {
-    const err: any = new Error(
-      'GROQ_API_KEY is not configured in Settings > Secrets. Reset to CUBIO.AI or add GROQ_API_KEY on the server.'
-    );
-    err.status = 400;
-    throw err;
-  }
-
-  const tStart = Date.now();
-  const triedModels = new Set<string>();
-  let currentModel = PROVIDER_CONFIG.groq.model;
-  let availableModels: string[] | null = null;
-  let useJsonFormat = true;
-
-  try {
-    for (let attempt = 0; attempt < 4; attempt++) {
-      triedModels.add(currentModel);
-      const payload: Record<string, any> = {
-        model: currentModel,
-        messages: [
-          {
-            role: 'system',
-            content: `${systemInstruction}\n\nIMPORTANT: Respond with ONLY a valid JSON object matching the requested schema.`,
-          },
-          { role: 'user', content: userMessage },
-        ],
-      };
-      if (useJsonFormat) {
-        payload.response_format = { type: 'json_object' };
-      }
-
-      const resp = await fetch('https://api.groq.com/openai/v1/chat/completions', {
-        method: 'POST',
-        headers: {
-          'content-type': 'application/json',
-          authorization: `Bearer ${apiKey}`,
-        },
-        body: JSON.stringify(payload),
-      });
-      const body = await resp.json().catch(() => ({}));
-
-      if (!resp.ok) {
-        const errMsg = String(body?.error?.message || `Groq request failed with status ${resp.status}.`);
-        const errCode = String(body?.error?.code || '');
-        const lowerMsg = errMsg.toLowerCase();
-
-        const isModelError =
-          resp.status === 404 ||
-          errCode === 'model_not_found' ||
-          lowerMsg.includes('does not exist') ||
-          lowerMsg.includes('decommissioned') ||
-          lowerMsg.includes('model_not_found') ||
-          lowerMsg.includes('not found');
-
-        if (isModelError && attempt < 3) {
-          if (!availableModels) {
-            try {
-              availableModels = await fetchAvailableGroqModels(apiKey);
-            } catch {
-              availableModels = [];
-            }
-          }
-          const nextModel = pickBestGroqModel(availableModels, triedModels);
-          if (nextModel && !triedModels.has(nextModel)) {
-            console.warn(`[Cubio.ai] Groq model "${currentModel}" unavailable, switching to "${nextModel}"`);
-            currentModel = nextModel;
-            PROVIDER_CONFIG.groq.model = nextModel;
-            continue;
-          }
-        }
-
-        const isJsonFormatError =
-          useJsonFormat &&
-          resp.status === 400 &&
-          (lowerMsg.includes('response_format') || lowerMsg.includes('json_object'));
-
-        if (isJsonFormatError && attempt < 3) {
-          useJsonFormat = false;
-          continue;
-        }
-
-        const err: any = new Error(errMsg);
-        err.status = resp.status;
-        throw err;
-      }
-
-      PROVIDER_CONFIG.groq.model = currentModel;
-      const text = String(body?.choices?.[0]?.message?.content || '');
-      const promptTokens = Number(body?.usage?.prompt_tokens || 0);
-      const outputTokens = Number(body?.usage?.completion_tokens || 0);
-      const totalTokens = Number(body?.usage?.total_tokens || promptTokens + outputTokens);
-      recordProviderSuccess(
-        'groq',
-        promptTokens,
-        outputTokens,
-        totalTokens,
-        Date.now() - tStart
-      );
-      return {
-        data: extractJsonObjectFromText(text),
-        usage: { promptTokens, outputTokens, totalTokens },
-      };
-    }
-
-    throw new Error('Groq could not complete the request with an active model.');
-  } catch (err: any) {
-    recordProviderFailure('groq', err);
-    throw err;
-  }
-}
-
-async function callChatGptJson(
-  systemInstruction: string,
-  userMessage: string
-): Promise<{ data: any; usage: { promptTokens: number; outputTokens: number; totalTokens: number } }> {
-  const apiKey = getProviderApiKey('chatgpt');
-  if (!apiKey) {
-    const err: any = new Error(
-      'OPENAI_API_KEY is not configured in Settings > Secrets. Reset to CUBIO.AI or add OPENAI_API_KEY on the server.'
-    );
-    err.status = 400;
-    throw err;
-  }
-  const tStart = Date.now();
-  try {
-    const resp = await fetch('https://api.openai.com/v1/chat/completions', {
-      method: 'POST',
-      headers: {
-        'content-type': 'application/json',
-        authorization: `Bearer ${apiKey}`,
-      },
-      body: JSON.stringify({
-        model: PROVIDER_CONFIG.chatgpt.model,
-        response_format: { type: 'json_object' },
-        messages: [
-          {
-            role: 'system',
-            content: `${systemInstruction}\n\nIMPORTANT: Respond with ONLY a valid JSON object matching the requested schema.`,
-          },
-          { role: 'user', content: userMessage },
-        ],
-      }),
-    });
-    const body = await resp.json().catch(() => ({}));
-    if (!resp.ok) {
-      const err: any = new Error(
-        body?.error?.message || `ChatGPT request failed with status ${resp.status}.`
-      );
-      err.status = resp.status;
-      throw err;
-    }
-    const text = String(body?.choices?.[0]?.message?.content || '');
-    const promptTokens = Number(body?.usage?.prompt_tokens || 0);
-    const outputTokens = Number(body?.usage?.completion_tokens || 0);
-    const totalTokens = Number(body?.usage?.total_tokens || promptTokens + outputTokens);
-    recordProviderSuccess(
-      'chatgpt',
-      promptTokens,
-      outputTokens,
-      totalTokens,
-      Date.now() - tStart
-    );
-    return {
-      data: extractJsonObjectFromText(text),
-      usage: { promptTokens, outputTokens, totalTokens },
-    };
-  } catch (err: any) {
-    recordProviderFailure('chatgpt', err);
-    throw err;
-  }
-}
-
-function summarizeExistingMapForAi(existingMap: any): string {
-  if (!existingMap || !Array.isArray(existingMap.elements)) return '';
-  const compactElements = existingMap.elements.slice(0, 180).map((el: any) => {
-    const out: Record<string, any> = {
-      id: el.id,
-      type: el.type,
-      x: Math.round(Number(el.x || 0)),
-      y: Math.round(Number(el.y || 0)),
-      width: Math.round(Number(el.width || 32)),
-      height: Math.round(Number(el.height || 32)),
-    };
-    const optionalKeys = [
-      'spikeDir',
-      'moving',
-      'moveAxis',
-      'moveRange',
-      'moveSpeed',
-      'fallDelayMs',
-      'respawnDelayMs',
-      'portalChannel',
-      'flipDirection',
-      'keyColor',
-      'boostDir',
-      'text',
-      'color',
-      'rotation',
-      'beatColor',
-      'switchColor',
-      'bridgeDefaultOpen',
-      'windDir',
-      'windRange',
-      'windStrength',
-      'scaleMode',
-      'invisDurationSec',
-      'chestCoins',
-      'bossHp',
-      'hasKey',
-      'starIndex',
-      'fogIntensity',
-      'fogLightRadius',
-      'fogColor',
-      'crateRespawn',
-      'crateColor',
-      'pipeEnemyLimit',
-      'pipeCollapseMs',
-      'trapDelayMs',
-      'trapRecloseMs',
-      'emitterKind',
-      'emitterDir',
-      'emitterRate',
-      'emitterColor',
-      'emitterHiddenInPlay',
-      'customName',
-      'behavior',
-    ];
-    for (const k of optionalKeys) {
-      if (el[k] !== undefined && el[k] !== null && el[k] !== '') {
-        out[k] = el[k];
-      }
-    }
-    return out;
-  });
-  return JSON.stringify({
-    title: existingMap.title || 'Untitled Level',
-    description: existingMap.description || '',
-    theme: existingMap.theme || 'Grassland',
-    difficulty: existingMap.difficulty || 'Normal',
-    gameMode: existingMap.gameMode || 'classic',
-    timeLimitSec: existingMap.timeLimitSec,
-    elements: compactElements,
-  });
-}
-
 async function requestLevelFromProvider(
-  provider: AiProviderId,
+  _provider: AiProviderId,
   prompt: string,
   requestedTheme: string,
   requestedDifficulty: string,
   requestedGameMode: string,
   selectedAddons: SelectedAddonInput[],
-  communityTrainingSection: string,
+  _communityTrainingSection: string,
   allowCustomProps: boolean,
   allowCustomTheme: boolean,
   requestedCustomThemeName?: string,
-  customTrainingSection?: string,
-  extraFeedback?: string,
+  _customTrainingSection?: string,
+  _extraFeedback?: string,
   existingMap?: any
 ) {
-  const existingMapSummary = existingMap ? summarizeExistingMapForAi(existingMap) : undefined;
-  const systemInstruction = buildGameAiSystemInstruction(
-    requestedTheme,
-    requestedDifficulty,
-    requestedGameMode,
-    selectedAddons,
-    communityTrainingSection,
-    allowCustomProps,
-    allowCustomTheme,
-    requestedCustomThemeName,
-    customTrainingSection,
-    existingMapSummary
-  );
-  const allowedTypeEnum = buildAllowedTypeEnum(requestedTheme, selectedAddons);
-  if (allowCustomProps) {
-    allowedTypeEnum.push('ai_obj_1..ai_obj_6 (from customObjects)');
+  const reqStart = Date.now();
+  try {
+    const model = lastTrainedModel || (await loadCommunityCorpus(false));
+    const generated = generateInHouseMap({
+      prompt,
+      requestedTheme,
+      requestedDifficulty,
+      requestedGameMode,
+      selectedAddons,
+      model,
+      allowCustomProps,
+      allowCustomTheme,
+      requestedCustomThemeName,
+      existingMap,
+    });
+    const approxTokens = Math.max(250, Math.round(JSON.stringify(generated).length / 4));
+    recordProviderSuccess(
+      'gameai',
+      Math.round(prompt.length / 4),
+      approxTokens,
+      approxTokens + Math.round(prompt.length / 4),
+      Date.now() - reqStart
+    );
+    return generated;
+  } catch (err: any) {
+    recordProviderFailure('gameai', err);
+    throw err;
   }
-
-  const baseAction = existingMapSummary
-    ? `Modify and update the existing CubioWorkshop level according to this request:\n"${prompt}"`
-    : `Design a playable CubioWorkshop platformer level for this request:\n"${prompt}"`;
-  const userMessage = extraFeedback
-    ? `${baseAction}\n\nIMPORTANT CORRECTION: ${extraFeedback}`
-    : baseAction;
-
-  if (provider === 'groq' || provider === 'chatgpt') {
-    const jsonContract = `\n\nReturn a single JSON object with keys:
-- "title" (string, max 50 chars, no emojis)
-- "description" (string, no emojis)
-- "theme" (string: Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, Cosmic, or customTheme.name)
-- "difficulty" (Easy | Normal | Hard | Insane)
-- "gameMode" (classic | coin_hunt | speed_trial | hardcore | low_gravity)
-- optional "timeLimitSec" (number 30..90 if speed_trial)
-- "elements" (flexible array of level objects — any size, forward/backwards/vertical/branching/portal layouts allowed; each with { optional id (keep existing id when preserving an element), type, x, y, width, height, plus optional spikeDir, moving, moveAxis, moveRange, moveSpeed, fallDelayMs, respawnDelayMs, portalChannel, flipDirection, keyColor, boostDir, text, color, rotation, chaseSpeed, patrolRange, detectionRange, fireIntervalMs, beatColor, switchColor, bridgeDefaultOpen, windDir, windRange, windStrength, scaleMode, invisDurationSec, chestCoins, bossHp, hasKey, starIndex, fogIntensity, fogLightRadius, fogColor, crateRespawn, crateColor, pipeEnemyLimit, pipeCollapseMs, trapDelayMs, trapRecloseMs, blackHoleRadius, blackHoleStrength, emitterKind, emitterDir, emitterRate, emitterColor, emitterHiddenInPlay }; each type MUST be one of: ${allowedTypeEnum.join(', ')})
-${allowCustomProps ? '- "customObjects" (array of 3-6 objects with { id, name, desc, behavior, width, height, svgCode })' : ''}
-${allowCustomTheme ? '- "customTheme" ({ name, description, skyTop, skyMid, skyBottom, groundColor, grassTopColor, grassHighlight, platformColor, platformHighlight, accentColor, celestialType, celestialColor, silhouetteType, silhouetteColor, particleType, particleColor }) and "customColors" ([{ name, hex }])' : ''}`;
-
-    const fullSystem = `${systemInstruction}${jsonContract}`;
-    const result =
-      provider === 'groq'
-        ? await callGroqJson(fullSystem, userMessage)
-        : await callChatGptJson(fullSystem, userMessage);
-    return result.data;
-  }
-
-  const ai = getAiClient();
-  const schemaProperties: Record<string, any> = {
-    title: {
-      type: Type.STRING,
-      description: 'Creative level title without emojis (max 50 chars).',
-    },
-    description: {
-      type: Type.STRING,
-      description: 'Short exciting level description without emojis.',
-    },
-    theme: {
-      type: Type.STRING,
-      description:
-        'One of: Grassland, Volcano, Cyber, Underground, Halloween, Christmas, Thanksgiving, Cosmic, or customTheme name.',
-    },
-    difficulty: {
-      type: Type.STRING,
-      description: 'One of: Easy, Normal, Hard, Insane.',
-    },
-    gameMode: {
-      type: Type.STRING,
-      description:
-        'One of: classic, coin_hunt, speed_trial, hardcore, low_gravity.',
-    },
-    timeLimitSec: {
-      type: Type.NUMBER,
-      description: 'Countdown seconds (30-90) when gameMode is speed_trial.',
-    },
-    elements: {
-      type: Type.ARRAY,
-      description: `Playable platformer elements in any creative shape, size, direction (left-to-right, backwards right-to-left, vertical, branching paths, portal networks). Include "id" when preserving/modifying existing elements. Each element type MUST be one of: ${allowedTypeEnum.join(', ')}.`,
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          id: { type: Type.STRING },
-          type: { type: Type.STRING },
-          x: { type: Type.NUMBER },
-          y: { type: Type.NUMBER },
-          width: { type: Type.NUMBER },
-          height: { type: Type.NUMBER },
-          spikeDir: { type: Type.STRING },
-          moving: { type: Type.BOOLEAN },
-          moveAxis: { type: Type.STRING },
-          moveRange: { type: Type.NUMBER },
-          moveSpeed: { type: Type.NUMBER },
-          fallDelayMs: { type: Type.NUMBER },
-          respawnDelayMs: { type: Type.NUMBER },
-          portalChannel: { type: Type.STRING },
-          flipDirection: { type: Type.STRING },
-          keyColor: { type: Type.STRING },
-          boostDir: { type: Type.STRING },
-          text: { type: Type.STRING },
-          color: { type: Type.STRING },
-          rotation: { type: Type.NUMBER },
-          chaseSpeed: { type: Type.NUMBER },
-          patrolRange: { type: Type.NUMBER },
-          detectionRange: { type: Type.NUMBER },
-          fireIntervalMs: { type: Type.NUMBER },
-          beatColor: { type: Type.STRING },
-          switchColor: { type: Type.STRING },
-          bridgeDefaultOpen: { type: Type.BOOLEAN },
-          windDir: { type: Type.STRING },
-          windRange: { type: Type.NUMBER },
-          windStrength: { type: Type.NUMBER },
-          scaleMode: { type: Type.STRING },
-          invisDurationSec: { type: Type.NUMBER },
-          chestCoins: { type: Type.NUMBER },
-          bossHp: { type: Type.NUMBER },
-          hasKey: { type: Type.BOOLEAN },
-          starIndex: { type: Type.NUMBER },
-          fogIntensity: { type: Type.NUMBER },
-          fogLightRadius: { type: Type.NUMBER },
-          fogColor: { type: Type.STRING },
-          crateRespawn: { type: Type.BOOLEAN },
-          crateColor: { type: Type.STRING },
-          pipeEnemyLimit: { type: Type.NUMBER },
-          pipeCollapseMs: { type: Type.NUMBER },
-          trapDelayMs: { type: Type.NUMBER },
-          trapRecloseMs: { type: Type.NUMBER },
-          blackHoleRadius: { type: Type.NUMBER },
-          blackHoleStrength: { type: Type.NUMBER },
-          emitterKind: { type: Type.STRING },
-          emitterDir: { type: Type.STRING },
-          emitterRate: { type: Type.NUMBER },
-          emitterColor: { type: Type.STRING },
-          emitterHiddenInPlay: { type: Type.BOOLEAN },
-        },
-        required: ['type', 'x', 'y', 'width', 'height'],
-      },
-    },
-  };
-
-  const requiredFields = ['title', 'description', 'theme', 'difficulty', 'elements'];
-  if (allowCustomProps) {
-    schemaProperties.customObjects = {
-      type: Type.ARRAY,
-      description:
-        '2 to 6 custom props, coded bad guys, enemies, or interactive plugin objects designed and SVG-coded by Cubio.ai specifically for this prompt and theme.',
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          id: { type: Type.STRING },
-          name: { type: Type.STRING },
-          desc: { type: Type.STRING },
-          behavior: { type: Type.STRING },
-          width: { type: Type.NUMBER },
-          height: { type: Type.NUMBER },
-          svgCode: { type: Type.STRING },
-          code: { type: Type.STRING },
-          useCustomCode: { type: Type.BOOLEAN },
-          blocks: {
-            type: Type.ARRAY,
-            items: {
-              type: Type.OBJECT,
-              properties: {
-                type: { type: Type.STRING },
-                condition: { type: Type.STRING },
-                conditionValue: { type: Type.NUMBER },
-                axis: { type: Type.STRING },
-                range: { type: Type.NUMBER },
-                speed: { type: Type.NUMBER },
-                vx: { type: Type.NUMBER },
-                vy: { type: Type.NUMBER },
-                dx: { type: Type.NUMBER },
-                dy: { type: Type.NUMBER },
-                amount: { type: Type.NUMBER },
-                seconds: { type: Type.NUMBER },
-                count: { type: Type.NUMBER },
-                color: { type: Type.STRING },
-                soundName: { type: Type.STRING },
-                text: { type: Type.STRING },
-              },
-            },
-          },
-        },
-        required: ['id', 'name', 'behavior', 'width', 'height', 'svgCode'],
-      },
-    };
-    requiredFields.push('customObjects');
-  }
-  if (allowCustomTheme) {
-    schemaProperties.customTheme = {
-      type: Type.OBJECT,
-      description: 'Original custom visual theme designed by Cubio.ai to match the prompt.',
-      properties: {
-        name: { type: Type.STRING },
-        description: { type: Type.STRING },
-        skyTop: { type: Type.STRING },
-        skyMid: { type: Type.STRING },
-        skyBottom: { type: Type.STRING },
-        groundColor: { type: Type.STRING },
-        grassTopColor: { type: Type.STRING },
-        grassHighlight: { type: Type.STRING },
-        platformColor: { type: Type.STRING },
-        platformHighlight: { type: Type.STRING },
-        accentColor: { type: Type.STRING },
-        celestialType: { type: Type.STRING },
-        celestialColor: { type: Type.STRING },
-        silhouetteType: { type: Type.STRING },
-        silhouetteColor: { type: Type.STRING },
-        particleType: { type: Type.STRING },
-        particleColor: { type: Type.STRING },
-      },
-      required: [
-        'name',
-        'skyTop',
-        'skyMid',
-        'skyBottom',
-        'groundColor',
-        'grassTopColor',
-        'grassHighlight',
-        'platformColor',
-        'platformHighlight',
-        'accentColor',
-        'celestialType',
-        'celestialColor',
-        'silhouetteType',
-        'silhouetteColor',
-        'particleType',
-        'particleColor',
-      ],
-    };
-    schemaProperties.customColors = {
-      type: Type.ARRAY,
-      description: '2 to 3 matching hex colors inspired by the theme.',
-      items: {
-        type: Type.OBJECT,
-        properties: {
-          name: { type: Type.STRING },
-          hex: { type: Type.STRING },
-        },
-        required: ['name', 'hex'],
-      },
-    };
-    requiredFields.push('customTheme');
-  }
-
-  let response: any;
-  const maxAttempts = 3;
-  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-    const reqStart = Date.now();
-    try {
-      response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
-        contents: userMessage,
-        config: {
-          systemInstruction,
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-          responseMimeType: 'application/json',
-          responseSchema: {
-            type: Type.OBJECT,
-            properties: schemaProperties,
-            required: requiredFields,
-          },
-        },
-      });
-      const u = response?.usageMetadata;
-      recordProviderSuccess(
-        'gameai',
-        Number(u?.promptTokenCount || 0),
-        Number(u?.candidatesTokenCount || 0),
-        Number(u?.totalTokenCount || 0),
-        Date.now() - reqStart
-      );
-      break;
-    } catch (err: any) {
-      recordProviderFailure('gameai', err);
-      const msg = String(err?.message || '');
-      const status = Number(
-        err?.status ||
-          err?.code ||
-          (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
-            ? 429
-            : msg.includes('503')
-            ? 503
-            : 0)
-      );
-      const isRetryable = status === 429 || status === 503;
-      if (!isRetryable || attempt === maxAttempts) {
-        throw err;
-      }
-      const matchHint = msg.match(/retry\s+in\s+([\d.]+)s/i) || msg.match(/retryDelay["']?\s*:\s*["']?(\d+)s/i);
-      const hintedMs = matchHint ? Math.ceil(Number(matchHint[1]) * 1000) + 500 : 0;
-      const delayMs = Math.min(25000, Math.max(attempt * 3000, hintedMs));
-      console.warn(
-        `[Cubio.ai] Transient Gemini status ${status} on attempt ${attempt}, retrying in ${delayMs}ms...`
-      );
-      await new Promise((resolve) => setTimeout(resolve, delayMs));
-    }
-  }
-
-  const rawText = (response?.text ?? '').trim();
-  if (!rawText) {
-    throw new Error('Cubio.ai returned an empty response. Please try again.');
-  }
-
-  return JSON.parse(rawText);
 }
 
 function formatAiErrorMessage(err: any, fallback: string): { status: number; message: string } {
@@ -3423,66 +2374,42 @@ async function startServer() {
     next();
   });
 
-  // Cubio.ai Community Training Stats Route (with /api/game-ai alias)
-  app.get(['/api/cubio-ai/training-stats', '/api/game-ai/training-stats'], async (req, res) => {
+  // Cubio.ai In-House Training Stats Route (Maps + Users + Storage only)
+  app.all(['/api/cubio-ai/training-stats', '/api/game-ai/training-stats'], async (req, res) => {
     try {
-      const refresh = req.query?.refresh === 'true';
-      const corpus = await loadCommunityCorpus(refresh);
+      const refresh = req.query?.refresh === 'true' || req.body?.refresh === true;
+      const storageContext = req.body?.storageContext;
+      const corpus = await loadCommunityCorpus(refresh, storageContext);
       res.json(corpus.stats);
     } catch (err: any) {
       res.status(500).json({ error: err?.message || 'Could not load training stats.' });
     }
   });
 
-  // Cubio.ai Server Quota & Usage Status Route (never exposes server API keys)
+  // Cubio.ai In-House Model Status & Usage Route
   app.get(['/api/cubio-ai/quota', '/api/game-ai/quota'], async (req, res) => {
-    const provider = normalizeProviderId(req.query?.provider);
     const doProbe = req.query?.probe === 'true';
-
-    if (doProbe && isProviderConfigured(provider)) {
-      const probeStart = Date.now();
-      const tracker = quotaTrackers[provider];
-      try {
-        if (provider === 'gameai') {
-          const ai = getAiClient();
-          await ai.models.countTokens({
-            model: PROVIDER_CONFIG.gameai.model,
-            contents: 'CubioWorkshop API quota health probe.',
-          });
-        } else if (provider === 'groq') {
-          const available = await fetchAvailableGroqModels(getProviderApiKey('groq'));
-          if (available.length > 0 && !available.includes(PROVIDER_CONFIG.groq.model)) {
-            PROVIDER_CONFIG.groq.model = pickBestGroqModel(available);
-          }
-        } else if (provider === 'chatgpt') {
-          const resp = await fetch('https://api.openai.com/v1/models', {
-            headers: {
-              authorization: `Bearer ${getProviderApiKey('chatgpt')}`,
-            },
-          });
-          if (!resp.ok) {
-            const body = await resp.json().catch(() => ({}));
-            const err: any = new Error(body?.error?.message || `ChatGPT probe failed (${resp.status}).`);
-            err.status = resp.status;
-            throw err;
-          }
-        }
-        tracker.status = 'ready';
-        tracker.cooldownUntilMs = 0;
-        tracker.lastErrorMessage = null;
-        tracker.lastLatencyMs = Date.now() - probeStart;
-        tracker.lastCheckedAt = new Date().toISOString();
-      } catch (err: any) {
-        recordProviderFailure(provider, err);
-      }
+    const probeStart = Date.now();
+    const tracker = quotaTrackers.gameai;
+    if (doProbe) {
+      await loadCommunityCorpus(true).catch(() => undefined);
+      tracker.status = 'ready';
+      tracker.cooldownUntilMs = 0;
+      tracker.lastErrorMessage = null;
+      tracker.lastLatencyMs = Date.now() - probeStart;
+      tracker.lastCheckedAt = new Date().toISOString();
+    } else if (!lastTrainedModel) {
+      await loadCommunityCorpus(false).catch(() => undefined);
     }
-    res.json(getQuotaSnapshot(provider));
+    res.json({
+      ...getQuotaSnapshot('gameai'),
+      trainingStats: lastTrainedModel?.stats || null,
+    });
   });
 
-  // Cubio.ai Map Generation Route (with /api/game-ai alias)
+  // Cubio.ai Map Generation Route (In-House Model trained strictly on Maps, Users & Storage)
   app.post(['/api/cubio-ai/generate', '/api/game-ai/generate'], async (req, res) => {
     try {
-      const provider = normalizeProviderId(req.body?.provider);
       const prompt = String(req.body?.prompt || '').trim();
       const requestedTheme = String(req.body?.theme || 'Auto');
       const requestedDifficulty = String(req.body?.difficulty || 'Auto');
@@ -3515,42 +2442,12 @@ async function startServer() {
         ? req.body.selectedAddons
         : [];
 
-      const rawTrainInstructions = stripEmojis(
-        String(req.body?.trainingInstructions || '')
-      ).slice(0, 1200);
-      const rawCompiledPlaybook = stripEmojis(
-        String(req.body?.compiledPlaybook || '')
-      ).slice(0, 1400);
-      const rawTrainDirectives: string[] = Array.isArray(req.body?.trainingDirectives)
-        ? req.body.trainingDirectives
-            .map((d: any) => stripEmojis(String(d || '')).slice(0, 80))
-            .filter(Boolean)
-            .slice(0, 10)
-        : [];
-
-      const customTrainingParts: string[] = [];
-      if (rawCompiledPlaybook) {
-        customTrainingParts.push(`Trained Playbook: ${rawCompiledPlaybook}`);
-      }
-      if (rawTrainInstructions && rawTrainInstructions !== rawCompiledPlaybook) {
-        customTrainingParts.push(`User Architect Instructions: ${rawTrainInstructions}`);
-      }
-      if (rawTrainDirectives.length > 0) {
-        customTrainingParts.push(
-          `Mandatory Style Directives:\n${rawTrainDirectives.map((d) => `- ${d}`).join('\n')}`
-        );
-      }
-      const customTrainingSection =
-        customTrainingParts.length > 0
-          ? `=== USER-TRAINED CUBIO.AI ARCHITECT PLAYBOOK (HIGH PRIORITY) ===\nFollow these user-trained rules closely when constructing the map:\n${customTrainingParts.join('\n')}`
-          : '';
-
       if (!prompt) {
         res.status(400).json({ error: 'Please describe the map you want Cubio.ai to create or change.' });
         return;
       }
 
-      const corpus = await loadCommunityCorpus();
+      const corpus = await loadCommunityCorpus(false, req.body?.storageContext);
       const { promptSection, referenceTitles } = selectCommunityTrainingExamples(
         corpus,
         requestedTheme,
@@ -3559,11 +2456,11 @@ async function startServer() {
       );
 
       console.log(
-        `[Cubio.ai] provider=${provider}; editMode=${Boolean(existingMapRaw)}; Trained on ${corpus.stats.totalMapsCount} community maps (${corpus.stats.verifiedMapsCount} verified); userTrained=${Boolean(customTrainingSection)}; mode=${requestedGameMode}; allowCustomProps=${allowCustomProps}; allowCustomTheme=${allowCustomTheme}; refs=${JSON.stringify(referenceTitles)}`
+        `[Cubio.ai In-House] model=cubio-inhouse-v1; editMode=${Boolean(existingMapRaw)}; trainedOn(maps=${corpus.stats.totalMapsCount}, users=${corpus.stats.usersAnalyzedCount}, storageMaps=${corpus.stats.localStorageMapsCount})`
       );
 
-      let parsed = await requestLevelFromProvider(
-        provider,
+      const parsed = await requestLevelFromProvider(
+        'gameai',
         prompt,
         requestedTheme,
         requestedDifficulty,
@@ -3573,22 +2470,22 @@ async function startServer() {
         allowCustomProps,
         allowCustomTheme,
         requestedCustomTheme?.name,
-        customTrainingSection,
+        undefined,
         undefined,
         existingMapRaw
       );
 
-      let aiCustomObjects = allowCustomProps
+      const aiCustomObjects = allowCustomProps
         ? sanitizeAiCustomObjects(parsed?.customObjects)
         : [];
-      let aiCustomTheme = allowCustomTheme
+      const aiCustomTheme = allowCustomTheme
         ? sanitizeAiCustomTheme(parsed?.customTheme)
         : undefined;
-      let aiCustomColors = allowCustomTheme
+      const aiCustomColors = allowCustomTheme
         ? sanitizeAiCustomColors(parsed?.customColors)
         : [];
 
-      let sanitized = sanitizeGeneratedMap(
+      const sanitized = sanitizeGeneratedMap(
         parsed,
         requestedTheme,
         requestedDifficulty,
@@ -3600,65 +2497,6 @@ async function startServer() {
         requestedCustomTheme,
         existingMapRaw
       );
-
-      // Verify minimal playability (must have elements, a spawn, and a goal — no artificial span or 5-section lock!)
-      const spawnEl = sanitized.elements.find((e) => e.type === 'spawn');
-      const goalEl = sanitized.elements.find(
-        (e) => e.type === 'flag' || e.type === 'coinvault'
-      );
-      const span =
-        spawnEl && goalEl ? Math.abs(goalEl.x - spawnEl.x) : 0;
-
-      console.log(
-        `[Cubio.ai] Pass 1: "${sanitized.title}" (${sanitized.theme}, ${sanitized.gameMode}) -> ${sanitized.elements.length} elements, ${aiCustomObjects.length} customObjects, span=${span}px`
-      );
-
-      if (sanitized.elements.length < 5 || !spawnEl || !goalEl) {
-        parsed = await requestLevelFromProvider(
-          provider,
-          prompt,
-          requestedTheme,
-          requestedDifficulty,
-          requestedGameMode,
-          selectedAddons,
-          promptSection,
-          allowCustomProps,
-          allowCustomTheme,
-          requestedCustomTheme?.name,
-          customTrainingSection,
-          `Your previous draft only had ${sanitized.elements.length} valid elements (spawn=${Boolean(spawnEl)}, goal=${Boolean(goalEl)}). Return a complete playable level matching the user's request with solid platforms, a safe "spawn", and a reachable "flag" or "coinvault"${allowCustomProps ? ', plus customObjects' : ''}.`,
-          existingMapRaw
-        );
-        aiCustomObjects = allowCustomProps
-          ? sanitizeAiCustomObjects(parsed?.customObjects)
-          : [];
-        aiCustomTheme = allowCustomTheme
-          ? sanitizeAiCustomTheme(parsed?.customTheme)
-          : undefined;
-        aiCustomColors = allowCustomTheme
-          ? sanitizeAiCustomColors(parsed?.customColors)
-          : [];
-        sanitized = sanitizeGeneratedMap(
-          parsed,
-          requestedTheme,
-          requestedDifficulty,
-          requestedGameMode,
-          requestedTimeLimitSec,
-          selectedAddons,
-          aiCustomObjects,
-          aiCustomTheme,
-          requestedCustomTheme,
-          existingMapRaw
-        );
-        const s2 = sanitized.elements.find((e) => e.type === 'spawn');
-        const f2 = sanitized.elements.find(
-          (e) => e.type === 'flag' || e.type === 'coinvault'
-        );
-        const span2 = s2 && f2 ? Math.abs(f2.x - s2.x) : 0;
-        console.log(
-          `[Cubio.ai] Pass 2: "${sanitized.title}" (${sanitized.theme}, ${sanitized.gameMode}) -> ${sanitized.elements.length} elements, ${aiCustomObjects.length} customObjects, span=${span2}px`
-        );
-      }
 
       const generatedCustomObjects = aiCustomObjects.map((o) => ({
         id: o.id,
@@ -3677,8 +2515,14 @@ async function startServer() {
         generatedCustomObjects,
         generatedCustomColors: aiCustomColors,
         trainingInfo: {
+          modelName: corpus.stats.modelName,
           totalMapsCount: corpus.stats.totalMapsCount,
+          cloudMapsCount: corpus.stats.cloudMapsCount,
+          localStorageMapsCount: corpus.stats.localStorageMapsCount,
           verifiedMapsCount: corpus.stats.verifiedMapsCount,
+          usersAnalyzedCount: corpus.stats.usersAnalyzedCount,
+          localWorldsCount: corpus.stats.localWorldsCount,
+          motifsLearnedCount: corpus.stats.motifsLearnedCount,
           referenceTitles,
         },
       });
@@ -3692,10 +2536,9 @@ async function startServer() {
     }
   });
 
-  // Cubio.ai Advanced Plugin Generator Route (Visual Shapes + Word Blocks + Script + Coded Bad Guys)
+  // Cubio.ai In-House Plugin Generator Route (Visual Shapes + Word Blocks + Script)
   app.post(['/api/cubio-ai/plugin', '/api/game-ai/plugin'], async (req, res) => {
     try {
-      const provider = normalizeProviderId(req.body?.provider);
       const prompt = stripEmojis(String(req.body?.prompt || '')).trim();
       if (!prompt) {
         res.status(400).json({ error: 'Please describe the plugin item or bad guy you want Cubio.ai to code.' });
@@ -3705,93 +2548,17 @@ async function startServer() {
       const validBehaviors = new Set(['solid', 'hazard', 'spring', 'decor', 'coin']);
       const validKinds = new Set(['circle', 'ring', 'rect', 'triangle', 'star']);
 
-      const pluginSystemInstruction = `You are Cubio.ai Plugin Architect for CubioWorkshop.
-Design a creative, playable custom item plugin OR coded bad guy (enemy/boss/trap/powerup) with:
-1. Visual Design Studio vector shapes positioned in a 0..100 coordinate canvas (center is x=50, y=50). Use layered circles, rings, stars, triangles, and rects with vivid colors and zero emojis. For bad guys/enemies, draw expressive eyes, horns, armor, or glowing cores!
-2. Working visual Word Blocks that implement the requested behavior.
-Event root block types: on_start, on_tick, on_touch, on_jump, on_near (put child blocks inside "children").
-Control block types (nest inside events): if_then, if_then_else (uses children + elseChildren), if_key_pressed (keyCode like 'Space'|'KeyE'|'KeyF' + children), repeat_times (count), repeat_until (condition + conditionValue + children), forever (children), wait_sec (seconds).
-Action block types: move_item (dx, dy), oscillate_item (axis: 'horizontal'|'vertical', range, speed), chase_player (speed), launch_player (vx, vy), give_coin (amount), hurt_player, win_level, set_gravity (scale 0.2..2.5), set_speed (scale 0.4..2.5), grant_shield (seconds), spawn_particles (color, amount), play_sound (soundName: 'jump'|'coin'|'spring'|'checkpoint'|'victory'|'hurt'), show_message (text, no emojis), hide_item, show_item, set_var (amount), change_var (amount), reset_position.
-Conditions: touching_player, not_touching_player, player_falling, player_grounded, player_near (conditionValue px), key_pressed (keyCode), coins_at_least (conditionValue), timer_greater_than (conditionValue sec), counter_equals (conditionValue), counter_greater_than (conditionValue), item_visible, random_chance (conditionValue 0..100), always.
-3. Executable JavaScript "code" (and "useCustomCode": true when building a bad guy, boss, multi-hit enemy, stompable enemy, dasher, or advanced custom logic) defining async/sync handlers: onStart(api), onTick(api), onTouch(api), onNear(api), onJump(api).
-Available api methods inside "code" (NEVER touch window/document/fetch):
-- api.alive(), api.wait(sec), api.forever(fn), api.touchingPlayer(), api.stompCheck() (true when player falls onto top of enemy!), api.playerFalling(), api.playerGrounded(), api.distanceToPlayer(), api.keyPressed(keyCode)
-- api.itemX(), api.itemY(), api.itemW(), api.itemH(), api.setPosition(x, y), api.playerX(), api.playerY(), api.moveItem(dx, dy), api.oscillate('horizontal'|'vertical', range, speed), api.chasePlayer(speed), api.resetPosition()
-- api.bouncePlayer(vy), api.launchPlayer(vx, vy), api.hurtPlayer(), api.giveCoin(n), api.grantShield(sec), api.setGravity(scale), api.setSpeed(scale), api.winLevel()
-- api.spawnParticles(color, count), api.playSound('jump'|'coin'|'spring'|'checkpoint'|'victory'|'hurt'), api.showMessage(text), api.hideItem(), api.showItem(), api.isVisible(), api.getVar(), api.setVar(v), api.changeVar(d), api.timer(), api.coins()
-Bad-Guy Tip: If creating a stompable bad guy with "baseBehavior": "hazard", write code using api.stompCheck() in onTouch/onTick to bounce the player (api.bouncePlayer(-13)) and defeat/damage the enemy, otherwise api.hurtPlayer()!
-
-Return ONLY valid JSON with:
-{
-  "pluginTitle": "short title without emojis",
-  "pluginDescription": "concise description without emojis",
-  "itemName": "item name without emojis",
-  "itemDescription": "short item description without emojis",
-  "baseBehavior": "decor" | "solid" | "hazard" | "spring" | "coin",
-  "useCustomCode": true | false,
-  "code": "// optional JS plugin script with onStart/onTick/onTouch/onNear/onJump",
-  "shapes": [{ "kind": "circle|ring|rect|triangle|star", "x": 50, "y": 50, "radius": 24, "width": 48, "height": 48, "color": "#38bdf8", "strokeColor": "#ffffff", "strokeWidth": 2, "opacity": 1, "rotation": 0 }],
-  "blocks": [{ "type": "on_start|on_tick|on_touch|...", ... }]
-}`;
-
-      const userPrompt = `Build a complete custom item or bad guy plugin for: "${prompt}"`;
-
-      let rawData: any;
-      if (provider === 'groq') {
-        rawData = (await callGroqJson(pluginSystemInstruction, userPrompt)).data;
-      } else if (provider === 'chatgpt') {
-        rawData = (await callChatGptJson(pluginSystemInstruction, userPrompt)).data;
-      } else {
-        const ai = getAiClient();
-        let resp: any;
-        const maxAttempts = 3;
-        for (let attempt = 1; attempt <= maxAttempts; attempt++) {
-          const reqStart = Date.now();
-          try {
-            resp = await ai.models.generateContent({
-              model: 'gemini-4-hydrogen',
-              contents: userPrompt,
-              config: {
-                systemInstruction: pluginSystemInstruction,
-                thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
-                responseMimeType: 'application/json',
-              },
-            });
-            const u = resp?.usageMetadata;
-            recordProviderSuccess(
-              'gameai',
-              Number(u?.promptTokenCount || 0),
-              Number(u?.candidatesTokenCount || 0),
-              Number(u?.totalTokenCount || 0),
-              Date.now() - reqStart
-            );
-            break;
-          } catch (err: any) {
-            recordProviderFailure('gameai', err);
-            const msg = String(err?.message || '');
-            const status = Number(
-              err?.status ||
-                err?.code ||
-                (msg.includes('429') || msg.includes('RESOURCE_EXHAUSTED')
-                  ? 429
-                  : msg.includes('503')
-                  ? 503
-                  : 0)
-            );
-            const isRetryable = status === 429 || status === 503;
-            if (!isRetryable || attempt === maxAttempts) {
-              throw err;
-            }
-            const delayMs = Math.min(12000, attempt * 2000);
-            console.warn(
-              `[Cubio.ai] Plugin Gemini status ${status} on attempt ${attempt}, retrying in ${delayMs}ms...`
-            );
-            await new Promise((resolve) => setTimeout(resolve, delayMs));
-          }
-        }
-        const text = (resp?.text ?? '{}').trim();
-        rawData = extractJsonObjectFromText(text);
-      }
+      const reqStart = Date.now();
+      const corpus = await loadCommunityCorpus(false, req.body?.storageContext);
+      const rawData = generateInHousePlugin(prompt, corpus);
+      const approxTok = Math.max(120, Math.round(JSON.stringify(rawData).length / 4));
+      recordProviderSuccess(
+        'gameai',
+        Math.round(prompt.length / 4),
+        approxTok,
+        approxTok + Math.round(prompt.length / 4),
+        Date.now() - reqStart
+      );
 
       const sanitizeShapes = (arr: any) => {
         if (!Array.isArray(arr) || arr.length === 0) {

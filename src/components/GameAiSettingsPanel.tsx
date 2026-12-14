@@ -1,19 +1,22 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   AiProviderId,
   fetchGameAiQuotaStatus,
+  fetchGameAiTrainingStats,
   GameAiQuotaStatus,
+  GameAiTrainingStats,
   getSavedAiProvider,
-  resetAiProvider,
   saveAiProvider,
 } from '../services/gameAiService';
 import { sounds } from '../services/sound';
 import {
-  Gauge,
+  Cpu,
+  Database,
+  HardDrive,
+  Map as MapIcon,
   RefreshCw,
-  RotateCcw,
-  AlertCircle,
   ShieldCheck,
+  Users,
 } from 'lucide-react';
 
 interface GameAiSettingsPanelProps {
@@ -23,288 +26,178 @@ interface GameAiSettingsPanelProps {
 export const GameAiSettingsPanel: React.FC<GameAiSettingsPanelProps> = ({
   onProviderChange,
 }) => {
-  const [activeProvider, setActiveProvider] = useState<AiProviderId>(() =>
-    getSavedAiProvider()
-  );
   const [quotaStatus, setQuotaStatus] = useState<GameAiQuotaStatus | null>(null);
-  const [isCheckingQuota, setIsCheckingQuota] = useState(false);
+  const [trainingStats, setTrainingStats] = useState<GameAiTrainingStats | null>(null);
+  const [isRefreshing, setIsRefreshing] = useState(false);
+
+  const loadStatsAndStatus = useCallback(
+    async (refresh = false) => {
+      setIsRefreshing(true);
+      try {
+        const provider = getSavedAiProvider();
+        saveAiProvider(provider);
+        onProviderChange?.(provider);
+        const [q, stats] = await Promise.all([
+          fetchGameAiQuotaStatus(refresh, provider),
+          fetchGameAiTrainingStats(refresh),
+        ]);
+        if (q) setQuotaStatus(q);
+        if (stats) setTrainingStats(stats);
+        else if (q?.trainingStats) setTrainingStats(q.trainingStats);
+      } finally {
+        setIsRefreshing(false);
+      }
+    },
+    [onProviderChange]
+  );
 
   useEffect(() => {
-    let active = true;
-    fetchGameAiQuotaStatus(false, activeProvider)
-      .then((q) => {
-        if (active && q) setQuotaStatus(q);
-      })
-      .catch(() => {});
-    return () => {
-      active = false;
-    };
-  }, [activeProvider]);
+    void loadStatsAndStatus(false);
+  }, [loadStatsAndStatus]);
 
-  const handleSelectProvider = async (provider: AiProviderId) => {
+  const handleRetrain = () => {
+    if (isRefreshing) return;
     sounds.playClick();
-    saveAiProvider(provider);
-    setActiveProvider(provider);
-    onProviderChange?.(provider);
-    const q = await fetchGameAiQuotaStatus(false, provider);
-    if (q) setQuotaStatus(q);
+    void loadStatsAndStatus(true);
   };
 
-  const handleResetToGameAi = async () => {
-    sounds.playClick();
-    const def = resetAiProvider();
-    setActiveProvider(def);
-    onProviderChange?.(def);
-    const q = await fetchGameAiQuotaStatus(false, def);
-    if (q) setQuotaStatus(q);
-  };
-
-  const handleProbeQuota = async () => {
-    if (isCheckingQuota) return;
-    setIsCheckingQuota(true);
-    sounds.playClick();
-    try {
-      const q = await fetchGameAiQuotaStatus(true, activeProvider);
-      if (q) setQuotaStatus(q);
-    } finally {
-      setIsCheckingQuota(false);
-    }
-  };
+  const storageKb = trainingStats
+    ? Math.max(1, Math.round((trainingStats.storageBytes || 0) / 1024))
+    : 0;
 
   return (
-    <div className="p-5 sm:p-6 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-xl space-y-5 text-slate-900 dark:text-slate-100">
+    <div className="p-5 sm:p-6 rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-slate-900/35 border border-white/40 dark:border-white/15 shadow-xl space-y-5 text-slate-900 dark:text-slate-100">
       <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex items-center gap-2.5">
-          <div className="p-2 rounded-xl backdrop-blur-md bg-sky-500/15 border border-sky-400/35 text-sky-600 dark:text-sky-300">
-            <Gauge className="w-4 h-4 shrink-0" />
+        <div className="flex items-center gap-3">
+          <div className="p-2.5 rounded-2xl backdrop-blur-xl bg-sky-500/20 border border-sky-400/35 text-sky-600 dark:text-sky-300">
+            <Cpu className="w-5 h-5 shrink-0" />
           </div>
-          <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
-            AI Engine &amp; Server Quota
-          </h3>
+          <div>
+            <h3 className="text-sm sm:text-base font-black text-slate-900 dark:text-white">
+              CUBIO.AI In-House Model
+            </h3>
+            <p className="text-xs text-slate-700 dark:text-slate-300">
+              Built-in engine trained strictly on Maps, Users, and Storage.
+            </p>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2 flex-wrap">
-          <span
-            className={`text-xs font-bold whitespace-nowrap ${
-              quotaStatus?.status === 'ready'
-                ? 'text-emerald-700 dark:text-emerald-300'
-                : quotaStatus?.status === 'rate_limited'
-                ? 'text-amber-700 dark:text-amber-300'
-                : 'text-rose-700 dark:text-rose-300'
-            }`}
-          >
-            {quotaStatus?.status === 'ready'
-              ? 'Active'
-              : quotaStatus?.status === 'rate_limited'
-              ? `Rate Limited (${quotaStatus.cooldownRemainingSec}s)`
-              : quotaStatus?.status === 'invalid'
-              ? 'Key Invalid / Denied'
-              : quotaStatus?.status === 'missing'
-              ? 'Secret Not Set'
-              : 'Checking...'}
+        <div className="flex items-center gap-2.5">
+          <span className="px-3 py-1 rounded-full backdrop-blur-md bg-emerald-500/20 border border-emerald-400/40 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+            {quotaStatus?.status === 'ready' || !quotaStatus ? 'Ready (In-House)' : quotaStatus.status}
           </span>
 
           <button
             type="button"
-            onClick={handleResetToGameAi}
-            disabled={activeProvider === 'gameai'}
-            className={`px-3 py-2 rounded-xl backdrop-blur-md border text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition ${
-              activeProvider === 'gameai'
-                ? 'bg-white/40 dark:bg-white/5 border-white/60 dark:border-white/10 text-slate-400 dark:text-slate-500 cursor-default'
-                : 'bg-violet-600 hover:bg-violet-500 border-violet-500 text-white shadow cursor-pointer'
-            }`}
-            title="Reset engine back to default CUBIO.AI"
+            onClick={handleRetrain}
+            disabled={isRefreshing}
+            className="px-3.5 py-2 rounded-xl backdrop-blur-xl bg-sky-500/80 hover:bg-sky-500 border border-white/35 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow transition cursor-pointer"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Reset to CUBIO.AI</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleProbeQuota}
-            disabled={isCheckingQuota}
-            className="px-3.5 py-2 rounded-xl backdrop-blur-md bg-sky-500 hover:bg-sky-400 disabled:opacity-60 text-white text-xs font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 shadow transition cursor-pointer"
-          >
-            <RefreshCw className={`w-3.5 h-3.5 ${isCheckingQuota ? 'animate-spin' : ''}`} />
-            <span>{isCheckingQuota ? 'Checking...' : 'Check Quota'}</span>
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            <span>{isRefreshing ? 'Training...' : 'Retrain Corpus'}</span>
           </button>
         </div>
       </div>
 
-      {/* Engine Switcher Cards (Zero API Key Inputs - Server-Managed Secrets Only) */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-        {(['gameai', 'groq', 'chatgpt'] as AiProviderId[]).map((pid) => {
-          const info = quotaStatus?.providers?.[pid];
-          const isSelected = activeProvider === pid;
-          const title =
-            pid === 'gameai' ? 'CUBIO.AI' : pid === 'groq' ? 'Groq' : 'ChatGPT';
-          const subtitle =
-            pid === 'gameai'
-              ? 'Built-in Default'
-              : pid === 'groq'
-              ? 'Groq Server Secret'
-              : 'OpenAI Server Secret';
-          const configured = info?.configured ?? pid === 'gameai';
-          return (
-            <button
-              key={pid}
-              type="button"
-              onClick={() => handleSelectProvider(pid)}
-              className={`p-4 rounded-2xl backdrop-blur-xl border text-left transition cursor-pointer ${
-                isSelected
-                  ? 'bg-sky-500/20 dark:bg-sky-400/20 border-sky-500 shadow-lg ring-2 ring-sky-400/40'
-                  : 'bg-white/60 hover:bg-white/85 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border-white/80 dark:border-white/15 shadow-sm'
-              }`}
-            >
-              <div className="flex items-center justify-between gap-2">
-                <span className="text-sm font-black text-slate-900 dark:text-white">{title}</span>
-                <span
-                  className={`text-[11px] font-bold whitespace-nowrap ${
-                    configured ? 'text-emerald-700 dark:text-emerald-300' : 'text-slate-500 dark:text-slate-400'
-                  }`}
-                >
-                  {configured ? 'Ready' : 'No Secret'}
-                </span>
-              </div>
-              <div className="text-xs text-slate-600 dark:text-slate-300 mt-0.5 truncate">
-                {subtitle}
-              </div>
-              {info?.model && (
-                <div className="text-[11px] font-mono text-indigo-700 dark:text-sky-300 mt-1.5 truncate">
-                  {info.model}
-                </div>
-              )}
-            </button>
-          );
-        })}
+      {/* Model Card */}
+      <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/25 dark:bg-white/[0.06] border border-white/40 dark:border-white/15 flex flex-wrap items-center justify-between gap-4">
+        <div className="space-y-0.5">
+          <div className="text-[11px] font-semibold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+            Active Engine
+          </div>
+          <div className="text-sm font-black font-mono text-slate-900 dark:text-white">
+            {trainingStats?.modelName || quotaStatus?.model || 'cubio-inhouse-v1'}
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-3 text-xs">
+          <div className="px-3 py-1.5 rounded-xl backdrop-blur-md bg-white/30 dark:bg-white/[0.08] border border-white/35 dark:border-white/15">
+            <span className="text-slate-600 dark:text-slate-300">Motifs: </span>
+            <span className="font-black tabular-nums">{trainingStats?.motifsLearnedCount ?? 0}</span>
+          </div>
+          <div className="px-3 py-1.5 rounded-xl backdrop-blur-md bg-white/30 dark:bg-white/[0.08] border border-white/35 dark:border-white/15">
+            <span className="text-slate-600 dark:text-slate-300">Transitions: </span>
+            <span className="font-black tabular-nums">{trainingStats?.transitionsLearnedCount ?? 0}</span>
+          </div>
+          <div className="px-3 py-1.5 rounded-xl backdrop-blur-md bg-white/30 dark:bg-white/[0.08] border border-white/35 dark:border-white/15">
+            <span className="text-slate-600 dark:text-slate-300">Avg Elements: </span>
+            <span className="font-black tabular-nums">{trainingStats?.avgElementCount ?? 28}</span>
+          </div>
+        </div>
       </div>
 
-      {quotaStatus && (
-        <>
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="p-3.5 rounded-2xl backdrop-blur-md bg-white/65 dark:bg-white/[0.08] border border-white/85 dark:border-white/15 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-600 dark:text-slate-300 font-semibold">Requests / Min</span>
-                <span className="text-slate-900 dark:text-white font-black tabular-nums">
-                  {quotaStatus.rpmRemaining} / {quotaStatus.rpmLimit}
-                </span>
-              </div>
-              <div className="w-full h-2 rounded-full bg-slate-200/80 dark:bg-white/15 overflow-hidden">
-                <div
-                  className="h-full bg-sky-500 transition-all"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round(
-                        (quotaStatus.rpmRemaining / Math.max(1, quotaStatus.rpmLimit)) *
-                          100
-                      )
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-2xl backdrop-blur-md bg-white/65 dark:bg-white/[0.08] border border-white/85 dark:border-white/15 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-600 dark:text-slate-300 font-semibold">Daily Requests</span>
-                <span className="text-slate-900 dark:text-white font-black tabular-nums">
-                  {quotaStatus.rpdRemaining} / {quotaStatus.rpdLimit}
-                </span>
-              </div>
-              <div className="w-full h-2 rounded-full bg-slate-200/80 dark:bg-white/15 overflow-hidden">
-                <div
-                  className="h-full bg-emerald-500 transition-all"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round(
-                        (quotaStatus.rpdRemaining / Math.max(1, quotaStatus.rpdLimit)) *
-                          100
-                      )
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
-
-            <div className="p-3.5 rounded-2xl backdrop-blur-md bg-white/65 dark:bg-white/[0.08] border border-white/85 dark:border-white/15 space-y-2">
-              <div className="flex items-center justify-between text-xs">
-                <span className="text-slate-600 dark:text-slate-300 font-semibold">Tokens / Min</span>
-                <span className="text-slate-900 dark:text-white font-black tabular-nums">
-                  {Math.round(quotaStatus.tpmRemaining / 1000)}k /{' '}
-                  {Math.round(quotaStatus.tpmLimit / 1000)}k
-                </span>
-              </div>
-              <div className="w-full h-2 rounded-full bg-slate-200/80 dark:bg-white/15 overflow-hidden">
-                <div
-                  className="h-full bg-violet-500 transition-all"
-                  style={{
-                    width: `${Math.min(
-                      100,
-                      Math.round(
-                        (quotaStatus.tpmRemaining / Math.max(1, quotaStatus.tpmLimit)) *
-                          100
-                      )
-                    )}%`,
-                  }}
-                />
-              </div>
-            </div>
+      {/* Strict 3-Source Training Breakdown: Maps, Users, Storage */}
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+        <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/25 dark:bg-white/[0.06] border border-white/40 dark:border-white/15 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-black text-slate-900 dark:text-white">
+            <MapIcon className="w-4 h-4 text-sky-500" />
+            <span>Maps Source</span>
           </div>
-
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5 text-xs">
-            <div className="px-3.5 py-2.5 rounded-2xl bg-white/60 dark:bg-white/[0.08] border border-white/80 dark:border-white/15">
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">Model</div>
-              <div className="font-mono text-slate-900 dark:text-white font-bold truncate">
-                {quotaStatus.model}
-              </div>
-            </div>
-            <div className="px-3.5 py-2.5 rounded-2xl bg-white/60 dark:bg-white/[0.08] border border-white/80 dark:border-white/15">
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">Tokens Today</div>
-              <div className="text-slate-900 dark:text-white font-bold tabular-nums">
-                {quotaStatus.tokensToday.toLocaleString()}
-              </div>
-            </div>
-            <div className="px-3.5 py-2.5 rounded-2xl bg-white/60 dark:bg-white/[0.08] border border-white/80 dark:border-white/15">
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">Last Run</div>
-              <div className="text-slate-900 dark:text-white font-bold tabular-nums">
-                {quotaStatus.lastRunTokens.toLocaleString()} tok
-              </div>
-            </div>
-            <div className="px-3.5 py-2.5 rounded-2xl bg-white/60 dark:bg-white/[0.08] border border-white/80 dark:border-white/15">
-              <div className="text-[11px] text-slate-500 dark:text-slate-400 font-semibold">Probe Latency</div>
-              <div className="text-slate-900 dark:text-white font-bold tabular-nums">
-                {quotaStatus.lastLatencyMs !== null
-                  ? `${quotaStatus.lastLatencyMs} ms`
-                  : 'N/A'}
-              </div>
-            </div>
+          <div className="text-2xl font-black tabular-nums text-slate-900 dark:text-white">
+            {trainingStats?.totalMapsCount ?? 0}
           </div>
+          <div className="text-[11px] text-slate-700 dark:text-slate-300 space-y-0.5">
+            <div>Cloud Maps: {trainingStats?.cloudMapsCount ?? 0}</div>
+            <div>Verified Maps: {trainingStats?.verifiedMapsCount ?? 0}</div>
+            <div>Avg Span: {trainingStats?.avgSpanPx ?? 1480}px</div>
+          </div>
+        </div>
 
-          {quotaStatus.lastErrorMessage && (
-            <div className="p-3 rounded-2xl bg-rose-500/15 border border-rose-400/50 text-xs text-rose-800 dark:text-rose-200 font-medium flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 text-rose-600 dark:text-rose-300 shrink-0 mt-0.5" />
-              <span>{quotaStatus.lastErrorMessage}</span>
-            </div>
-          )}
-        </>
+        <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/25 dark:bg-white/[0.06] border border-white/40 dark:border-white/15 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-black text-slate-900 dark:text-white">
+            <Users className="w-4 h-4 text-emerald-500" />
+            <span>Users Source</span>
+          </div>
+          <div className="text-2xl font-black tabular-nums text-slate-900 dark:text-white">
+            {trainingStats?.usersAnalyzedCount ?? 0}
+          </div>
+          <div className="text-[11px] text-slate-700 dark:text-slate-300 space-y-0.5">
+            <div>Public Accounts: {trainingStats?.publicUsersCount ?? 0}</div>
+            <div>Total Clears: {trainingStats?.totalUserClears ?? 0}</div>
+            <div>Maps Created: {trainingStats?.totalUserMapsCreated ?? 0}</div>
+          </div>
+        </div>
+
+        <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/25 dark:bg-white/[0.06] border border-white/40 dark:border-white/15 space-y-2">
+          <div className="flex items-center gap-2 text-xs font-black text-slate-900 dark:text-white">
+            <HardDrive className="w-4 h-4 text-violet-500" />
+            <span>Storage Source</span>
+          </div>
+          <div className="text-2xl font-black tabular-nums text-slate-900 dark:text-white">
+            {storageKb} KB
+          </div>
+          <div className="text-[11px] text-slate-700 dark:text-slate-300 space-y-0.5">
+            <div>Local Maps: {trainingStats?.localStorageMapsCount ?? 0}</div>
+            <div>Local Worlds: {trainingStats?.localWorldsCount ?? 0}</div>
+            <div>Addons / Plugins: {(trainingStats?.localAddonsCount ?? 0) + (trainingStats?.localPluginsCount ?? 0)}</div>
+          </div>
+        </div>
+      </div>
+
+      {/* Top Learned Mechanics */}
+      {trainingStats && trainingStats.topElements.length > 0 && (
+        <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/25 dark:bg-white/[0.06] border border-white/40 dark:border-white/15 space-y-2.5">
+          <div className="flex items-center gap-2 text-xs font-black text-slate-900 dark:text-white">
+            <Database className="w-3.5 h-3.5 text-indigo-500" />
+            <span>Learned Mechanics Distribution</span>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {trainingStats.topElements.slice(0, 10).map((item) => (
+              <span
+                key={item.type}
+                className="px-2.5 py-1 rounded-lg backdrop-blur-md bg-white/30 dark:bg-white/[0.08] border border-white/35 dark:border-white/15 text-[11px] font-semibold text-slate-800 dark:text-slate-200"
+              >
+                {item.type} ({item.count})
+              </span>
+            ))}
+          </div>
+        </div>
       )}
 
-      <div className="p-3.5 rounded-2xl backdrop-blur-md bg-indigo-500/10 dark:bg-indigo-400/15 border border-indigo-400/35 flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
-        <ShieldCheck className="w-4 h-4 text-indigo-600 dark:text-indigo-300 shrink-0 mt-0.5" />
+      <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-white/20 dark:bg-white/[0.05] border border-white/35 dark:border-white/15 flex items-start gap-2.5 text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+        <ShieldCheck className="w-4 h-4 text-sky-600 dark:text-sky-300 shrink-0 mt-0.5" />
         <div>
-          <span className="font-bold text-slate-900 dark:text-white">Hidden Server Secrets:</span>{' '}
-          API keys are never shown or typed in the browser.{' '}
-          <span className="font-bold text-slate-900 dark:text-white">CUBIO.AI</span> uses{' '}
-          <code className="font-mono text-indigo-700 dark:text-sky-300 font-semibold">GEMINI_API_KEY</code> by default.
-          To enable <span className="font-bold text-slate-900 dark:text-white">Groq</span> or{' '}
-          <span className="font-bold text-slate-900 dark:text-white">ChatGPT</span>, configure{' '}
-          <code className="font-mono text-indigo-700 dark:text-sky-300 font-semibold">GROQ_API_KEY</code> or{' '}
-          <code className="font-mono text-indigo-700 dark:text-sky-300 font-semibold">OPENAI_API_KEY</code> in{' '}
-          <span className="font-bold text-slate-900 dark:text-white">Settings &gt; Secrets</span>, or
-          press <span className="font-bold text-slate-900 dark:text-white">Reset to CUBIO.AI</span>{' '}
-          anytime.
+          <span className="font-bold text-slate-900 dark:text-white">Strict Data Scope:</span>{' '}
+          This in-house model trains strictly from published and local maps, non-secret user profile statistics, and your local browser storage items (maps, worlds, add-ons, plugins, and feed preferences). Chat, feedback, logs, and credentials are never used.
         </div>
       </div>
     </div>

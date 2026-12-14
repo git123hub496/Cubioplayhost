@@ -960,7 +960,7 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
                 className="px-2.5 py-0.5 rounded-full bg-white/80 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-slate-200 dark:border-white/20 text-[11px] font-bold text-indigo-700 dark:text-indigo-200 transition cursor-pointer"
                 title="Change AI engine or open Options"
               >
-                Engine: {activeProvider === 'groq' ? 'Groq' : activeProvider === 'chatgpt' ? 'ChatGPT' : 'CUBIO.AI'}
+                Engine: CUBIO.AI (In-House)
               </button>
             </div>
             <button
