@@ -1,4 +1,4 @@
-import { censorMapTitleForDisplay } from './profanityFilter';
+import { censorMapTitleForDisplay } from './profanityFilter.ts';
 
 export interface CorpusMapInput {
   id: string;
