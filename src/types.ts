@@ -72,6 +72,13 @@ export type ElementType =
   | 'scaffold'
   | 'pillar'
   | 'particleemitter'
+  | 'door'
+  | 'cubio_npc'
+  | 'npc_car'
+  | 'car_truck'
+  | 'car_sportscar'
+  | 'car_bus'
+  | 'car_train'
   | string;
 
 export type TriggerEventType =
@@ -194,6 +201,22 @@ export interface LevelElement {
   emitterDir?: 'up' | 'down' | 'left' | 'right' | 'burst';
   emitterRate?: number;
   emitterHiddenInPlay?: boolean;
+  doorMode?: 'toggle' | 'warp';
+  doorChannel?: 'A' | 'B' | 'C' | 'D';
+  doorOpen?: boolean;
+  doorColor?: string;
+  npcName?: string;
+  npcPrompt?: string;
+  npcAutoMode?: boolean;
+  npcVoiceEnabled?: boolean;
+  npcColor?: string;
+  npcHat?: string;
+  vehicleSpeed?: number;
+  vehicleDir?: 'left' | 'right';
+  vehicleColor?: string;
+  vehicleHazard?: boolean;
+  trainIntervalMs?: number;
+  trainCars?: number;
 }
 
 export type BuiltinThemeType =
@@ -296,6 +319,7 @@ export interface GameMap {
   dailyMechanic?: string;
   dailyTwist?: string;
   localOnly?: boolean;
+  requiredExtensionIds?: string[];
 }
 
 export interface WorldRecordClaimResult {
@@ -495,6 +519,7 @@ export type AppView =
   | 'zubio'
   | 'passport'
   | 'views'
+  | 'extensions'
   | 'not-found';
 
 export type LeaderboardCategory =
@@ -625,7 +650,22 @@ export type PluginWordBlockType =
   | 'show_item'
   | 'set_var'
   | 'change_var'
-  | 'reset_position';
+  | 'reset_position'
+  | 'move_steps'
+  | 'turn_cw'
+  | 'turn_ccw'
+  | 'go_to_target'
+  | 'go_to_xy'
+  | 'glide_to_target'
+  | 'glide_to_xy'
+  | 'point_in_direction'
+  | 'point_towards'
+  | 'change_x'
+  | 'set_x'
+  | 'change_y'
+  | 'set_y'
+  | 'if_on_edge_bounce'
+  | 'set_rotation_style';
 
 export interface PluginWordBlock {
   id: string;
@@ -647,6 +687,13 @@ export interface PluginWordBlock {
   color?: string;
   soundName?: 'jump' | 'coin' | 'spring' | 'checkpoint' | 'victory';
   text?: string;
+  steps?: number;
+  degrees?: number;
+  target?: 'mouse-pointer' | 'random position' | 'player';
+  targetX?: number;
+  targetY?: number;
+  directionDeg?: number;
+  rotationStyle?: 'all around' | 'left-right' | "don't rotate";
   children?: PluginWordBlock[];
   elseChildren?: PluginWordBlock[];
 }

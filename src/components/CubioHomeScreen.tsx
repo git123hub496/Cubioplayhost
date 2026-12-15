@@ -54,6 +54,7 @@ import {
   Bookmark,
   ExternalLink,
   Globe,
+  Puzzle,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -179,6 +180,7 @@ interface CubioHomeScreenProps {
   onOpenCubioShare?: () => void;
   onOpenZubio?: () => void;
   onOpenPassport?: () => void;
+  onOpenExtensions?: () => void;
   onStartProjectStitch?: () => void;
   activePartyCode?: string | null;
   forceRetroOpen?: boolean;
@@ -215,6 +217,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenCubioShare,
   onOpenZubio,
   onOpenPassport,
+  onOpenExtensions,
   onStartProjectStitch,
   activePartyCode,
   forceRetroOpen = false,
@@ -787,6 +790,22 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         else setShowAddonHub(true);
       },
     },
+    ...(onOpenExtensions
+      ? [
+          {
+            id: 'extensions',
+            title: 'Extensions',
+            subtitle: 'Official NPC & Car packs',
+            icon: Puzzle,
+            tint: softTileTint,
+            iconColor: softIconTone,
+            onClick: () => {
+              sounds.playClick();
+              onOpenExtensions();
+            },
+          },
+        ]
+      : []),
     ...(advancedPluginsEnabled && onOpenPlugins
       ? [
           {

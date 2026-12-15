@@ -201,6 +201,7 @@ export const ALL_STANDARD_ELEMENTS = [
   'shieldorb',
   'cloudpad',
   'dragonegg',
+  'door',
 ] as const;
 
 export const HALLOWEEN_SEASONAL_ELEMENTS = ['pumpkin', 'jackolantern'] as const;
@@ -645,7 +646,7 @@ export function trainInHouseModel(
     .map((m) => m.title);
 
   const stats: InHouseTrainingStats = {
-    modelName: 'cubio-inhouse-v1',
+    modelName: 'cubio-v2',
     engineType: 'in-house',
     trainedSources: ['maps', 'users', 'storage'],
     totalMapsCount: allMaps.length,
@@ -726,7 +727,8 @@ const ELEMENT_PHRASE_MATCHERS: Array<{ pattern: RegExp; element: string; mech?: 
   { pattern: /\b(crates?|push\s*crates?|push\s*boxes?|wooden\s*boxes?)\b/gi, element: 'crate', mech: 'crate' },
   { pattern: /\b(fog\s*zones?|foggy|fog|dark\s*zones?|mist)\b/gi, element: 'fogzone', mech: 'fogzone' },
   { pattern: /\b(black\s*holes?|singularities?|vortex)\b/gi, element: 'blackhole', mech: 'blackhole' },
-  { pattern: /\b(locked\s*doors?|key\s*doors?|doors?)\b/gi, element: 'lockeddoor', mech: 'key_door' },
+  { pattern: /\b(locked\s*doors?|key\s*doors?)\b/gi, element: 'lockeddoor', mech: 'key_door' },
+  { pattern: /\b(doors?|doorways?|warping\s*doors?)\b/gi, element: 'door', mech: 'door' },
   { pattern: /\b(keys?|gold\s*keys?)\b/gi, element: 'key', mech: 'key_door' },
   { pattern: /\b(switch\s*blocks?|switches?|buttons?|levers?)\b/gi, element: 'switchblock', mech: 'switch_bridge' },
   { pattern: /\b(bridge\s*blocks?|drawbridges?|toggle\s*bridges?|bridges?)\b/gi, element: 'bridgeblock', mech: 'switch_bridge' },
@@ -3468,7 +3470,7 @@ export function planProjectStitchWithCubioAi(params: {
     return {
       orderedMapIds: [],
       seamDirectives: [],
-      modelName: model?.stats.modelName || 'cubio-inhouse-v1',
+      modelName: model?.stats.modelName || 'cubio-v2',
     };
   }
 
@@ -3556,7 +3558,7 @@ export function planProjectStitchWithCubioAi(params: {
   return {
     orderedMapIds: ordered.map((m) => m.id),
     seamDirectives,
-    modelName: model?.stats.modelName || 'cubio-inhouse-v1',
+    modelName: model?.stats.modelName || 'cubio-v2',
   };
 }
 
@@ -3619,4 +3621,952 @@ export function buildAiSeamEnhancements(params: {
   }
 
   return out;
+}
+
+export interface NpcMapSummary {
+  authorName?: string;
+  description?: string;
+  gameMode?: string;
+  totalElements?: number;
+  elementCounts?: Record<string, number>;
+  aheadElements?: string[];
+  behindElements?: string[];
+  goalDirection?: string;
+  goalDistanceBlocks?: number;
+  checkpointCount?: number;
+  nearestCheckpointDirection?: string;
+  otherNpcNames?: string[];
+  signTexts?: string[];
+  worldRecordSec?: number;
+  worldRecordHolder?: string;
+}
+
+export interface NpcChatContext {
+  npcName: string;
+  npcPrompt?: string;
+  autoMode?: boolean;
+  playerName?: string;
+  playerMessage: string;
+  history?: Array<{ role: 'user' | 'npc'; text: string }>;
+  mapTitle?: string;
+  mapTheme?: string;
+  mapDifficulty?: string;
+  coinsCollected?: number;
+  coinsTotal?: number;
+  deaths?: number;
+  elapsedSec?: number;
+  nearbyMechanics?: string[];
+  mapSummary?: NpcMapSummary;
+  model?: TrainedCorpusModel | null;
+}
+
+export interface NpcChatReplyResult {
+  reply: string;
+  npcName: string;
+  modelName: string;
+}
+
+const ELEMENT_FRIENDLY_NAMES: Record<string, { singular: string; plural: string; category: string }> = {
+  grass: { singular: 'grass block', plural: 'grass blocks', category: 'terrain' },
+  ground: { singular: 'ground block', plural: 'ground blocks', category: 'terrain' },
+  platform: { singular: 'floating platform', plural: 'floating platforms', category: 'terrain' },
+  movingplatform: { singular: 'moving platform', plural: 'moving platforms', category: 'platform' },
+  fallingplatform: { singular: 'falling platform', plural: 'falling platforms', category: 'platform' },
+  crumble: { singular: 'crumble block', plural: 'crumble blocks', category: 'platform' },
+  beatblock: { singular: 'beat block', plural: 'beat blocks', category: 'platform' },
+  switchblock: { singular: 'switch block', plural: 'switch blocks', category: 'platform' },
+  bridgeblock: { singular: 'bridge block', plural: 'bridge blocks', category: 'platform' },
+  cloudpad: { singular: 'cloud pad', plural: 'cloud pads', category: 'platform' },
+  ice: { singular: 'ice block', plural: 'ice blocks', category: 'terrain' },
+  slime: { singular: 'slime block', plural: 'slime blocks', category: 'helper' },
+  water: { singular: 'water pool', plural: 'water pools', category: 'terrain' },
+  conveyor: { singular: 'conveyor belt', plural: 'conveyor belts', category: 'platform' },
+  spike: { singular: 'spike', plural: 'spikes', category: 'hazard' },
+  lava: { singular: 'lava pit', plural: 'lava pits', category: 'hazard' },
+  sawblade: { singular: 'sawblade', plural: 'sawblades', category: 'hazard' },
+  blackhole: { singular: 'black hole', plural: 'black holes', category: 'hazard' },
+  laserbeam: { singular: 'laser beam', plural: 'laser beams', category: 'hazard' },
+  chaser: { singular: 'chaser enemy', plural: 'chaser enemies', category: 'enemy' },
+  hopper: { singular: 'hopper enemy', plural: 'hopper enemies', category: 'enemy' },
+  flyer: { singular: 'flying enemy', plural: 'flying enemies', category: 'enemy' },
+  turret: { singular: 'turret', plural: 'turrets', category: 'enemy' },
+  spikeball: { singular: 'spike ball', plural: 'spike balls', category: 'enemy' },
+  boss: { singular: 'boss enemy', plural: 'bosses', category: 'enemy' },
+  spring: { singular: 'spring pad', plural: 'spring pads', category: 'helper' },
+  bouncewall: { singular: 'bounce wall', plural: 'bounce walls', category: 'helper' },
+  boostpad: { singular: 'boost pad', plural: 'boost pads', category: 'helper' },
+  windfan: { singular: 'wind fan', plural: 'wind fans', category: 'helper' },
+  bumperorb: { singular: 'bumper orb', plural: 'bumper orbs', category: 'helper' },
+  dashring: { singular: 'dash ring', plural: 'dash rings', category: 'helper' },
+  shieldorb: { singular: 'shield orb', plural: 'shield orbs', category: 'helper' },
+  portal: { singular: 'warp portal', plural: 'warp portals', category: 'helper' },
+  gravityflip: { singular: 'gravity flip', plural: 'gravity flips', category: 'helper' },
+  gravitypipe: { singular: 'gravity pipe', plural: 'gravity pipes', category: 'helper' },
+  trapdoor: { singular: 'trapdoor', plural: 'trapdoors', category: 'platform' },
+  crate: { singular: 'pushable crate', plural: 'pushable crates', category: 'helper' },
+  fogzone: { singular: 'fog zone', plural: 'fog zones', category: 'terrain' },
+  scaleblock: { singular: 'size shifter', plural: 'size shifters', category: 'helper' },
+  invisibilitytoken: { singular: 'invisibility token', plural: 'invisibility tokens', category: 'helper' },
+  coin: { singular: 'coin', plural: 'coins', category: 'collectible' },
+  starcoin: { singular: 'star coin', plural: 'star coins', category: 'collectible' },
+  chest: { singular: 'treasure chest', plural: 'treasure chests', category: 'collectible' },
+  key: { singular: 'key', plural: 'keys', category: 'collectible' },
+  lockeddoor: { singular: 'locked door', plural: 'locked doors', category: 'door' },
+  door: { singular: 'door', plural: 'doors', category: 'door' },
+  checkpoint: { singular: 'checkpoint', plural: 'checkpoints', category: 'goal' },
+  flag: { singular: 'finish flag', plural: 'finish flags', category: 'goal' },
+  coinvault: { singular: 'coin vault', plural: 'coin vaults', category: 'goal' },
+  trigger: { singular: 'trigger', plural: 'triggers', category: 'helper' },
+  spawner: { singular: 'enemy spawner', plural: 'enemy spawners', category: 'enemy' },
+  car_train: { singular: 'train crossing', plural: 'train crossings', category: 'vehicle' },
+  car_truck: { singular: 'truck', plural: 'trucks', category: 'vehicle' },
+  car_sportscar: { singular: 'sports car', plural: 'sports cars', category: 'vehicle' },
+  car_bus: { singular: 'bus', plural: 'buses', category: 'vehicle' },
+  npc_car: { singular: 'car', plural: 'cars', category: 'vehicle' },
+  cubio_npc: { singular: 'person', plural: 'people', category: 'npc' },
+  signpost: { singular: 'signpost', plural: 'signposts', category: 'decor' },
+  text: { singular: 'sign', plural: 'signs', category: 'decor' },
+};
+
+const MECHANIC_EXPLANATIONS: Array<{
+  keys: string[];
+  type?: string;
+  explanation: string;
+}> = [
+  {
+    keys: ['spring', 'bounce pad', 'trampoline'],
+    type: 'spring',
+    explanation: 'Spring pads launch you high into the air — hold Jump right as you touch one to get extra lift.',
+  },
+  {
+    keys: ['boostpad', 'boost pad', 'speed pad'],
+    type: 'boostpad',
+    explanation: 'Boost pads shoot you sideways at high speed in the direction their arrows point.',
+  },
+  {
+    keys: ['bouncewall', 'bounce wall'],
+    type: 'bouncewall',
+    explanation: 'Bounce walls kick you off horizontally so you can chain wall-to-wall jumps.',
+  },
+  {
+    keys: ['windfan', 'wind fan', 'fan'],
+    type: 'windfan',
+    explanation: 'Wind fans push you along their airstream — ride the current up or across wide gaps.',
+  },
+  {
+    keys: ['dashring', 'dash ring'],
+    type: 'dashring',
+    explanation: 'Dash rings give you a quick midair burst when you pass through them.',
+  },
+  {
+    keys: ['shieldorb', 'shield orb', 'shield'],
+    type: 'shieldorb',
+    explanation: 'A shield orb absorbs one hit from a hazard or enemy so you keep going instead of resetting.',
+  },
+  {
+    keys: ['cloudpad', 'cloud pad'],
+    type: 'cloudpad',
+    explanation: 'Cloud pads hold you briefly in midair and bounce you softly before fading.',
+  },
+  {
+    keys: ['beatblock', 'beat block'],
+    type: 'beatblock',
+    explanation: 'Beat blocks alternate between solid and phased-out on a steady rhythm — watch the pulse before jumping.',
+  },
+  {
+    keys: ['switchblock', 'switch block'],
+    type: 'switchblock',
+    explanation: 'Switch blocks toggle on and off when triggered or stepped on.',
+  },
+  {
+    keys: ['bridgeblock', 'bridge block'],
+    type: 'bridgeblock',
+    explanation: 'Bridge blocks open or close paths across gaps depending on their trigger state.',
+  },
+  {
+    keys: ['crumble', 'crumbling', 'breakable'],
+    type: 'crumble',
+    explanation: 'Crumble blocks shake and break apart shortly after you step on them, then respawn a moment later.',
+  },
+  {
+    keys: ['fallingplatform', 'falling platform', 'drop platform'],
+    type: 'fallingplatform',
+    explanation: 'Falling platforms drop down right after you land on them, so keep moving.',
+  },
+  {
+    keys: ['movingplatform', 'moving platform'],
+    type: 'movingplatform',
+    explanation: 'Moving platforms carry you back and forth or up and down along their track.',
+  },
+  {
+    keys: ['gravityflip', 'gravity flip'],
+    type: 'gravityflip',
+    explanation: 'Gravity flips invert gravity when you touch them so you walk and jump upside down.',
+  },
+  {
+    keys: ['gravitypipe', 'gravity pipe', 'pipe'],
+    type: 'gravitypipe',
+    explanation: 'Gravity pipes launch or guide you quickly along a bend to reach upper or lower routes.',
+  },
+  {
+    keys: ['portal', 'warp'],
+    type: 'portal',
+    explanation: 'Portals teleport you instantly to the matching portal with the same channel.',
+  },
+  {
+    keys: ['door', 'doors'],
+    type: 'door',
+    explanation: 'Stand next to a door and press E to swing it open, or warp to its matching pair if it glows.',
+  },
+  {
+    keys: ['lockeddoor', 'locked door', 'key', 'keys'],
+    type: 'lockeddoor',
+    explanation: 'Grab a matching colored key first, then touch or press E at the locked door to unlock it.',
+  },
+  {
+    keys: ['spike', 'spikes'],
+    type: 'spike',
+    explanation: 'Spikes reset you back to your last checkpoint if you touch the sharp side.',
+  },
+  {
+    keys: ['lava', 'magma'],
+    type: 'lava',
+    explanation: 'Lava resets you instantly on contact — jump clean over it or ride platforms above.',
+  },
+  {
+    keys: ['sawblade', 'saw'],
+    type: 'sawblade',
+    explanation: 'Sawblades patrol back and forth on a set path. Watch their timing before crossing.',
+  },
+  {
+    keys: ['blackhole', 'black hole'],
+    type: 'blackhole',
+    explanation: 'Black holes pull you toward their core — keep moving or use dashes and springs to escape their pull.',
+  },
+  {
+    keys: ['laserbeam', 'laser'],
+    type: 'laserbeam',
+    explanation: 'Laser beams fire dangerous energy across a lane, often cycling on and off.',
+  },
+  {
+    keys: ['chaser'],
+    type: 'chaser',
+    explanation: 'Chasers spot you when you get close and run after you — jump clean over them.',
+  },
+  {
+    keys: ['hopper'],
+    type: 'hopper',
+    explanation: 'Hoppers bounce toward you in arcs — slip underneath when they leap or clear them cleanly.',
+  },
+  {
+    keys: ['flyer'],
+    type: 'flyer',
+    explanation: 'Flyers patrol through the air and swoop when you enter range.',
+  },
+  {
+    keys: ['turret'],
+    type: 'turret',
+    explanation: 'Turrets fire projectiles at steady intervals — duck behind cover or hop between shots.',
+  },
+  {
+    keys: ['spikeball', 'spike ball'],
+    type: 'spikeball',
+    explanation: 'Spike balls roll or patrol along platforms and hurt on contact.',
+  },
+  {
+    keys: ['boss'],
+    type: 'boss',
+    explanation: 'Bosses patrol larger arenas with multiple hits — dodge their patterns and look for openings.',
+  },
+  {
+    keys: ['train', 'car_train'],
+    type: 'car_train',
+    explanation: 'Trains blast past crossings after the warning light flashes red and the horn sounds — hop onto high ground or wait before crossing.',
+  },
+  {
+    keys: ['car', 'cars', 'truck', 'bus', 'sports car', 'vehicle'],
+    type: 'npc_car',
+    explanation: 'NPC cars, trucks, and buses drive along roads and are safe to ride on top of like moving platforms.',
+  },
+  {
+    keys: ['starcoin', 'star coin'],
+    type: 'starcoin',
+    explanation: 'Star coins are bonus collectibles usually tucked into trickier side paths.',
+  },
+  {
+    keys: ['coinvault', 'coin vault', 'vault'],
+    type: 'coinvault',
+    explanation: 'The coin vault is the finish goal in Coin Hunt — grab all the coins in the level first to unlock it.',
+  },
+  {
+    keys: ['chest', 'treasure'],
+    type: 'chest',
+    explanation: 'Chests pop open with bonus coins (and sometimes keys) when you reach them.',
+  },
+  {
+    keys: ['checkpoint'],
+    type: 'checkpoint',
+    explanation: 'Checkpoints save your respawn spot mid-level so a mistake only sends you back there.',
+  },
+  {
+    keys: ['crate', 'box'],
+    type: 'crate',
+    explanation: 'Crates can be pushed across the ground to reach high ledges or hold down switches.',
+  },
+  {
+    keys: ['ice', 'slime'],
+    type: 'ice',
+    explanation: 'Ice makes your footsteps slippery with extra slide, while slime slows horizontal drift or gives soft bounce.',
+  },
+  {
+    keys: ['fogzone', 'fog'],
+    type: 'fogzone',
+    explanation: 'Fog zones dim the area around you with mist so only a glow near your character lights the path.',
+  },
+  {
+    keys: ['invisibility', 'scaleblock', 'size'],
+    type: 'scaleblock',
+    explanation: 'Scale blocks shrink or grow your character to fit tight gaps or make big jumps, while invisibility tokens cloak you briefly.',
+  },
+  {
+    keys: ['plugin', 'plugins', 'code block'],
+    explanation: 'Plugins let creators attach custom logic blocks or scripts to any level item so it moves, triggers events, or spawns effects.',
+  },
+  {
+    keys: ['extension', 'extensions'],
+    explanation: 'Extensions are official add-on packs like NPCs and Vehicles that expand what builders can place in levels.',
+  },
+];
+
+const NOUN_TO_ELEMENT_TYPES: Array<{ patterns: RegExp; types: string[]; label: string }> = [
+  { patterns: /\b(coin|coins)\b/, types: ['coin'], label: 'regular coins' },
+  { patterns: /\b(star coin|star coins|starcoin)\b/, types: ['starcoin'], label: 'star coins' },
+  { patterns: /\b(spike|spikes)\b/, types: ['spike'], label: 'spikes' },
+  { patterns: /\b(lava|magma)\b/, types: ['lava'], label: 'lava' },
+  { patterns: /\b(saw|saws|sawblade|sawblades)\b/, types: ['sawblade'], label: 'sawblades' },
+  { patterns: /\b(spring|springs|bounce pad|trampoline)\b/, types: ['spring'], label: 'spring pads' },
+  { patterns: /\b(boost|boostpad|boost pad|speed pad)\b/, types: ['boostpad'], label: 'boost pads' },
+  { patterns: /\b(portal|portals|warp)\b/, types: ['portal'], label: 'portals' },
+  { patterns: /\b(door|doors)\b/, types: ['door', 'lockeddoor'], label: 'doors' },
+  { patterns: /\b(key|keys)\b/, types: ['key'], label: 'keys' },
+  { patterns: /\b(checkpoint|checkpoints|save)\b/, types: ['checkpoint'], label: 'checkpoints' },
+  { patterns: /\b(train|trains)\b/, types: ['car_train'], label: 'trains' },
+  { patterns: /\b(car|cars|truck|trucks|bus|buses|vehicle|vehicles|traffic)\b/, types: ['npc_car', 'car_truck', 'car_sportscar', 'car_bus'], label: 'vehicles' },
+  { patterns: /\b(enemy|enemies|monster|monsters|chaser|hopper|flyer|turret|boss)\b/, types: ['chaser', 'hopper', 'flyer', 'turret', 'spikeball', 'boss'], label: 'enemies' },
+  { patterns: /\b(platform|platforms|moving platform)\b/, types: ['platform', 'movingplatform', 'fallingplatform', 'crumble', 'beatblock'], label: 'platforms' },
+  { patterns: /\b(ice)\b/, types: ['ice'], label: 'ice' },
+  { patterns: /\b(slime)\b/, types: ['slime'], label: 'slime' },
+  { patterns: /\b(water|pool)\b/, types: ['water'], label: 'water' },
+  { patterns: /\b(gravity)\b/, types: ['gravityflip', 'gravitypipe'], label: 'gravity flippers' },
+  { patterns: /\b(wind|fan|fans)\b/, types: ['windfan'], label: 'wind fans' },
+  { patterns: /\b(chest|chests|treasure)\b/, types: ['chest'], label: 'chests' },
+  { patterns: /\b(crate|crates|box|boxes)\b/, types: ['crate'], label: 'crates' },
+  { patterns: /\b(black hole|blackhole)\b/, types: ['blackhole'], label: 'black holes' },
+  { patterns: /\b(laser|lasers)\b/, types: ['laserbeam'], label: 'lasers' },
+  { patterns: /\b(npc|npcs|people|person|someone else)\b/, types: ['cubio_npc'], label: 'other people' },
+  { patterns: /\b(sign|signs|signpost)\b/, types: ['text', 'signpost'], label: 'signs' },
+  { patterns: /\b(flag|goal|finish|vault|end|exit)\b/, types: ['flag', 'coinvault'], label: 'the finish goal' },
+];
+
+function evaluateSimpleMath(raw: string): { expr: string; result: string } | null {
+  const normalized = raw
+    .toLowerCase()
+    .replace(/\bplus\b/g, '+')
+    .replace(/\bminus\b/g, '-')
+    .replace(/\btimes\b|\bmultiplied by\b/g, '*')
+    .replace(/\bdivided by\b|\bover\b/g, '/')
+    .replace(/×/g, '*')
+    .replace(/÷/g, '/');
+
+  const halfMatch = normalized.match(/\bhalf of\s+(-?\d+(?:\.\d+)?)\b/);
+  if (halfMatch) {
+    const n = Number(halfMatch[1]);
+    if (Number.isFinite(n)) return { expr: `half of ${n}`, result: String(Number((n / 2).toFixed(4))) };
+  }
+  const doubleMatch = normalized.match(/\bdouble\s+(-?\d+(?:\.\d+)?)\b/);
+  if (doubleMatch) {
+    const n = Number(doubleMatch[1]);
+    if (Number.isFinite(n)) return { expr: `double ${n}`, result: String(Number((n * 2).toFixed(4))) };
+  }
+  const sqrtMatch = normalized.match(/\b(?:square root of|sqrt)\s+(-?\d+(?:\.\d+)?)\b/);
+  if (sqrtMatch) {
+    const n = Number(sqrtMatch[1]);
+    if (Number.isFinite(n) && n >= 0) {
+      return { expr: `the square root of ${n}`, result: String(Number(Math.sqrt(n).toFixed(4))) };
+    }
+  }
+  const pctMatch = normalized.match(/\b(-?\d+(?:\.\d+)?)\s*%\s*of\s*(-?\d+(?:\.\d+)?)\b/);
+  if (pctMatch) {
+    const p = Number(pctMatch[1]);
+    const b = Number(pctMatch[2]);
+    if (Number.isFinite(p) && Number.isFinite(b)) {
+      return { expr: `${p}% of ${b}`, result: String(Number(((p / 100) * b).toFixed(4))) };
+    }
+  }
+
+  const binMatch = normalized.match(/(-?\d+(?:\.\d+)?)\s*([+\-*/^])\s*(-?\d+(?:\.\d+)?)/);
+  if (binMatch) {
+    const a = Number(binMatch[1]);
+    const op = binMatch[2];
+    const b = Number(binMatch[3]);
+    if (!Number.isFinite(a) || !Number.isFinite(b)) return null;
+    let val: number | null = null;
+    if (op === '+') val = a + b;
+    else if (op === '-') val = a - b;
+    else if (op === '*') val = a * b;
+    else if (op === '/') {
+      if (b === 0) return { expr: `${a} / 0`, result: 'undefined (cannot divide by zero)' };
+      val = a / b;
+    } else if (op === '^') {
+      if (Math.abs(b) <= 20) val = Math.pow(a, b);
+    }
+    if (val !== null && Number.isFinite(val)) {
+      return {
+        expr: `${a} ${op} ${b}`,
+        result: Number.isInteger(val) ? String(val) : String(Number(val.toFixed(4))),
+      };
+    }
+  }
+  return null;
+}
+
+function interpretNpcPersona(promptRaw: string): {
+  role: 'guide' | 'guard' | 'humorous' | 'cautious' | 'racer' | 'merchant' | 'general';
+  sharedFact: string | null;
+  secretOrCode: string | null;
+  warnTopic: string | null;
+} {
+  const p = promptRaw.trim();
+  const lower = p.toLowerCase();
+  if (!p) {
+    return { role: 'general', sharedFact: null, secretOrCode: null, warnTopic: null };
+  }
+
+  let role: 'guide' | 'guard' | 'humorous' | 'cautious' | 'racer' | 'merchant' | 'general' = 'general';
+  if (/\b(guide|help|helper|teach|learn|tutor|mentor|explain|tip|hint|welcome|host)\b/.test(lower)) {
+    role = 'guide';
+  } else if (/\b(guard|knight|boss|villain|tough|grumpy|watch|protect|gatekeeper)\b/.test(lower)) {
+    role = 'guard';
+  } else if (/\b(funny|joke|clown|silly|goofy|comedy|laugh)\b/.test(lower)) {
+    role = 'humorous';
+  } else if (/\b(scared|nervous|shy|worried|careful|panic)\b/.test(lower)) {
+    role = 'cautious';
+  } else if (/\b(speed|race|racer|fast|record|runner)\b/.test(lower)) {
+    role = 'racer';
+  } else if (/\b(shop|merchant|trader|coin|gold|treasure|rich)\b/.test(lower)) {
+    role = 'merchant';
+  }
+
+  let secretOrCode: string | null = null;
+  const codeMatch = p.match(/\b(?:secret|password|code|passcode)\s*(?:is|:|=)\s*([a-zA-Z0-9 _-]{1,40})/i);
+  if (codeMatch) {
+    secretOrCode = codeMatch[1].trim();
+  }
+
+  let warnTopic: string | null = null;
+  const warnMatch = p.match(/\b(?:warn|watch out for|careful of|danger(?:ous)?)\s+(?:the\s+|about\s+)?([^.!?]{3,60})/i);
+  if (warnMatch) {
+    warnTopic = warnMatch[1].trim();
+  }
+
+  let sharedFact: string | null = null;
+  const tellMatch = p.match(/\b(?:tell (?:them|players|everyone)|say that|mention|explain)\s+(?:to\s+|that\s+)?([^.!?]{4,90})/i);
+  if (tellMatch) {
+    sharedFact = tellMatch[1].trim();
+  }
+
+  return { role, sharedFact, secretOrCode, warnTopic };
+}
+
+function formatReadableElementList(counts: Record<string, number>, maxItems = 6): string {
+  const skip = new Set(['spawn', 'ground', 'grass']);
+  const entries = Object.entries(counts)
+    .filter(([k, v]) => v > 0 && !skip.has(k))
+    .sort((a, b) => b[1] - a[1]);
+
+  if (entries.length === 0) return '';
+  const parts: string[] = [];
+  for (const [type, count] of entries.slice(0, maxItems)) {
+    const info = ELEMENT_FRIENDLY_NAMES[type];
+    const label = info
+      ? count === 1
+        ? info.singular
+        : info.plural
+      : type.replace(/_/g, ' ');
+    parts.push(`${count} ${label}`);
+  }
+  if (parts.length === 1) return parts[0];
+  if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
+  return `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
+}
+
+function extractTopicKeywords(text: string): string[] {
+  const stop = new Set([
+    'a', 'an', 'the', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
+    'am', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'me', 'my', 'your',
+    'our', 'their', 'this', 'that', 'these', 'those', 'what', 'which', 'who',
+    'whom', 'whose', 'where', 'when', 'why', 'how', 'do', 'does', 'did',
+    'can', 'could', 'would', 'should', 'will', 'shall', 'may', 'might', 'must',
+    'have', 'has', 'had', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'from',
+    'by', 'about', 'as', 'into', 'like', 'through', 'after', 'over', 'between',
+    'out', 'against', 'during', 'without', 'before', 'under', 'around', 'among',
+    'and', 'but', 'or', 'so', 'if', 'then', 'than', 'just', 'really', 'very',
+    'please', 'tell', 'know', 'think', 'say', 'said', 'ask', 'want', 'need',
+    'there', 'here', 'any', 'some', 'much', 'many', 'more', 'most', 'all', 'no', 'not',
+  ]);
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 2 && !stop.has(w));
+}
+
+export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
+  const npcName = stripEmojisLocal(ctx.npcName || 'Alex').slice(0, 32) || 'Alex';
+  const customPrompt = stripEmojisLocal(ctx.npcPrompt || '').slice(0, 360);
+  const persona = interpretNpcPersona(customPrompt);
+  const userMsg = stripEmojisLocal(ctx.playerMessage || '').trim();
+  const isInitialGreeting = !userMsg || userMsg === '__greeting__';
+  const lower = isInitialGreeting ? '' : userMsg.toLowerCase();
+  const playerName = stripEmojisLocal(ctx.playerName || 'friend').slice(0, 28) || 'friend';
+  const mapTitle = stripEmojisLocal(ctx.mapTitle || 'this course').slice(0, 48) || 'this course';
+  const mapTheme = stripEmojisLocal(ctx.mapTheme || 'Grassland');
+  const mapDiff = stripEmojisLocal(ctx.mapDifficulty || 'Normal');
+  const coinsCollected = Math.max(0, Number(ctx.coinsCollected || 0));
+  const coinsTotal = Math.max(0, Number(ctx.coinsTotal || 0));
+  const deaths = Math.max(0, Number(ctx.deaths || 0));
+  const elapsedSec = Math.max(0, Number(ctx.elapsedSec || 0));
+  const mechanics = Array.isArray(ctx.nearbyMechanics) ? ctx.nearbyMechanics : [];
+  const summary = ctx.mapSummary || {};
+  const counts = summary.elementCounts || {};
+  const remainingCoins = Math.max(0, coinsTotal - coinsCollected);
+  const history = Array.isArray(ctx.history) ? ctx.history : [];
+  const pastNpcReplies = history.filter((h) => h.role === 'npc').map((h) => h.text.trim());
+  const pastUserMsgs = history.filter((h) => h.role === 'user').map((h) => h.text.trim());
+  const lastNpcReply = pastNpcReplies[pastNpcReplies.length - 1] || '';
+  const turnCount = history.length;
+
+  const pickFresh = (options: string[]): string => {
+    if (options.length === 0) return '';
+    const unused = options.filter((opt) => !pastNpcReplies.some((prev) => prev.toLowerCase() === opt.trim().toLowerCase()));
+    const pool = unused.length > 0 ? unused : options;
+    const idx = Math.abs(hashSeed(`${npcName}|${userMsg}|${turnCount}|${Date.now() % 97}`)) % pool.length;
+    return pool[idx];
+  };
+
+  const safeText = (raw: string): string => {
+    const clean = stripEmojisLocal(raw);
+    return censorMapTitleForDisplay(clean).replace(/\s+/g, ' ').trim();
+  };
+
+  const buildMapDescription = (focusAheadOnly = false): string => {
+    const goalPart =
+      summary.goalDirection && summary.goalDistanceBlocks !== undefined
+        ? `${counts.coinvault ? 'the coin vault' : 'the finish flag'} is ${summary.goalDistanceBlocks > 0 ? `about ${summary.goalDistanceBlocks} blocks ` : ''}${summary.goalDirection}`
+        : counts.coinvault
+        ? 'the goal is a coin vault once you collect all coins'
+        : 'there is a finish flag waiting at the end';
+
+    if (focusAheadOnly && Array.isArray(summary.aheadElements) && summary.aheadElements.length > 0) {
+      const aheadNames = summary.aheadElements
+        .filter((t) => !['ground', 'grass', 'spawn'].includes(t))
+        .slice(0, 6)
+        .map((t) => ELEMENT_FRIENDLY_NAMES[t]?.plural || t.replace(/_/g, ' '));
+      if (aheadNames.length > 0) {
+        const unique = Array.from(new Set(aheadNames));
+        const list =
+          unique.length === 1
+            ? unique[0]
+            : unique.length === 2
+            ? `${unique[0]} and ${unique[1]}`
+            : `${unique.slice(0, -1).join(', ')}, and ${unique[unique.length - 1]}`;
+        return `Looking ahead from here in ${mapTitle}, I see ${list}, and ${goalPart}.`;
+      }
+    }
+
+    const inventory = formatReadableElementList(counts, 7);
+    const groundCount = (counts.ground || 0) + (counts.grass || 0) + (counts.platform || 0);
+    const descBit = summary.description ? ` The creator described it as "${stripEmojisLocal(summary.description).slice(0, 80)}".` : '';
+    const modeLabel =
+      summary.gameMode && summary.gameMode !== 'classic'
+        ? `${summary.gameMode.replace(/_/g, ' ')} mode`
+        : `${mapDiff.toLowerCase()} ${mapTheme.toLowerCase()} level`;
+
+    if (inventory) {
+      return `${mapTitle} is a ${modeLabel} with ${inventory}${groundCount > 0 ? `, plus ${groundCount} ground and platform blocks` : ''}.${descBit} From where we're standing, ${goalPart}.`;
+    }
+    if (groundCount > 0) {
+      return `${mapTitle} is a clean ${modeLabel} built mostly with ${groundCount} ground and platform blocks right now, and ${goalPart}.${descBit}`;
+    }
+    return `We're in ${mapTitle}, a ${modeLabel}. ${descBit} Head toward the goal — ${goalPart}.`;
+  };
+
+  let reply = '';
+
+  // 1. Initial opening greeting when player first walks up & opens chat
+  if (isInitialGreeting) {
+    const aheadPreview = Array.isArray(summary.aheadElements)
+      ? summary.aheadElements.filter((t) => !['ground', 'grass', 'spawn', 'flag'].includes(t)).slice(0, 2)
+      : [];
+    const aheadHint =
+      aheadPreview.length > 0
+        ? `Watch out for ${aheadPreview.map((t) => ELEMENT_FRIENDLY_NAMES[t]?.plural || t.replace(/_/g, ' ')).join(' and ')} ahead!`
+        : '';
+
+    if (persona.role === 'guide') {
+      reply = pickFresh([
+        `Hey ${playerName}! I'm ${npcName} — if you want to know what's in ${mapTitle}, where to go, or how anything works, just ask.`,
+        `Welcome to ${mapTitle}, ${playerName}! Ask me what's ahead, where the finish is, or anything else you're curious about.`,
+      ]);
+    } else if (persona.role === 'guard') {
+      reply = `Hold up, ${playerName}. ${aheadHint || `Stay sharp through ${mapTitle} — ask if you need the layout.`}`;
+    } else if (persona.role === 'racer') {
+      reply = `Yo ${playerName}! Ready to move fast in ${mapTitle}? ${aheadHint || 'Ask me where the finish is if you want the fastest line.'}`;
+    } else if (persona.sharedFact) {
+      reply = `Hey ${playerName}! Good to see you in ${mapTitle}. Just so you know, ${persona.sharedFact}. What's on your mind?`;
+    } else if (deaths >= 4) {
+      reply = `Rough stretch, ${playerName}? Take a breath — ask me about whatever's tripping you up ahead and we'll figure it out.`;
+    } else if (coinsTotal > 0 && remainingCoins === 0) {
+      reply = `Hey ${playerName}! Looks like you already grabbed all ${coinsTotal} coins in ${mapTitle}. Ready to head for the finish?`;
+    } else {
+      reply = pickFresh([
+        `Hey ${playerName}! Good timing — what do you want to know or chat about?`,
+        `Oh hey ${playerName}! Taking a quick breather in ${mapTitle}? Ask me anything.`,
+        `Hey there ${playerName}! How's ${mapTitle} treating you so far?`,
+      ]);
+    }
+    return {
+      reply: safeText(reply),
+      npcName,
+      modelName: ctx.model?.stats.modelName || 'cubio-v2',
+    };
+  }
+
+  // 2. Player says "hi" / "hello" AFTER already greeted — acknowledge naturally, never repeat the opening!
+  if (/^(hi|hello|hey|heya|yo|sup|greetings|hiya|morning|evening|whats up|what's up|wassup)[!?. ]*$/i.test(lower)) {
+    if (pastNpcReplies.length > 0) {
+      reply = pickFresh([
+        `Hey again, ${playerName}! What would you like to know — anything about ${mapTitle}, or just chatting?`,
+        `Hey! I'm listening — ask me what's inside the map, how something works, or whatever's on your mind.`,
+        `Hey ${playerName}! Ready when you are. Want a rundown of ${mapTitle} or got a question?`,
+      ]);
+    } else {
+      reply = `Hey ${playerName}! Good to meet you — what can I help you with in ${mapTitle}?`;
+    }
+  }
+
+  // 3. Math / Arithmetic calculations
+  else if (evaluateSimpleMath(userMsg)) {
+    const math = evaluateSimpleMath(userMsg)!;
+    reply = `That works out to ${math.result} (${math.expr}). Need help figuring out anything else?`;
+  }
+
+  // 4. Interactive mini-requests (coin flip, dice, pick a number, rock paper scissors)
+  else if (/\b(flip a coin|heads or tails)\b/.test(lower)) {
+    const side = hashSeed(`${userMsg}|${Date.now()}`) % 2 === 0 ? 'heads' : 'tails';
+    reply = `I flipped one in my head — it landed on ${side}!`;
+  } else if (/\b(roll a die|roll a dice|roll dice)\b/.test(lower)) {
+    const roll = (Math.abs(hashSeed(`${userMsg}|${Date.now()}`)) % 6) + 1;
+    reply = `Rolled a ${roll} for you!`;
+  } else if (/\b(pick a number|random number|guess a number)\b/.test(lower)) {
+    const num = (Math.abs(hashSeed(`${userMsg}|${Date.now()}`)) % 100) + 1;
+    reply = `Let's go with ${num}!`;
+  } else if (/\b(rock paper scissors|rock, paper, scissors)\b/.test(lower)) {
+    const moves = ['rock', 'paper', 'scissors'];
+    reply = `Alright — three, two, one... I throw ${moves[Math.abs(hashSeed(String(Date.now()))) % 3]}!`;
+  }
+
+  // 5. Time / Date questions
+  else if (/\b(what time|current time|what day|today's date|what date|what year)\b/.test(lower)) {
+    const now = new Date();
+    if (/\b(day|date|year)\b/.test(lower)) {
+      reply = `Today is ${now.toLocaleDateString('en-US', { weekday: 'long', month: 'long', day: 'numeric', year: 'numeric' })}.`;
+    } else {
+      reply = `Right now it's ${now.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })}. And you've been on this run for ${Math.round(elapsedSec)} seconds.`;
+    }
+  }
+
+  // 6. Memory recall / meta questions about conversation or player
+  else if (/\b(what did i (just )?say|what did i ask|do you remember|repeat what i said)\b/.test(lower)) {
+    const prevUser = pastUserMsgs.length >= 2 ? pastUserMsgs[pastUserMsgs.length - 2] : '';
+    reply = prevUser
+      ? `Right before this, you said "${prevUser}". Why do you ask?`
+      : `That was actually the first thing you asked me here!`;
+  } else if (/\b(what is my name|what's my name|who am i)\b/.test(lower)) {
+    reply = `You're ${playerName}!`;
+  }
+
+  // 7. Secret / code / lore check from creator prompt
+  else if (/\b(secret|password|code|passcode|clue)\b/.test(lower)) {
+    if (persona.secretOrCode) {
+      reply = `Between us, the secret code is "${persona.secretOrCode}".`;
+    } else if (persona.sharedFact) {
+      reply = `No secret password here, though here's what I know: ${persona.sharedFact}.`;
+    } else if (counts.starcoin || counts.chest || counts.portal) {
+      reply = `No secret passcode, though keep an eye out for ${[
+        counts.starcoin ? `${counts.starcoin} star coin${counts.starcoin > 1 ? 's' : ''}` : '',
+        counts.chest ? `${counts.chest} chest${counts.chest > 1 ? 's' : ''}` : '',
+        counts.portal ? `${counts.portal} warp portal${counts.portal > 1 ? 's' : ''}` : '',
+      ].filter(Boolean).join(' and ')} tucked around ${mapTitle}!`;
+    } else {
+      reply = `No hidden code in ${mapTitle} that I know of — everything is out in the open.`;
+    }
+  }
+
+  // 8. Map Contents / "what is in this map" / "what's ahead" / "describe the level"
+  else if (
+    /\b(what('?s| is) in (this|the) (map|level|course|game|world)|what does (this|the) (map|level) have|what is ahead|what('?s| is) ahead|what('?s| is) coming up|what('?s| is) behind|describe (this|the) (map|level)|tell me about (this|the) (map|level)|layout|overview|in this map)\b/.test(
+      lower
+    )
+  ) {
+    const focusAhead = /\b(ahead|coming up|front|next)\b/.test(lower);
+    reply = buildMapDescription(focusAhead);
+  }
+
+  // 9. Creator / World Record / Difficulty / Theme / Signs / Other NPCs
+  else if (/\b(who made|who built|who created|author|creator)\b/.test(lower)) {
+    reply = summary.authorName
+      ? `${mapTitle} was created by ${stripEmojisLocal(summary.authorName)}.`
+      : `I'm not sure who originally built ${mapTitle}, honestly, I just hang out here!`;
+  } else if (/\b(world record|fastest time|best time|record)\b/.test(lower)) {
+    reply =
+      summary.worldRecordSec && summary.worldRecordHolder
+        ? `The current world record on ${mapTitle} is ${summary.worldRecordSec.toFixed(2)} seconds, held by ${stripEmojisLocal(summary.worldRecordHolder)}.`
+        : `Nobody has set a world record on ${mapTitle} yet — you could be the first!`;
+  } else if (/\b(what theme|what difficulty|how hard|what mode|game mode)\b/.test(lower)) {
+    const modeStr = summary.gameMode ? summary.gameMode.replace(/_/g, ' ') : 'classic';
+    reply = `${mapTitle} is set to ${mapDiff} difficulty in the ${mapTheme} theme, playing in ${modeStr} mode.`;
+  } else if (/\b(sign|signs|signpost).*(say|read|written)|\bwhat do the signs say\b/.test(lower)) {
+    if (summary.signTexts && summary.signTexts.length > 0) {
+      reply = `There ${summary.signTexts.length === 1 ? 'is a sign' : `are ${summary.signTexts.length} signs`} here reading: "${summary.signTexts.slice(0, 3).join('" and "')}".`;
+    } else {
+      reply = `I don't see any written signs placed in ${mapTitle} right now.`;
+    }
+  } else if (/\b(who else|other npc|anyone else|other people|other person)\b/.test(lower)) {
+    if (summary.otherNpcNames && summary.otherNpcNames.length > 0) {
+      reply = `Yeah, ${summary.otherNpcNames.join(', ')} ${summary.otherNpcNames.length === 1 ? 'is' : 'are'} also hanging around ${mapTitle}!`;
+    } else {
+      reply = `It's just me here in ${mapTitle} right now.`;
+    }
+  }
+
+  // 10. Specific existence / count / location question ("how many X", "are there any X", "where is X")
+  else if (
+    /\b(how many|are there|is there|do you see|any|where is|where are|where'?s)\b/.test(lower) &&
+    NOUN_TO_ELEMENT_TYPES.some((item) => item.patterns.test(lower))
+  ) {
+    const matched = NOUN_TO_ELEMENT_TYPES.find((item) => item.patterns.test(lower))!;
+    if (matched.label === 'the finish goal') {
+      if (summary.goalDirection) {
+        const distBit =
+          summary.goalDistanceBlocks !== undefined && summary.goalDistanceBlocks > 0
+            ? `about ${summary.goalDistanceBlocks} blocks `
+            : '';
+        reply = `Head ${summary.goalDirection} — ${counts.coinvault ? 'the coin vault' : 'the finish flag'} is ${distBit}from here.`;
+      } else {
+        reply = `Keep pushing forward — the finish is waiting near the end of ${mapTitle}.`;
+      }
+    } else {
+      const total = matched.types.reduce((sum, t) => sum + (counts[t] || 0), 0);
+      const isAhead = (summary.aheadElements || []).some((t) => matched.types.includes(t));
+      const isBehind = (summary.behindElements || []).some((t) => matched.types.includes(t));
+      if (matched.types.includes('coin') && coinsTotal > 0) {
+        reply =
+          remainingCoins === 0
+            ? `There were ${coinsTotal} coins in ${mapTitle}, and you've already collected every single one!`
+            : `There are ${coinsTotal} coins total in ${mapTitle} — you've grabbed ${coinsCollected}, so ${remainingCoins} left to find.`;
+      } else if (total > 0) {
+        const dirNote =
+          isAhead && isBehind
+            ? 'both ahead and back behind you'
+            : isAhead
+            ? 'up ahead from here'
+            : isBehind
+            ? 'back behind you'
+            : 'placed around the level';
+        reply = `Yes, I count ${total} ${matched.label} in ${mapTitle}, ${dirNote}.`;
+      } else {
+        reply = `Nope, there aren't any ${matched.label} in ${mapTitle}.`;
+      }
+    }
+  }
+
+  // 11. Navigation / direction questions
+  else if (/\b(where do i go|which way|where to go|lost|direction|how do i get out|where is the end|where is the exit)\b/.test(lower)) {
+    const dir = summary.goalDirection || 'to the right';
+    const dist =
+      summary.goalDistanceBlocks && summary.goalDistanceBlocks > 0
+        ? ` (about ${summary.goalDistanceBlocks} blocks away)`
+        : '';
+    const cpNote = summary.nearestCheckpointDirection
+      ? ` There's also a checkpoint ${summary.nearestCheckpointDirection} if you want to save your spot.`
+      : '';
+    reply = `Keep heading ${dir}${dist} toward ${counts.coinvault ? 'the coin vault' : 'the finish flag'}.${cpNote}`;
+  }
+
+  // 12. Mechanic Explanation ("what does X do", "how does X work", "what is a X")
+  else if (
+    /\b(what is a|what's a|what are|what does|how do|how does|explain|tell me about)\b/.test(lower) &&
+    MECHANIC_EXPLANATIONS.some((m) => m.keys.some((k) => lower.includes(k)))
+  ) {
+    const mech = MECHANIC_EXPLANATIONS.find((m) => m.keys.some((k) => lower.includes(k)))!;
+    const presentCount = mech.type ? counts[mech.type] || 0 : -1;
+    const mapPresenceNote =
+      presentCount > 0
+        ? ` There ${presentCount === 1 ? 'is 1' : `are ${presentCount}`} in ${mapTitle} right now.`
+        : presentCount === 0
+        ? ` None of those are in ${mapTitle}, though.`
+        : '';
+    reply = `${mech.explanation}${mapPresenceNote}`;
+  }
+
+  // 13. Who are you / Are you an AI / Are you a bot / Are you real
+  else if (/\b(who are you|your name|what are you|are you real|are you human|are you a person|are you a bot|are you an ai|robot)\b/.test(lower)) {
+    const roleDesc =
+      persona.role === 'guide'
+        ? `I'm ${npcName}, and I know ${mapTitle} inside and out if you need directions or tips.`
+        : `I'm ${npcName}, just hanging out around ${mapTitle} and happy to chat or answer questions about the course.`;
+    reply = persona.sharedFact ? `${roleDesc} Also, ${persona.sharedFact}.` : roleDesc;
+  }
+
+  // 14. How are you
+  else if (/\b(how are you|how's it going|how are ya|how you doing|hows it going)\b/.test(lower)) {
+    reply = pickFresh([
+      `I'm doing great, ${playerName}! Hanging out here in ${mapTitle} and happy to help out. How's your run feeling?`,
+      `Pretty solid! Watching the course and taking it easy. What's on your mind?`,
+    ]);
+  }
+
+  // 15. Stats / progress / time / deaths
+  else if (/\b(stat|stats|death|deaths|how long|my time|score|progress|how am i doing)\b/.test(lower)) {
+    const mins = Math.floor(elapsedSec / 60);
+    const secs = Math.round(elapsedSec % 60);
+    const timeStr = mins > 0 ? `${mins}m ${secs}s` : `${secs} seconds`;
+    reply =
+      deaths === 0
+        ? `You're ${timeStr} into ${mapTitle} with zero falls${coinsTotal > 0 ? ` and ${coinsCollected} of ${coinsTotal} coins` : ''} — super clean run!`
+        : `You're at ${timeStr} with ${deaths} ${deaths === 1 ? 'fall' : 'falls'}${coinsTotal > 0 ? ` and ${coinsCollected} of ${coinsTotal} coins` : ''}. Keep going!`;
+  }
+
+  // 16. Help / tips / how do I beat this — grounded in real obstacles present in THIS map
+  else if (/\b(stuck|keep dying|too hard|help|tip|hint|beat|win|advice|teach me)\b/.test(lower)) {
+    const realTips: string[] = [];
+    const presentTypes = new Set([...Object.keys(counts).filter((k) => counts[k] > 0), ...mechanics]);
+    if (presentTypes.has('car_train')) {
+      realTips.push(`When the crossing signal flashes and you hear the train horn, jump up onto a ledge or car roof until it passes.`);
+    }
+    if (['npc_car', 'car_truck', 'car_sportscar', 'car_bus'].some((t) => presentTypes.has(t))) {
+      realTips.push(`You can hop onto the roofs of passing cars and buses to ride across wide gaps.`);
+    }
+    if (presentTypes.has('door') || presentTypes.has('lockeddoor')) {
+      realTips.push(`Press E next to doors to open or warp through them (grab a matching key first for locked ones).`);
+    }
+    if (presentTypes.has('spring')) {
+      realTips.push(`Hold Jump when hitting a spring pad so you launch as high as possible.`);
+    }
+    if (presentTypes.has('gravityflip')) {
+      realTips.push(`Ease off movement right after hitting a gravity flip so you land smoothly on the ceiling.`);
+    }
+    if (presentTypes.has('spike') || presentTypes.has('sawblade') || presentTypes.has('lava')) {
+      realTips.push(`Take the hazards one jump at a time — shorter taps on Jump give you much cleaner landings.`);
+    }
+    if (persona.warnTopic) {
+      realTips.unshift(`Keep an eye out for ${persona.warnTopic}.`);
+    }
+    if (realTips.length > 0) {
+      reply = realTips.slice(0, 2).join(' ');
+    } else {
+      const dir = summary.goalDirection || 'to the right';
+      reply = `${mapTitle} doesn't have heavy traps right now — just follow the platforms ${dir} toward the goal, and tap Jump lightly for tight landings.`;
+    }
+  }
+
+  // 17. Community / trained corpus questions
+  else if (/\b(how many maps|how many players|how many users|popular theme|other maps|community)\b/.test(lower)) {
+    const stats = ctx.model?.stats;
+    if (stats && stats.totalMapsCount > 0) {
+      const topThemes = stats.preferredThemes.slice(0, 3).join(', ') || 'Grassland';
+      const sample = stats.sampleMapTitles.slice(0, 3).join('", "');
+      reply = `Across Cubio right now I know about ${stats.totalMapsCount} maps and ${stats.usersAnalyzedCount} players! Popular themes lately are ${topThemes}${sample ? `, with courses like "${sample}"` : ''}.`;
+    } else {
+      reply = `There are always new community levels popping up in Cubio — from quick ${mapTheme.toLowerCase()} runs to custom plugin adventures.`;
+    }
+  }
+
+  // 18. Short follow-up questions ("why", "how", "tell me more", "what else", "yes", "no") using last NPC message!
+  else if (/^(why|how|where|what else|tell me more|explain|more|and\??|really\??|yes|yeah|yep|sure|ok|okay|nope|no)[!?. ]*$/i.test(lower)) {
+    const prevLower = lastNpcReply.toLowerCase();
+    if (/^(no|nope)\b/.test(lower)) {
+      reply = `No worries! Let me know whenever you want to ask about something else.`;
+    } else if (/^(yes|yeah|yep|sure|ok|okay)\b/.test(lower)) {
+      if (prevLower.includes('rundown') || prevLower.includes('what\'s ahead') || prevLower.includes('layout')) {
+        reply = buildMapDescription(true);
+      } else if (prevLower.includes('tip') || prevLower.includes('help') || prevLower.includes('goal')) {
+        reply = buildMapDescription(false);
+      } else {
+        reply = `Awesome! Just say what you want to check — I can break down what's in ${mapTitle}, point to the finish, or explain any block or enemy.`;
+      }
+    } else if (prevLower.includes('coin')) {
+      reply = remainingCoins > 0
+        ? `Check high platforms or off-path ledges — ${remainingCoins} ${remainingCoins === 1 ? 'coin is' : 'coins are'} still waiting out there.`
+        : `You grabbed all of them! Just head ${summary.goalDirection || 'toward the goal'} to clear the level.`;
+    } else if (prevLower.includes('flag') || prevLower.includes('vault') || prevLower.includes('finish')) {
+      reply = buildMapDescription(true);
+    } else if (lastNpcReply) {
+      reply = buildMapDescription(false);
+    } else {
+      reply = `Ask me specifically what you're wondering about — like what's in ${mapTitle}, where the goal is, or how a block works!`;
+    }
+  }
+
+  // 19. Jokes
+  else if (/\b(joke|funny|make me laugh)\b/.test(lower)) {
+    reply = pickFresh([
+      `Why did the square bring a spring pad to lunch? Wanted to bounce before the bill showed up.`,
+      `How many tries does it take to clear a ${mapDiff.toLowerCase()} jump? Just one more, every single time.`,
+    ]);
+  }
+
+  // 20. Goodbye / thanks
+  else if (/\b(bye|goodbye|later|thanks|thank you|thx|cya|see ya)\b/.test(lower)) {
+    reply = pickFresh([
+      `Anytime, ${playerName}! Go crush the rest of ${mapTitle}!`,
+      `You got it — swing by again whenever you want to chat.`,
+    ]);
+  }
+
+  // 21. Direct general question or statement answering (extracts actual subject words and answers directly — never a preset!)
+  else {
+    const keywords = extractTopicKeywords(userMsg);
+    const matchedMech = MECHANIC_EXPLANATIONS.find((m) => m.keys.some((k) => lower.includes(k)));
+    if (matchedMech) {
+      reply = matchedMech.explanation;
+    } else if (/\b(can you|are you able to|do you know)\b/.test(lower)) {
+      const topic = keywords.slice(0, 4).join(' ');
+      reply = topic
+        ? `I know ${mapTitle} inside and out, plus how every Cubio block, enemy, and vehicle works, and I can even do quick math or check your run stats! About ${topic} specifically, tell me what you want to figure out.`
+        : `Yep! I can break down everything placed in ${mapTitle}, tell you which way the finish is, explain any obstacle or plugin block, keep track of your coins and time, or even solve quick math.`;
+    } else if (/\b(do you like|favorite|what do you think of|opinion on)\b/.test(lower)) {
+      const subject = keywords.slice(0, 4).join(' ') || mapTitle;
+      reply = `Honestly, I'm a big fan of ${subject} — especially out here in a ${mapTheme.toLowerCase()} setting like ${mapTitle}. What do you think of it so far?`;
+    } else if (userMsg.endsWith('?') || /^(what|why|how|when|where|who|which|is|are|do|does|did|can|could|would|should)\b/i.test(lower)) {
+      const subject = keywords.slice(0, 5).join(' ');
+      if (subject) {
+        reply = `Good question about ${subject}! Right here in ${mapTitle}, I mostly know the course layout (${formatReadableElementList(counts, 4) || 'platforms and the goal'}), how Cubio mechanics work, and your current progress — ask me specifically how ${subject} connects to the level or give me a bit more detail and I'll answer directly.`;
+      } else {
+        reply = `Not quite sure what you mean there, ${playerName} — could you ask that a little differently?`;
+      }
+    } else {
+      const topic = keywords.slice(0, 4).join(' ');
+      reply = topic
+        ? `Gotcha, talking about ${topic}! Want to know if there's anything related to that up ahead in ${mapTitle}, or just sharing your thoughts?`
+        : `I hear you, ${playerName}! Ask me anything about ${mapTitle}, how an obstacle works, or whatever else is on your mind.`;
+    }
+  }
+
+  return {
+    reply: safeText(reply),
+    npcName,
+    modelName: ctx.model?.stats.modelName || 'cubio-v2',
+  };
 }

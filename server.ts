@@ -14,6 +14,7 @@ import {
   generateInHouseMap,
   generateInHousePlugin,
   generateSmartInHouseMap,
+  generateSmartNpcChatReply,
   normalizeStorageTrainingContext,
   planStitchWithCorpus,
   trainInHouseModel,
@@ -174,6 +175,13 @@ const STANDARD_ELEMENT_TYPES = [
   'shieldorb',
   'cloudpad',
   'dragonegg',
+  'door',
+  'cubio_npc',
+  'npc_car',
+  'car_truck',
+  'car_sportscar',
+  'car_bus',
+  'car_train',
 ] as const;
 
 const STANDARD_ELEMENT_SET = new Set<string>(STANDARD_ELEMENT_TYPES);
@@ -451,7 +459,7 @@ const PROVIDER_CONFIG: Record<
   gameai: {
     id: 'gameai',
     label: 'CUBIO.AI',
-    model: 'cubio-inhouse-v1',
+    model: 'cubio-v2',
     secretName: 'IN_HOUSE_CORPUS',
     rpmLimit: 120,
     rpdLimit: 10000,
@@ -2477,7 +2485,7 @@ async function startServer() {
       );
 
       console.log(
-        `[Cubio.ai In-House] model=cubio-inhouse-v1; editMode=${Boolean(existingMapRaw)}; trainedOn(maps=${corpus.stats.totalMapsCount}, users=${corpus.stats.usersAnalyzedCount}, storageMaps=${corpus.stats.localStorageMapsCount})`
+        `[Cubio.ai In-House] model=cubio-v2; editMode=${Boolean(existingMapRaw)}; trainedOn(maps=${corpus.stats.totalMapsCount}, users=${corpus.stats.usersAnalyzedCount}, storageMaps=${corpus.stats.localStorageMapsCount})`
       );
 
       const parsed = await requestLevelFromProvider(
@@ -2637,6 +2645,109 @@ async function startServer() {
       );
       res.status(formatted.status).json({
         error: formatted.message,
+      });
+    }
+  });
+
+  // Cubio.ai (cubio-v2) Autonomous NPC Chat & Voice Reply Route
+  app.post(['/api/cubio-ai/npc-chat', '/api/game-ai/npc-chat'], async (req, res) => {
+    try {
+      const playerMessage = stripEmojis(String(req.body?.playerMessage || '')).trim();
+      const npcName = stripEmojis(String(req.body?.npcName || 'Cubio Guide')).trim() || 'Cubio Guide';
+      const npcPrompt = stripEmojis(String(req.body?.npcPrompt || '')).trim();
+      const autoMode = req.body?.autoMode !== false;
+      const playerName = stripEmojis(String(req.body?.playerName || 'Player')).trim() || 'Player';
+      const mapTitle = stripEmojis(String(req.body?.mapTitle || 'Map')).trim() || 'Map';
+      const mapTheme = stripEmojis(String(req.body?.mapTheme || 'Grassland')).trim();
+      const mapDifficulty = stripEmojis(String(req.body?.mapDifficulty || 'Normal')).trim();
+      const coinsCollected = Number(req.body?.coinsCollected || 0);
+      const coinsTotal = Number(req.body?.coinsTotal || 0);
+      const deaths = Number(req.body?.deaths || 0);
+      const elapsedSec = Number(req.body?.elapsedSec || 0);
+      const nearbyMechanics = Array.isArray(req.body?.nearbyMechanics)
+        ? req.body.nearbyMechanics.map((m: any) => String(m)).slice(0, 24)
+        : [];
+      const rawSummary = req.body?.mapSummary && typeof req.body.mapSummary === 'object' ? req.body.mapSummary : null;
+      const mapSummary = rawSummary
+        ? {
+            authorName: rawSummary.authorName ? stripEmojis(String(rawSummary.authorName)).slice(0, 40) : undefined,
+            description: rawSummary.description ? stripEmojis(String(rawSummary.description)).slice(0, 140) : undefined,
+            gameMode: rawSummary.gameMode ? stripEmojis(String(rawSummary.gameMode)).slice(0, 24) : undefined,
+            totalElements: Number.isFinite(Number(rawSummary.totalElements)) ? Number(rawSummary.totalElements) : undefined,
+            elementCounts:
+              rawSummary.elementCounts && typeof rawSummary.elementCounts === 'object'
+                ? Object.fromEntries(
+                    Object.entries(rawSummary.elementCounts)
+                      .slice(0, 50)
+                      .map(([k, v]) => [String(k).slice(0, 32), Math.max(0, Number(v) || 0)])
+                  )
+                : undefined,
+            aheadElements: Array.isArray(rawSummary.aheadElements)
+              ? rawSummary.aheadElements.map((x: any) => String(x).slice(0, 32)).slice(0, 16)
+              : undefined,
+            behindElements: Array.isArray(rawSummary.behindElements)
+              ? rawSummary.behindElements.map((x: any) => String(x).slice(0, 32)).slice(0, 16)
+              : undefined,
+            goalDirection: rawSummary.goalDirection ? stripEmojis(String(rawSummary.goalDirection)).slice(0, 32) : undefined,
+            goalDistanceBlocks: Number.isFinite(Number(rawSummary.goalDistanceBlocks))
+              ? Math.max(0, Math.round(Number(rawSummary.goalDistanceBlocks)))
+              : undefined,
+            checkpointCount: Number.isFinite(Number(rawSummary.checkpointCount))
+              ? Math.max(0, Number(rawSummary.checkpointCount))
+              : undefined,
+            nearestCheckpointDirection: rawSummary.nearestCheckpointDirection
+              ? stripEmojis(String(rawSummary.nearestCheckpointDirection)).slice(0, 32)
+              : undefined,
+            otherNpcNames: Array.isArray(rawSummary.otherNpcNames)
+              ? rawSummary.otherNpcNames.map((x: any) => stripEmojis(String(x)).slice(0, 32)).filter(Boolean).slice(0, 10)
+              : undefined,
+            signTexts: Array.isArray(rawSummary.signTexts)
+              ? rawSummary.signTexts.map((x: any) => stripEmojis(String(x)).slice(0, 80)).filter(Boolean).slice(0, 6)
+              : undefined,
+            worldRecordSec: Number.isFinite(Number(rawSummary.worldRecordSec))
+              ? Math.max(0, Number(rawSummary.worldRecordSec))
+              : undefined,
+            worldRecordHolder: rawSummary.worldRecordHolder
+              ? stripEmojis(String(rawSummary.worldRecordHolder)).slice(0, 32)
+              : undefined,
+          }
+        : undefined;
+      const history = Array.isArray(req.body?.history)
+        ? req.body.history
+            .slice(-8)
+            .map((h: any) => ({
+              role: h?.role === 'npc' ? ('npc' as const) : ('user' as const),
+              text: stripEmojis(String(h?.text || '')).slice(0, 240),
+            }))
+        : [];
+
+      const corpus = await loadCommunityCorpus(false, req.body?.storageContext);
+      const result = await generateSmartNpcChatReply({
+        npcName,
+        npcPrompt,
+        autoMode,
+        playerName,
+        playerMessage,
+        history,
+        mapTitle,
+        mapTheme,
+        mapDifficulty,
+        coinsCollected,
+        coinsTotal,
+        deaths,
+        elapsedSec,
+        nearbyMechanics,
+        mapSummary,
+        model: corpus,
+      });
+
+      res.json(result);
+    } catch (err: any) {
+      console.error('Cubio.ai NPC chat error:', err);
+      res.status(500).json({
+        reply: 'Good luck out there! Keep moving toward the goal.',
+        npcName: String(req.body?.npcName || 'Cubio Guide'),
+        modelName: 'cubio-v2',
       });
     }
   });

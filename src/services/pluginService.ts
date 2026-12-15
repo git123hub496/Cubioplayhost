@@ -696,6 +696,57 @@ function compileBlockList(blocks: PluginWordBlock[], indent = '  '): string[] {
       case 'reset_position':
         lines.push(`${indent}api.resetPosition();`);
         break;
+      case 'move_steps':
+        lines.push(`${indent}api.moveSteps(${Number(b.steps ?? 10)});`);
+        break;
+      case 'turn_cw':
+        lines.push(`${indent}api.turnCw(${Number(b.degrees ?? 15)});`);
+        break;
+      case 'turn_ccw':
+        lines.push(`${indent}api.turnCcw(${Number(b.degrees ?? 15)});`);
+        break;
+      case 'go_to_target':
+        lines.push(`${indent}api.goToTarget(${JSON.stringify(b.target || 'random position')});`);
+        break;
+      case 'go_to_xy':
+        lines.push(`${indent}api.goToXY(${Number(b.targetX ?? 0)}, ${Number(b.targetY ?? 0)});`);
+        break;
+      case 'glide_to_target':
+        lines.push(
+          `${indent}await api.glideToTarget(${Math.max(0.05, Number(b.seconds ?? 1))}, ${JSON.stringify(b.target || 'random position')});`
+        );
+        break;
+      case 'glide_to_xy':
+        lines.push(
+          `${indent}await api.glideToXY(${Math.max(0.05, Number(b.seconds ?? 1))}, ${Number(b.targetX ?? 0)}, ${Number(b.targetY ?? 0)});`
+        );
+        break;
+      case 'point_in_direction':
+        lines.push(`${indent}api.pointInDirection(${Number(b.directionDeg ?? 90)});`);
+        break;
+      case 'point_towards':
+        lines.push(`${indent}api.pointTowards(${JSON.stringify(b.target || 'mouse-pointer')});`);
+        break;
+      case 'change_x':
+        lines.push(`${indent}api.changeX(${Number(b.dx ?? 10)});`);
+        break;
+      case 'set_x':
+        lines.push(`${indent}api.setX(${Number(b.targetX ?? 0)});`);
+        break;
+      case 'change_y':
+        lines.push(`${indent}api.changeY(${Number(b.dy ?? 10)});`);
+        break;
+      case 'set_y':
+        lines.push(`${indent}api.setY(${Number(b.targetY ?? 0)});`);
+        break;
+      case 'if_on_edge_bounce':
+        lines.push(`${indent}api.ifOnEdgeBounce();`);
+        break;
+      case 'set_rotation_style':
+        lines.push(
+          `${indent}api.setRotationStyle(${JSON.stringify(b.rotationStyle || 'all around')});`
+        );
+        break;
       default:
         break;
     }
@@ -793,6 +844,21 @@ export interface PluginRuntimeApi {
   showMessage: (text: string) => void;
   hideItem: () => void;
   showItem: () => void;
+  moveSteps: (steps: number) => void;
+  turnCw: (degrees: number) => void;
+  turnCcw: (degrees: number) => void;
+  goToTarget: (target: 'mouse-pointer' | 'random position' | 'player') => void;
+  goToXY: (x: number, y: number) => void;
+  glideToTarget: (secs: number, target: 'mouse-pointer' | 'random position' | 'player') => Promise<void>;
+  glideToXY: (secs: number, x: number, y: number) => Promise<void>;
+  pointInDirection: (degrees: number) => void;
+  pointTowards: (target: 'mouse-pointer' | 'random position' | 'player') => void;
+  changeX: (dx: number) => void;
+  setX: (x: number) => void;
+  changeY: (dy: number) => void;
+  setY: (y: number) => void;
+  ifOnEdgeBounce: () => void;
+  setRotationStyle: (style: 'all around' | 'left-right' | "don't rotate") => void;
 }
 
 export interface CompiledPluginProgram {

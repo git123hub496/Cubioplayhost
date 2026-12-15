@@ -18,6 +18,8 @@ import { sounds } from '../services/sound';
 import { GameCanvas } from './GameCanvas';
 import { getThemeBackgroundClass, getThemeHeaderClass, useAppTheme } from '../services/appTheme';
 import { stripLocalSkinFromAvatar } from '../services/avatarStyle';
+import { mapNeedsExtension } from '../services/extensionService';
+import { ExtensionRequirementModal } from './ExtensionRequirementModal';
 import {
   ArrowLeft,
   ChevronLeft,
@@ -92,6 +94,7 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
   const [exploreMaps, setExploreMaps] = useState<GameMap[]>(DEFAULT_MAPS);
   const [worldsList, setWorldsList] = useState<GameWorld[]>([]);
   const [isLoadingStage, setIsLoadingStage] = useState(false);
+  const [extensionBlockedMap, setExtensionBlockedMap] = useState<GameMap | null>(null);
 
   // Live in-memory positions shared between Left (WASD) & Right (Arrows) canvases
   const p1PosRef = useRef<PlayerPosition | null>(null);
@@ -194,21 +197,29 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
     setRunId((prev) => prev + 1);
   }, []);
 
+  const applySelectedMap = useCallback((map: GameMap) => {
+    setActiveWorld(null);
+    setWorldStageIndex(0);
+    setActiveMap(map);
+    setShowCatalogModal(false);
+    p1PosRef.current = null;
+    p2PosRef.current = null;
+    setP1Result(null);
+    setP2Result(null);
+    setShowResultsModal(false);
+    setRunId((prev) => prev + 1);
+  }, []);
+
   const handleSelectMap = useCallback(
     (map: GameMap) => {
       sounds.playClick();
-      setActiveWorld(null);
-      setWorldStageIndex(0);
-      setActiveMap(map);
-      setShowCatalogModal(false);
-      p1PosRef.current = null;
-      p2PosRef.current = null;
-      setP1Result(null);
-      setP2Result(null);
-      setShowResultsModal(false);
-      setRunId((prev) => prev + 1);
+      if (mapNeedsExtension(map)) {
+        setExtensionBlockedMap(map);
+        return;
+      }
+      applySelectedMap(map);
     },
-    []
+    [applySelectedMap]
   );
 
   const handleSelectWorldStage = useCallback(
@@ -221,6 +232,10 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
       try {
         const resolved = await resolveWorldStageMap(entry);
         if (resolved) {
+          if (mapNeedsExtension(resolved)) {
+            setExtensionBlockedMap(resolved);
+            return;
+          }
           setActiveWorld(world);
           setWorldStageIndex(clampedIdx);
           setActiveMap(resolved);
@@ -869,6 +884,18 @@ export const SplitScreenView: React.FC<SplitScreenViewProps> = ({
             </div>
           </div>
         </div>
+      )}
+
+      {extensionBlockedMap && (
+        <ExtensionRequirementModal
+          map={extensionBlockedMap}
+          onClose={() => setExtensionBlockedMap(null)}
+          onProceed={() => {
+            const target = extensionBlockedMap;
+            setExtensionBlockedMap(null);
+            applySelectedMap(target);
+          }}
+        />
       )}
     </div>
   );

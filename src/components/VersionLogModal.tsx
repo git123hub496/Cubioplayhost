@@ -16,10 +16,23 @@ interface VersionEntry {
 
 const VERSION_HISTORY: VersionEntry[] = [
   {
+    version: 'Version 5.0',
+    date: 'December 15, 2026',
+    title: 'The Extensions, Vehicles, NPC AI & Motion 5.0 Update',
+    current: true,
+    items: [
+      'Launched Official Extensions (/extensions) with cloud-to-computer pack downloads and mandatory map extension checks before playing',
+      'Added the NPC Extension with Cubio NPC powered by cubio-v2 autonomous text chat and voice input/output via E',
+      'Added the Car Extension powered by cubio-v2 with NPC Cars, Trucks, Sports Cars, Buses, and Train crossing obstacles',
+      'Added interactive Doors directly into the base game with toggle open/close and paired warp modes',
+      'Upgraded CubioAI across the entire app to model cubio-v2',
+      'Added 15 Scratch-style motion code blocks to Plugins including move steps, turn clockwise/counter-clockwise, go to, glide, point in direction, point towards, X/Y position controls, edge bounce, and rotation styles',
+    ],
+  },
+  {
     version: 'Version 4.0',
     date: 'December 15, 2026',
     title: 'The Cubio.AI Update',
-    current: true,
     items: [
       'Upgraded Cubio.AI into a smart, in-house reasoning engine trained strictly on Maps, Users, and Storage with zero Gemini or external API keys required',
       'Added full instruction and negative-constraint adherence so Cubio.AI honors every requested mechanic, count, custom object, theme, plugin, and all-elements showcase',

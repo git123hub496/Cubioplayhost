@@ -767,6 +767,41 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           ctx.strokeRect(x, y, w, h);
           break;
         }
+        case 'door': {
+          ctx.fillStyle = el.doorColor || (el.doorMode === 'warp' ? '#38bdf8' : '#b45309');
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(minPx, 1.5);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'cubio_npc': {
+          ctx.fillStyle = el.npcColor || '#38bdf8';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(minPx, 1.5);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
+        case 'npc_car':
+        case 'car_truck':
+        case 'car_sportscar':
+        case 'car_bus':
+        case 'car_train': {
+          ctx.fillStyle =
+            el.vehicleColor ||
+            (el.type === 'car_train'
+              ? '#dc2626'
+              : el.type === 'car_sportscar'
+              ? '#ef4444'
+              : el.type === 'car_bus'
+              ? '#eab308'
+              : el.type === 'car_truck'
+              ? '#f59e0b'
+              : '#38bdf8');
+          ctx.fillRect(x, y, w, h);
+          break;
+        }
         case 'portal': {
           if (isRetroThumb) {
             drawRetroPortal(ctx, x, y, w, h, el.portalChannel || 'A', 0, 0);

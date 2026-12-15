@@ -37,6 +37,7 @@ import {
   X,
   Mic,
   MicOff,
+  Send,
   Star,
   AlertTriangle,
   Pause,
@@ -96,6 +97,14 @@ import {
   ParticleEmitterKind,
   ParticleEmitterDir,
 } from '../services/extraElementsRenderer';
+import {
+  drawDoorElement,
+  drawCubioNpcElement,
+  drawVehicleElement,
+  drawTrainElement,
+} from '../services/v5ElementsRenderer';
+import { askCubioNpcAi } from '../services/gameAiService';
+import { speakAsHuman, cancelHumanSpeech } from '../services/humanVoiceService';
 import {
   drawPaperAvatar,
   drawPaperBrickBlock,
@@ -2276,6 +2285,310 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   });
   const [doorLockedNotice, setDoorLockedNotice] = useState<string | null>(null);
   const [invisHud, setInvisHud] = useState<{ remaining: number; total: number } | null>(null);
+  const [nearbyInteraction, setNearbyInteraction] = useState<{
+    kind: 'door' | 'npc';
+    elemId: string;
+    label: string;
+  } | null>(null);
+  const nearbyInteractionRef = useRef<{
+    kind: 'door' | 'npc';
+    elemId: string;
+    label: string;
+  } | null>(null);
+  nearbyInteractionRef.current = nearbyInteraction;
+
+  interface NpcChatState {
+    elem: LevelElement;
+    npcName: string;
+    messages: Array<{ role: 'npc' | 'user'; text: string }>;
+    input: string;
+    loading: boolean;
+    listening: boolean;
+    speakReplies: boolean;
+  }
+  const [activeNpcChat, setActiveNpcChat] = useState<NpcChatState | null>(null);
+  const activeNpcChatRef = useRef<NpcChatState | null>(null);
+  activeNpcChatRef.current = activeNpcChat;
+  const triggerInteractionRef = useRef<(() => void) | null>(null);
+  const speechRecognitionRef = useRef<any>(null);
+  const npcChatScrollRef = useRef<HTMLDivElement | null>(null);
+
+  const speakNpcReply = useCallback((text: string, npcName?: string) => {
+    speakAsHuman(text, npcName || activeNpcChatRef.current?.npcName || 'Alex');
+  }, []);
+
+  const closeNpcChat = useCallback(() => {
+    try {
+      speechRecognitionRef.current?.stop?.();
+      speechRecognitionRef.current = null;
+    } catch {
+      // ignore
+    }
+    cancelHumanSpeech();
+    setActiveNpcChat(null);
+  }, []);
+
+  const buildNpcMapSummary = useCallback((gameMap: GameMap, npcElem: LevelElement) => {
+    const els = Array.isArray(gameMap.elements) ? gameMap.elements : [];
+    const counts: Record<string, number> = {};
+    const aheadSet = new Set<string>();
+    const behindSet = new Set<string>();
+    const otherNpcNames: string[] = [];
+    const signTexts: string[] = [];
+    const refX = npcElem.x + (npcElem.width || 36) / 2;
+    const refY = npcElem.y + (npcElem.height || 44) / 2;
+
+    let nearestGoal: LevelElement | null = null;
+    let nearestGoalDist = Infinity;
+    let nearestCp: LevelElement | null = null;
+    let nearestCpDist = Infinity;
+    let checkpointCount = 0;
+
+    for (const el of els) {
+      counts[el.type] = (counts[el.type] || 0) + 1;
+      const cx = el.x + (el.width || 32) / 2;
+      const cy = el.y + (el.height || 32) / 2;
+      const dx = cx - refX;
+      const dist = Math.hypot(dx, cy - refY);
+
+      if (el.id !== npcElem.id) {
+        if (dx > 24 && dx < 1400 && !['ground', 'grass', 'spawn'].includes(el.type)) {
+          aheadSet.add(el.type);
+        } else if (dx < -24 && dx > -1400 && !['ground', 'grass', 'spawn'].includes(el.type)) {
+          behindSet.add(el.type);
+        }
+      }
+
+      if (el.type === 'flag' || el.type === 'coinvault') {
+        if (dist < nearestGoalDist) {
+          nearestGoalDist = dist;
+          nearestGoal = el;
+        }
+      } else if (el.type === 'checkpoint') {
+        checkpointCount++;
+        if (dist < nearestCpDist) {
+          nearestCpDist = dist;
+          nearestCp = el;
+        }
+      } else if (el.type === 'cubio_npc' && el.id !== npcElem.id) {
+        const other = (el.npcName || '').trim();
+        if (other && !otherNpcNames.includes(other)) {
+          otherNpcNames.push(other);
+        }
+      } else if ((el.type === 'text' || el.type === 'signpost') && el.text) {
+        const txt = String(el.text).trim();
+        if (txt && signTexts.length < 6) {
+          signTexts.push(txt);
+        }
+      }
+    }
+
+    const describeDir = (target: LevelElement | null): { dir?: string; blocks?: number } => {
+      if (!target) return {};
+      const dx = target.x + (target.width || 32) / 2 - refX;
+      const dy = target.y + (target.height || 32) / 2 - refY;
+      const blocks = Math.max(0, Math.round(Math.hypot(dx, dy) / 32));
+      const horiz = Math.abs(dx) < 64 ? '' : dx > 0 ? 'to the right' : 'to the left';
+      const vert = Math.abs(dy) < 96 ? '' : dy < 0 ? 'above you' : 'below you';
+      const dir = [horiz, vert].filter(Boolean).join(' and ') || 'right nearby';
+      return { dir, blocks };
+    };
+
+    const goalInfo = describeDir(nearestGoal);
+    const cpInfo = describeDir(nearestCp);
+
+    return {
+      authorName: gameMap.authorName,
+      description: gameMap.description,
+      gameMode: gameMap.gameMode,
+      totalElements: els.length,
+      elementCounts: counts,
+      aheadElements: Array.from(aheadSet).slice(0, 14),
+      behindElements: Array.from(behindSet).slice(0, 14),
+      goalDirection: goalInfo.dir,
+      goalDistanceBlocks: goalInfo.blocks,
+      checkpointCount,
+      nearestCheckpointDirection: cpInfo.dir,
+      otherNpcNames: otherNpcNames.slice(0, 8),
+      signTexts,
+      worldRecordSec:
+        typeof gameMap.worldRecordTimeMs === 'number' && gameMap.worldRecordTimeMs > 0
+          ? Number((gameMap.worldRecordTimeMs / 1000).toFixed(2))
+          : undefined,
+      worldRecordHolder: gameMap.worldRecordHolderName,
+    };
+  }, []);
+
+  const submitNpcMessage = useCallback(
+    async (rawText: string) => {
+      const chat = activeNpcChatRef.current;
+      const trimmed = rawText.trim();
+      if (!chat || !trimmed || chat.loading) return;
+
+      const updatedHistory = [...chat.messages, { role: 'user' as const, text: trimmed }];
+      setActiveNpcChat((prev) =>
+        prev ? { ...prev, messages: updatedHistory, input: '', loading: true } : null
+      );
+
+      const nearbyMechanics = Array.from(
+        new Set(
+          (liveMapRef.current.elements || [])
+            .map((e) => e.type)
+            .filter((t) =>
+              [
+                'car_train',
+                'npc_car',
+                'car_truck',
+                'car_sportscar',
+                'car_bus',
+                'door',
+                'spring',
+                'gravityflip',
+                'lockeddoor',
+                'portal',
+                'coinvault',
+              ].includes(t)
+            )
+        )
+      );
+
+      try {
+        const result = await askCubioNpcAi({
+          npcName: chat.npcName,
+          npcPrompt: chat.elem.npcPrompt,
+          autoMode: chat.elem.npcAutoMode,
+          playerName: avatarRef.current.name || 'friend',
+          mapTitle: liveMapRef.current.title,
+          mapTheme: liveMapRef.current.theme,
+          mapDifficulty: liveMapRef.current.difficulty,
+          coinsCollected,
+          coinsTotal: totalCoins,
+          deaths,
+          elapsedSec: Math.max(0, Math.round(Number(timerDisplayRef.current?.textContent?.replace(/[^0-9.]/g, '') || 0))),
+          nearbyMechanics,
+          mapSummary: buildNpcMapSummary(liveMapRef.current, chat.elem),
+          playerMessage: trimmed,
+          history: updatedHistory.slice(-10),
+        });
+        const replyText = result.reply;
+        setActiveNpcChat((prev) => {
+          if (!prev || prev.elem.id !== chat.elem.id) return prev;
+          if (prev.speakReplies) {
+            speakNpcReply(replyText, chat.npcName);
+          }
+          return {
+            ...prev,
+            loading: false,
+            messages: [...prev.messages, { role: 'npc', text: replyText }],
+          };
+        });
+      } catch {
+        const fallbackLine = `Good luck out there, ${avatarRef.current.name || 'friend'}! You've got this.`;
+        setActiveNpcChat((prev) => {
+          if (!prev) return null;
+          if (prev.speakReplies) {
+            speakNpcReply(fallbackLine, chat.npcName);
+          }
+          return {
+            ...prev,
+            loading: false,
+            messages: [
+              ...prev.messages,
+              {
+                role: 'npc',
+                text: fallbackLine,
+              },
+            ],
+          };
+        });
+      }
+    },
+    [buildNpcMapSummary, coinsCollected, totalCoins, deaths, speakNpcReply]
+  );
+
+  const toggleNpcVoiceListening = useCallback(() => {
+    const current = activeNpcChatRef.current;
+    if (!current) return;
+    if (current.listening) {
+      try {
+        speechRecognitionRef.current?.stop?.();
+      } catch {
+        // ignore
+      }
+      speechRecognitionRef.current = null;
+      setActiveNpcChat((prev) => (prev ? { ...prev, listening: false } : null));
+      return;
+    }
+
+    const win = window as unknown as {
+      SpeechRecognition?: any;
+      webkitSpeechRecognition?: any;
+    };
+    const SpeechRec = win.SpeechRecognition || win.webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setActiveNpcChat((prev) =>
+        prev
+          ? {
+              ...prev,
+              messages: [
+                ...prev.messages,
+                {
+                  role: 'npc',
+                  text: 'Voice input is not supported in this browser. Type your message below.',
+                },
+              ],
+            }
+          : null
+      );
+      return;
+    }
+
+    try {
+      const rec = new SpeechRec();
+      rec.lang = 'en-US';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (event: any) => {
+        const transcript = String(event?.results?.[0]?.[0]?.transcript || '').trim();
+        setActiveNpcChat((prev) => (prev ? { ...prev, listening: false } : null));
+        speechRecognitionRef.current = null;
+        if (transcript) {
+          void submitNpcMessage(transcript);
+        }
+      };
+      rec.onerror = () => {
+        speechRecognitionRef.current = null;
+        setActiveNpcChat((prev) => (prev ? { ...prev, listening: false } : null));
+      };
+      rec.onend = () => {
+        speechRecognitionRef.current = null;
+        setActiveNpcChat((prev) => (prev ? { ...prev, listening: false } : null));
+      };
+      speechRecognitionRef.current = rec;
+      setActiveNpcChat((prev) => (prev ? { ...prev, listening: true } : null));
+      rec.start();
+    } catch {
+      speechRecognitionRef.current = null;
+      setActiveNpcChat((prev) => (prev ? { ...prev, listening: false } : null));
+    }
+  }, [submitNpcMessage]);
+
+  useEffect(() => {
+    if (npcChatScrollRef.current) {
+      npcChatScrollRef.current.scrollTop = npcChatScrollRef.current.scrollHeight;
+    }
+  }, [activeNpcChat?.messages.length, activeNpcChat?.loading]);
+
+  useEffect(() => {
+    return () => {
+      try {
+        speechRecognitionRef.current?.stop?.();
+      } catch {
+        // ignore
+      }
+      cancelHumanSpeech();
+    };
+  }, []);
   const [mapChatUnread, setMapChatUnread] = useState<number>(() =>
     compactSplitHud ? 0 : getChatUnreadSnapshot().totalUnread
   );
@@ -3540,6 +3853,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const tdState = elem.type === 'trapdoor' ? trapdoorById.get(elem.id) : undefined;
         const isClosedTrapdoor = elem.type === 'trapdoor' && tdState?.state !== 'open';
         const isLockedDoor = elem.type === 'lockeddoor' && !unlockedDoorIds.has(elem.id);
+        const isClosedBaseDoor =
+          elem.type === 'door' &&
+          (elem.doorMode || 'toggle') === 'toggle' &&
+          !openedDoorIds.has(elem.id);
         const isSolidBeat = elem.type === 'beatblock' && isBeatBlockSolid(elem.beatColor, beatSecNow);
         const isSolidBridge = elem.type === 'bridgeblock' && isBridgeBlockSolid(elem);
         if (
@@ -3561,6 +3878,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           isActivePipe ||
           isClosedTrapdoor ||
           isLockedDoor ||
+          isClosedBaseDoor ||
           isSolidBeat ||
           isSolidBridge ||
           Boolean(elem.customImg && elem.behavior === 'solid')
@@ -3897,6 +4215,219 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       setDoorLockedNotice(null);
     };
 
+    // Base-game Door, Cubio NPC, AI Vehicles, & Train State
+    const openedDoorIds = new Set<string>();
+    const npcRuntimeState = new Map<
+      string,
+      { x: number; initialX: number; dir: 1 | -1; pauseTimer: number; isMoving: boolean }
+    >();
+    const vehicleRuntimeState = new Map<
+      string,
+      {
+        x: number;
+        y: number;
+        initialX: number;
+        prevX: number;
+        dir: 1 | -1;
+        wheelPhase: number;
+        trainPhase: 'waiting' | 'warning' | 'active';
+        trainTimerMs: number;
+        hornPlayed: boolean;
+      }
+    >();
+    let standingVehicleId: string | null = null;
+
+    const resetV5ElementsState = () => {
+      openedDoorIds.clear();
+      npcRuntimeState.clear();
+      vehicleRuntimeState.clear();
+      standingVehicleId = null;
+      for (const el of elements) {
+        if (el.type === 'door' && el.doorOpen) {
+          openedDoorIds.add(el.id);
+        } else if (el.type === 'cubio_npc') {
+          npcRuntimeState.set(el.id, {
+            x: el.x,
+            initialX: el.x,
+            dir: 1,
+            pauseTimer: 0.6,
+            isMoving: false,
+          });
+        } else if (
+          el.type === 'npc_car' ||
+          el.type === 'car_truck' ||
+          el.type === 'car_sportscar' ||
+          el.type === 'car_bus' ||
+          el.type === 'car_train'
+        ) {
+          const initDir: 1 | -1 = el.vehicleDir === 'left' ? -1 : 1;
+          vehicleRuntimeState.set(el.id, {
+            x: el.x,
+            y: el.y,
+            initialX: el.x,
+            prevX: el.x,
+            dir: initDir,
+            wheelPhase: 0,
+            trainPhase: 'waiting',
+            trainTimerMs: 1400,
+            hornPlayed: false,
+          });
+        }
+      }
+      if (nearbyInteractionRef.current !== null) {
+        setNearbyInteraction(null);
+      }
+    };
+    resetV5ElementsState();
+
+    triggerInteractionRef.current = () => {
+      if (player.dead || gameCleared || showConsolePauseMenuRef.current) return;
+      const nearby = nearbyInteractionRef.current;
+      if (!nearby) return;
+      const elem = elements.find((el) => el.id === nearby.elemId && !hiddenElementIds.has(el.id));
+      if (!elem) return;
+
+      if (elem.type === 'door') {
+        const mode = elem.doorMode || 'toggle';
+        if (mode === 'warp') {
+          const channel = elem.doorChannel || 'A';
+          const matches = elements.filter(
+            (el) =>
+              el.type === 'door' &&
+              (el.doorMode || 'toggle') === 'warp' &&
+              (el.doorChannel || 'A') === channel &&
+              !hiddenElementIds.has(el.id)
+          );
+          if (matches.length >= 2) {
+            const idx = matches.findIndex((m) => m.id === elem.id);
+            const target = matches[(idx + 1) % matches.length];
+            const color = elem.doorColor || '#38bdf8';
+            spawnPortalRingFx(elem, color);
+            player.x = target.x + target.width / 2 - player.width / 2;
+            player.y = target.y + target.height - player.height;
+            player.vx = 0;
+            player.vy = 0;
+            for (const pet of runtimePets) {
+              if (pet.recoverTimerMs > 0) continue;
+              pet.x = player.x + (pet.slotIndex === 0 ? -24 : 24);
+              pet.y = player.y - 12;
+            }
+            sounds.playPortalWarp();
+            spawnPortalRingFx(target, color);
+          }
+          return;
+        }
+
+        const isOpen = openedDoorIds.has(elem.id);
+        if (isOpen) {
+          const insideDoor =
+            player.x + 2 < elem.x + elem.width &&
+            player.x + player.width - 2 > elem.x &&
+            player.y + 2 < elem.y + elem.height &&
+            player.y + player.height - 2 > elem.y;
+          if (!insideDoor) {
+            openedDoorIds.delete(elem.id);
+            sounds.playDoorToggle(false);
+          }
+        } else {
+          openedDoorIds.add(elem.id);
+          sounds.playDoorToggle(true);
+        }
+        return;
+      }
+
+      if (elem.type === 'cubio_npc') {
+        if (activeNpcChatRef.current) {
+          closeNpcChat();
+          return;
+        }
+        const npcName = (elem.npcName || '').trim() || 'Alex';
+        const speakPref = elem.npcVoiceEnabled !== false;
+        const nearbyMechanics = Array.from(
+          new Set(
+            elements
+              .filter((e) => !hiddenElementIds.has(e.id))
+              .map((e) => e.type)
+              .filter((t) =>
+                [
+                  'car_train',
+                  'npc_car',
+                  'car_truck',
+                  'car_sportscar',
+                  'car_bus',
+                  'door',
+                  'spring',
+                  'gravityflip',
+                  'lockeddoor',
+                  'portal',
+                  'coinvault',
+                ].includes(t)
+              )
+          )
+        );
+        const runElapsedSec = Math.max(0, Math.round((performance.now() - startTime) * 0.001));
+        sounds.playClick();
+        setActiveNpcChat({
+          elem,
+          npcName,
+          messages: [],
+          input: '',
+          loading: true,
+          listening: false,
+          speakReplies: speakPref,
+        });
+        void askCubioNpcAi({
+          npcName,
+          npcPrompt: elem.npcPrompt,
+          autoMode: elem.npcAutoMode,
+          playerName: avatarRef.current.name || 'friend',
+          mapTitle: liveMapRef.current.title,
+          mapTheme: liveMapRef.current.theme,
+          mapDifficulty: liveMapRef.current.difficulty,
+          coinsCollected: coinsEarned,
+          coinsTotal: coinCount,
+          deaths: currentDeaths,
+          elapsedSec: runElapsedSec,
+          nearbyMechanics,
+          mapSummary: buildNpcMapSummary(liveMapRef.current, elem),
+          playerMessage: '__greeting__',
+          history: [],
+        })
+          .then((res) => {
+            setActiveNpcChat((prev) => {
+              if (!prev || prev.elem.id !== elem.id) return prev;
+              if (prev.speakReplies) {
+                speakNpcReply(res.reply, npcName);
+              }
+              return {
+                ...prev,
+                loading: false,
+                messages: [{ role: 'npc', text: res.reply }],
+              };
+            });
+          })
+          .catch(() => {
+            const greet = `Hey ${avatarRef.current.name || 'friend'}! Glad you stopped by — how's the run going?`;
+            setActiveNpcChat((prev) => {
+              if (!prev || prev.elem.id !== elem.id) return prev;
+              if (prev.speakReplies) {
+                speakNpcReply(greet, npcName);
+              }
+              return {
+                ...prev,
+                loading: false,
+                messages: [
+                  {
+                    role: 'npc',
+                    text: greet,
+                  },
+                ],
+              };
+            });
+          });
+      }
+    };
+
     // Clean Reset to Starting Point (Never freezes, restarts clock and player physics)
     const resetToStart = () => {
       gameCleared = false;
@@ -3961,6 +4492,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       resetSawbladesState();
       resetEnemiesState();
       resetTriggersAndSpawnersState();
+      resetV5ElementsState();
       resetPluginsState();
       resetPetsState();
       startTime = performance.now();
@@ -3994,8 +4526,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           target.tagName === 'SELECT' ||
           target.isContentEditable);
 
+      if (activeNpcChatRef.current) {
+        if (code === 'Escape') {
+          e.preventDefault();
+          closeNpcChat();
+        }
+        return;
+      }
+
       if (isTypingTarget || isInputCaptureActive()) return;
       activePluginKeys.add(code);
+
+      if (
+        code === 'KeyE' &&
+        !e.repeat &&
+        !showConsolePauseMenuRef.current &&
+        nearbyInteractionRef.current
+      ) {
+        e.preventDefault();
+        triggerInteractionRef.current?.();
+        return;
+      }
 
       if (scheme === 'all') {
         const kb = controlBindingsRef.current.keyboard;
@@ -4218,9 +4769,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       resetTouchJump();
     };
 
+    const pointerWorld = { x: player.x, y: player.y };
+    const onCanvasPointerMove = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const sc = Math.max(0.25, getWorldScale());
+        pointerWorld.x = camera.x + ((e.clientX - rect.left) / rect.width) * (canvas.width / sc);
+        pointerWorld.y = camera.y + ((e.clientY - rect.top) / rect.height) * (canvas.height / sc);
+      }
+    };
+
     window.addEventListener('keydown', onKeyDown);
     window.addEventListener('keyup', onKeyUp);
     window.addEventListener('blur', onBlur);
+    canvas.addEventListener('pointermove', onCanvasPointerMove);
 
     // Broadcast initial spawn position immediately so peer sees us right away
     if (partyRef.current) {
@@ -4319,6 +4881,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       visible: boolean;
       varValue: number;
       oscPhase: number;
+      directionDeg: number;
+      rotationStyle: 'all around' | 'left-right' | "don't rotate";
       touchActive: boolean;
       nearActive: boolean;
       compiled: CompiledPluginProgram;
@@ -4566,6 +5130,138 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         showItem: () => {
           inst.visible = true;
         },
+        moveSteps: (steps: number) => {
+          const s = Number(steps) || 0;
+          const rad = (inst.directionDeg * Math.PI) / 180;
+          inst.elem.x += Math.sin(rad) * s;
+          inst.elem.y -= Math.cos(rad) * s;
+        },
+        turnCw: (degrees: number) => {
+          inst.directionDeg = (((inst.directionDeg + (Number(degrees) || 0)) % 360) + 360) % 360;
+        },
+        turnCcw: (degrees: number) => {
+          inst.directionDeg = (((inst.directionDeg - (Number(degrees) || 0)) % 360) + 360) % 360;
+        },
+        goToTarget: (target) => {
+          if (target === 'mouse-pointer') {
+            inst.elem.x = pointerWorld.x - inst.elem.width / 2;
+            inst.elem.y = pointerWorld.y - inst.elem.height / 2;
+          } else if (target === 'player') {
+            inst.elem.x = player.x;
+            inst.elem.y = player.y;
+          } else {
+            const sc = Math.max(0.25, getWorldScale());
+            const vw = canvas.width / sc;
+            const vh = canvas.height / sc;
+            inst.elem.x = camera.x + 24 + Math.random() * Math.max(60, vw - inst.elem.width - 48);
+            inst.elem.y = camera.y + 24 + Math.random() * Math.max(60, vh - inst.elem.height - 48);
+          }
+        },
+        goToXY: (nx: number, ny: number) => {
+          if (Number.isFinite(nx)) inst.elem.x = nx;
+          if (Number.isFinite(ny)) inst.elem.y = ny;
+        },
+        glideToTarget: async (secs: number, target) => {
+          let tx = inst.elem.x;
+          let ty = inst.elem.y;
+          if (target === 'mouse-pointer') {
+            tx = pointerWorld.x - inst.elem.width / 2;
+            ty = pointerWorld.y - inst.elem.height / 2;
+          } else if (target === 'player') {
+            tx = player.x;
+            ty = player.y;
+          } else {
+            const sc = Math.max(0.25, getWorldScale());
+            const vw = canvas.width / sc;
+            const vh = canvas.height / sc;
+            tx = camera.x + 24 + Math.random() * Math.max(60, vw - inst.elem.width - 48);
+            ty = camera.y + 24 + Math.max(60, vh - inst.elem.height - 48);
+          }
+          const durationMs = Math.max(40, (Number(secs) || 1) * 1000);
+          const startX = inst.elem.x;
+          const startY = inst.elem.y;
+          const t0 = performance.now();
+          while (isAlive()) {
+            const t = Math.min(1, (performance.now() - t0) / durationMs);
+            inst.elem.x = startX + (tx - startX) * t;
+            inst.elem.y = startY + (ty - startY) * t;
+            if (t >= 1) break;
+            await nextFrame();
+          }
+        },
+        glideToXY: async (secs: number, nx: number, ny: number) => {
+          const durationMs = Math.max(40, (Number(secs) || 1) * 1000);
+          const startX = inst.elem.x;
+          const startY = inst.elem.y;
+          const destX = Number.isFinite(nx) ? nx : startX;
+          const destY = Number.isFinite(ny) ? ny : startY;
+          const t0 = performance.now();
+          while (isAlive()) {
+            const t = Math.min(1, (performance.now() - t0) / durationMs);
+            inst.elem.x = startX + (destX - startX) * t;
+            inst.elem.y = startY + (destY - startY) * t;
+            if (t >= 1) break;
+            await nextFrame();
+          }
+        },
+        pointInDirection: (degrees: number) => {
+          inst.directionDeg = (((Number(degrees) ?? 90) % 360) + 360) % 360;
+        },
+        pointTowards: (target) => {
+          const cx = inst.elem.x + inst.elem.width / 2;
+          const cy = inst.elem.y + inst.elem.height / 2;
+          let tx = pointerWorld.x;
+          let ty = pointerWorld.y;
+          if (target === 'player') {
+            tx = player.x + player.width / 2;
+            ty = player.y + player.height / 2;
+          } else if (target === 'random position') {
+            const sc = Math.max(0.25, getWorldScale());
+            tx = camera.x + Math.random() * (canvas.width / sc);
+            ty = camera.y + Math.random() * (canvas.height / sc);
+          }
+          const dx = tx - cx;
+          const dy = ty - cy;
+          if (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001) {
+            inst.directionDeg = (((Math.atan2(dx, -dy) * 180) / Math.PI) % 360 + 360) % 360;
+          }
+        },
+        changeX: (dx: number) => {
+          inst.elem.x += Number(dx) || 0;
+        },
+        setX: (nx: number) => {
+          if (Number.isFinite(nx)) inst.elem.x = nx;
+        },
+        changeY: (dy: number) => {
+          inst.elem.y += Number(dy) || 0;
+        },
+        setY: (ny: number) => {
+          if (Number.isFinite(ny)) inst.elem.y = ny;
+        },
+        ifOnEdgeBounce: () => {
+          const sc = Math.max(0.25, getWorldScale());
+          const minX = camera.x;
+          const maxX = camera.x + canvas.width / sc;
+          const minY = camera.y;
+          const maxY = camera.y + canvas.height / sc;
+          if (inst.elem.x <= minX) {
+            inst.elem.x = minX;
+            inst.directionDeg = (((-inst.directionDeg) % 360) + 360) % 360;
+          } else if (inst.elem.x + inst.elem.width >= maxX) {
+            inst.elem.x = maxX - inst.elem.width;
+            inst.directionDeg = (((-inst.directionDeg) % 360) + 360) % 360;
+          }
+          if (inst.elem.y <= minY) {
+            inst.elem.y = minY;
+            inst.directionDeg = (((180 - inst.directionDeg) % 360) + 360) % 360;
+          } else if (inst.elem.y + inst.elem.height >= maxY) {
+            inst.elem.y = maxY - inst.elem.height;
+            inst.directionDeg = (((180 - inst.directionDeg) % 360) + 360) % 360;
+          }
+        },
+        setRotationStyle: (style) => {
+          inst.rotationStyle = style;
+        },
       };
     };
 
@@ -4609,6 +5305,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         inst.visible = !permanentlyClearedSpawnKillers.has(`plugin:${inst.elem.id}`);
         inst.varValue = 0;
         inst.oscPhase = 0;
+        inst.directionDeg = 90;
+        inst.rotationStyle = 'all around';
         inst.touchActive = false;
         inst.nearActive = false;
         inst.onTickBusy = false;
@@ -4652,6 +5350,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           visible: true,
           varValue: 0,
           oscPhase: 0,
+          directionDeg: 90,
+          rotationStyle: 'all around',
           touchActive: false,
           nearActive: false,
           compiled,
@@ -5395,7 +6095,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     // Main Update Function
     const update = (dt: number) => {
-      if (gameCleared || showConsolePauseMenuRef.current) return;
+      if (gameCleared || showConsolePauseMenuRef.current || activeNpcChatRef.current) return;
 
       const beatSec = Math.max(0, (performance.now() - startTime) * 0.001);
 
@@ -6205,6 +6905,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           player.y += carryDy;
         }
       }
+      if (standingVehicleId) {
+        const vCarry = vehicleRuntimeState.get(standingVehicleId);
+        if (vCarry) {
+          player.x += vCarry.x - vCarry.prevX;
+        }
+      }
 
       // Simulate Pushable Crates (gravity, wind, boost, ice, stacking, moving platforms, lava respawn)
       if (runtimeCrates.length > 0) {
@@ -6223,6 +6929,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             return trapdoorById.get(e.id)?.state !== 'open';
           }
           if (e.type === 'lockeddoor') return !unlockedDoorIds.has(e.id);
+          if (e.type === 'door') {
+            return (e.doorMode || 'toggle') === 'toggle' && !openedDoorIds.has(e.id);
+          }
           if (e.type === 'beatblock') return isBeatBlockSolid(e.beatColor, beatSec);
           if (e.type === 'bridgeblock') return isBridgeBlockSolid(e);
           return (
@@ -7391,6 +8100,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const tdState = elem.type === 'trapdoor' ? trapdoorById.get(elem.id) : undefined;
         const isClosedTrapdoor = elem.type === 'trapdoor' && tdState?.state !== 'open';
         const isLockedDoor = elem.type === 'lockeddoor' && !unlockedDoorIds.has(elem.id);
+        const isClosedBaseDoor =
+          elem.type === 'door' &&
+          (elem.doorMode || 'toggle') === 'toggle' &&
+          !openedDoorIds.has(elem.id);
         const isSolidBeat = elem.type === 'beatblock' && isBeatBlockSolid(elem.beatColor, beatSec);
         const isSolidBridge = elem.type === 'bridgeblock' && isBridgeBlockSolid(elem);
         if (
@@ -7412,6 +8125,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           isActivePipe ||
           isClosedTrapdoor ||
           isLockedDoor ||
+          isClosedBaseDoor ||
           isSolidBeat ||
           isSolidBridge
         ) {
@@ -7550,6 +8264,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 (elem.type === 'gravitypipe' && !gravityPipeById.get(elem.id)?.collapsed) ||
                 (elem.type === 'trapdoor' && trapdoorById.get(elem.id)?.state !== 'open') ||
                 (elem.type === 'lockeddoor' && !unlockedDoorIds.has(elem.id)) ||
+                (elem.type === 'door' && (elem.doorMode || 'toggle') === 'toggle' && !openedDoorIds.has(elem.id)) ||
                 (elem.type === 'beatblock' && isBeatBlockSolid(elem.beatColor, beatSec)) ||
                 (elem.type === 'bridgeblock' && isBridgeBlockSolid(elem));
               if (!isSolid) continue;
@@ -7601,6 +8316,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       standingOnIce = false;
       standingPlatformId = null;
       standingCrateId = null;
+      standingVehicleId = null;
       player.y += player.vy;
 
       if (activePortalLockId) {
@@ -7627,6 +8343,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const tdState = elem.type === 'trapdoor' ? trapdoorById.get(elem.id) : undefined;
         const isClosedTrapdoor = elem.type === 'trapdoor' && tdState?.state !== 'open';
         const isLockedDoor = elem.type === 'lockeddoor' && !unlockedDoorIds.has(elem.id);
+        const isClosedBaseDoor =
+          elem.type === 'door' &&
+          (elem.doorMode || 'toggle') === 'toggle' &&
+          !openedDoorIds.has(elem.id);
         const isSolidBeat = elem.type === 'beatblock' && isBeatBlockSolid(elem.beatColor, beatSec);
         const isSolidBridge = elem.type === 'bridgeblock' && isBridgeBlockSolid(elem);
 
@@ -7713,7 +8433,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // Solid Ground / Grass / Ice / Slime / Conveyor / GlassBlock / BeatBlock / BridgeBlock / WindFan / Hay Bale / Bounce Wall / Crumble / Gravity Pipe / Trapdoor / Locked Door blocks
+        // Solid Ground / Grass / Ice / Slime / Conveyor / GlassBlock / BeatBlock / BridgeBlock / WindFan / Hay Bale / Bounce Wall / Crumble / Gravity Pipe / Trapdoor / Locked Door / Base Door blocks
         if (
           elem.type === 'ground' ||
           elem.type === 'grass' ||
@@ -7733,6 +8453,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           isActivePipe ||
           isClosedTrapdoor ||
           isLockedDoor ||
+          isClosedBaseDoor ||
           isSolidBeat ||
           isSolidBridge
         ) {
@@ -8419,6 +9140,45 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
+        // NPC Vehicles (Rideable roof + optional front/side hazard)
+        if (
+          (elem.type === 'npc_car' ||
+            elem.type === 'car_truck' ||
+            elem.type === 'car_sportscar' ||
+            elem.type === 'car_bus') &&
+          !hiddenElementIds.has(elem.id)
+        ) {
+          const vTop = elem.y + 3;
+          if (
+            gravityDir === 1 &&
+            player.x + 2 < elem.x + elem.width &&
+            player.x + player.width - 2 > elem.x &&
+            player.y + player.height >= vTop - 3 &&
+            player.y + player.height <= vTop + 18 &&
+            player.vy >= 0
+          ) {
+            player.y = vTop - player.height;
+            player.vy = 0;
+            player.isGrounded = true;
+            standingVehicleId = elem.id;
+            if (!wasGrounded) {
+              sounds.playLand();
+              player.squashX = 1.25;
+              player.squashY = 0.8;
+              spawnLandDust(player.x, player.y);
+            }
+          } else if (
+            elem.vehicleHazard &&
+            !player.dead &&
+            player.x + 6 < elem.x + elem.width - 6 &&
+            player.x + player.width - 6 > elem.x + 6 &&
+            player.y + 8 < elem.y + elem.height - 2 &&
+            player.y + player.height - 4 > vTop + 10
+          ) {
+            triggerDeath('spike', `hazard:${elem.id}`);
+          }
+        }
+
         // Custom Addon & Plugin Elements Behavior
         const pluginInst = pluginInstanceById.get(elem.id);
         if (elem.customImg && elem.behavior && (!pluginInst || pluginInst.visible)) {
@@ -8780,6 +9540,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 (e.type === 'beatblock' && isBeatBlockSolid(e.beatColor, beatSec)) ||
                 (e.type === 'bridgeblock' && isBridgeBlockSolid(e)) ||
                 (e.type === 'lockeddoor' && !unlockedDoorIds.has(e.id)) ||
+                (e.type === 'door' && (e.doorMode || 'toggle') === 'toggle' && !openedDoorIds.has(e.id)) ||
                 (e.type === 'crumble' && dynamicPlatformById.get(e.id)?.collapseState !== 'broken') ||
                 (e.type === 'gravitypipe' && !gravityPipeById.get(e.id)?.collapsed) ||
                 (e.type === 'trapdoor' && trapdoorById.get(e.id)?.state !== 'open') ||
@@ -8796,6 +9557,205 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           .filter((c) => !c.broken && !hiddenElementIds.has(c.id))
           .map((c) => ({ ...c.elem, x: c.x, y: c.y, width: c.width, height: c.height })),
       ];
+
+      // Update Cubio NPCs, AI Vehicles, Trains, and Nearest [E] Interaction
+      const pCxV5 = player.x + player.width / 2;
+      const pCyV5 = player.y + player.height / 2;
+      let nextNearest: { kind: 'door' | 'npc'; elemId: string; label: string } | null = null;
+      let bestNearestDist = 72;
+
+      for (const elem of elements) {
+        if (hiddenElementIds.has(elem.id)) continue;
+
+        if (elem.type === 'door') {
+          const dCx = elem.x + elem.width / 2;
+          const dCy = elem.y + elem.height / 2;
+          const dist = Math.hypot(pCxV5 - dCx, pCyV5 - dCy);
+          if (!player.dead && dist < bestNearestDist) {
+            bestNearestDist = dist;
+            const mode = elem.doorMode || 'toggle';
+            const label =
+              mode === 'warp'
+                ? `Warp Door ${elem.doorChannel || 'A'}`
+                : openedDoorIds.has(elem.id)
+                ? 'Close Door'
+                : 'Open Door';
+            nextNearest = { kind: 'door', elemId: elem.id, label };
+          }
+        } else if (elem.type === 'cubio_npc') {
+          let st = npcRuntimeState.get(elem.id);
+          if (!st) {
+            st = { x: elem.x, initialX: elem.x, dir: 1, pauseTimer: 0.6, isMoving: false };
+            npcRuntimeState.set(elem.id, st);
+          }
+          const nCx = st.x + elem.width / 2;
+          const nCy = elem.y + elem.height / 2;
+          const dist = Math.hypot(pCxV5 - nCx, pCyV5 - nCy);
+          if (dist < 110) {
+            st.dir = pCxV5 >= nCx ? 1 : -1;
+            st.isMoving = false;
+          } else if (st.pauseTimer > 0) {
+            st.pauseTimer -= dt;
+            st.isMoving = false;
+          } else {
+            st.isMoving = true;
+            st.x += st.dir * 32 * dt;
+            if (st.x <= st.initialX - 42) {
+              st.x = st.initialX - 42;
+              st.dir = 1;
+              st.pauseTimer = 0.85;
+              st.isMoving = false;
+            } else if (st.x >= st.initialX + 42) {
+              st.x = st.initialX + 42;
+              st.dir = -1;
+              st.pauseTimer = 0.85;
+              st.isMoving = false;
+            }
+          }
+          elem.x = st.x;
+          if (!player.dead && dist < bestNearestDist) {
+            bestNearestDist = dist;
+            nextNearest = {
+              kind: 'npc',
+              elemId: elem.id,
+              label: `Talk to ${(elem.npcName || '').trim() || 'Alex'}`,
+            };
+          }
+        } else if (
+          elem.type === 'npc_car' ||
+          elem.type === 'car_truck' ||
+          elem.type === 'car_sportscar' ||
+          elem.type === 'car_bus'
+        ) {
+          let st = vehicleRuntimeState.get(elem.id);
+          if (!st) {
+            st = {
+              x: elem.x,
+              y: elem.y,
+              initialX: elem.x,
+              prevX: elem.x,
+              dir: elem.vehicleDir === 'left' ? -1 : 1,
+              wheelPhase: 0,
+              trainPhase: 'waiting',
+              trainTimerMs: 0,
+              hornPlayed: false,
+            };
+            vehicleRuntimeState.set(elem.id, st);
+          }
+          st.prevX = st.x;
+          const defaultSpeed =
+            elem.type === 'car_sportscar'
+              ? 4.6
+              : elem.type === 'car_truck'
+              ? 2.1
+              : elem.type === 'car_bus'
+              ? 2.4
+              : 3.0;
+          const speedPxPerSec = Math.max(0.5, elem.vehicleSpeed ?? defaultSpeed) * 58;
+          const halfRange = Math.max(80, (elem.patrolRange ?? 320) * 0.5);
+          const candidateX = st.x + st.dir * speedPxPerSec * dt;
+          let blockedByWall = false;
+          for (const sb of solidBlocks) {
+            if (
+              candidateX < sb.x + sb.width &&
+              candidateX + elem.width > sb.x &&
+              elem.y + 4 < sb.y + sb.height &&
+              elem.y + elem.height - 4 > sb.y
+            ) {
+              blockedByWall = true;
+              break;
+            }
+          }
+          if (blockedByWall || candidateX < st.initialX - halfRange) {
+            if (blockedByWall) st.dir = st.dir === 1 ? -1 : 1;
+            else {
+              st.x = st.initialX - halfRange;
+              st.dir = 1;
+            }
+          } else if (candidateX > st.initialX + halfRange) {
+            st.x = st.initialX + halfRange;
+            st.dir = -1;
+          } else {
+            st.x = candidateX;
+          }
+          st.wheelPhase += st.dir * speedPxPerSec * dt * 0.14;
+          elem.x = st.x;
+        } else if (elem.type === 'car_train') {
+          let st = vehicleRuntimeState.get(elem.id);
+          if (!st) {
+            st = {
+              x: elem.x,
+              y: elem.y,
+              initialX: elem.x,
+              prevX: elem.x,
+              dir: elem.vehicleDir === 'left' ? -1 : 1,
+              wheelPhase: 0,
+              trainPhase: 'waiting',
+              trainTimerMs: 1600,
+              hornPlayed: false,
+            };
+            vehicleRuntimeState.set(elem.id, st);
+          }
+          st.prevX = st.x;
+          const sweepHalf = Math.max(220, (elem.patrolRange ?? 700) * 0.5);
+          const speedPxPerSec = Math.max(2, elem.vehicleSpeed ?? 7.5) * 65;
+          const dtMsV5 = dt * 1000;
+
+          if (st.trainPhase === 'waiting') {
+            st.trainTimerMs -= dtMsV5;
+            st.x = st.dir === 1 ? st.initialX - sweepHalf - elem.width : st.initialX + sweepHalf;
+            if (st.trainTimerMs <= 0) {
+              st.trainPhase = 'warning';
+              st.trainTimerMs = 1150;
+              st.hornPlayed = false;
+            }
+          } else if (st.trainPhase === 'warning') {
+            if (!st.hornPlayed) {
+              st.hornPlayed = true;
+              const distFromCam = Math.abs(st.initialX - (player.x + player.width / 2));
+              if (distFromCam < 1200) {
+                sounds.playTrainHorn();
+              }
+            }
+            st.trainTimerMs -= dtMsV5;
+            if (st.trainTimerMs <= 0) {
+              st.trainPhase = 'active';
+              st.x =
+                st.dir === 1 ? st.initialX - sweepHalf - elem.width : st.initialX + sweepHalf;
+            }
+          } else {
+            st.x += st.dir * speedPxPerSec * dt;
+            st.wheelPhase += st.dir * speedPxPerSec * dt * 0.18;
+            const pastEnd =
+              st.dir === 1
+                ? st.x > st.initialX + sweepHalf
+                : st.x + elem.width < st.initialX - sweepHalf;
+            if (
+              !player.dead &&
+              player.x + 4 < st.x + elem.width - 4 &&
+              player.x + player.width - 4 > st.x + 4 &&
+              player.y + 6 < elem.y + elem.height - 2 &&
+              player.y + player.height - 2 > elem.y + 6
+            ) {
+              triggerDeath('spike', `hazard:${elem.id}`);
+            }
+            if (pastEnd) {
+              st.trainPhase = 'waiting';
+              st.trainTimerMs = Math.max(1200, elem.trainIntervalMs ?? 4500);
+            }
+          }
+          elem.x = st.x;
+        }
+      }
+
+      const prevNear = nearbyInteractionRef.current;
+      if (
+        prevNear?.kind !== nextNearest?.kind ||
+        prevNear?.elemId !== nextNearest?.elemId ||
+        prevNear?.label !== nextNearest?.label
+      ) {
+        setNearbyInteraction(nextNearest);
+      }
 
       // TV Host: simulate connected Phone Controller players & broadcast their positions
       const activeTvParty = partyRef.current;
@@ -13024,6 +13984,94 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
+        // Base-Game Door
+        if (elem.type === 'door') {
+          drawDoorElement(
+            ctx,
+            elem,
+            openedDoorIds.has(elem.id),
+            nearbyInteractionRef.current?.elemId === elem.id
+          );
+        }
+
+        // Cubio NPC (cubio-v2 powered)
+        if (elem.type === 'cubio_npc') {
+          const st = npcRuntimeState.get(elem.id);
+          drawCubioNpcElement(ctx, elem.x, elem.y, elem.width, elem.height, {
+            color: elem.npcColor || elem.color,
+            name: elem.npcName,
+            facing: st?.dir ?? 1,
+            timeSec: animSec,
+            isNear: nearbyInteractionRef.current?.elemId === elem.id,
+            isMoving: Boolean(st?.isMoving),
+          });
+        }
+
+        // AI NPC Vehicles
+        if (
+          elem.type === 'npc_car' ||
+          elem.type === 'car_truck' ||
+          elem.type === 'car_sportscar' ||
+          elem.type === 'car_bus'
+        ) {
+          const st = vehicleRuntimeState.get(elem.id);
+          const vDir: 'left' | 'right' = (st?.dir ?? 1) === -1 ? 'left' : 'right';
+          drawVehicleElement(
+            ctx,
+            elem.type,
+            elem.x,
+            elem.y,
+            elem.width,
+            elem.height,
+            vDir,
+            elem.vehicleColor || elem.color,
+            st?.wheelPhase ?? 0
+          );
+        }
+
+        // High-Speed Train Obstacle & Crossing Track
+        if (elem.type === 'car_train') {
+          const st = vehicleRuntimeState.get(elem.id);
+          const initX = st?.initialX ?? elem.x;
+          const sweepHalf = Math.max(220, (elem.patrolRange ?? 700) * 0.5);
+          const trackLeft = initX - sweepHalf;
+          const trackRight = initX + sweepHalf;
+          const railY = elem.y + elem.height - 4;
+          ctx.save();
+          ctx.fillStyle = 'rgba(100, 116, 139, 0.55)';
+          for (let tx = trackLeft; tx < trackRight; tx += 22) {
+            ctx.fillRect(tx, railY + 2, 10, 4);
+          }
+          ctx.fillStyle = '#cbd5e1';
+          ctx.fillRect(trackLeft, railY, trackRight - trackLeft, 3);
+
+          const isWarn = st?.trainPhase === 'warning' || st?.trainPhase === 'active';
+          const flashOn = isWarn && Math.floor(animSec * 8) % 2 === 0;
+          ctx.fillStyle = '#1e293b';
+          ctx.fillRect(initX - 3, elem.y + elem.height - 44, 6, 44);
+          ctx.fillStyle = flashOn ? '#ef4444' : isWarn ? '#7f1d1d' : '#475569';
+          ctx.beginPath();
+          ctx.arc(initX, elem.y + elem.height - 44, 6, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.restore();
+
+          if (st?.trainPhase === 'active') {
+            const tDir: 'left' | 'right' = st.dir === -1 ? 'left' : 'right';
+            drawTrainElement(
+              ctx,
+              elem.x,
+              elem.y,
+              elem.width,
+              elem.height,
+              tDir,
+              elem.vehicleColor || elem.color || '#dc2626',
+              elem.trainCars ?? 2,
+              st.wheelPhase,
+              flashOn
+            );
+          }
+        }
+
         // Treasure Chest
         if (elem.type === 'chest') {
           drawTreasureChest(
@@ -13572,6 +14620,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const pluginInst = pluginInstanceById.get(elem.id);
           if (pluginInst && !pluginInst.visible) continue;
           const addonPaper = isPaperAtX(elem.x + elem.width * 0.5);
+          const hasPluginTransform =
+            pluginInst &&
+            (pluginInst.rotationStyle === 'all around'
+              ? Math.abs(pluginInst.directionDeg - 90) > 0.1
+              : pluginInst.rotationStyle === 'left-right' && ((pluginInst.directionDeg % 360) + 360) % 360 >= 180);
+          ctx.save();
+          if (hasPluginTransform && pluginInst) {
+            ctx.translate(elem.x + elem.width / 2, elem.y + elem.height / 2);
+            if (pluginInst.rotationStyle === 'all around') {
+              ctx.rotate(((pluginInst.directionDeg - 90) * Math.PI) / 180);
+            } else if (pluginInst.rotationStyle === 'left-right') {
+              ctx.scale(-1, 1);
+            }
+            ctx.translate(-(elem.x + elem.width / 2), -(elem.y + elem.height / 2));
+          }
           try {
             const img = getCachedImage(elem.customImg);
             if (img.complete && img.naturalWidth > 0) {
@@ -13603,6 +14666,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           if (addonPaper) {
             drawPaperContourOverlay(ctx, elem.x, elem.y, elem.width, elem.height, elem.id);
           }
+          ctx.restore();
         }
       }
 
@@ -14865,7 +15929,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const rawDt = Math.max(0, (time - lastTime) / 1000);
       lastTime = time;
 
-      if (showConsolePauseMenuRef.current) {
+      if (showConsolePauseMenuRef.current || Boolean(activeNpcChatRef.current)) {
         if (pauseStartedAt === null) {
           pauseStartedAt = performance.now();
           inputRef.current.left = false;
@@ -14928,6 +15992,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       window.removeEventListener('keydown', onKeyDown);
       window.removeEventListener('keyup', onKeyUp);
       window.removeEventListener('blur', onBlur);
+      canvas.removeEventListener('pointermove', onCanvasPointerMove);
       window.removeEventListener('cag_restart_level', handleRestartEvent);
       window.removeEventListener('cag_reset_to_start', handleResetToStartEvent);
       clearDevGameplayTelemetry();
@@ -16821,6 +17886,145 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 initialRoomId={lastChatAlertRoomId}
               />
             )}
+          </div>
+        </div>
+      )}
+
+      {/* Nearby Door / Cubio NPC [E] Glass Prompt */}
+      {nearbyInteraction && !activeNpcChat && !showConsolePauseMenu && (
+        <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => triggerInteractionRef.current?.()}
+            className="px-4 py-2 rounded-2xl backdrop-blur-2xl bg-slate-950/45 hover:bg-slate-900/65 border border-white/35 text-white text-xs font-black tracking-wide shadow-2xl flex items-center gap-2 transition cursor-pointer"
+          >
+            <span className="px-2 py-0.5 rounded-lg bg-white/15 border border-white/30 font-mono text-[11px] text-sky-200">
+              E
+            </span>
+            <span>{nearbyInteraction.label}</span>
+          </button>
+        </div>
+      )}
+
+      {/* Cubio NPC Chat & Voice Modal (cubio-v2, blurred transparent glass) */}
+      {activeNpcChat && (
+        <div
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35 backdrop-blur-md"
+          onClick={closeNpcChat}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl backdrop-blur-2xl bg-slate-950/55 border border-white/30 shadow-2xl text-white overflow-hidden flex flex-col max-h-[78vh]"
+          >
+            <div className="px-5 py-3.5 border-b border-white/20 flex items-center justify-between gap-3 bg-white/[0.06]">
+              <div className="min-w-0">
+                <div className="text-sm font-black truncate">{activeNpcChat.npcName}</div>
+                <div className="text-[11px] text-sky-200/90 font-semibold">
+                  Powered by cubio-v2
+                </div>
+              </div>
+              <div className="flex items-center gap-1.5 shrink-0">
+                <button
+                  type="button"
+                  onClick={() =>
+                    setActiveNpcChat((prev) =>
+                      prev ? { ...prev, speakReplies: !prev.speakReplies } : null
+                    )
+                  }
+                  title="Toggle Spoken Voice Replies"
+                  className={`px-2.5 py-1 rounded-xl border text-[11px] font-bold transition cursor-pointer flex items-center gap-1 ${
+                    activeNpcChat.speakReplies
+                      ? 'bg-sky-500/30 border-sky-300/60 text-sky-100'
+                      : 'bg-white/10 border-white/20 text-white/75 hover:bg-white/20'
+                  }`}
+                >
+                  <Volume2 className="w-3.5 h-3.5" />
+                  <span>{activeNpcChat.speakReplies ? 'Voice On' : 'Voice Off'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={closeNpcChat}
+                  className="p-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white transition cursor-pointer"
+                  title="Close (Esc)"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+
+            <div
+              ref={npcChatScrollRef}
+              className="flex-1 overflow-y-auto p-4 space-y-2.5 min-h-[180px]"
+            >
+              {activeNpcChat.messages.map((msg, idx) => (
+                <div
+                  key={idx}
+                  className={`flex ${msg.role === 'user' ? 'justify-end' : 'justify-start'}`}
+                >
+                  <div
+                    className={`max-w-[85%] px-3.5 py-2 rounded-2xl text-xs leading-relaxed border backdrop-blur-xl ${
+                      msg.role === 'user'
+                        ? 'bg-sky-500/30 border-sky-300/45 text-white'
+                        : 'bg-white/12 border-white/25 text-slate-100'
+                    }`}
+                  >
+                    {msg.text}
+                  </div>
+                </div>
+              ))}
+              {activeNpcChat.loading && (
+                <div className="flex justify-start">
+                  <div className="px-3.5 py-2 rounded-2xl text-xs border border-white/20 bg-white/10 text-sky-200 backdrop-blur-xl">
+                    {activeNpcChat.npcName} is typing...
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                void submitNpcMessage(activeNpcChat.input);
+              }}
+              className="p-3 border-t border-white/20 bg-white/[0.04] flex items-center gap-2"
+            >
+              <button
+                type="button"
+                onClick={toggleNpcVoiceListening}
+                title={activeNpcChat.listening ? 'Stop voice input' : 'Talk with your voice'}
+                className={`p-2.5 rounded-2xl border backdrop-blur-xl transition cursor-pointer shrink-0 ${
+                  activeNpcChat.listening
+                    ? 'bg-rose-500/40 border-rose-300/70 text-white animate-pulse'
+                    : 'bg-white/12 hover:bg-white/20 border-white/25 text-sky-200'
+                }`}
+              >
+                {activeNpcChat.listening ? (
+                  <MicOff className="w-4 h-4" />
+                ) : (
+                  <Mic className="w-4 h-4" />
+                )}
+              </button>
+              <input
+                type="text"
+                autoFocus
+                value={activeNpcChat.input}
+                onChange={(e) =>
+                  setActiveNpcChat((prev) =>
+                    prev ? { ...prev, input: e.target.value } : null
+                  )
+                }
+                placeholder={`Say something to ${activeNpcChat.npcName}...`}
+                className="flex-1 min-w-0 px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-white/10 border border-white/25 text-xs text-white placeholder-white/55 focus:outline-none focus:border-sky-300/70"
+              />
+              <button
+                type="submit"
+                disabled={activeNpcChat.loading || !activeNpcChat.input.trim()}
+                className="p-2.5 rounded-2xl backdrop-blur-xl bg-sky-500/45 hover:bg-sky-500/65 disabled:opacity-40 border border-sky-300/60 text-white transition cursor-pointer shrink-0"
+                title="Send"
+              >
+                <Send className="w-4 h-4" />
+              </button>
+            </form>
           </div>
         </div>
       )}

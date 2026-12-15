@@ -155,7 +155,23 @@ import {
   SlidersHorizontal,
   Maximize2,
   Crosshair,
+  Puzzle,
+  Download,
 } from 'lucide-react';
+import {
+  drawDoorElement,
+  drawCubioNpcElement,
+  drawVehicleElement,
+  drawTrainElement,
+} from '../services/v5ElementsRenderer';
+import {
+  OFFICIAL_EXTENSIONS,
+  OfficialExtensionId,
+  downloadExtensionFromCloud,
+  getDownloadedExtensionsMap,
+  getExtensionIdForElementType,
+  getMapRequiredExtensionIds,
+} from '../services/extensionService';
 import { useFoldableState } from '../services/foldableService';
 import { drawPumpkin, drawJackOLantern, getGrassHalloweenDecorations } from '../services/halloweenDecorations';
 import { drawSnowman, drawChristmasPresent, drawChristmasTree, drawCandyCane } from '../services/christmasDecorations';
@@ -379,6 +395,13 @@ const ELEMENT_PALETTE: PaletteItem[] = [
   { type: 'scaffold', label: 'Scaffold', defaultW: 96, defaultH: 48, color: '#d97706', desc: 'Pass-through frame deck you can jump onto from below' },
   { type: 'pillar', label: 'Pillar', defaultW: 32, defaultH: 128, color: '#cbd5e1', desc: 'Pass-through architectural column for buildings and temples' },
   { type: 'particleemitter', label: 'Particle Emitter', defaultW: 32, defaultH: 32, color: '#38bdf8', desc: 'Emits sparks, embers, snow, bubbles, stars, smoke, or confetti' },
+  { type: 'door', label: 'Door', defaultW: 36, defaultH: 64, color: '#b45309', desc: 'Interactive base-game door: press E to open/close or warp to a matching channel' },
+  { type: 'cubio_npc', label: 'Cubio NPC', defaultW: 36, defaultH: 40, color: '#38bdf8', desc: 'NPC Extension: Press E to chat or talk with voice powered by cubio-v2' },
+  { type: 'npc_car', label: 'NPC Car', defaultW: 64, defaultH: 34, color: '#38bdf8', desc: 'Car Extension: CubioAI cruising car with rideable roof' },
+  { type: 'car_truck', label: 'Truck', defaultW: 96, defaultH: 46, color: '#f59e0b', desc: 'Car Extension: Heavy CubioAI cargo truck with wide trailer roof' },
+  { type: 'car_sportscar', label: 'Sports Car', defaultW: 68, defaultH: 28, color: '#ef4444', desc: 'Car Extension: High-speed CubioAI sports coupe' },
+  { type: 'car_bus', label: 'Bus', defaultW: 118, defaultH: 48, color: '#eab308', desc: 'Car Extension: Long passenger bus acting as a moving bridge' },
+  { type: 'car_train', label: 'Train Obstacle', defaultW: 156, defaultH: 52, color: '#dc2626', desc: 'Car Extension: High-speed locomotive and railcars obstacle on timed crossings' },
 ];
 
 const CORE_PALETTE_CATEGORIES: Array<{
@@ -404,7 +427,7 @@ const CORE_PALETTE_CATEGORIES: Array<{
   {
     id: 'cat_interactive',
     label: 'Interactive & Goals',
-    types: ['spawn', 'crate', 'spring', 'bouncewall', 'boostpad', 'dashring', 'windfan', 'bumperorb', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal', 'gravityflip', 'scaleblock', 'invisibilitytoken', 'shieldorb', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin', 'checkpoint', 'flag', 'coinvault'],
+    types: ['spawn', 'door', 'crate', 'spring', 'bouncewall', 'boostpad', 'dashring', 'windfan', 'bumperorb', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal', 'gravityflip', 'scaleblock', 'invisibilitytoken', 'shieldorb', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin', 'checkpoint', 'flag', 'coinvault'],
   },
   {
     id: 'cat_props',
@@ -465,7 +488,7 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
     id: 'sq_goals',
     label: 'Goals & Keys',
     shortLabel: 'Goals',
-    types: ['spawn', 'checkpoint', 'flag', 'coinvault', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin'],
+    types: ['spawn', 'door', 'checkpoint', 'flag', 'coinvault', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin'],
   },
   {
     id: 'sq_nature',
@@ -773,6 +796,33 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   });
   const [activeSquareCategory, setActiveSquareCategory] = useState<string>('sq_recent');
   const squareSectionRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const [downloadedExtMap, setDownloadedExtMap] = useState(() => getDownloadedExtensionsMap());
+  const [downloadingExtId, setDownloadingExtId] = useState<OfficialExtensionId | null>(null);
+
+  useEffect(() => {
+    const syncExts = () => setDownloadedExtMap(getDownloadedExtensionsMap());
+    window.addEventListener('cag_extensions_changed', syncExts);
+    window.addEventListener('storage', syncExts);
+    return () => {
+      window.removeEventListener('cag_extensions_changed', syncExts);
+      window.removeEventListener('storage', syncExts);
+    };
+  }, []);
+
+  const handleDownloadExtensionFromPalette = async (extId: OfficialExtensionId) => {
+    if (downloadingExtId) return;
+    sounds.playClick();
+    setDownloadingExtId(extId);
+    try {
+      await downloadExtensionFromCloud(extId);
+      setDownloadedExtMap(getDownloadedExtensionsMap());
+      sounds.playVictory();
+    } catch {
+      sounds.playSpikeDeath();
+    } finally {
+      setDownloadingExtId(null);
+    }
+  };
 
   const recordRecentTool = useCallback((toolType: ElementType) => {
     setRecentTools((prev) => {
@@ -795,6 +845,12 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   };
 
   const selectPaletteTool = (toolType: ElementType) => {
+    const reqExtId = getExtensionIdForElementType(toolType);
+    if (reqExtId && !downloadedExtMap[reqExtId]) {
+      sounds.playSpikeDeath();
+      setPublishNotice('Download the required Official Extension pack in the Extensions palette section first.');
+      return;
+    }
     sounds.playClick();
     setSelectedTool(toolType);
     recordRecentTool(toolType);
@@ -1434,11 +1490,13 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         (source.collaborators && source.collaborators.length > 1) ||
         baseAuthorId !== myCreatorId;
 
+      const requiredExtensionIds = getMapRequiredExtensionIds(source);
       if (!shared) {
         return {
           ...source,
           authorId: baseAuthorId,
           authorName: baseAuthorName,
+          requiredExtensionIds,
         };
       }
 
@@ -1487,6 +1545,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         collaborators: existingCollabs,
         collaboratorIds: collabIds,
         isSharedCollab: true,
+        requiredExtensionIds,
       };
     },
     [avatar, collabSession, myCreatorId]
@@ -1959,6 +2018,58 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       emitterRate: type === 'particleemitter' ? 14 : undefined,
       emitterColor: type === 'particleemitter' ? '#38bdf8' : undefined,
       emitterHiddenInPlay: type === 'particleemitter' ? true : undefined,
+      doorMode: type === 'door' ? 'toggle' : undefined,
+      doorChannel: type === 'door' ? 'A' : undefined,
+      doorOpen: type === 'door' ? false : undefined,
+      doorColor: type === 'door' ? '#b45309' : undefined,
+      npcName: type === 'cubio_npc' ? 'Cubio Guide' : undefined,
+      npcPrompt: type === 'cubio_npc' ? '' : undefined,
+      npcAutoMode: type === 'cubio_npc' ? true : undefined,
+      npcVoiceEnabled: type === 'cubio_npc' ? true : undefined,
+      npcColor: type === 'cubio_npc' ? '#38bdf8' : undefined,
+      vehicleSpeed:
+        type === 'car_sportscar'
+          ? 5.2
+          : type === 'car_train'
+          ? 11
+          : type === 'car_truck'
+          ? 2.1
+          : type === 'car_bus'
+          ? 2.4
+          : type === 'npc_car'
+          ? 3.2
+          : undefined,
+      vehicleDir:
+        type === 'npc_car' ||
+        type === 'car_truck' ||
+        type === 'car_sportscar' ||
+        type === 'car_bus' ||
+        type === 'car_train'
+          ? 'right'
+          : undefined,
+      vehicleColor:
+        type === 'npc_car'
+          ? '#38bdf8'
+          : type === 'car_truck'
+          ? '#f59e0b'
+          : type === 'car_sportscar'
+          ? '#ef4444'
+          : type === 'car_bus'
+          ? '#eab308'
+          : type === 'car_train'
+          ? '#dc2626'
+          : undefined,
+      vehicleHazard:
+        type === 'car_train'
+          ? true
+          : type === 'npc_car' ||
+            type === 'car_truck' ||
+            type === 'car_sportscar' ||
+            type === 'car_bus'
+          ? false
+          : undefined,
+      trainIntervalMs: type === 'car_train' ? 4200 : undefined,
+      trainCars: type === 'car_train' ? 2 : undefined,
     };
 
     const existingSpawn = mapRef.current.elements.find((e) => e.type === 'spawn');
@@ -4277,6 +4388,45 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         drawKeyElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.keyColor, 0);
       } else if (elem.type === 'lockeddoor') {
         drawLockedDoorElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.keyColor, 0, 0);
+      } else if (elem.type === 'door') {
+        drawDoorElement(ctx, elem);
+      } else if (elem.type === 'cubio_npc') {
+        drawCubioNpcElement(ctx, elem.x, elem.y, elem.width, elem.height, {
+          color: elem.npcColor || '#38bdf8',
+          name: elem.npcName || 'Cubio NPC',
+          facing: 1,
+          timeSec: 0,
+        });
+      } else if (
+        elem.type === 'npc_car' ||
+        elem.type === 'car_truck' ||
+        elem.type === 'car_sportscar' ||
+        elem.type === 'car_bus'
+      ) {
+        drawVehicleElement(
+          ctx,
+          elem.type,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          elem.vehicleDir || 'right',
+          elem.vehicleColor,
+          0
+        );
+      } else if (elem.type === 'car_train') {
+        drawTrainElement(
+          ctx,
+          elem.x,
+          elem.y,
+          elem.width,
+          elem.height,
+          elem.vehicleDir || 'right',
+          elem.vehicleColor || '#dc2626',
+          elem.trainCars ?? 2,
+          0,
+          false
+        );
       } else if (elem.type === 'chest') {
         drawTreasureChest(
           ctx,
@@ -6312,6 +6462,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   { id: 'sq_goals', label: 'Goals', icon: Flag },
                   { id: 'sq_nature', label: 'Nature', icon: Trees },
                   { id: 'sq_props', label: 'Props', icon: Eye },
+                  { id: 'sq_extensions', label: 'Extensions', icon: Puzzle },
                   ...(addonGroups.length > 0 ? [{ id: 'sq_addons', label: 'Add-ons', icon: Package }] : []),
                   ...(pluginItems.length > 0 ? [{ id: 'sq_plugins', label: 'Plugins', icon: Wand2 }] : []),
                 ].map((cat) => {
@@ -6508,6 +6659,71 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     </div>
                   </div>
                 )}
+
+                {/* Official Extensions Squares */}
+                <div
+                  ref={(el) => {
+                    squareSectionRefs.current['sq_extensions'] = el;
+                  }}
+                >
+                  <div className="text-[10px] font-bold text-indigo-300 uppercase tracking-wider px-0.5 mb-1.5">
+                    Official Extensions
+                  </div>
+                  <div className="flex flex-col gap-2">
+                    {OFFICIAL_EXTENSIONS.map((ext) => {
+                      const hasPack = Boolean(downloadedExtMap[ext.id]);
+                      const busy = downloadingExtId === ext.id;
+                      return (
+                        <div
+                          key={ext.id}
+                          className="rounded-xl backdrop-blur-md bg-white/[0.05] border border-white/15 p-1.5 space-y-1.5"
+                        >
+                          <div className="flex items-center justify-between gap-1 px-0.5">
+                            <span className="text-[10px] font-black text-white truncate">{ext.title}</span>
+                            {!hasPack && (
+                              <button
+                                type="button"
+                                disabled={busy}
+                                onClick={() => handleDownloadExtensionFromPalette(ext.id)}
+                                className="px-1.5 py-0.5 rounded-lg bg-sky-500/30 hover:bg-sky-500/45 border border-sky-300/40 text-[9px] font-black text-white flex items-center gap-1 cursor-pointer shrink-0"
+                              >
+                                {busy ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Download className="w-2.5 h-2.5" />}
+                                <span>Get</span>
+                              </button>
+                            )}
+                          </div>
+                          {hasPack ? (
+                            <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                              {ext.items.map((meta) => {
+                                const isSelected = selectedTool === meta.type;
+                                return (
+                                  <button
+                                    key={meta.type}
+                                    type="button"
+                                    onClick={() => selectPaletteTool(meta.type)}
+                                    title={`${meta.label} (${ext.title})`}
+                                    aria-label={meta.label}
+                                    className={`aspect-square rounded-xl backdrop-blur-md border flex items-center justify-center p-1.5 transition cursor-pointer ${
+                                      isSelected
+                                        ? 'border-indigo-400/90 bg-indigo-500/25'
+                                        : 'border-white/12 bg-white/[0.06] hover:bg-white/[0.14]'
+                                    }`}
+                                  >
+                                    <ElementThumbnail type={meta.type} size={26} themePalette={activeEditorThemePalette} />
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          ) : (
+                            <div className="text-[9px] text-neutral-300 px-0.5">
+                              Download required to place ({ext.items.length} items).
+                            </div>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                </div>
                 {/* Active Tool Setup Card when Text or Arrow is selected */}
                 {(selectedTool === 'text' || selectedTool === 'arrow') && (
                   <div className="backdrop-blur-md bg-white/5 border border-white/15 rounded-xl p-2.5 flex flex-col gap-2">
@@ -6838,6 +7054,102 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     </div>
                   );
                 })()}
+
+                {/* Official Extensions Pack Section */}
+                <div className="backdrop-blur-md bg-white/[0.05] border border-indigo-400/30 rounded-xl overflow-hidden">
+                  <button
+                    type="button"
+                    onClick={() => toggleCategory('cat_extensions')}
+                    className="w-full flex items-center justify-between px-2.5 py-1.5 text-left hover:bg-white/[0.07] transition cursor-pointer"
+                  >
+                    <span className="flex items-center gap-1.5 text-[11px] font-bold text-indigo-200 tracking-wide">
+                      {!collapsedCategories['cat_extensions'] ? (
+                        <ChevronDown className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
+                      ) : (
+                        <ChevronRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                      )}
+                      <span>Official Extensions</span>
+                    </span>
+                    <span className="text-[10px] font-mono text-indigo-200 px-1.5 py-0.5 rounded-md bg-black/30 border border-white/10">
+                      {OFFICIAL_EXTENSIONS.length}
+                    </span>
+                  </button>
+                  {!collapsedCategories['cat_extensions'] && (
+                    <div className="px-1.5 pb-1.5 pt-1 flex flex-col gap-1.5 border-t border-white/10">
+                      {OFFICIAL_EXTENSIONS.map((ext) => {
+                        const hasPack = Boolean(downloadedExtMap[ext.id]);
+                        const busy = downloadingExtId === ext.id;
+                        const subKey = `ext_grp_${ext.id}`;
+                        const isExtOpen = !collapsedCategories[subKey];
+                        return (
+                          <div key={ext.id} className="ml-1.5 pl-1.5 border-l border-indigo-400/35">
+                            <div className="backdrop-blur-md bg-white/[0.04] border border-white/15 rounded-lg overflow-hidden">
+                              <div className="flex items-center justify-between gap-1.5 px-2 py-1">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCategory(subKey)}
+                                  className="flex items-center gap-1.5 min-w-0 text-[10px] font-bold text-white cursor-pointer flex-1 text-left"
+                                >
+                                  {isExtOpen ? (
+                                    <ChevronDown className="w-3 h-3 text-indigo-300 shrink-0" />
+                                  ) : (
+                                    <ChevronRight className="w-3 h-3 text-neutral-400 shrink-0" />
+                                  )}
+                                  <span className="truncate">{ext.title}</span>
+                                </button>
+                                {hasPack ? (
+                                  <span className="text-[9px] font-bold text-emerald-300 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 shrink-0">
+                                    Ready
+                                  </span>
+                                ) : (
+                                  <button
+                                    type="button"
+                                    disabled={busy}
+                                    onClick={() => handleDownloadExtensionFromPalette(ext.id)}
+                                    className="px-1.5 py-0.5 rounded bg-sky-500/30 hover:bg-sky-500/45 border border-sky-300/45 text-[9px] font-black text-white flex items-center gap-1 cursor-pointer shrink-0"
+                                  >
+                                    {busy ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Download className="w-2.5 h-2.5" />}
+                                    <span>Get Pack</span>
+                                  </button>
+                                )}
+                              </div>
+                              {isExtOpen && (
+                                <div className="px-1 pb-1 pt-0.5 flex flex-col gap-1 border-t border-white/10">
+                                  {hasPack ? (
+                                    ext.items.map((meta) => {
+                                      const isSelected = selectedTool === meta.type;
+                                      return (
+                                        <button
+                                          key={meta.type}
+                                          onClick={() => selectPaletteTool(meta.type)}
+                                          title={meta.description}
+                                          className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition border cursor-pointer backdrop-blur-sm ${
+                                            isSelected
+                                              ? 'border-indigo-400/80 bg-indigo-500/25 text-white'
+                                              : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.1] text-neutral-200'
+                                          }`}
+                                        >
+                                          <ElementThumbnail type={meta.type} size={20} themePalette={activeEditorThemePalette} />
+                                          <div className="flex-1 min-w-0">
+                                            <div className="text-[11px] font-bold truncate">{meta.label}</div>
+                                          </div>
+                                        </button>
+                                      );
+                                    })
+                                  ) : (
+                                    <div className="px-2 py-1.5 text-[10px] text-neutral-300">
+                                      Download {ext.title} from cloud to unlock {ext.items.map((i) => i.label).join(', ')}. Players will also download it to play this map.
+                                    </div>
+                                  )}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Active Tool Setup Card when Text or Arrow is selected */}
@@ -7947,6 +8259,304 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                       </div>
                       <div className="text-[10px] text-amber-200/85 text-center leading-relaxed">
                         Matching colored keys open matching doors; Pirate keys also unlock Treasure Chests!
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Base-Game Door Controls */}
+                  {selectedElement.type === 'door' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-amber-400/30 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-amber-300 font-bold uppercase tracking-wide">
+                          Door Settings (Press E)
+                        </span>
+                        <span className="text-[10px] font-mono text-amber-200 uppercase">
+                          {selectedElement.doorMode || 'toggle'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(['toggle', 'warp'] as const).map((dm) => {
+                          const active = (selectedElement.doorMode || 'toggle') === dm;
+                          return (
+                            <button
+                              key={dm}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ doorMode: dm });
+                              }}
+                              className={`py-1.5 rounded-lg text-[11px] font-bold border capitalize transition cursor-pointer ${
+                                active
+                                  ? 'bg-amber-500/30 border-amber-300 text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              {dm === 'toggle' ? 'Open / Close' : 'Warp Channel'}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {(selectedElement.doorMode || 'toggle') === 'warp' ? (
+                        <div className="grid grid-cols-4 gap-1.5">
+                          {(['A', 'B', 'C', 'D'] as const).map((ch) => (
+                            <button
+                              key={ch}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ doorChannel: ch });
+                              }}
+                              className={`py-1 rounded-lg text-[11px] font-black border transition cursor-pointer ${
+                                (selectedElement.doorChannel || 'A') === ch
+                                  ? 'bg-sky-500/35 border-sky-300 text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300'
+                              }`}
+                            >
+                              {ch}
+                            </button>
+                          ))}
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            updateSelected({ doorOpen: !selectedElement.doorOpen });
+                          }}
+                          className="py-1.5 rounded-lg text-[11px] font-bold border border-white/20 bg-white/10 hover:bg-white/15 text-white cursor-pointer"
+                        >
+                          Starts: {selectedElement.doorOpen ? 'Open (Pass-through)' : 'Closed (Solid)'}
+                        </button>
+                      )}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {['#b45309', '#38bdf8', '#22c55e', '#a855f7', '#ef4444', '#64748b'].map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ doorColor: c });
+                            }}
+                            className={`w-5 h-5 rounded-full border cursor-pointer ${
+                              (selectedElement.doorColor || '#b45309') === c ? 'border-white ring-2 ring-cyan-400' : 'border-white/25'
+                            }`}
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Cubio NPC Extension Controls */}
+                  {selectedElement.type === 'cubio_npc' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-sky-400/35 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-sky-300 font-bold uppercase tracking-wide">
+                          Cubio NPC (cubio-v2)
+                        </span>
+                        <span className="text-[10px] font-mono text-sky-200">Press E</span>
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-neutral-300 block mb-1">NPC Name (Anyone can name)</label>
+                        <input
+                          type="text"
+                          value={selectedElement.npcName ?? 'Cubio Guide'}
+                          maxLength={32}
+                          onChange={(e) => updateSelected({ npcName: e.target.value })}
+                          placeholder="Cubio Guide"
+                          className="w-full backdrop-blur-md bg-black/40 border border-white/20 rounded-lg px-2.5 py-1.5 text-white text-xs font-semibold focus:outline-none focus:border-sky-400"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          updateSelected({ npcAutoMode: !(selectedElement.npcAutoMode ?? true) });
+                        }}
+                        className={`py-1.5 px-2.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                          (selectedElement.npcAutoMode ?? true)
+                            ? 'bg-sky-500/25 border-sky-300/60 text-white'
+                            : 'bg-black/30 border-white/15 text-neutral-300'
+                        }`}
+                      >
+                        Brain: {(selectedElement.npcAutoMode ?? true) ? 'cubio-v2 Autonomous' : 'Custom Role'}
+                      </button>
+                      <div>
+                        <label className="text-[10px] text-neutral-300 block mb-1">
+                          Custom Personality / Lore (Optional)
+                        </label>
+                        <textarea
+                          rows={2}
+                          value={selectedElement.npcPrompt ?? ''}
+                          maxLength={220}
+                          onChange={(e) => updateSelected({ npcPrompt: e.target.value })}
+                          placeholder="Leave blank to let cubio-v2 decide automatically..."
+                          className="w-full backdrop-blur-md bg-black/40 border border-white/20 rounded-lg px-2.5 py-1.5 text-white text-[11px] focus:outline-none focus:border-sky-400"
+                        />
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          updateSelected({ npcVoiceEnabled: !(selectedElement.npcVoiceEnabled ?? true) });
+                        }}
+                        className={`py-1.5 px-2.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                          (selectedElement.npcVoiceEnabled ?? true)
+                            ? 'bg-emerald-500/25 border-emerald-300/60 text-white'
+                            : 'bg-black/30 border-white/15 text-neutral-300'
+                        }`}
+                      >
+                        Voice Input &amp; Speech: {(selectedElement.npcVoiceEnabled ?? true) ? 'Enabled' : 'Text Only'}
+                      </button>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {['#38bdf8', '#22c55e', '#f59e0b', '#ec4899', '#a855f7', '#ffffff'].map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ npcColor: c });
+                            }}
+                            className={`w-5 h-5 rounded-full border cursor-pointer ${
+                              (selectedElement.npcColor || '#38bdf8') === c ? 'border-white ring-2 ring-cyan-400' : 'border-white/25'
+                            }`}
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Car Extension Vehicles & Train Controls */}
+                  {(selectedElement.type === 'npc_car' ||
+                    selectedElement.type === 'car_truck' ||
+                    selectedElement.type === 'car_sportscar' ||
+                    selectedElement.type === 'car_bus' ||
+                    selectedElement.type === 'car_train') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-amber-400/35 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-amber-300 font-bold uppercase tracking-wide">
+                          {selectedElement.type === 'car_train' ? 'Train Crossing (cubio-v2)' : 'CubioAI Vehicle'}
+                        </span>
+                        <span className="text-[10px] font-mono text-amber-200 uppercase">
+                          {selectedElement.vehicleDir || 'right'}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-2 gap-1.5">
+                        {(['left', 'right'] as const).map((dir) => (
+                          <button
+                            key={dir}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ vehicleDir: dir });
+                            }}
+                            className={`py-1.5 rounded-lg text-[11px] font-bold border capitalize transition cursor-pointer ${
+                              (selectedElement.vehicleDir || 'right') === dir
+                                ? 'bg-amber-500/30 border-amber-300 text-white'
+                                : 'bg-black/30 border-white/15 text-neutral-300'
+                            }`}
+                          >
+                            {dir}
+                          </button>
+                        ))}
+                      </div>
+                      <div>
+                        <div className="flex justify-between text-[10px] text-neutral-300 mb-1">
+                          <span>Speed</span>
+                          <span className="font-mono">{selectedElement.vehicleSpeed ?? 3.2}</span>
+                        </div>
+                        <input
+                          type="range"
+                          min={1}
+                          max={selectedElement.type === 'car_train' ? 18 : 10}
+                          step={0.5}
+                          value={selectedElement.vehicleSpeed ?? (selectedElement.type === 'car_train' ? 11 : 3.2)}
+                          onChange={(e) => updateSelected({ vehicleSpeed: Number(e.target.value) })}
+                          className="w-full accent-amber-400"
+                        />
+                      </div>
+                      {selectedElement.type === 'car_train' ? (
+                        <>
+                          <div>
+                            <div className="flex justify-between text-[10px] text-neutral-300 mb-1">
+                              <span>Crossing Interval</span>
+                              <span className="font-mono">{((selectedElement.trainIntervalMs ?? 4200) / 1000).toFixed(1)}s</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={2000}
+                              max={9000}
+                              step={300}
+                              value={selectedElement.trainIntervalMs ?? 4200}
+                              onChange={(e) => updateSelected({ trainIntervalMs: Number(e.target.value) })}
+                              className="w-full accent-rose-400"
+                            />
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] text-neutral-300 mb-1">
+                              <span>Railcars</span>
+                              <span className="font-mono">{selectedElement.trainCars ?? 2}</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={1}
+                              max={4}
+                              step={1}
+                              value={selectedElement.trainCars ?? 2}
+                              onChange={(e) => updateSelected({ trainCars: Number(e.target.value) })}
+                              className="w-full accent-rose-400"
+                            />
+                          </div>
+                        </>
+                      ) : (
+                        <>
+                          <div>
+                            <div className="flex justify-between text-[10px] text-neutral-300 mb-1">
+                              <span>AI Patrol Range</span>
+                              <span className="font-mono">{selectedElement.patrolRange ?? 260}px</span>
+                            </div>
+                            <input
+                              type="range"
+                              min={80}
+                              max={900}
+                              step={20}
+                              value={selectedElement.patrolRange ?? 260}
+                              onChange={(e) => updateSelected({ patrolRange: Number(e.target.value) })}
+                              className="w-full accent-amber-400"
+                            />
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ vehicleHazard: !selectedElement.vehicleHazard });
+                            }}
+                            className={`py-1.5 px-2.5 rounded-lg text-[11px] font-bold border transition cursor-pointer ${
+                              selectedElement.vehicleHazard
+                                ? 'bg-rose-500/30 border-rose-300/60 text-white'
+                                : 'bg-emerald-500/20 border-emerald-300/40 text-emerald-100'
+                            }`}
+                          >
+                            Mode: {selectedElement.vehicleHazard ? 'Traffic Hazard (Front Hits)' : 'Friendly Rideable Roof'}
+                          </button>
+                        </>
+                      )}
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {['#38bdf8', '#f59e0b', '#ef4444', '#eab308', '#dc2626', '#22c55e', '#a855f7'].map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ vehicleColor: c });
+                            }}
+                            className={`w-5 h-5 rounded-full border cursor-pointer ${
+                              selectedElement.vehicleColor === c ? 'border-white ring-2 ring-amber-400' : 'border-white/25'
+                            }`}
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
                       </div>
                     </div>
                   )}

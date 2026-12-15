@@ -985,6 +985,86 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
           <circle cx="18.5" cy="11.5" r="1.1" fill="#fde047" />
         </svg>
       )}
+
+      {type === 'door' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="5" y="2.5" width="14" height="19" rx="2.5" fill="#0f172a" stroke="#cbd5e1" strokeWidth="1.3" />
+          <rect x="7" y="4.5" width="10" height="16.5" rx="1.5" fill="#b45309" />
+          <rect x="8.5" y="6.2" width="7" height="5" rx="0.8" fill="#78350f" />
+          <rect x="8.5" y="12.8" width="7" height="5" rx="0.8" fill="#78350f" />
+          <circle cx="15.2" cy="12.2" r="1.2" fill="#fde047" />
+        </svg>
+      )}
+
+      {type === 'cubio_npc' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="6.5" y="18.5" width="4" height="2.6" rx="1.2" fill="#1e293b" />
+          <rect x="13.5" y="18.5" width="4" height="2.6" rx="1.2" fill="#1e293b" />
+          <rect x="4.5" y="4.5" width="15" height="14.8" rx="4" fill="#38bdf8" stroke="#ffffff" strokeWidth="1.3" />
+          <circle cx="9.6" cy="10.8" r="1.4" fill="#0f172a" />
+          <circle cx="14.4" cy="10.8" r="1.4" fill="#0f172a" />
+          <circle cx="10" cy="10.3" r="0.5" fill="#ffffff" />
+          <circle cx="14.8" cy="10.3" r="0.5" fill="#ffffff" />
+          <path d="M9.3 14.5 Q12 16.8 14.7 14.5" fill="none" stroke="#0f172a" strokeWidth="1.4" strokeLinecap="round" />
+        </svg>
+      )}
+
+      {type === 'npc_car' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="5" y="6.5" width="12.5" height="6" rx="2" fill="#38bdf8" stroke="#0f172a" strokeWidth="1" />
+          <rect x="2.5" y="11" width="19" height="6.5" rx="2.5" fill="#38bdf8" stroke="#0f172a" strokeWidth="1.1" />
+          <rect x="7" y="8" width="3.5" height="3" rx="0.6" fill="#0f172a" />
+          <rect x="12" y="8" width="4" height="3" rx="0.6" fill="#0f172a" />
+          <circle cx="7" cy="18" r="2.4" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+          <circle cx="17" cy="18" r="2.4" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+        </svg>
+      )}
+
+      {type === 'car_truck' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2" y="6" width="13.5" height="11" rx="1.8" fill="#e2e8f0" stroke="#334155" strokeWidth="1.1" />
+          <rect x="3" y="10.5" width="11.5" height="2" fill="#f59e0b" />
+          <path d="M16 9 L20.5 9 Q22 9 22 11 L22 17 L16 17 Z" fill="#f59e0b" stroke="#0f172a" strokeWidth="1" />
+          <rect x="17.5" y="10.5" width="3.5" height="2.8" rx="0.5" fill="#0f172a" />
+          <circle cx="6.5" cy="18" r="2.3" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+          <circle cx="18.5" cy="18" r="2.3" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+        </svg>
+      )}
+
+      {type === 'car_sportscar' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <path d="M2 15.5 L2 11.5 L6.5 11.5 L9.5 8 L15.5 8 L19 11.5 L22 12.5 L22 15.5 Z" fill="#ef4444" stroke="#0f172a" strokeWidth="1.1" />
+          <path d="M9.5 11.2 L10.5 9 L15 9 L17.5 11.2 Z" fill="#0f172a" />
+          <rect x="3.5" y="13.2" width="16.5" height="1.2" fill="#f8fafc" />
+          <circle cx="7" cy="16.8" r="2.3" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+          <circle cx="17.5" cy="16.8" r="2.3" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+        </svg>
+      )}
+
+      {type === 'car_bus' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2" y="6.5" width="20" height="10.5" rx="2.5" fill="#eab308" stroke="#0f172a" strokeWidth="1.1" />
+          <rect x="4" y="8.5" width="4" height="3.5" rx="0.7" fill="#0f172a" />
+          <rect x="9.5" y="8.5" width="4" height="3.5" rx="0.7" fill="#0f172a" />
+          <rect x="15" y="8.5" width="4.5" height="3.5" rx="0.7" fill="#0f172a" />
+          <rect x="2.5" y="13.2" width="19" height="1.4" fill="#1e293b" />
+          <circle cx="6.8" cy="18" r="2.2" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+          <circle cx="17.2" cy="18" r="2.2" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.9" />
+        </svg>
+      )}
+
+      {type === 'car_train' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2" y="7.5" width="8.5" height="9" rx="1.4" fill="#334155" stroke="#0f172a" strokeWidth="1" />
+          <rect x="11.5" y="6.5" width="10.5" height="10" rx="2.5" fill="#dc2626" stroke="#0f172a" strokeWidth="1" />
+          <rect x="15.5" y="8.5" width="4" height="3.2" rx="0.6" fill="#0f172a" />
+          <circle cx="20.6" cy="13.8" r="1.2" fill="#fef08a" />
+          <rect x="2" y="13.2" width="19.5" height="1.5" fill="#fde047" />
+          <circle cx="5.5" cy="17.6" r="2" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.8" />
+          <circle cx="14.5" cy="17.6" r="2" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.8" />
+          <circle cx="19" cy="17.6" r="2" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.8" />
+        </svg>
+      )}
     </div>
   );
 };

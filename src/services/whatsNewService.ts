@@ -106,6 +106,64 @@ export const BUILTIN_BLOCKS_CATALOG: CatalogBlockEntry[] = [
   { type: 'invisibilitytoken', label: 'Invisibility Token', category: 'Interactive', description: 'Grants timed invisibility for a map-maker chosen duration', baseline: true },
   { type: 'key', label: 'Key', category: 'Interactive', description: 'Unlocks matching Doors & Chests', baseline: true },
   { type: 'lockeddoor', label: 'Locked Door', category: 'Interactive', description: 'Solid barrier requiring a key', baseline: true },
+  {
+    type: 'door',
+    label: 'Interactive Door',
+    category: 'Interactive',
+    description: 'Base-game doorway you can toggle open/closed or warp through with E',
+    details:
+      'Press E next to an Interactive Door to swing it open or shut, or set Door Mode to Warp to teleport between matching Channel doors.',
+    whereToFind: 'Level Editor -> Interactive & Goals',
+  },
+  {
+    type: 'cubio_npc',
+    label: 'Cubio NPC',
+    category: 'NPC Extension',
+    description: 'Autonomous CubioAI character powered by cubio-v2 with text chat and voice conversation',
+    details:
+      'Give your Cubio NPC any name and optional personality, or leave instructions blank so cubio-v2 runs conversations autonomously. Players press E to talk via text or microphone voice.',
+    whereToFind: 'Level Editor -> Extensions (requires NPC Extension)',
+  },
+  {
+    type: 'npc_car',
+    label: 'NPC Car',
+    category: 'Car Extension',
+    description: 'Cruising CubioAI car that patrols flat routes and carries players on its roof',
+    details: 'Requires the Car Extension. Powered by cubio-v2 autonomous navigation.',
+    whereToFind: 'Level Editor -> Extensions (requires Car Extension)',
+  },
+  {
+    type: 'car_truck',
+    label: 'Truck',
+    category: 'Car Extension',
+    description: 'Wide cargo truck moving across terrain with a tall rideable trailer',
+    details: 'Requires the Car Extension. Useful as a moving bridge or traffic hazard.',
+    whereToFind: 'Level Editor -> Extensions (requires Car Extension)',
+  },
+  {
+    type: 'car_sportscar',
+    label: 'Sports Car',
+    category: 'Car Extension',
+    description: 'High-speed turbo coupe cruising rapidly along tracks',
+    details: 'Requires the Car Extension.',
+    whereToFind: 'Level Editor -> Extensions (requires Car Extension)',
+  },
+  {
+    type: 'car_bus',
+    label: 'Bus',
+    category: 'Car Extension',
+    description: 'Long passenger bus creating a wide rolling platform',
+    details: 'Requires the Car Extension.',
+    whereToFind: 'Level Editor -> Extensions (requires Car Extension)',
+  },
+  {
+    type: 'car_train',
+    label: 'Train Obstacle',
+    category: 'Car Extension',
+    description: 'Fast locomotive and railcars sweeping across crossings on a timer',
+    details: 'Requires the Car Extension. Watch the warning beacon and clear the track before the train sweeps past.',
+    whereToFind: 'Level Editor -> Extensions (requires Car Extension)',
+  },
   { type: 'chest', label: 'Treasure Chest', category: 'Interactive', description: 'Bursts coins when unlocked', baseline: true },
   { type: 'coin', label: 'Coin', category: 'Interactive', description: 'Collectible currency coin', baseline: true },
   {
@@ -237,6 +295,16 @@ export const PLATFORM_FEATURES_CATALOG: PlatformFeatureEntry[] = [
       'Switch any level or theme zone to the new Cosmic theme for deep-space nebula gradients and starry atmosphere, and drop Black Holes that warp trajectories.',
     whereToFind: 'Level Editor -> Settings / Theme',
     iconKey: 'sparkles',
+  },
+  {
+    id: 'extensions_hub_v5',
+    label: 'Official Extensions (/extensions)',
+    category: 'Extensions',
+    description: 'Download official NPC & Car Expansion packs from the cloud to play and build expanded levels',
+    details:
+      'Open /extensions from the App Grid to download official packs from the cloud onto your computer. Maps built with extensions require players to have the pack installed.',
+    whereToFind: 'Home App Grid -> Extensions (/extensions)',
+    iconKey: 'package',
   },
 ];
 

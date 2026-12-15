@@ -37,6 +37,7 @@ import {
   type TrainedCorpusModel,
   generateInHouseMap,
   generateInHousePlugin,
+  generateNpcChatReply,
   normalizeStorageTrainingContext,
   planProjectStitchWithCubioAi,
   stripEmojisLocal,
@@ -424,7 +425,7 @@ function buildStaticQuotaSnapshot(stats: GameAiTrainingStats): GameAiQuotaStatus
     providerLabel: 'CUBIO.AI',
     secretName: 'IN_HOUSE_CORPUS',
     configured: true,
-    model: stats.modelName || 'cubio-inhouse-v1',
+    model: stats.modelName || 'cubio-v2',
     status: 'ready',
     rpmUsed: 1,
     rpmLimit: 120,
@@ -448,12 +449,12 @@ function buildStaticQuotaSnapshot(stats: GameAiTrainingStats): GameAiQuotaStatus
       gameai: {
         id: 'gameai',
         label: 'CUBIO.AI',
-        model: stats.modelName || 'cubio-inhouse-v1',
+        model: stats.modelName || 'cubio-v2',
         secretName: 'IN_HOUSE_CORPUS',
         configured: true,
       },
-      groq: { id: 'groq', label: 'CUBIO.AI', model: 'cubio-inhouse-v1', secretName: 'IN_HOUSE_CORPUS', configured: true },
-      chatgpt: { id: 'chatgpt', label: 'CUBIO.AI', model: 'cubio-inhouse-v1', secretName: 'IN_HOUSE_CORPUS', configured: true },
+      groq: { id: 'groq', label: 'CUBIO.AI', model: 'cubio-v2', secretName: 'IN_HOUSE_CORPUS', configured: true },
+      chatgpt: { id: 'chatgpt', label: 'CUBIO.AI', model: 'cubio-v2', secretName: 'IN_HOUSE_CORPUS', configured: true },
     },
   };
 }
@@ -1162,6 +1163,13 @@ export function extractPackagableContentFromMap(map: GameMap): {
             'lantern',
             'fence',
             'signpost',
+            'door',
+            'cubio_npc',
+            'npc_car',
+            'car_truck',
+            'car_sportscar',
+            'car_bus',
+            'car_train',
           ].includes(el.type)
             ? el.type
             : `prop_${Date.now()}_${seen.size}`,
@@ -1314,3 +1322,52 @@ export async function planStitchWithGameAi(params: {
     seed: params.seed,
   });
 }
+
+// =========================================================================
+// CubioAI (cubio-v2) Autonomous NPC Chat & Voice Assistant Client
+// =========================================================================
+export async function askCubioNpcAi(params: {
+  npcName: string;
+  npcPrompt?: string;
+  autoMode?: boolean;
+  playerName?: string;
+  playerMessage: string;
+  history?: Array<{ role: 'user' | 'npc'; text: string }>;
+  mapTitle?: string;
+  mapTheme?: string;
+  mapDifficulty?: string;
+  coinsCollected?: number;
+  coinsTotal?: number;
+  deaths?: number;
+  elapsedSec?: number;
+  nearbyMechanics?: string[];
+  mapSummary?: import('./cubioAiEngine').NpcMapSummary;
+}): Promise<{ reply: string; npcName: string; modelName: string }> {
+  const remote = await tryFetchAiBackend(
+    '/api/cubio-ai/npc-chat',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        ...params,
+        storageContext: collectStorageTrainingContext(),
+      }),
+    },
+    4500
+  );
+
+  if (remote && typeof remote.reply === 'string' && remote.reply.trim()) {
+    return {
+      reply: stripEmojisLocal(remote.reply),
+      npcName: String(remote.npcName || params.npcName || 'Cubio Guide'),
+      modelName: String(remote.modelName || 'cubio-v2'),
+    };
+  }
+
+  const corpus = await buildBrowserTrainedCorpus(false).catch(() => null);
+  return generateNpcChatReply({
+    ...params,
+    model: corpus,
+  });
+}
+

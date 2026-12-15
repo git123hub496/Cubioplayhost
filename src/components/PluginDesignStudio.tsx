@@ -200,6 +200,21 @@ const BLOCK_CATALOG: Array<{
   { category: 'control', type: 'repeat_until', label: 'repeat until <condition>' },
   { category: 'control', type: 'forever', label: 'forever loop' },
   // Motion
+  { category: 'motion', type: 'move_steps', label: 'move () steps' },
+  { category: 'motion', type: 'turn_cw', label: 'turn clockwise () degrees' },
+  { category: 'motion', type: 'turn_ccw', label: 'turn counter-clockwise () degrees' },
+  { category: 'motion', type: 'go_to_target', label: 'go to ()' },
+  { category: 'motion', type: 'go_to_xy', label: 'go to x: () y: ()' },
+  { category: 'motion', type: 'glide_to_target', label: 'glide () secs to ()' },
+  { category: 'motion', type: 'glide_to_xy', label: 'glide () secs to x: () y: ()' },
+  { category: 'motion', type: 'point_in_direction', label: 'point in direction ()' },
+  { category: 'motion', type: 'point_towards', label: 'point towards ()' },
+  { category: 'motion', type: 'change_x', label: 'change x by ()' },
+  { category: 'motion', type: 'set_x', label: 'set x to ()' },
+  { category: 'motion', type: 'change_y', label: 'change y by ()' },
+  { category: 'motion', type: 'set_y', label: 'set y to ()' },
+  { category: 'motion', type: 'if_on_edge_bounce', label: 'if on edge, bounce' },
+  { category: 'motion', type: 'set_rotation_style', label: 'set rotation style ()' },
   { category: 'motion', type: 'move_item', label: 'move item (dx, dy)' },
   { category: 'motion', type: 'oscillate_item', label: 'patrol / bob item' },
   { category: 'motion', type: 'chase_player', label: 'glide toward player' },
@@ -301,6 +316,35 @@ function makeDefaultBlock(type: PluginWordBlockType): PluginWordBlock {
     case 'set_var':
     case 'change_var':
       return { id, type, amount: 1 };
+    case 'move_steps':
+      return { id, type, steps: 10 };
+    case 'turn_cw':
+    case 'turn_ccw':
+      return { id, type, degrees: 15 };
+    case 'go_to_target':
+      return { id, type, target: 'random position' };
+    case 'go_to_xy':
+      return { id, type, targetX: 120, targetY: 120 };
+    case 'glide_to_target':
+      return { id, type, seconds: 1, target: 'random position' };
+    case 'glide_to_xy':
+      return { id, type, seconds: 1, targetX: 120, targetY: 120 };
+    case 'point_in_direction':
+      return { id, type, directionDeg: 90 };
+    case 'point_towards':
+      return { id, type, target: 'mouse-pointer' };
+    case 'change_x':
+      return { id, type, dx: 10 };
+    case 'set_x':
+      return { id, type, targetX: 120 };
+    case 'change_y':
+      return { id, type, dy: 10 };
+    case 'set_y':
+      return { id, type, targetY: 120 };
+    case 'if_on_edge_bounce':
+      return { id, type };
+    case 'set_rotation_style':
+      return { id, type, rotationStyle: 'all around' };
     default:
       return { id, type };
   }
@@ -673,7 +717,10 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
       visible: stageVisibleRef.current,
       varValue: 0,
       oscPhase: 0,
+      directionDeg: 90,
+      rotationStyle: 'all around' as 'all around' | 'left-right' | "don't rotate",
     };
+    const stagePointer = { x: W * 0.5, y: H * 0.5 };
 
     const playerSim = {
       x: 56,
@@ -929,6 +976,116 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
       showItem: () => {
         itemSim.visible = true;
       },
+      moveSteps: (steps: number) => {
+        const s = Number(steps) || 0;
+        const rad = (itemSim.directionDeg * Math.PI) / 180;
+        itemSim.x = Math.max(8, Math.min(W - itemSim.w - 8, itemSim.x + Math.sin(rad) * s));
+        itemSim.y = Math.max(8, Math.min(FLOOR_Y - itemSim.h, itemSim.y - Math.cos(rad) * s));
+      },
+      turnCw: (degrees: number) => {
+        itemSim.directionDeg = (((itemSim.directionDeg + (Number(degrees) || 0)) % 360) + 360) % 360;
+      },
+      turnCcw: (degrees: number) => {
+        itemSim.directionDeg = (((itemSim.directionDeg - (Number(degrees) || 0)) % 360) + 360) % 360;
+      },
+      goToTarget: (target) => {
+        if (target === 'mouse-pointer') {
+          itemSim.x = Math.max(8, Math.min(W - itemSim.w - 8, stagePointer.x - itemSim.w / 2));
+          itemSim.y = Math.max(8, Math.min(FLOOR_Y - itemSim.h, stagePointer.y - itemSim.h / 2));
+        } else if (target === 'player') {
+          itemSim.x = Math.max(8, Math.min(W - itemSim.w - 8, playerSim.x));
+          itemSim.y = Math.max(8, Math.min(FLOOR_Y - itemSim.h, playerSim.y));
+        } else {
+          itemSim.x = 12 + Math.random() * Math.max(10, W - itemSim.w - 24);
+          itemSim.y = 12 + Math.random() * Math.max(10, FLOOR_Y - itemSim.h - 20);
+        }
+      },
+      goToXY: (nx: number, ny: number) => {
+        if (Number.isFinite(nx)) itemSim.x = Math.max(8, Math.min(W - itemSim.w - 8, nx));
+        if (Number.isFinite(ny)) itemSim.y = Math.max(8, Math.min(FLOOR_Y - itemSim.h, ny));
+      },
+      glideToTarget: async (secs: number, target) => {
+        let tx = itemSim.x;
+        let ty = itemSim.y;
+        if (target === 'mouse-pointer') {
+          tx = Math.max(8, Math.min(W - itemSim.w - 8, stagePointer.x - itemSim.w / 2));
+          ty = Math.max(8, Math.min(FLOOR_Y - itemSim.h, stagePointer.y - itemSim.h / 2));
+        } else if (target === 'player') {
+          tx = Math.max(8, Math.min(W - itemSim.w - 8, playerSim.x));
+          ty = Math.max(8, Math.min(FLOOR_Y - itemSim.h, playerSim.y));
+        } else {
+          tx = 12 + Math.random() * Math.max(10, W - itemSim.w - 24);
+          ty = 12 + Math.random() * Math.max(10, FLOOR_Y - itemSim.h - 20);
+        }
+        await api.glideToXY(secs, tx, ty);
+      },
+      glideToXY: async (secs: number, nx: number, ny: number) => {
+        const durationMs = Math.max(40, (Number(secs) || 1) * 1000);
+        const startX = itemSim.x;
+        const startY = itemSim.y;
+        const destX = Number.isFinite(nx) ? Math.max(8, Math.min(W - itemSim.w - 8, nx)) : startX;
+        const destY = Number.isFinite(ny) ? Math.max(8, Math.min(FLOOR_Y - itemSim.h, ny)) : startY;
+        const t0 = performance.now();
+        while (api.alive()) {
+          const t = Math.min(1, (performance.now() - t0) / durationMs);
+          itemSim.x = startX + (destX - startX) * t;
+          itemSim.y = startY + (destY - startY) * t;
+          if (t >= 1) break;
+          await api.nextFrame();
+        }
+      },
+      pointInDirection: (degrees: number) => {
+        itemSim.directionDeg = (((Number(degrees) ?? 90) % 360) + 360) % 360;
+      },
+      pointTowards: (target) => {
+        const cx = itemSim.x + itemSim.w / 2;
+        const cy = itemSim.y + itemSim.h / 2;
+        let tx = stagePointer.x;
+        let ty = stagePointer.y;
+        if (target === 'player') {
+          tx = playerSim.x + playerSim.w / 2;
+          ty = playerSim.y + playerSim.h / 2;
+        } else if (target === 'random position') {
+          tx = Math.random() * W;
+          ty = Math.random() * FLOOR_Y;
+        }
+        const dx = tx - cx;
+        const dy = ty - cy;
+        if (Math.abs(dx) > 0.001 || Math.abs(dy) > 0.001) {
+          itemSim.directionDeg = (((Math.atan2(dx, -dy) * 180) / Math.PI) % 360 + 360) % 360;
+        }
+      },
+      changeX: (dx: number) => {
+        itemSim.x = Math.max(8, Math.min(W - itemSim.w - 8, itemSim.x + (Number(dx) || 0)));
+      },
+      setX: (nx: number) => {
+        if (Number.isFinite(nx)) itemSim.x = Math.max(8, Math.min(W - itemSim.w - 8, nx));
+      },
+      changeY: (dy: number) => {
+        itemSim.y = Math.max(8, Math.min(FLOOR_Y - itemSim.h, itemSim.y + (Number(dy) || 0)));
+      },
+      setY: (ny: number) => {
+        if (Number.isFinite(ny)) itemSim.y = Math.max(8, Math.min(FLOOR_Y - itemSim.h, ny));
+      },
+      ifOnEdgeBounce: () => {
+        if (itemSim.x <= 8) {
+          itemSim.x = 8;
+          itemSim.directionDeg = (((-itemSim.directionDeg) % 360) + 360) % 360;
+        } else if (itemSim.x + itemSim.w >= W - 8) {
+          itemSim.x = W - itemSim.w - 8;
+          itemSim.directionDeg = (((-itemSim.directionDeg) % 360) + 360) % 360;
+        }
+        if (itemSim.y <= 8) {
+          itemSim.y = 8;
+          itemSim.directionDeg = (((180 - itemSim.directionDeg) % 360) + 360) % 360;
+        } else if (itemSim.y + itemSim.h >= FLOOR_Y) {
+          itemSim.y = FLOOR_Y - itemSim.h;
+          itemSim.directionDeg = (((180 - itemSim.directionDeg) % 360) + 360) % 360;
+        }
+      },
+      setRotationStyle: (style) => {
+        itemSim.rotationStyle = style;
+      },
     };
 
     const runHandler = (
@@ -972,9 +1129,17 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
     const onStageBlur = () => {
       stageHeldKeys.clear();
     };
+    const onStagePointerMove = (e: PointerEvent) => {
+      const rect = canvas.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        stagePointer.x = ((e.clientX - rect.left) / rect.width) * W;
+        stagePointer.y = ((e.clientY - rect.top) / rect.height) * H;
+      }
+    };
     window.addEventListener('keydown', onStageKeyDown);
     window.addEventListener('keyup', onStageKeyUp);
     window.addEventListener('blur', onStageBlur);
+    canvas.addEventListener('pointermove', onStagePointerMove);
 
     let lastTime = performance.now();
     let statsTimer = 0;
@@ -1134,22 +1299,25 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
       ctx.fillStyle = isDark ? '#38bdf8' : '#22c55e';
       ctx.fillRect(0, FLOOR_Y, W, 6);
 
-      // Item draw
+      // Item draw (with Scratch direction + rotationStyle transform)
       if (itemSim.visible) {
+        ctx.save();
+        ctx.translate(itemSim.x + itemSim.w / 2, itemSim.y + itemSim.h / 2);
+        if (itemSim.rotationStyle === 'all around') {
+          ctx.rotate(((itemSim.directionDeg - 90) * Math.PI) / 180);
+        } else if (itemSim.rotationStyle === 'left-right') {
+          const norm = ((itemSim.directionDeg % 360) + 360) % 360;
+          if (norm >= 180) ctx.scale(-1, 1);
+        }
         if (cachedItemImage.complete && cachedItemImage.naturalWidth > 0) {
-          ctx.drawImage(cachedItemImage, itemSim.x, itemSim.y, itemSim.w, itemSim.h);
+          ctx.drawImage(cachedItemImage, -itemSim.w / 2, -itemSim.h / 2, itemSim.w, itemSim.h);
         } else {
           ctx.fillStyle = '#38bdf8';
           ctx.beginPath();
-          ctx.arc(
-            itemSim.x + itemSim.w / 2,
-            itemSim.y + itemSim.h / 2,
-            Math.min(itemSim.w, itemSim.h) / 2,
-            0,
-            Math.PI * 2
-          );
+          ctx.arc(0, 0, Math.min(itemSim.w, itemSim.h) / 2, 0, Math.PI * 2);
           ctx.fill();
         }
+        ctx.restore();
       }
 
       // Particles draw
@@ -1217,6 +1385,7 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
       window.removeEventListener('keydown', onStageKeyDown);
       window.removeEventListener('keyup', onStageKeyUp);
       window.removeEventListener('blur', onStageBlur);
+      canvas.removeEventListener('pointermove', onStagePointerMove);
     };
   }, [isStageRunning, stageRunSeed, activeItemIndex]);
 
@@ -1348,9 +1517,29 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
       );
     };
 
+    const SCRATCH_INLINE_MOTION_TYPES = new Set<PluginWordBlockType>([
+      'move_steps',
+      'turn_cw',
+      'turn_ccw',
+      'go_to_target',
+      'go_to_xy',
+      'glide_to_target',
+      'glide_to_xy',
+      'point_in_direction',
+      'point_towards',
+      'change_x',
+      'set_x',
+      'change_y',
+      'set_y',
+      'if_on_edge_bounce',
+      'set_rotation_style',
+    ]);
+
     const renderInlineFields = () => (
       <div className="flex flex-wrap items-center gap-1.5 text-xs font-extrabold">
-        <span className="drop-shadow-xs">{labelText.split('<')[0].trim()}</span>
+        {!SCRATCH_INLINE_MOTION_TYPES.has(b.type) && (
+          <span className="drop-shadow-xs">{labelText.split('<')[0].trim()}</span>
+        )}
 
         {(b.type === 'if_then' || b.type === 'if_then_else' || b.type === 'repeat_until') && (
           <>
@@ -1568,6 +1757,197 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
             placeholder="Message..."
             className="w-32 px-2.5 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] font-bold"
           />
+        )}
+
+        {b.type === 'move_steps' && (
+          <div className="flex items-center gap-1.5">
+            <span>move</span>
+            <input
+              type="number"
+              value={b.steps ?? 10}
+              onChange={(e) => patchThis({ steps: Number(e.target.value) })}
+              className="w-14 px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+            <span>steps</span>
+          </div>
+        )}
+
+        {(b.type === 'turn_cw' || b.type === 'turn_ccw') && (
+          <div className="flex items-center gap-1.5">
+            <span>{b.type === 'turn_cw' ? 'turn clockwise' : 'turn counter-clockwise'}</span>
+            <input
+              type="number"
+              value={b.degrees ?? 15}
+              onChange={(e) => patchThis({ degrees: Number(e.target.value) })}
+              className="w-14 px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+            <span>degrees</span>
+          </div>
+        )}
+
+        {(b.type === 'go_to_target' || b.type === 'point_towards') && (
+          <div className="flex items-center gap-1.5">
+            <span>{b.type === 'go_to_target' ? 'go to' : 'point towards'}</span>
+            <select
+              value={b.target || (b.type === 'go_to_target' ? 'random position' : 'mouse-pointer')}
+              onChange={(e) => patchThis({ target: e.target.value as 'mouse-pointer' | 'random position' | 'player' })}
+              className="px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] font-bold"
+            >
+              <option value="mouse-pointer">mouse-pointer</option>
+              <option value="random position">random position</option>
+              <option value="player">player</option>
+            </select>
+          </div>
+        )}
+
+        {b.type === 'go_to_xy' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span>go to x:</span>
+            <input
+              type="number"
+              value={b.targetX ?? 0}
+              onChange={(e) => patchThis({ targetX: Number(e.target.value) })}
+              className="w-14 px-1.5 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+            <span>y:</span>
+            <input
+              type="number"
+              value={b.targetY ?? 0}
+              onChange={(e) => patchThis({ targetY: Number(e.target.value) })}
+              className="w-14 px-1.5 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+          </div>
+        )}
+
+        {b.type === 'glide_to_target' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span>glide</span>
+            <input
+              type="number"
+              step={0.1}
+              min={0.05}
+              value={b.seconds ?? 1}
+              onChange={(e) => patchThis({ seconds: Number(e.target.value) })}
+              className="w-14 px-1.5 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+            <span>secs to</span>
+            <select
+              value={b.target || 'random position'}
+              onChange={(e) => patchThis({ target: e.target.value as 'mouse-pointer' | 'random position' | 'player' })}
+              className="px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] font-bold"
+            >
+              <option value="mouse-pointer">mouse-pointer</option>
+              <option value="random position">random position</option>
+              <option value="player">player</option>
+            </select>
+          </div>
+        )}
+
+        {b.type === 'glide_to_xy' && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span>glide</span>
+            <input
+              type="number"
+              step={0.1}
+              min={0.05}
+              value={b.seconds ?? 1}
+              onChange={(e) => patchThis({ seconds: Number(e.target.value) })}
+              className="w-12 px-1.5 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+            <span>secs to x:</span>
+            <input
+              type="number"
+              value={b.targetX ?? 0}
+              onChange={(e) => patchThis({ targetX: Number(e.target.value) })}
+              className="w-14 px-1.5 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+            <span>y:</span>
+            <input
+              type="number"
+              value={b.targetY ?? 0}
+              onChange={(e) => patchThis({ targetY: Number(e.target.value) })}
+              className="w-14 px-1.5 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+          </div>
+        )}
+
+        {b.type === 'point_in_direction' && (
+          <div className="flex items-center gap-1.5">
+            <span>point in direction</span>
+            <input
+              type="number"
+              value={b.directionDeg ?? 90}
+              onChange={(e) => patchThis({ directionDeg: Number(e.target.value) })}
+              className="w-14 px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+          </div>
+        )}
+
+        {b.type === 'change_x' && (
+          <div className="flex items-center gap-1.5">
+            <span>change x by</span>
+            <input
+              type="number"
+              value={b.dx ?? 10}
+              onChange={(e) => patchThis({ dx: Number(e.target.value) })}
+              className="w-14 px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+          </div>
+        )}
+
+        {b.type === 'set_x' && (
+          <div className="flex items-center gap-1.5">
+            <span>set x to</span>
+            <input
+              type="number"
+              value={b.targetX ?? 0}
+              onChange={(e) => patchThis({ targetX: Number(e.target.value) })}
+              className="w-14 px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+          </div>
+        )}
+
+        {b.type === 'change_y' && (
+          <div className="flex items-center gap-1.5">
+            <span>change y by</span>
+            <input
+              type="number"
+              value={b.dy ?? 10}
+              onChange={(e) => patchThis({ dy: Number(e.target.value) })}
+              className="w-14 px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+          </div>
+        )}
+
+        {b.type === 'set_y' && (
+          <div className="flex items-center gap-1.5">
+            <span>set y to</span>
+            <input
+              type="number"
+              value={b.targetY ?? 0}
+              onChange={(e) => patchThis({ targetY: Number(e.target.value) })}
+              className="w-14 px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] text-center tabular-nums"
+            />
+          </div>
+        )}
+
+        {b.type === 'if_on_edge_bounce' && (
+          <span>if on edge, bounce</span>
+        )}
+
+        {b.type === 'set_rotation_style' && (
+          <div className="flex items-center gap-1.5">
+            <span>set rotation style</span>
+            <select
+              value={b.rotationStyle || 'all around'}
+              onChange={(e) => patchThis({ rotationStyle: e.target.value as 'all around' | 'left-right' | "don't rotate" })}
+              className="px-2 py-0.5 rounded-full bg-white/90 dark:bg-slate-900/80 text-slate-900 dark:text-white text-[11px] font-bold"
+            >
+              <option value="all around">all around</option>
+              <option value="left-right">left-right</option>
+              <option value="don't rotate">don&apos;t rotate</option>
+            </select>
+          </div>
         )}
       </div>
     );

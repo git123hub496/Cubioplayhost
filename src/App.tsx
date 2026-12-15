@@ -19,6 +19,9 @@ import { PetsView } from './components/PetsView';
 import { ShacksView } from './components/ShacksView';
 import { VictoryModal } from './components/VictoryModal';
 import { AddonRequirementModal } from './components/AddonRequirementModal';
+import { ExtensionRequirementModal } from './components/ExtensionRequirementModal';
+import { ExtensionsView } from './components/ExtensionsView';
+import { mapNeedsExtension } from './services/extensionService';
 import { AuthModal } from './components/AuthModal';
 import { TutorialModal } from './components/TutorialModal';
 import { WifiPartyModal } from './components/WifiPartyModal';
@@ -244,6 +247,12 @@ export default function App() {
   const [isVerificationMode, setIsVerificationMode] = useState(false);
   const [isEditorPlaytest, setIsEditorPlaytest] = useState(false);
   const [requiredAddonMap, setRequiredAddonMap] = useState<GameMap | null>(null);
+  const [requiredExtensionMap, setRequiredExtensionMap] = useState<{
+    map: GameMap;
+    preserveWorldContext: boolean;
+    verification?: boolean;
+    editorPlaytest?: boolean;
+  } | null>(null);
   const [soundEditorReturnMap, setSoundEditorReturnMap] = useState<GameMap | null>(null);
   const [soundEditorInitialTrackId, setSoundEditorInitialTrackId] = useState<string | null>(null);
   const [targetChatRoomId, setTargetChatRoomId] = useState<string | null>(null);
@@ -469,6 +478,15 @@ export default function App() {
           (prevMapId !== null && prevMapId !== nextMapId) ||
           (prevRoundId !== null && prevRoundId !== nextRoundId);
         if (shouldLaunch) {
+          if (mapNeedsExtension(nextParty.mapData)) {
+            setWorldStageIndex(null);
+            setActiveWorld(null);
+            setRequiredExtensionMap({
+              map: nextParty.mapData,
+              preserveWorldContext: false,
+            });
+            return;
+          }
           setWorldStageIndex(null);
           setActiveWorld(null);
           setActiveMap(nextParty.mapData);
@@ -667,9 +685,15 @@ export default function App() {
     return () => window.clearTimeout(launchTimer);
   }, [endlessCountdown]);
 
-  // Launch Map in Play mode with Addon requirement verification
+  // Launch Map in Play mode with Addon & Official Extension requirement verification
   const handlePlayMap = useCallback(
     (map: GameMap) => {
+      if (mapNeedsExtension(map)) {
+        setWorldStageIndex(null);
+        setActiveWorld(null);
+        setRequiredExtensionMap({ map, preserveWorldContext: false });
+        return;
+      }
       if (mapNeedsAddon(map)) {
         setWorldStageIndex(null);
         setActiveWorld(null);
@@ -707,6 +731,10 @@ export default function App() {
         incrementWorldPlays(world.id);
       }
 
+      if (mapNeedsExtension(stageMap)) {
+        setRequiredExtensionMap({ map: stageMap, preserveWorldContext: true });
+        return;
+      }
       if (mapNeedsAddon(stageMap)) {
         setRequiredAddonMap(stageMap);
         return;
@@ -779,6 +807,15 @@ export default function App() {
       path.toLowerCase() === '/plugins'
     ) {
       setCurrentView('plugins');
+      return;
+    }
+
+    if (
+      path.toLowerCase() === '/extensions' ||
+      hash.toLowerCase() === '#extensions' ||
+      hash.toLowerCase() === '#/extensions'
+    ) {
+      setCurrentView('extensions');
       return;
     }
 
@@ -1595,6 +1632,18 @@ export default function App() {
 
   // Launch Map in Verification / Test Play mode from Editor
   const handleTestPlayFromEditor = (map: GameMap, verification: boolean) => {
+    if (mapNeedsExtension(map)) {
+      setWorldStageIndex(null);
+      setActiveWorld(null);
+      setEditorMap(map);
+      setRequiredExtensionMap({
+        map,
+        preserveWorldContext: false,
+        verification,
+        editorPlaytest: true,
+      });
+      return;
+    }
     setWorldStageIndex(null);
     setActiveWorld(null);
     setEditorMap(map);
@@ -1781,6 +1830,7 @@ export default function App() {
     currentView === 'cubioshare' ||
     currentView === 'zubio' ||
     currentView === 'passport' ||
+    currentView === 'extensions' ||
     currentView === 'not-found';
 
   return (
@@ -1890,6 +1940,9 @@ export default function App() {
           }}
           onOpenPassport={() => {
             navigateTo('passport', '/passport');
+          }}
+          onOpenExtensions={() => {
+            navigateTo('extensions', '/extensions');
           }}
           onStartProjectStitch={() => handleStartEndless()}
           activePartyCode={activeParty?.id || null}
@@ -2160,6 +2213,17 @@ export default function App() {
         />
       )}
 
+      {/* 5C. Official Extensions Hub (/extensions) */}
+      {currentView === 'extensions' && (
+        <ExtensionsView
+          onBack={goHomeScreen}
+          onOpenEditor={() => {
+            setEditorMap(null);
+            navigateTo('editor', '/edit');
+          }}
+        />
+      )}
+
       {/* 6. World Builder */}
       {currentView === 'world-editor' && (
         <WorldEditor
@@ -2202,6 +2266,13 @@ export default function App() {
           initialRoomCode={pendingRoomCode}
           onEnterGame={() => {
             if (activeParty?.mapData) {
+              if (mapNeedsExtension(activeParty.mapData)) {
+                setRequiredExtensionMap({
+                  map: activeParty.mapData,
+                  preserveWorldContext: false,
+                });
+                return;
+              }
               setActiveMap(activeParty.mapData);
               setIsVerificationMode(false);
               setIsEditorPlaytest(false);
@@ -2726,6 +2797,37 @@ export default function App() {
             startPlaying(target, inWorld);
           }}
           onClose={() => setRequiredAddonMap(null)}
+        />
+      )}
+
+      {/* Required Official Extension Intercept Modal */}
+      {requiredExtensionMap && (
+        <ExtensionRequirementModal
+          map={requiredExtensionMap.map}
+          onOpenExtensionsHub={() => {
+            setRequiredExtensionMap(null);
+            navigateTo('extensions', '/extensions');
+          }}
+          onProceed={() => {
+            const pending = requiredExtensionMap;
+            setRequiredExtensionMap(null);
+            if (pending.editorPlaytest) {
+              setEditorMap(pending.map);
+              setActiveMap(pending.map);
+              setIsVerificationMode(Boolean(pending.verification));
+              setIsEditorPlaytest(true);
+              setVictoryData(null);
+              setGameRunId((prev) => prev + 1);
+              setCurrentView('play');
+              return;
+            }
+            if (mapNeedsAddon(pending.map)) {
+              setRequiredAddonMap(pending.map);
+              return;
+            }
+            startPlaying(pending.map, pending.preserveWorldContext);
+          }}
+          onClose={() => setRequiredExtensionMap(null)}
         />
       )}
 

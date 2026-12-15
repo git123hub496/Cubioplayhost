@@ -9,6 +9,7 @@ export {
   buildProceduralCustomTheme,
   generateInHouseMap,
   generateInHousePlugin,
+  generateNpcChatReply,
   getSolidTypeForTheme,
   normalizeStorageTrainingContext,
   planProjectStitchWithCubioAi,
@@ -20,6 +21,9 @@ export {
   type CorpusUserSummary,
   type InHouseTrainingStats,
   type LearnedMotifSegment,
+  type NpcChatContext,
+  type NpcChatReplyResult,
+  type NpcMapSummary,
   type PromptIntent,
   type SelectedAddonSpec,
   type StitchMapCandidateMeta,
@@ -33,10 +37,13 @@ import {
   ALL_STANDARD_ELEMENTS,
   analyzePromptIntent,
   generateInHouseMap,
+  generateNpcChatReply,
   getSolidTypeForTheme,
   planProjectStitchWithCubioAi,
   stripEmojisLocal,
   verifyAndEnforcePromptCompliance,
+  type NpcChatContext,
+  type NpcChatReplyResult,
   type SelectedAddonSpec,
   type StitchMapCandidateMeta,
   type TrainedCorpusModel,
@@ -208,3 +215,99 @@ export function planStitchWithCorpus(params: {
 }) {
   return planProjectStitchWithCubioAi(params);
 }
+
+export async function generateSmartNpcChatReply(ctx: NpcChatContext): Promise<NpcChatReplyResult> {
+  const localUrl = String(process.env.LOCAL_LLM_URL || '').trim();
+  const groqKey = String(process.env.GROQ_API_KEY || '').trim();
+  const openaiKey = String(process.env.OPENAI_API_KEY || '').trim();
+
+  if (localUrl || groqKey || openaiKey) {
+    try {
+      const endpoint = localUrl
+        ? `${localUrl.replace(/\/$/, '')}/v1/chat/completions`
+        : groqKey
+        ? 'https://api.groq.com/openai/v1/chat/completions'
+        : 'https://api.openai.com/v1/chat/completions';
+      const modelName = localUrl
+        ? String(process.env.LOCAL_LLM_MODEL || 'llama3.1')
+        : groqKey
+        ? String(process.env.GROQ_MODEL || 'llama-3.3-70b-versatile')
+        : String(process.env.OPENAI_MODEL || 'gpt-4o-mini');
+      const apiKey = localUrl ? String(process.env.LOCAL_LLM_API_KEY || 'local') : groqKey || openaiKey;
+      const npcName = stripEmojisLocal(ctx.npcName || 'Alex').slice(0, 32) || 'Alex';
+      const persona = ctx.npcPrompt
+        ? `Your character personality & background: ${stripEmojisLocal(ctx.npcPrompt)}.`
+        : 'You are a warm, down-to-earth, friendly person living in this world who loves chatting with travelers passing through.';
+      const cleanPlayerMsg =
+        !ctx.playerMessage || ctx.playerMessage === '__greeting__'
+          ? 'Hey!'
+          : stripEmojisLocal(ctx.playerMessage);
+      const nearbyNote =
+        Array.isArray(ctx.nearbyMechanics) && ctx.nearbyMechanics.length > 0
+          ? `Nearby obstacles in this level: ${ctx.nearbyMechanics.join(', ')}.`
+          : '';
+      const mapCounts = ctx.mapSummary?.elementCounts
+        ? Object.entries(ctx.mapSummary.elementCounts)
+            .filter(([k, v]) => v > 0 && k !== 'spawn')
+            .slice(0, 16)
+            .map(([k, v]) => `${k}:${v}`)
+            .join(', ')
+        : '';
+      const mapSummaryNote = ctx.mapSummary
+        ? [
+            ctx.mapSummary.authorName ? `Creator: ${stripEmojisLocal(ctx.mapSummary.authorName)}.` : '',
+            ctx.mapSummary.gameMode ? `Mode: ${ctx.mapSummary.gameMode}.` : '',
+            mapCounts ? `Map elements: ${mapCounts}.` : '',
+            ctx.mapSummary.goalDirection
+              ? `Goal direction: ${ctx.mapSummary.goalDirection}${ctx.mapSummary.goalDistanceBlocks ? ` (~${ctx.mapSummary.goalDistanceBlocks} blocks)` : ''}.`
+              : '',
+            Array.isArray(ctx.mapSummary.aheadElements) && ctx.mapSummary.aheadElements.length > 0
+              ? `Ahead to the right: ${ctx.mapSummary.aheadElements.slice(0, 8).join(', ')}.`
+              : '',
+          ]
+            .filter(Boolean)
+            .join(' ')
+        : '';
+      const system = [
+        `You are "${npcName}", a real person hanging out inside the Cubio level "${stripEmojisLocal(ctx.mapTitle || 'Map')}" (${ctx.mapTheme || 'Grassland'}, ${ctx.mapDifficulty || 'Normal'}).`,
+        persona,
+        nearbyNote,
+        mapSummaryNote,
+        `Context about ${stripEmojisLocal(ctx.playerName || 'your friend')} (only mention naturally if relevant, never recite like telemetry): ${ctx.coinsCollected || 0}/${ctx.coinsTotal || 0} coins, ${ctx.deaths || 0} falls, ${Math.round(ctx.elapsedSec || 0)}s in.`,
+        'Answer the player\'s actual question directly and specifically using the level details above. Do not repeat yourself or recite preset lines. Speak naturally like a real human talking face-to-face: use contractions (I\'m, you\'re, don\'t, it\'s), warmth, and natural spoken rhythm. NEVER refer to yourself as an AI, bot, NPC, or mention prompts/instructions/models. Reply in 1-3 short natural sentences. NEVER use emojis.',
+      ]
+        .filter(Boolean)
+        .join(' ');
+      const msgs = [
+        { role: 'system', content: system },
+        ...((ctx.history || []).slice(-6).map((h) => ({
+          role: h.role === 'user' ? 'user' : 'assistant',
+          content: stripEmojisLocal(h.text),
+        }))),
+        { role: 'user', content: cleanPlayerMsg },
+      ];
+      const controller = new AbortController();
+      const timer = setTimeout(() => controller.abort(), 5000);
+      const res = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          ...(apiKey ? { Authorization: `Bearer ${apiKey}` } : {}),
+        },
+        body: JSON.stringify({ model: modelName, temperature: 0.82, max_tokens: 160, messages: msgs }),
+        signal: controller.signal,
+      });
+      clearTimeout(timer);
+      if (res.ok) {
+        const data = (await res.json()) as any;
+        const txt = stripEmojisLocal(String(data?.choices?.[0]?.message?.content || ''));
+        if (txt) {
+          return { reply: txt, npcName, modelName: 'cubio-v2' };
+        }
+      }
+    } catch {}
+  }
+
+  return generateNpcChatReply(ctx);
+}
+
