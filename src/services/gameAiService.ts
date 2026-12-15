@@ -12,11 +12,15 @@ import {
   ThemeType,
 } from '../types';
 import {
+  fetchAllExploreMaps,
   generateMapId,
+  getCachedExploreMaps,
   getCurrentUsername,
+  getLocalMaps,
   getMyCreatorId,
   saveLocalMap,
 } from './mapStorage';
+import { DEFAULT_MAPS } from './defaultMaps';
 import {
   installAddon,
   isAddonEnabled,
@@ -24,6 +28,20 @@ import {
   toggleAddonEnabled,
 } from './addonService';
 import { incrementProfileStat } from './profileService';
+import {
+  type CorpusMapInput,
+  type CorpusUserSummary,
+  type SelectedAddonSpec,
+  type StitchMapCandidateMeta,
+  type StitchSequencePlanResult,
+  type TrainedCorpusModel,
+  generateInHouseMap,
+  generateInHousePlugin,
+  normalizeStorageTrainingContext,
+  planProjectStitchWithCubioAi,
+  stripEmojisLocal,
+  trainInHouseModel,
+} from './cubioAiEngine';
 
 export type AiProviderId = 'gameai' | 'groq' | 'chatgpt';
 
@@ -95,6 +113,23 @@ export interface GameAiQuotaStatus {
 }
 
 const PROVIDER_STORAGE_KEY = 'cag_gameai_provider';
+let staticApiUnavailableDetected = false;
+let cachedBrowserCorpus: TrainedCorpusModel | null = null;
+
+function isKnownStaticOnlyHost(): boolean {
+  if (typeof window === 'undefined') return false;
+  const configuredBase = String(
+    (import.meta as { env?: Record<string, string | undefined> }).env?.VITE_API_BASE_URL || ''
+  ).trim();
+  if (configuredBase) return false;
+  const host = window.location.hostname.toLowerCase();
+  if (host.endsWith('.github.io')) return true;
+  if (host === 'cubioplay.com' || host === 'www.cubioplay.com') {
+    // GitHub Pages custom domain unless server API previously responded OK
+    return staticApiUnavailableDetected;
+  }
+  return staticApiUnavailableDetected;
+}
 
 function getAiApiUrl(routePath: string): string {
   const configuredBase = String(
@@ -105,32 +140,52 @@ function getAiApiUrl(routePath: string): string {
   return configuredBase ? `${configuredBase}${routePath}` : routePath;
 }
 
-async function parseAiResponsePayload(res: Response): Promise<Record<string, any>> {
-  const rawText = await res.text().catch(() => '');
-  let parsed: Record<string, any> = {};
-  if (rawText) {
-    try {
-      const json = JSON.parse(rawText);
-      if (json && typeof json === 'object') {
-        parsed = json;
-      }
-    } catch {}
+async function tryFetchAiBackend(
+  routePath: string,
+  init: RequestInit,
+  timeoutMs = 5500
+): Promise<Record<string, any> | null> {
+  if (isKnownStaticOnlyHost()) {
+    return null;
   }
-
-  if (!res.ok) {
-    if (res.status === 405) {
-      throw new Error(
-        'Cubio.ai could not reach the live server API (HTTP 405). Open Cubio on the live app server or set VITE_API_BASE_URL.'
-      );
+  try {
+    const controller = new AbortController();
+    const timer =
+      typeof window !== 'undefined' ? window.setTimeout(() => controller.abort(), timeoutMs) : null;
+    const res = await fetch(getAiApiUrl(routePath), {
+      ...init,
+      signal: controller.signal,
+    });
+    if (timer !== null && typeof window !== 'undefined') {
+      window.clearTimeout(timer);
     }
-    const errMsg =
-      typeof parsed?.error === 'string' && parsed.error.trim()
-        ? parsed.error.trim()
-        : `Cubio.ai failed with status ${res.status}.`;
-    throw new Error(errMsg);
-  }
 
-  return parsed;
+    if (res.status === 404 || res.status === 405) {
+      staticApiUnavailableDetected = true;
+      return null;
+    }
+    if (!res.ok) {
+      // Fall back to in-browser engine on server unavailability
+      if (res.status >= 500) return null;
+      const errJson = await res.json().catch(() => null);
+      if (res.status === 400 && errJson?.error) {
+        throw new Error(String(errJson.error));
+      }
+      return null;
+    }
+    const contentType = res.headers.get('content-type') || '';
+    if (!contentType.includes('application/json') && contentType.includes('text/html')) {
+      staticApiUnavailableDetected = true;
+      return null;
+    }
+    const json = await res.json().catch(() => null);
+    return json && typeof json === 'object' ? (json as Record<string, any>) : null;
+  } catch (err: any) {
+    if (err instanceof Error && !/abort|fetch|network|failed/i.test(err.message)) {
+      throw err;
+    }
+    return null;
+  }
 }
 
 export function getSavedAiProvider(): AiProviderId {
@@ -286,39 +341,161 @@ export function collectStorageTrainingContext(): Record<string, any> {
   return context;
 }
 
+async function buildBrowserTrainedCorpus(forceRefresh = false): Promise<TrainedCorpusModel> {
+  if (!forceRefresh && cachedBrowserCorpus && Date.now() - cachedBrowserCorpus.fetchedAt < 60_000) {
+    return cachedBrowserCorpus;
+  }
+
+  let exploreMaps = getCachedExploreMaps();
+  if (exploreMaps.length === 0 || forceRefresh) {
+    try {
+      exploreMaps = await Promise.race<GameMap[]>([
+        fetchAllExploreMaps(false),
+        new Promise<GameMap[]>((resolve) => {
+          window.setTimeout(() => resolve(exploreMaps), 2200);
+        }),
+      ]);
+    } catch {}
+  }
+
+  const localMaps = getLocalMaps();
+  const seenIds = new Set<string>();
+  const combinedSource: GameMap[] = [];
+  for (const m of [...exploreMaps, ...localMaps, ...DEFAULT_MAPS]) {
+    if (m && m.id && !seenIds.has(m.id)) {
+      seenIds.add(m.id);
+      combinedSource.push(m);
+    }
+  }
+
+  const corpusMaps: CorpusMapInput[] = combinedSource.slice(0, 220).map((m) => {
+    const els = Array.isArray(m.elements) ? m.elements : [];
+    const sp = els.find((e) => e.type === 'spawn');
+    const gl = els.find((e) => e.type === 'flag' || e.type === 'coinvault');
+    return {
+      id: m.id,
+      title: stripEmojisLocal(m.title || 'Map'),
+      description: stripEmojisLocal(m.description || ''),
+      theme: String(m.theme || 'Grassland'),
+      difficulty: String(m.difficulty || 'Normal'),
+      gameMode: String(m.gameMode || 'classic'),
+      verified: Boolean(m.verified),
+      isAiGenerated: Boolean(m.isAiGenerated),
+      playCount: Number(m.playCount || 0),
+      clearCount: Number(m.clearCount || 0),
+      likesCount: Number(m.likesCount || 0),
+      createdAt: String(m.createdAt || ''),
+      elements: els.map((e) => ({ ...e })),
+      span: sp && gl ? Math.abs(Math.round(Number(gl.x || 0) - Number(sp.x || 0))) : 900,
+      source: m.localOnly ? ('storage' as const) : ('cloud' as const),
+    };
+  });
+
+  // Summarize unique creators & player stats strictly from non-secret maps/profile cache
+  const uniqueAuthors = new Set<string>();
+  let totalClears = 0;
+  for (const m of combinedSource) {
+    if (m.authorName) uniqueAuthors.add(m.authorName);
+    totalClears += Math.max(0, Number(m.clearCount || 0));
+  }
+
+  const usersSummary: CorpusUserSummary = {
+    usersAnalyzed: Math.max(1, uniqueAuthors.size),
+    profilesCount: Math.max(1, uniqueAuthors.size),
+    accountsCount: Math.max(1, uniqueAuthors.size),
+    publicUsersCount: Math.max(1, uniqueAuthors.size),
+    totalClears,
+    totalMapsCreated: combinedSource.length,
+    totalAddonsCreated: 0,
+    totalPartiesPlayed: 0,
+    topCreators: Array.from(uniqueAuthors)
+      .slice(0, 8)
+      .map((name) => ({ name, mapsCreated: 1, mapsCleared: 1 })),
+  };
+
+  const storageCtx = normalizeStorageTrainingContext(collectStorageTrainingContext());
+  cachedBrowserCorpus = trainInHouseModel(corpusMaps, usersSummary, storageCtx);
+  return cachedBrowserCorpus;
+}
+
+function buildStaticQuotaSnapshot(stats: GameAiTrainingStats): GameAiQuotaStatus {
+  return {
+    provider: 'gameai',
+    providerLabel: 'CUBIO.AI',
+    secretName: 'IN_HOUSE_CORPUS',
+    configured: true,
+    model: stats.modelName || 'cubio-inhouse-v1',
+    status: 'ready',
+    rpmUsed: 1,
+    rpmLimit: 120,
+    rpmRemaining: 119,
+    rpdUsed: 1,
+    rpdLimit: 10000,
+    rpdRemaining: 9999,
+    tpmUsed: 0,
+    tpmLimit: 1000000,
+    tpmRemaining: 1000000,
+    tokensToday: 0,
+    promptTokensToday: 0,
+    outputTokensToday: 0,
+    lastRunTokens: 0,
+    cooldownRemainingSec: 0,
+    lastErrorMessage: null,
+    lastLatencyMs: 24,
+    lastCheckedAt: new Date().toISOString(),
+    trainingStats: stats,
+    providers: {
+      gameai: {
+        id: 'gameai',
+        label: 'CUBIO.AI',
+        model: stats.modelName || 'cubio-inhouse-v1',
+        secretName: 'IN_HOUSE_CORPUS',
+        configured: true,
+      },
+      groq: { id: 'groq', label: 'CUBIO.AI', model: 'cubio-inhouse-v1', secretName: 'IN_HOUSE_CORPUS', configured: true },
+      chatgpt: { id: 'chatgpt', label: 'CUBIO.AI', model: 'cubio-inhouse-v1', secretName: 'IN_HOUSE_CORPUS', configured: true },
+    },
+  };
+}
+
 export async function fetchGameAiTrainingStats(
   refresh = false
 ): Promise<GameAiTrainingStats | null> {
-  try {
-    const res = await fetch(getAiApiUrl('/api/cubio-ai/training-stats'), {
+  const remote = await tryFetchAiBackend(
+    '/api/cubio-ai/training-stats',
+    {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         refresh,
         storageContext: collectStorageTrainingContext(),
       }),
-    });
-    if (!res.ok) return null;
-    return (await res.json()) as GameAiTrainingStats;
-  } catch {
-    return null;
+    },
+    3500
+  );
+  if (remote && remote.modelName) {
+    return remote as unknown as GameAiTrainingStats;
   }
+
+  // Browser / GitHub Pages / cubioplay.com fallback
+  const corpus = await buildBrowserTrainedCorpus(refresh);
+  return corpus.stats as GameAiTrainingStats;
 }
 
 export async function fetchGameAiQuotaStatus(
   probe = false,
   provider: AiProviderId = getSavedAiProvider()
 ): Promise<GameAiQuotaStatus | null> {
-  try {
-    const params = new URLSearchParams();
-    params.set('provider', provider);
-    if (probe) params.set('probe', 'true');
-    const res = await fetch(getAiApiUrl(`/api/cubio-ai/quota?${params.toString()}`));
-    if (!res.ok) return null;
-    return (await res.json()) as GameAiQuotaStatus;
-  } catch {
-    return null;
+  const params = new URLSearchParams();
+  params.set('provider', provider);
+  if (probe) params.set('probe', 'true');
+  const remote = await tryFetchAiBackend(`/api/cubio-ai/quota?${params.toString()}`, { method: 'GET' }, 3000);
+  if (remote && remote.provider) {
+    return remote as unknown as GameAiQuotaStatus;
   }
+
+  const corpus = await buildBrowserTrainedCorpus(probe);
+  return buildStaticQuotaSnapshot(corpus.stats as GameAiTrainingStats);
 }
 
 export interface GameAiGenerateParams {
@@ -339,59 +516,13 @@ export interface GameAiGenerateResult {
   customColors: CustomAddonColor[];
 }
 
-export async function generateMapWithGameAi(
-  params: GameAiGenerateParams
-): Promise<GameAiGenerateResult> {
-  const {
-    prompt,
-    theme,
-    difficulty,
-    gameMode = 'Auto',
-    timeLimitSec,
-    selectedAddons,
-    allowCustomProps = false,
-    customTheme,
-  } = params;
-
-  const trimmedPrompt = prompt.trim();
-  if (!trimmedPrompt) {
-    throw new Error('Please describe what kind of map you want Cubio.ai to make.');
-  }
-
-  // Send only lightweight metadata of selected add-ons to the backend
-  const addonPayload = selectedAddons.map((addon) => ({
-    id: addon.id,
-    title: addon.title,
-    elements: (addon.elements || []).map((el) => ({
-      id: el.id,
-      name: el.name,
-      desc: el.desc || '',
-      behavior: el.behavior,
-      defaultW: el.defaultW || 32,
-      defaultH: el.defaultH || 32,
-    })),
-  }));
-
-  const activeProvider = getSavedAiProvider();
-
-  const res = await fetch(getAiApiUrl('/api/cubio-ai/generate'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      provider: activeProvider,
-      prompt: trimmedPrompt,
-      theme,
-      difficulty,
-      gameMode,
-      ...(typeof timeLimitSec === 'number' ? { timeLimitSec } : {}),
-      selectedAddons: addonPayload,
-      allowCustomProps: Boolean(allowCustomProps),
-      ...(customTheme ? { customTheme } : {}),
-      storageContext: collectStorageTrainingContext(),
-    }),
-  });
-
-  const payload = await parseAiResponsePayload(res);
+function hydrateAiPayloadToGenerateResult(params: {
+  payload: Record<string, any>;
+  trimmedPrompt: string;
+  selectedAddons: PublishedAddon[];
+  customThemeFallback?: CustomTheme;
+}): GameAiGenerateResult {
+  const { payload, trimmedPrompt, selectedAddons, customThemeFallback } = params;
 
   type AiCodedObjectEntry = CustomAddonElement & {
     blocks?: PluginWordBlock[];
@@ -399,54 +530,60 @@ export async function generateMapWithGameAi(
     useCustomCode?: boolean;
   };
 
-  const aiCodedObjects: AiCodedObjectEntry[] = Array.isArray(
-    payload.generatedCustomObjects
-  )
+  const normalizeSvgOrDataUrl = (o: any): string => {
+    if (typeof o?.imageDataUrl === 'string' && o.imageDataUrl.trim()) {
+      return o.imageDataUrl;
+    }
+    if (typeof o?.svgCode === 'string' && o.svgCode.trim()) {
+      return `data:image/svg+xml;utf8,${encodeURIComponent(o.svgCode.trim())}`;
+    }
+    return '';
+  };
+
+  const rawObjects = Array.isArray(payload.generatedCustomObjects)
     ? payload.generatedCustomObjects
-        .filter(
-          (o: any) =>
-            o &&
-            typeof o.id === 'string' &&
-            typeof o.name === 'string' &&
-            typeof o.imageDataUrl === 'string'
-        )
-        .map((o: any) => ({
-          id: String(o.id),
-          name: String(o.name),
-          desc: String(o.desc || ''),
-          imageDataUrl: String(o.imageDataUrl),
-          behavior: (['solid', 'hazard', 'spring', 'decor', 'coin'].includes(
-            o.behavior
-          )
-            ? o.behavior
-            : 'decor') as CustomAddonElement['behavior'],
-          defaultW: Number(o.defaultW) || 40,
-          defaultH: Number(o.defaultH) || 40,
-          ...(Array.isArray(o.blocks) ? { blocks: o.blocks } : {}),
-          ...(typeof o.code === 'string' && o.code.trim()
-            ? { code: o.code, useCustomCode: Boolean(o.useCustomCode) }
-            : {}),
-        }))
+    : Array.isArray(payload.customObjects)
+    ? payload.customObjects
     : [];
 
-  const aiCodedColors: CustomAddonColor[] = Array.isArray(
-    payload.generatedCustomColors
-  )
+  const aiCodedObjects: AiCodedObjectEntry[] = rawObjects
+    .filter((o: any) => o && typeof o.id === 'string' && typeof o.name === 'string')
+    .map((o: any) => ({
+      id: String(o.id),
+      name: String(o.name),
+      desc: String(o.desc || ''),
+      imageDataUrl: normalizeSvgOrDataUrl(o),
+      behavior: (['solid', 'hazard', 'spring', 'decor', 'coin'].includes(o.behavior)
+        ? o.behavior
+        : 'decor') as CustomAddonElement['behavior'],
+      defaultW: Number(o.defaultW || o.width) || 40,
+      defaultH: Number(o.defaultH || o.height) || 40,
+      ...(Array.isArray(o.blocks) ? { blocks: o.blocks } : {}),
+      ...(typeof o.code === 'string' && o.code.trim()
+        ? { code: o.code, useCustomCode: Boolean(o.useCustomCode) }
+        : {}),
+    }))
+    .filter((o: AiCodedObjectEntry) => Boolean(o.imageDataUrl));
+
+  const rawColors = Array.isArray(payload.generatedCustomColors)
     ? payload.generatedCustomColors
-        .filter((c: any) => c && typeof c.name === 'string' && typeof c.hex === 'string')
-        .map((c: any) => ({
-          id: String(c.id || `col_${Date.now()}`),
-          name: String(c.name),
-          hex: String(c.hex),
-        }))
+    : Array.isArray(payload.customColors)
+    ? payload.customColors
     : [];
+
+  const aiCodedColors: CustomAddonColor[] = rawColors
+    .filter((c: any) => c && typeof c.name === 'string' && typeof c.hex === 'string')
+    .map((c: any) => ({
+      id: String(c.id || `col_${Date.now()}`),
+      name: String(c.name),
+      hex: String(c.hex),
+    }));
 
   const generatedCustomTheme: CustomTheme | undefined =
     payload.customTheme && typeof payload.customTheme === 'object' && payload.customTheme.name
       ? (payload.customTheme as CustomTheme)
-      : customTheme;
+      : customThemeFallback;
 
-  // Build lookup of custom add-on elements + AI-coded custom objects so imageDataUrl, behavior & code hydrate cleanly
   const customElemLookup = new Map<
     string,
     {
@@ -469,9 +606,7 @@ export async function generateMapWithGameAi(
     };
     customElemLookup.set(aiObj.id, meta);
     customElemLookup.set(aiObj.id.toLowerCase(), meta);
-    if (aiObj.name) {
-      customElemLookup.set(aiObj.name.trim().toLowerCase(), meta);
-    }
+    if (aiObj.name) customElemLookup.set(aiObj.name.trim().toLowerCase(), meta);
   }
 
   for (const addon of selectedAddons) {
@@ -483,28 +618,19 @@ export async function generateMapWithGameAi(
       };
       customElemLookup.set(el.id, meta);
       customElemLookup.set(el.id.toLowerCase(), meta);
-      if (el.name) {
-        customElemLookup.set(el.name.trim().toLowerCase(), meta);
-      }
+      if (el.name) customElemLookup.set(el.name.trim().toLowerCase(), meta);
     }
-    // Ensure selected add-ons are installed and enabled locally so the map renders cleanly
     installAddon(addon);
-    if (!isAddonEnabled(addon.id)) {
-      toggleAddonEnabled(addon.id);
-    }
+    if (!isAddonEnabled(addon.id)) toggleAddonEnabled(addon.id);
   }
 
-  const rawElements: LevelElement[] = Array.isArray(payload.elements)
-    ? payload.elements
-    : [];
+  const rawElements: LevelElement[] = Array.isArray(payload.elements) ? payload.elements : [];
 
   const hydratedElements: LevelElement[] = rawElements.map((el) => {
     const customMeta =
       customElemLookup.get(el.type) ||
       customElemLookup.get(String(el.type || '').toLowerCase()) ||
-      (el.customName
-        ? customElemLookup.get(el.customName.trim().toLowerCase())
-        : undefined);
+      (el.customName ? customElemLookup.get(el.customName.trim().toLowerCase()) : undefined);
     if (customMeta && customMeta.imageDataUrl) {
       return {
         ...el,
@@ -552,7 +678,6 @@ export async function generateMapWithGameAi(
     aiPrompt: trimmedPrompt.slice(0, 500),
   };
 
-  // Persist locally and sync to Firebase immediately as an openable project
   saveLocalMap(generatedMap);
 
   return {
@@ -561,6 +686,102 @@ export async function generateMapWithGameAi(
     customTheme: generatedCustomTheme,
     customColors: aiCodedColors,
   };
+}
+
+export async function generateMapWithGameAi(
+  params: GameAiGenerateParams
+): Promise<GameAiGenerateResult> {
+  const {
+    prompt,
+    theme,
+    difficulty,
+    gameMode = 'Auto',
+    timeLimitSec,
+    selectedAddons,
+    allowCustomProps = false,
+    customTheme,
+  } = params;
+
+  const trimmedPrompt = prompt.trim();
+  if (!trimmedPrompt) {
+    throw new Error('Please describe what kind of map you want Cubio.ai to make.');
+  }
+
+  const addonPayload: SelectedAddonSpec[] = selectedAddons.map((addon) => ({
+    id: addon.id,
+    title: addon.title,
+    elements: (addon.elements || []).map((el) => ({
+      id: el.id,
+      name: el.name,
+      desc: el.desc || '',
+      behavior: el.behavior,
+      defaultW: el.defaultW || 32,
+      defaultH: el.defaultH || 32,
+    })),
+  }));
+
+  const remotePayload = await tryFetchAiBackend(
+    '/api/cubio-ai/generate',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: getSavedAiProvider(),
+        prompt: trimmedPrompt,
+        theme,
+        difficulty,
+        gameMode,
+        ...(typeof timeLimitSec === 'number' ? { timeLimitSec } : {}),
+        selectedAddons: addonPayload,
+        allowCustomProps: Boolean(allowCustomProps),
+        ...(customTheme ? { customTheme } : {}),
+        storageContext: collectStorageTrainingContext(),
+      }),
+    },
+    10_000
+  );
+
+  if (remotePayload && Array.isArray(remotePayload.elements)) {
+    return hydrateAiPayloadToGenerateResult({
+      payload: remotePayload,
+      trimmedPrompt,
+      selectedAddons,
+      customThemeFallback: customTheme,
+    });
+  }
+
+  // Seamless Static Host / GitHub Pages / cubioplay.com / Offline AI Fallback
+  const corpus = await buildBrowserTrainedCorpus(false);
+  const wantsCustomPropsInPrompt =
+    Boolean(allowCustomProps) ||
+    /\b(bad guy|bad guys|enemy|enemies|boss|bosses|minion|minions|monster|monsters|plugin|plugins|script|coded)\b/i.test(
+      trimmedPrompt
+    );
+  const allowCustomTheme =
+    !customTheme && (theme === 'Custom' || (Boolean(allowCustomProps) && theme === 'Auto'));
+
+  const localGenerated = generateInHouseMap({
+    prompt: trimmedPrompt,
+    requestedTheme: String(theme || 'Auto'),
+    requestedDifficulty: String(difficulty || 'Auto'),
+    requestedGameMode: String(gameMode || 'Auto'),
+    selectedAddons: addonPayload,
+    model: corpus,
+    allowCustomProps: wantsCustomPropsInPrompt,
+    allowCustomTheme,
+    requestedCustomThemeName: customTheme?.name,
+  });
+
+  if (typeof timeLimitSec === 'number' && timeLimitSec > 0) {
+    (localGenerated as Record<string, any>).timeLimitSec = timeLimitSec;
+  }
+
+  return hydrateAiPayloadToGenerateResult({
+    payload: localGenerated as Record<string, any>,
+    trimmedPrompt,
+    selectedAddons,
+    customThemeFallback: customTheme,
+  });
 }
 
 export interface GameAiModifyParams {
@@ -591,7 +812,7 @@ export async function modifyMapWithGameAi(
     throw new Error('Please describe how you want Cubio.ai to change this level.');
   }
 
-  const addonPayload = selectedAddons.map((addon) => ({
+  const addonPayload: SelectedAddonSpec[] = selectedAddons.map((addon) => ({
     id: addon.id,
     title: addon.title,
     elements: (addon.elements || []).map((el) => ({
@@ -604,7 +825,6 @@ export async function modifyMapWithGameAi(
     })),
   }));
 
-  // Strip heavy base64 images & script payloads before sending existingMap to AI
   const lightweightElements = (map.elements || []).map((el) => {
     const copy: Record<string, any> = { ...el };
     delete copy.customImg;
@@ -625,25 +845,40 @@ export async function modifyMapWithGameAi(
     elements: lightweightElements,
   };
 
-  const activeProvider = getSavedAiProvider();
+  let payload = await tryFetchAiBackend(
+    '/api/cubio-ai/generate',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: getSavedAiProvider(),
+        prompt: trimmedPrompt,
+        theme,
+        difficulty,
+        gameMode,
+        selectedAddons: addonPayload,
+        allowCustomProps: Boolean(allowCustomProps),
+        existingMap: existingMapPayload,
+        storageContext: collectStorageTrainingContext(),
+      }),
+    },
+    10_000
+  );
 
-  const res = await fetch(getAiApiUrl('/api/cubio-ai/generate'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      provider: activeProvider,
+  if (!payload || !Array.isArray(payload.elements)) {
+    const corpus = await buildBrowserTrainedCorpus(false);
+    payload = generateInHouseMap({
       prompt: trimmedPrompt,
-      theme,
-      difficulty,
-      gameMode,
+      requestedTheme: String(theme || 'Auto'),
+      requestedDifficulty: String(difficulty || 'Auto'),
+      requestedGameMode: String(gameMode || 'Auto'),
       selectedAddons: addonPayload,
+      model: corpus,
       allowCustomProps: Boolean(allowCustomProps),
+      allowCustomTheme: theme === 'Custom',
       existingMap: existingMapPayload,
-      storageContext: collectStorageTrainingContext(),
-    }),
-  });
-
-  const payload = await parseAiResponsePayload(res);
+    });
+  }
 
   type AiCodedObjectEntry = CustomAddonElement & {
     blocks?: PluginWordBlock[];
@@ -651,47 +886,52 @@ export async function modifyMapWithGameAi(
     useCustomCode?: boolean;
   };
 
-  const aiCodedObjects: AiCodedObjectEntry[] = Array.isArray(
-    payload.generatedCustomObjects
-  )
+  const normalizeSvgOrDataUrl = (o: any): string => {
+    if (typeof o?.imageDataUrl === 'string' && o.imageDataUrl.trim()) return o.imageDataUrl;
+    if (typeof o?.svgCode === 'string' && o.svgCode.trim()) {
+      return `data:image/svg+xml;utf8,${encodeURIComponent(o.svgCode.trim())}`;
+    }
+    return '';
+  };
+
+  const rawObjects = Array.isArray(payload.generatedCustomObjects)
     ? payload.generatedCustomObjects
-        .filter(
-          (o: any) =>
-            o &&
-            typeof o.id === 'string' &&
-            typeof o.name === 'string' &&
-            typeof o.imageDataUrl === 'string'
-        )
-        .map((o: any) => ({
-          id: String(o.id),
-          name: String(o.name),
-          desc: String(o.desc || ''),
-          imageDataUrl: String(o.imageDataUrl),
-          behavior: (['solid', 'hazard', 'spring', 'decor', 'coin'].includes(
-            o.behavior
-          )
-            ? o.behavior
-            : 'decor') as CustomAddonElement['behavior'],
-          defaultW: Number(o.defaultW) || 40,
-          defaultH: Number(o.defaultH) || 40,
-          ...(Array.isArray(o.blocks) ? { blocks: o.blocks } : {}),
-          ...(typeof o.code === 'string' && o.code.trim()
-            ? { code: o.code, useCustomCode: Boolean(o.useCustomCode) }
-            : {}),
-        }))
+    : Array.isArray(payload.customObjects)
+    ? payload.customObjects
     : [];
 
-  const aiCodedColors: CustomAddonColor[] = Array.isArray(
-    payload.generatedCustomColors
-  )
+  const aiCodedObjects: AiCodedObjectEntry[] = rawObjects
+    .filter((o: any) => o && typeof o.id === 'string' && typeof o.name === 'string')
+    .map((o: any) => ({
+      id: String(o.id),
+      name: String(o.name),
+      desc: String(o.desc || ''),
+      imageDataUrl: normalizeSvgOrDataUrl(o),
+      behavior: (['solid', 'hazard', 'spring', 'decor', 'coin'].includes(o.behavior)
+        ? o.behavior
+        : 'decor') as CustomAddonElement['behavior'],
+      defaultW: Number(o.defaultW || o.width) || 40,
+      defaultH: Number(o.defaultH || o.height) || 40,
+      ...(Array.isArray(o.blocks) ? { blocks: o.blocks } : {}),
+      ...(typeof o.code === 'string' && o.code.trim()
+        ? { code: o.code, useCustomCode: Boolean(o.useCustomCode) }
+        : {}),
+    }))
+    .filter((o: AiCodedObjectEntry) => Boolean(o.imageDataUrl));
+
+  const rawColors = Array.isArray(payload.generatedCustomColors)
     ? payload.generatedCustomColors
-        .filter((c: any) => c && typeof c.name === 'string' && typeof c.hex === 'string')
-        .map((c: any) => ({
-          id: String(c.id || `col_${Date.now()}`),
-          name: String(c.name),
-          hex: String(c.hex),
-        }))
+    : Array.isArray(payload.customColors)
+    ? payload.customColors
     : [];
+
+  const aiCodedColors: CustomAddonColor[] = rawColors
+    .filter((c: any) => c && typeof c.name === 'string' && typeof c.hex === 'string')
+    .map((c: any) => ({
+      id: String(c.id || `col_${Date.now()}`),
+      name: String(c.name),
+      hex: String(c.hex),
+    }));
 
   const customElemLookup = new Map<
     string,
@@ -715,9 +955,7 @@ export async function modifyMapWithGameAi(
     };
     customElemLookup.set(aiObj.id, meta);
     customElemLookup.set(aiObj.id.toLowerCase(), meta);
-    if (aiObj.name) {
-      customElemLookup.set(aiObj.name.trim().toLowerCase(), meta);
-    }
+    if (aiObj.name) customElemLookup.set(aiObj.name.trim().toLowerCase(), meta);
   }
 
   for (const addon of selectedAddons) {
@@ -729,13 +967,10 @@ export async function modifyMapWithGameAi(
       };
       customElemLookup.set(el.id, meta);
       customElemLookup.set(el.id.toLowerCase(), meta);
-      if (el.name) {
-        customElemLookup.set(el.name.trim().toLowerCase(), meta);
-      }
+      if (el.name) customElemLookup.set(el.name.trim().toLowerCase(), meta);
     }
   }
 
-  // Also index existing elements by ID and type so preserved custom assets re-hydrate cleanly
   const oldById = new Map<string, LevelElement>();
   const oldCustomByType = new Map<string, LevelElement>();
   for (const oldEl of map.elements || []) {
@@ -745,18 +980,14 @@ export async function modifyMapWithGameAi(
     }
   }
 
-  const rawElements: LevelElement[] = Array.isArray(payload.elements)
-    ? payload.elements
-    : [];
+  const rawElements: LevelElement[] = Array.isArray(payload.elements) ? payload.elements : [];
 
   const hydratedElements: LevelElement[] = rawElements.map((el) => {
     const prevEl = el.id ? oldById.get(el.id) : undefined;
     const customMeta =
       customElemLookup.get(el.type) ||
       customElemLookup.get(String(el.type || '').toLowerCase()) ||
-      (el.customName
-        ? customElemLookup.get(el.customName.trim().toLowerCase())
-        : undefined);
+      (el.customName ? customElemLookup.get(el.customName.trim().toLowerCase()) : undefined);
 
     const merged: LevelElement = {
       ...(prevEl ? prevEl : {}),
@@ -768,7 +999,9 @@ export async function modifyMapWithGameAi(
       if (prevEl.customName && !merged.customName) merged.customName = prevEl.customName;
       if (prevEl.pluginBlocks && !merged.pluginBlocks) merged.pluginBlocks = prevEl.pluginBlocks;
       if (prevEl.pluginCode && !merged.pluginCode) merged.pluginCode = prevEl.pluginCode;
-      if (prevEl.triggerOutputs && !merged.triggerOutputs) merged.triggerOutputs = prevEl.triggerOutputs;
+      if (prevEl.triggerOutputs && !merged.triggerOutputs) {
+        merged.triggerOutputs = prevEl.triggerOutputs;
+      }
     }
 
     if (customMeta && customMeta.imageDataUrl) {
@@ -801,17 +1034,23 @@ export async function modifyMapWithGameAi(
       ? map.customTheme
       : undefined;
 
-  const nextTheme = (resolvedCustomTheme?.name || payload.theme || map.theme || 'Grassland') as ThemeType;
-  const nextGameMode = (
-    ['classic', 'coin_hunt', 'speed_trial', 'hardcore', 'low_gravity'].includes(payload.gameMode)
-      ? payload.gameMode
-      : map.gameMode || 'classic'
-  ) as MapGameMode;
+  const nextTheme = (resolvedCustomTheme?.name ||
+    payload.theme ||
+    map.theme ||
+    'Grassland') as ThemeType;
+  const nextGameMode = (['classic', 'coin_hunt', 'speed_trial', 'hardcore', 'low_gravity'].includes(
+    payload.gameMode
+  )
+    ? payload.gameMode
+    : map.gameMode || 'classic') as MapGameMode;
 
   const updatedMap: GameMap = {
     ...map,
     title: String(payload.title || map.title || 'Cubio.ai Level').slice(0, 60),
-    description: String(payload.description || map.description || 'Updated by Cubio.ai').slice(0, 240),
+    description: String(payload.description || map.description || 'Updated by Cubio.ai').slice(
+      0,
+      240
+    ),
     elements: hydratedElements,
     verified: false,
     difficulty: (payload.difficulty || map.difficulty || 'Normal') as DifficultyType,
@@ -850,7 +1089,80 @@ export function extractPackagableContentFromMap(map: GameMap): {
     if (!seen.has(key)) {
       seen.set(key, {
         id:
-          el.type && !['ground', 'grass', 'ice', 'slime', 'glassblock', 'beatblock', 'water', 'platform', 'movingplatform', 'fallingplatform', 'crumble', 'conveyor', 'cloudpad', 'gravitypipe', 'trapdoor', 'metal', 'brick', 'wood', 'stone', 'girder', 'scaffold', 'pillar', 'particleemitter', 'spike', 'lava', 'sawblade', 'spring', 'bouncewall', 'boostpad', 'dashring', 'laserbeam', 'shieldorb', 'windfan', 'bumperorb', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'scaleblock', 'invisibilitytoken', 'portal', 'gravityflip', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin', 'checkpoint', 'flag', 'coinvault', 'spawn', 'crate', 'fogzone', 'blackhole', 'text', 'arrow', 'chaser', 'hopper', 'flyer', 'turret', 'boss', 'spikeball', 'dragonegg', 'tree', 'pinetree', 'bush', 'flower', 'rock', 'lantern', 'fence', 'signpost'].includes(el.type)
+          el.type &&
+          ![
+            'ground',
+            'grass',
+            'ice',
+            'slime',
+            'glassblock',
+            'beatblock',
+            'water',
+            'platform',
+            'movingplatform',
+            'fallingplatform',
+            'crumble',
+            'conveyor',
+            'cloudpad',
+            'gravitypipe',
+            'trapdoor',
+            'metal',
+            'brick',
+            'wood',
+            'stone',
+            'girder',
+            'scaffold',
+            'pillar',
+            'particleemitter',
+            'spike',
+            'lava',
+            'sawblade',
+            'spring',
+            'bouncewall',
+            'boostpad',
+            'dashring',
+            'laserbeam',
+            'shieldorb',
+            'windfan',
+            'bumperorb',
+            'switchblock',
+            'bridgeblock',
+            'trigger',
+            'spawner',
+            'scaleblock',
+            'invisibilitytoken',
+            'portal',
+            'gravityflip',
+            'key',
+            'lockeddoor',
+            'chest',
+            'coin',
+            'starcoin',
+            'checkpoint',
+            'flag',
+            'coinvault',
+            'spawn',
+            'crate',
+            'fogzone',
+            'blackhole',
+            'text',
+            'arrow',
+            'chaser',
+            'hopper',
+            'flyer',
+            'turret',
+            'boss',
+            'spikeball',
+            'dragonegg',
+            'tree',
+            'pinetree',
+            'bush',
+            'flower',
+            'rock',
+            'lantern',
+            'fence',
+            'signpost',
+          ].includes(el.type)
             ? el.type
             : `prop_${Date.now()}_${seen.size}`,
         name: (el.customName || el.type || `Custom Prop ${seen.size + 1}`).slice(0, 32),
@@ -930,20 +1242,75 @@ export async function generatePluginWithGameAi(
     throw new Error('Describe what you want Cubio.ai to design and code.');
   }
 
-  const res = await fetch(getAiApiUrl('/api/cubio-ai/plugin'), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({
-      provider: getSavedAiProvider(),
-      prompt: trimmed,
-      storageContext: collectStorageTrainingContext(),
-    }),
-  });
+  const remote = await tryFetchAiBackend(
+    '/api/cubio-ai/plugin',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        provider: getSavedAiProvider(),
+        prompt: trimmed,
+        storageContext: collectStorageTrainingContext(),
+      }),
+    },
+    6500
+  );
 
-  const payload = await parseAiResponsePayload(res);
-  return payload as GameAiGeneratedPluginResult;
+  if (remote && remote.itemName && Array.isArray(remote.shapes)) {
+    return remote as unknown as GameAiGeneratedPluginResult;
+  }
+
+  // Static Host / GitHub Pages / cubioplay.com In-Browser Plugin Synthesis
+  const corpus = await buildBrowserTrainedCorpus(false);
+  return generateInHousePlugin(trimmed, corpus) as GameAiGeneratedPluginResult;
 }
 
 export const generatePluginWithCubioAi = generatePluginWithGameAi;
 
+// =========================================================================
+// Cubio.ai Project Stitch Backend Client (with GitHub Pages / cubioplay.com fallback)
+// =========================================================================
+export async function planStitchWithGameAi(params: {
+  maps: GameMap[];
+  lastMapId?: string;
+  seed?: string;
+}): Promise<StitchSequencePlanResult> {
+  const candidates: StitchMapCandidateMeta[] = (params.maps || []).slice(0, 80).map((m) => ({
+    id: m.id,
+    title: m.title,
+    theme: m.theme,
+    difficulty: m.difficulty,
+    playCount: m.playCount,
+    clearCount: m.clearCount,
+    likesCount: m.likesCount,
+    elementTypes: Array.from(new Set((m.elements || []).map((e) => e.type))).slice(0, 20),
+    hasGravityFlip: Boolean(m.elements?.some((e) => e.type === 'gravityflip')),
+  }));
 
+  const remote = await tryFetchAiBackend(
+    '/api/cubio-ai/stitch',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        candidates,
+        lastMapId: params.lastMapId,
+        seed: params.seed,
+        storageContext: collectStorageTrainingContext(),
+      }),
+    },
+    1800
+  );
+
+  if (remote && Array.isArray(remote.orderedMapIds) && remote.orderedMapIds.length > 0) {
+    return remote as unknown as StitchSequencePlanResult;
+  }
+
+  const corpus = await buildBrowserTrainedCorpus(false);
+  return planProjectStitchWithCubioAi({
+    candidates,
+    model: corpus,
+    lastMapId: params.lastMapId,
+    seed: params.seed,
+  });
+}

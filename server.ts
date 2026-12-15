@@ -13,7 +13,9 @@ import {
   type TrainedCorpusModel,
   generateInHouseMap,
   generateInHousePlugin,
+  generateSmartInHouseMap,
   normalizeStorageTrainingContext,
+  planStitchWithCorpus,
   trainInHouseModel,
 } from './server/inHouseAi.ts';
 import { initializeApp, getApps, getApp } from 'firebase/app';
@@ -171,6 +173,7 @@ const STANDARD_ELEMENT_TYPES = [
   'laserbeam',
   'shieldorb',
   'cloudpad',
+  'dragonegg',
 ] as const;
 
 const STANDARD_ELEMENT_SET = new Set<string>(STANDARD_ELEMENT_TYPES);
@@ -1766,6 +1769,21 @@ function sanitizeGeneratedMap(
     } else if (resolvedType === 'conveyor') {
       width = clamp(width, 48, 360);
       height = clamp(height, 18, 36);
+    } else if (resolvedType === 'dashring') {
+      width = 36;
+      height = 36;
+    } else if (resolvedType === 'laserbeam') {
+      width = clamp(width || 24, 16, 48);
+      height = clamp(height || 112, 48, 320);
+    } else if (resolvedType === 'shieldorb') {
+      width = 28;
+      height = 28;
+    } else if (resolvedType === 'cloudpad') {
+      width = clamp(width || 128, 48, 320);
+      height = 24;
+    } else if (resolvedType === 'dragonegg' || resolvedType === 'trigger' || resolvedType === 'spawner') {
+      width = 32;
+      height = 32;
     } else if (customAddonMeta) {
       width = customAddonMeta.defaultW || 40;
       height = customAddonMeta.defaultH || 40;
@@ -2298,7 +2316,7 @@ async function requestLevelFromProvider(
   const reqStart = Date.now();
   try {
     const model = lastTrainedModel || (await loadCommunityCorpus(false));
-    const generated = generateInHouseMap({
+    const generated = await generateSmartInHouseMap({
       prompt,
       requestedTheme,
       requestedDifficulty,
@@ -2351,11 +2369,14 @@ async function startServer() {
   const allowedAiOrigins = new Set([
     'https://cubioplay.com',
     'https://www.cubioplay.com',
+    'https://cubioplay.vercel.app',
     'http://localhost:3000',
     'http://127.0.0.1:3000',
   ]);
   const isAllowedAiOrigin = (origin: string) =>
     allowedAiOrigins.has(origin) ||
+    /^https:\/\/[a-z0-9-]+\.github\.io$/i.test(origin) ||
+    /^https:\/\/[a-z0-9-]+\.vercel\.app$/i.test(origin) ||
     /^https:\/\/[a-z0-9-]+\.run\.app$/i.test(origin) ||
     /^https:\/\/[a-z0-9.-]+\.aistudio\.google\.com$/i.test(origin);
 
@@ -2617,6 +2638,40 @@ async function startServer() {
       res.status(formatted.status).json({
         error: formatted.message,
       });
+    }
+  });
+
+  // Cubio.ai Project Stitch Backend Route (Sequences courses & crafts smooth transition directives)
+  app.post(['/api/cubio-ai/stitch', '/api/game-ai/stitch'], async (req, res) => {
+    try {
+      const candidates = Array.isArray(req.body?.candidates) ? req.body.candidates.slice(0, 80) : [];
+      const lastMapId = typeof req.body?.lastMapId === 'string' ? req.body.lastMapId : undefined;
+      const seed = typeof req.body?.seed === 'string' ? req.body.seed : undefined;
+
+      const reqStart = Date.now();
+      const corpus = await loadCommunityCorpus(false, req.body?.storageContext);
+      const plan = planStitchWithCorpus({
+        candidates: candidates.map((c: any) => ({
+          id: String(c?.id || ''),
+          title: stripEmojis(String(c?.title || '')).slice(0, 60),
+          theme: String(c?.theme || 'Grassland'),
+          difficulty: String(c?.difficulty || 'Normal'),
+          playCount: Number(c?.playCount || 0),
+          clearCount: Number(c?.clearCount || 0),
+          likesCount: Number(c?.likesCount || 0),
+          elementTypes: Array.isArray(c?.elementTypes) ? c.elementTypes.slice(0, 20) : [],
+          hasGravityFlip: Boolean(c?.hasGravityFlip),
+        })).filter((c: any) => Boolean(c.id)),
+        model: corpus,
+        lastMapId,
+        seed,
+      });
+
+      recordProviderSuccess('gameai', 60, 120, 180, Date.now() - reqStart);
+      res.json(plan);
+    } catch (err: any) {
+      console.error('Cubio.ai stitch backend error:', err);
+      res.status(500).json({ error: err?.message || 'Cubio.ai Project Stitch planning failed.' });
     }
   });
 

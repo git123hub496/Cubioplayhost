@@ -1,0 +1,3622 @@
+import { censorMapTitleForDisplay } from './profanityFilter';
+
+export interface CorpusMapInput {
+  id: string;
+  title: string;
+  description: string;
+  theme: string;
+  difficulty: string;
+  gameMode?: string;
+  verified: boolean;
+  isAiGenerated: boolean;
+  playCount: number;
+  clearCount: number;
+  likesCount: number;
+  createdAt: string;
+  elements: Array<Record<string, any>>;
+  span: number;
+  source?: 'cloud' | 'storage';
+}
+
+export interface CorpusUserSummary {
+  usersAnalyzed: number;
+  profilesCount: number;
+  accountsCount: number;
+  publicUsersCount: number;
+  totalClears: number;
+  totalMapsCreated: number;
+  totalAddonsCreated: number;
+  totalPartiesPlayed: number;
+  topCreators: Array<{
+    name: string;
+    mapsCreated: number;
+    mapsCleared: number;
+  }>;
+}
+
+export interface StorageLocalMapSummary {
+  id?: string;
+  title?: string;
+  theme?: string;
+  difficulty?: string;
+  gameMode?: string;
+  elements?: Array<Record<string, any>>;
+}
+
+export interface StorageTrainingContext {
+  localMapsCount: number;
+  localMaps: StorageLocalMapSummary[];
+  localWorldsCount: number;
+  localWorldThemes: string[];
+  localAddonsCount: number;
+  localPluginsCount: number;
+  installedPluginsCount: number;
+  preferredDifficulty?: string;
+  preferredLength?: string;
+  preferredThemes?: string[];
+  preferredStyles?: string[];
+  storageKeysCount: number;
+  storageBytes: number;
+  updatedAt?: string;
+}
+
+export interface LearnedMotifSegment {
+  id: string;
+  category: 'gap' | 'climb' | 'hazard' | 'puzzle' | 'coins' | 'enemy' | 'portal';
+  theme: string;
+  difficulty: string;
+  score: number;
+  source: 'cloud' | 'storage';
+  sourceTitle: string;
+  spanPx: number;
+  elements: Array<Record<string, any>>;
+}
+
+export interface InHouseTrainingStats {
+  modelName: string;
+  engineType: 'in-house';
+  trainedSources: ['maps', 'users', 'storage'];
+  totalMapsCount: number;
+  cloudMapsCount: number;
+  localStorageMapsCount: number;
+  verifiedMapsCount: number;
+  humanVerifiedCount: number;
+  usersAnalyzedCount: number;
+  publicUsersCount: number;
+  totalUserClears: number;
+  totalUserMapsCreated: number;
+  localWorldsCount: number;
+  localAddonsCount: number;
+  localPluginsCount: number;
+  storageKeysCount: number;
+  storageBytes: number;
+  motifsLearnedCount: number;
+  transitionsLearnedCount: number;
+  avgElementCount: number;
+  avgSpanPx: number;
+  checkpointRatePct: number;
+  themeCounts: Record<string, number>;
+  topElements: Array<{ type: string; count: number }>;
+  sampleMapTitles: string[];
+  preferredThemes: string[];
+  preferredDifficulty: string;
+  updatedAt: string;
+}
+
+export interface TrainedCorpusModel {
+  maps: CorpusMapInput[];
+  users: CorpusUserSummary;
+  storage: StorageTrainingContext;
+  motifs: LearnedMotifSegment[];
+  transitions: Record<string, Array<{ type: string; weight: number }>>;
+  themeMechanicAffinity: Record<string, Record<string, number>>;
+  stats: InHouseTrainingStats;
+  fetchedAt: number;
+}
+
+export interface AddonElementSpec {
+  id: string;
+  name: string;
+  desc?: string;
+  behavior: 'solid' | 'hazard' | 'spring' | 'decor' | 'coin';
+  defaultW: number;
+  defaultH: number;
+}
+
+export interface SelectedAddonSpec {
+  id: string;
+  title: string;
+  elements: AddonElementSpec[];
+}
+
+export const ALL_STANDARD_ELEMENTS = [
+  'grass',
+  'ground',
+  'ice',
+  'slime',
+  'beatblock',
+  'water',
+  'platform',
+  'movingplatform',
+  'fallingplatform',
+  'crumble',
+  'spike',
+  'lava',
+  'sawblade',
+  'blackhole',
+  'chaser',
+  'hopper',
+  'flyer',
+  'turret',
+  'spikeball',
+  'boss',
+  'spring',
+  'bouncewall',
+  'boostpad',
+  'windfan',
+  'bumperorb',
+  'switchblock',
+  'bridgeblock',
+  'trigger',
+  'spawner',
+  'scaleblock',
+  'invisibilitytoken',
+  'portal',
+  'gravityflip',
+  'gravitypipe',
+  'trapdoor',
+  'crate',
+  'fogzone',
+  'starcoin',
+  'key',
+  'lockeddoor',
+  'chest',
+  'coin',
+  'checkpoint',
+  'flag',
+  'coinvault',
+  'spawn',
+  'text',
+  'arrow',
+  'tree',
+  'pinetree',
+  'bush',
+  'flower',
+  'rock',
+  'lantern',
+  'fence',
+  'signpost',
+  'conveyor',
+  'glassblock',
+  'metal',
+  'brick',
+  'wood',
+  'stone',
+  'girder',
+  'scaffold',
+  'pillar',
+  'particleemitter',
+  'dashring',
+  'laserbeam',
+  'shieldorb',
+  'cloudpad',
+  'dragonegg',
+] as const;
+
+export const HALLOWEEN_SEASONAL_ELEMENTS = ['pumpkin', 'jackolantern'] as const;
+export const CHRISTMAS_SEASONAL_ELEMENTS = [
+  'snowman',
+  'present',
+  'christmastree',
+  'candycane',
+] as const;
+export const THANKSGIVING_SEASONAL_ELEMENTS = [
+  'turkey',
+  'cornucopia',
+  'pumpkinpie',
+  'haybale',
+] as const;
+
+export function stripEmojisLocal(str: string): string {
+  return String(str || '')
+    .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function snap16(v: number): number {
+  if (!Number.isFinite(v)) return 0;
+  return Math.round(v / 16) * 16;
+}
+
+function clampNum(v: number, min: number, max: number): number {
+  if (!Number.isFinite(v)) return min;
+  return Math.max(min, Math.min(max, v));
+}
+
+function hashSeed(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return h >>> 0;
+}
+
+function createRng(seedStr: string): () => number {
+  let s = hashSeed(seedStr) || 1337;
+  return () => {
+    s = (Math.imul(1664525, s) + 1013904223) >>> 0;
+    return s / 4294967296;
+  };
+}
+
+export function normalizeStorageTrainingContext(raw: any): StorageTrainingContext {
+  const empty: StorageTrainingContext = {
+    localMapsCount: 0,
+    localMaps: [],
+    localWorldsCount: 0,
+    localWorldThemes: [],
+    localAddonsCount: 0,
+    localPluginsCount: 0,
+    installedPluginsCount: 0,
+    preferredDifficulty: 'Normal',
+    preferredLength: 'medium',
+    preferredThemes: [],
+    preferredStyles: [],
+    storageKeysCount: 0,
+    storageBytes: 0,
+    updatedAt: new Date().toISOString(),
+  };
+  if (!raw || typeof raw !== 'object') return empty;
+
+  const localMaps: StorageLocalMapSummary[] = Array.isArray(raw.localMaps)
+    ? raw.localMaps
+        .slice(0, 20)
+        .filter((m: any) => m && typeof m === 'object' && Array.isArray(m.elements))
+        .map((m: any) => ({
+          id: typeof m.id === 'string' ? m.id.slice(0, 80) : undefined,
+          title: stripEmojisLocal(String(m.title || 'Local Map')).slice(0, 50),
+          theme: stripEmojisLocal(String(m.theme || 'Grassland')).slice(0, 32),
+          difficulty: String(m.difficulty || 'Normal'),
+          gameMode: String(m.gameMode || 'classic'),
+          elements: m.elements
+            .slice(0, 120)
+            .filter((e: any) => e && typeof e.type === 'string')
+            .map((e: any) => ({
+              type: String(e.type).slice(0, 36),
+              x: Math.round(Number(e.x || 0)),
+              y: Math.round(Number(e.y || 0)),
+              width: Math.round(Number(e.width || 32)),
+              height: Math.round(Number(e.height || 32)),
+              ...(e.spikeDir ? { spikeDir: String(e.spikeDir) } : {}),
+              ...(e.portalChannel ? { portalChannel: String(e.portalChannel) } : {}),
+              ...(e.moveAxis ? { moveAxis: String(e.moveAxis) } : {}),
+              ...(e.moveRange ? { moveRange: Number(e.moveRange) } : {}),
+              ...(e.moveSpeed ? { moveSpeed: Number(e.moveSpeed) } : {}),
+              ...(e.keyColor ? { keyColor: String(e.keyColor) } : {}),
+            })),
+        }))
+    : [];
+
+  return {
+    localMapsCount: Math.max(localMaps.length, clampNum(Number(raw.localMapsCount || 0), 0, 500)),
+    localMaps,
+    localWorldsCount: clampNum(Number(raw.localWorldsCount || 0), 0, 200),
+    localWorldThemes: Array.isArray(raw.localWorldThemes)
+      ? raw.localWorldThemes
+          .map((t: any) => stripEmojisLocal(String(t || '')).slice(0, 32))
+          .filter(Boolean)
+          .slice(0, 12)
+      : [],
+    localAddonsCount: clampNum(Number(raw.localAddonsCount || 0), 0, 200),
+    localPluginsCount: clampNum(Number(raw.localPluginsCount || 0), 0, 200),
+    installedPluginsCount: clampNum(Number(raw.installedPluginsCount || 0), 0, 200),
+    preferredDifficulty: ['Easy', 'Normal', 'Hard', 'Insane'].includes(
+      String(raw.preferredDifficulty || '')
+    )
+      ? String(raw.preferredDifficulty)
+      : 'Normal',
+    preferredLength: ['short', 'medium', 'long'].includes(String(raw.preferredLength || ''))
+      ? String(raw.preferredLength)
+      : 'medium',
+    preferredThemes: Array.isArray(raw.preferredThemes)
+      ? raw.preferredThemes
+          .map((t: any) => stripEmojisLocal(String(t || '')).slice(0, 32))
+          .filter(Boolean)
+          .slice(0, 8)
+      : [],
+    preferredStyles: Array.isArray(raw.preferredStyles)
+      ? raw.preferredStyles
+          .map((s: any) => stripEmojisLocal(String(s || '')).slice(0, 24))
+          .filter(Boolean)
+          .slice(0, 6)
+      : [],
+    storageKeysCount: clampNum(Number(raw.storageKeysCount || 0), 0, 1000),
+    storageBytes: clampNum(Number(raw.storageBytes || 0), 0, 50_000_000),
+    updatedAt: new Date().toISOString(),
+  };
+}
+
+const SOLID_FOR_MOTIF = new Set([
+  'grass',
+  'ground',
+  'ice',
+  'slime',
+  'metal',
+  'brick',
+  'wood',
+  'stone',
+  'girder',
+  'scaffold',
+  'glassblock',
+  'conveyor',
+  'beatblock',
+  'platform',
+  'movingplatform',
+  'fallingplatform',
+  'crumble',
+  'gravitypipe',
+  'trapdoor',
+  'bridgeblock',
+  'haybale',
+  'bouncewall',
+  'cloudpad',
+]);
+
+const STANDABLE_SURFACE_SET = new Set([
+  'grass',
+  'ground',
+  'ice',
+  'slime',
+  'metal',
+  'brick',
+  'wood',
+  'stone',
+  'girder',
+  'scaffold',
+  'glassblock',
+  'conveyor',
+  'beatblock',
+  'platform',
+  'movingplatform',
+  'fallingplatform',
+  'crumble',
+  'gravitypipe',
+  'trapdoor',
+  'bridgeblock',
+  'haybale',
+  'cloudpad',
+]);
+
+const ENEMY_TYPES_SET = new Set([
+  'chaser',
+  'hopper',
+  'flyer',
+  'turret',
+  'spikeball',
+  'boss',
+  'dragonegg',
+  'spawner',
+]);
+
+const HAZARD_TYPES_SET = new Set([
+  'spike',
+  'lava',
+  'sawblade',
+  'laserbeam',
+  'blackhole',
+  ...ENEMY_TYPES_SET,
+]);
+
+function extractMotifsFromMap(map: CorpusMapInput): LearnedMotifSegment[] {
+  const els = (map.elements || [])
+    .filter(
+      (e) =>
+        e && typeof e.type === 'string' && e.type !== 'spawn' && e.type !== 'flag' && e.type !== 'coinvault'
+    )
+    .slice()
+    .sort((a, b) => Number(a.x || 0) - Number(b.x || 0));
+
+  if (els.length < 4) return [];
+
+  const solids = els.filter((e) => SOLID_FOR_MOTIF.has(e.type) && Number(e.width || 0) >= 48);
+  if (solids.length < 2) return [];
+
+  const scoreBase =
+    (map.verified ? 8 : 2) +
+    (!map.isAiGenerated ? 6 : 1) +
+    (map.source === 'storage' ? 4 : 0) +
+    Math.min(10, Math.round(map.likesCount * 2 + map.clearCount * 0.4 + map.playCount * 0.05));
+
+  const out: LearnedMotifSegment[] = [];
+  const step = Math.max(1, Math.floor(solids.length / 4));
+
+  for (let i = 0; i < solids.length - 1 && out.length < 3; i += step) {
+    const first = solids[i];
+    const windowRight = Number(first.x || 0) + 480;
+    const baseX = Number(first.x || 0);
+    const baseY = Number(first.y || 384);
+
+    const segmentEls = els.filter((e) => {
+      const ex = Number(e.x || 0);
+      const ey = Number(e.y || 0);
+      return ex >= baseX - 16 && ex <= windowRight && Math.abs(ey - baseY) <= 280;
+    });
+
+    if (segmentEls.length < 3 || segmentEls.length > 18) continue;
+    const segSolids = segmentEls.filter((e) => SOLID_FOR_MOTIF.has(e.type));
+    if (segSolids.length < 2) continue;
+
+    let maxRight = 0;
+    const normalized = segmentEls.map((e) => {
+      const rx = snap16(Number(e.x || 0) - baseX);
+      const ry = snap16(Number(e.y || 0) - baseY);
+      const rw = Math.max(16, Math.round(Number(e.width || 32)));
+      const rh = Math.max(16, Math.round(Number(e.height || 32)));
+      maxRight = Math.max(maxRight, rx + rw);
+      const copy: Record<string, any> = {
+        type: String(e.type),
+        dx: rx,
+        dy: ry,
+        width: rw,
+        height: rh,
+      };
+      if (e.spikeDir) copy.spikeDir = e.spikeDir;
+      if (e.moveAxis) copy.moveAxis = e.moveAxis;
+      if (e.moveRange) copy.moveRange = e.moveRange;
+      if (e.moveSpeed) copy.moveSpeed = e.moveSpeed;
+      if (e.moving) copy.moving = true;
+      if (e.boostDir) copy.boostDir = e.boostDir;
+      if (e.keyColor) copy.keyColor = e.keyColor;
+      if (e.beatColor) copy.beatColor = e.beatColor;
+      if (e.switchColor) copy.switchColor = e.switchColor;
+      return copy;
+    });
+
+    const spanPx = clampNum(snap16(maxRight), 192, 544);
+    const hasPortal = normalized.some((e) => e.type === 'portal');
+    const hasPuzzle = normalized.some((e) =>
+      ['key', 'lockeddoor', 'switchblock', 'bridgeblock', 'crate', 'gravityflip'].includes(e.type)
+    );
+    const hasEnemy = normalized.some((e) => ENEMY_TYPES_SET.has(e.type));
+    const hasClimb = normalized.some(
+      (e) => Number(e.dy || 0) <= -80 || e.type === 'spring' || e.type === 'windfan'
+    );
+    const hasHazard = normalized.some((e) => ['spike', 'lava', 'sawblade', 'blackhole', 'laserbeam'].includes(e.type));
+
+    const category: LearnedMotifSegment['category'] = hasPortal
+      ? 'portal'
+      : hasPuzzle
+      ? 'puzzle'
+      : hasEnemy
+      ? 'enemy'
+      : hasClimb
+      ? 'climb'
+      : hasHazard
+      ? 'hazard'
+      : normalized.some((e) => e.type === 'coin' || e.type === 'starcoin')
+      ? 'coins'
+      : 'gap';
+
+    out.push({
+      id: `${map.id}_seg_${i}`,
+      category,
+      theme: map.theme || 'Grassland',
+      difficulty: map.difficulty || 'Normal',
+      score: scoreBase,
+      source: map.source || 'cloud',
+      sourceTitle: map.title || 'Map',
+      spanPx,
+      elements: normalized,
+    });
+  }
+
+  return out;
+}
+
+export function trainInHouseModel(
+  cloudMaps: CorpusMapInput[],
+  users: CorpusUserSummary,
+  rawStorageContext?: StorageTrainingContext
+): TrainedCorpusModel {
+  const storage = normalizeStorageTrainingContext(rawStorageContext);
+
+  const storageMaps: CorpusMapInput[] = storage.localMaps
+    .filter((m) => Array.isArray(m.elements) && m.elements.length >= 3)
+    .map((m, idx) => {
+      const els = m.elements || [];
+      const spawn = els.find((e) => e.type === 'spawn');
+      const flag = els.find((e) => e.type === 'flag' || e.type === 'coinvault');
+      const span =
+        spawn && flag ? Math.abs(Math.round(Number(flag.x || 0) - Number(spawn.x || 0))) : 800;
+      return {
+        id: String(m.id || `storage_map_${idx}`),
+        title: m.title || `Local Map ${idx + 1}`,
+        description: '',
+        theme: m.theme || 'Grassland',
+        difficulty: m.difficulty || 'Normal',
+        gameMode: m.gameMode || 'classic',
+        verified: true,
+        isAiGenerated: false,
+        playCount: 5,
+        clearCount: 3,
+        likesCount: 2,
+        createdAt: new Date().toISOString(),
+        elements: els,
+        span,
+        source: 'storage' as const,
+      };
+    });
+
+  const combinedMapMap = new Map<string, CorpusMapInput>();
+  for (const cm of cloudMaps) {
+    combinedMapMap.set(cm.id, { ...cm, source: 'cloud' });
+  }
+  for (const sm of storageMaps) {
+    if (!combinedMapMap.has(sm.id)) {
+      combinedMapMap.set(sm.id, sm);
+    }
+  }
+  const allMaps = Array.from(combinedMapMap.values());
+
+  const themeCounts: Record<string, number> = {};
+  const elementFreq = new Map<string, number>();
+  const transitionCounts = new Map<string, Map<string, number>>();
+  const themeMechanicAffinity: Record<string, Record<string, number>> = {};
+  const motifs: LearnedMotifSegment[] = [];
+
+  let verifiedMapsCount = 0;
+  let humanVerifiedCount = 0;
+  let elementCountSum = 0;
+  let spanSum = 0;
+  let spanCount = 0;
+  let checkpointMaps = 0;
+
+  for (const m of allMaps) {
+    const theme = String(m.theme || 'Grassland');
+    themeCounts[theme] = (themeCounts[theme] || 0) + 1;
+    if (!themeMechanicAffinity[theme]) themeMechanicAffinity[theme] = {};
+
+    if (m.verified) verifiedMapsCount++;
+    if (m.verified && !m.isAiGenerated) {
+      humanVerifiedCount++;
+      elementCountSum += m.elements.length;
+      if (m.span > 100 && m.span < 6000) {
+        spanSum += m.span;
+        spanCount++;
+      }
+      if (m.elements.some((e) => e.type === 'checkpoint')) {
+        checkpointMaps++;
+      }
+    }
+
+    const sortedEls = m.elements
+      .filter((e) => e && typeof e.type === 'string')
+      .slice()
+      .sort((a, b) => Number(a.x || 0) - Number(b.x || 0));
+
+    for (let i = 0; i < sortedEls.length; i++) {
+      const t = String(sortedEls[i].type);
+      elementFreq.set(t, (elementFreq.get(t) || 0) + 1);
+      themeMechanicAffinity[theme][t] = (themeMechanicAffinity[theme][t] || 0) + 1;
+
+      if (i + 1 < sortedEls.length) {
+        const nextT = String(sortedEls[i + 1].type);
+        if (!transitionCounts.has(t)) transitionCounts.set(t, new Map());
+        const mNext = transitionCounts.get(t)!;
+        mNext.set(nextT, (mNext.get(nextT) || 0) + 1);
+      }
+    }
+
+    const mapMotifs = extractMotifsFromMap(m);
+    for (const seg of mapMotifs) {
+      motifs.push(seg);
+    }
+  }
+
+  for (const wt of storage.localWorldThemes) {
+    themeCounts[wt] = (themeCounts[wt] || 0) + 2;
+  }
+  for (const pt of storage.preferredThemes || []) {
+    themeCounts[pt] = (themeCounts[pt] || 0) + 3;
+  }
+
+  motifs.sort((a, b) => b.score - a.score);
+  const topMotifs = motifs.slice(0, 160);
+
+  const transitions: Record<string, Array<{ type: string; weight: number }>> = {};
+  for (const [fromType, nextMap] of transitionCounts.entries()) {
+    transitions[fromType] = Array.from(nextMap.entries())
+      .sort((a, b) => b[1] - a[1])
+      .slice(0, 8)
+      .map(([type, weight]) => ({ type, weight }));
+  }
+
+  const topElements = Array.from(elementFreq.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 16)
+    .map(([type, count]) => ({ type, count }));
+
+  const sampleMapTitles = allMaps
+    .filter((m) => m.verified && m.elements.length >= 10)
+    .sort((a, b) => b.likesCount * 20 + b.playCount - (a.likesCount * 20 + a.playCount))
+    .slice(0, 8)
+    .map((m) => m.title);
+
+  const stats: InHouseTrainingStats = {
+    modelName: 'cubio-inhouse-v1',
+    engineType: 'in-house',
+    trainedSources: ['maps', 'users', 'storage'],
+    totalMapsCount: allMaps.length,
+    cloudMapsCount: cloudMaps.length,
+    localStorageMapsCount: storageMaps.length,
+    verifiedMapsCount,
+    humanVerifiedCount,
+    usersAnalyzedCount: users.usersAnalyzed,
+    publicUsersCount: users.publicUsersCount,
+    totalUserClears: users.totalClears,
+    totalUserMapsCreated: users.totalMapsCreated,
+    localWorldsCount: storage.localWorldsCount,
+    localAddonsCount: storage.localAddonsCount,
+    localPluginsCount: storage.localPluginsCount + storage.installedPluginsCount,
+    storageKeysCount: storage.storageKeysCount,
+    storageBytes: storage.storageBytes,
+    motifsLearnedCount: topMotifs.length,
+    transitionsLearnedCount: Object.keys(transitions).length,
+    avgElementCount: humanVerifiedCount > 0 ? Math.round(elementCountSum / humanVerifiedCount) : 28,
+    avgSpanPx: spanCount > 0 ? Math.round(spanSum / spanCount) : 1480,
+    checkpointRatePct:
+      humanVerifiedCount > 0 ? Math.round((checkpointMaps / humanVerifiedCount) * 100) : 65,
+    themeCounts,
+    topElements,
+    sampleMapTitles,
+    preferredThemes: storage.preferredThemes || [],
+    preferredDifficulty: storage.preferredDifficulty || 'Normal',
+    updatedAt: new Date().toISOString(),
+  };
+
+  return {
+    maps: allMaps,
+    users,
+    storage,
+    motifs: topMotifs,
+    transitions,
+    themeMechanicAffinity,
+    stats,
+    fetchedAt: Date.now(),
+  };
+}
+
+export interface PromptIntent {
+  theme: string;
+  difficulty: 'Easy' | 'Normal' | 'Hard' | 'Insane';
+  gameMode: 'classic' | 'coin_hunt' | 'speed_trial' | 'hardcore' | 'low_gravity';
+  direction: 'forward' | 'backwards' | 'vertical' | 'branching';
+  length: 'short' | 'medium' | 'long';
+  wantsNoText: boolean;
+  wantsNoEnemies: boolean;
+  wantsNoSpikes: boolean;
+  wantsNoLava: boolean;
+  wantsNoWater: boolean;
+  wantsNoSaws: boolean;
+  wantsNoFalling: boolean;
+  wantsNoBlackHoles: boolean;
+  wantsNoFog: boolean;
+  wantsCheckpoint: boolean;
+  wantsUseEverything: boolean;
+  mechanics: Set<string>;
+  explicitElements: Set<string>;
+  forbiddenElements: Set<string>;
+  requestedCounts: Map<string, number>;
+  keywords: string[];
+}
+
+const ELEMENT_PHRASE_MATCHERS: Array<{ pattern: RegExp; element: string; mech?: string }> = [
+  { pattern: /\b(springs?|jump\s*pads?|trampolines?|bouncers?)\b/gi, element: 'spring', mech: 'spring' },
+  { pattern: /\b(bounce\s*walls?|wall\s*jumps?|wall\s*bounces?)\b/gi, element: 'bouncewall', mech: 'bouncewall' },
+  { pattern: /\b(boost\s*pads?|speed\s*pads?|turbo\s*pads?|dash\s*pads?)\b/gi, element: 'boostpad', mech: 'boostpad' },
+  { pattern: /\b(dash\s*rings?|air\s*rings?|boost\s*rings?)\b/gi, element: 'dashring', mech: 'dashring' },
+  { pattern: /\b(bumper\s*orbs?|pinball\s*bumpers?|bumpers?|orbs?)\b/gi, element: 'bumperorb', mech: 'bumperorb' },
+  { pattern: /\b(wind\s*fans?|fans?|gusts?|updrafts?)\b/gi, element: 'windfan', mech: 'windfan' },
+  { pattern: /\b(portals?|teleporters?|warp\s*gates?|warps?)\b/gi, element: 'portal', mech: 'portal' },
+  { pattern: /\b(gravity\s*flips?|upside\s*down|invert\s*gravity|anti[\s-]*gravity)\b/gi, element: 'gravityflip', mech: 'gravityflip' },
+  { pattern: /\b(gravity\s*pipes?|warp\s*pipes?|bend\s*pipes?|pipes?)\b/gi, element: 'gravitypipe', mech: 'gravitypipe' },
+  { pattern: /\b(trap\s*doors?|hatches?)\b/gi, element: 'trapdoor', mech: 'trapdoor' },
+  { pattern: /\b(crates?|push\s*crates?|push\s*boxes?|wooden\s*boxes?)\b/gi, element: 'crate', mech: 'crate' },
+  { pattern: /\b(fog\s*zones?|foggy|fog|dark\s*zones?|mist)\b/gi, element: 'fogzone', mech: 'fogzone' },
+  { pattern: /\b(black\s*holes?|singularities?|vortex)\b/gi, element: 'blackhole', mech: 'blackhole' },
+  { pattern: /\b(locked\s*doors?|key\s*doors?|doors?)\b/gi, element: 'lockeddoor', mech: 'key_door' },
+  { pattern: /\b(keys?|gold\s*keys?)\b/gi, element: 'key', mech: 'key_door' },
+  { pattern: /\b(switch\s*blocks?|switches?|buttons?|levers?)\b/gi, element: 'switchblock', mech: 'switch_bridge' },
+  { pattern: /\b(bridge\s*blocks?|drawbridges?|toggle\s*bridges?|bridges?)\b/gi, element: 'bridgeblock', mech: 'switch_bridge' },
+  { pattern: /\b(scale\s*blocks?|size\s*blocks?|shrink\s*blocks?|grow\s*blocks?|giant\s*blocks?|shrink|grow)\b/gi, element: 'scaleblock', mech: 'scaleblock' },
+  { pattern: /\b(invisibility\s*tokens?|invisibility|stealth\s*tokens?|cloak)\b/gi, element: 'invisibilitytoken', mech: 'invisibilitytoken' },
+  { pattern: /\b(shield\s*orbs?|shields?|armor\s*orbs?)\b/gi, element: 'shieldorb', mech: 'shieldorb' },
+  { pattern: /\b(cloud\s*pads?|clouds?|cloud\s*platforms?)\b/gi, element: 'cloudpad', mech: 'cloudpad' },
+  { pattern: /\b(moving\s*platforms?|gliders?|elevators?|moving\s*ledges?)\b/gi, element: 'movingplatform', mech: 'movingplatform' },
+  { pattern: /\b(falling\s*platforms?|drop\s*platforms?|unstable\s*platforms?)\b/gi, element: 'fallingplatform', mech: 'fallingplatform' },
+  { pattern: /\b(crumbles?|crumbling\s*blocks?|fragile\s*blocks?|breakable\s*blocks?)\b/gi, element: 'crumble', mech: 'crumble' },
+  { pattern: /\b(beat\s*blocks?|rhythm\s*blocks?|tempo\s*blocks?)\b/gi, element: 'beatblock', mech: 'beatblock' },
+  { pattern: /\b(conveyors?|conveyor\s*belts?|belts?)\b/gi, element: 'conveyor', mech: 'conveyor' },
+  { pattern: /\b(ice\s*blocks?|slippery\s*ice|ice|glacier|frost)\b/gi, element: 'ice', mech: 'ice' },
+  { pattern: /\b(slime\s*blocks?|slimes?|bouncy\s*slime)\b/gi, element: 'slime', mech: 'slime' },
+  { pattern: /\b(water|pools?|ocean|swim|swimming|underwater|lakes?)\b/gi, element: 'water', mech: 'water' },
+  { pattern: /\b(saw\s*blades?|saws?|buzzsaws?|spinning\s*blades?)\b/gi, element: 'sawblade', mech: 'sawblade' },
+  { pattern: /\b(laser\s*beams?|lasers?|beams?)\b/gi, element: 'laserbeam', mech: 'laserbeam' },
+  { pattern: /\b(lava|magma)\b/gi, element: 'lava', mech: 'lava' },
+  { pattern: /\b(spikes?|thorns?)\b/gi, element: 'spike', mech: 'spike' },
+  { pattern: /\b(star\s*coins?|secret\s*stars?)\b/gi, element: 'starcoin', mech: 'starcoin' },
+  { pattern: /\b(chests?|treasure\s*chests?|loot\s*chests?)\b/gi, element: 'chest', mech: 'chest' },
+  { pattern: /\b(coin\s*vaults?|vaults?)\b/gi, element: 'coinvault', mech: 'coinvault' },
+  { pattern: /\b(coins?|gold\s*coins?)\b/gi, element: 'coin', mech: 'coin' },
+  { pattern: /\b(bosses?|boss\s*fights?|boss\s*battles?|boss)\b/gi, element: 'boss', mech: 'boss' },
+  { pattern: /\b(dragon\s*eggs?|dragons?)\b/gi, element: 'dragonegg', mech: 'dragonegg' },
+  { pattern: /\b(turrets?|cannons?|blasters?)\b/gi, element: 'turret', mech: 'turret' },
+  { pattern: /\b(flyers?|flying\s*enemies?|bats?|drones?)\b/gi, element: 'flyer', mech: 'flyer' },
+  { pattern: /\b(hoppers?|frogs?|jumpers?)\b/gi, element: 'hopper', mech: 'hopper' },
+  { pattern: /\b(spike\s*balls?|rollers?)\b/gi, element: 'spikeball', mech: 'spikeball' },
+  { pattern: /\b(chasers?|patrols?|enemies|monsters|bad\s*guys?)\b/gi, element: 'chaser', mech: 'chaser' },
+  { pattern: /\b(spawners?|enemy\s*spawners?)\b/gi, element: 'spawner', mech: 'spawner' },
+  { pattern: /\b(triggers?|event\s*triggers?)\b/gi, element: 'trigger', mech: 'trigger' },
+  { pattern: /\b(checkpoints?|save\s*flags?)\b/gi, element: 'checkpoint', mech: 'checkpoint' },
+  { pattern: /\b(glass\s*blocks?|glass)\b/gi, element: 'glassblock', mech: 'glassblock' },
+  { pattern: /\b(metal\s*blocks?|steel|iron)\b/gi, element: 'metal', mech: 'metal' },
+  { pattern: /\b(brick\s*blocks?|bricks?)\b/gi, element: 'brick', mech: 'brick' },
+  { pattern: /\b(wood\s*blocks?|wood|timber|planks?)\b/gi, element: 'wood', mech: 'wood' },
+  { pattern: /\b(stone\s*blocks?|stone|cobble)\b/gi, element: 'stone', mech: 'stone' },
+  { pattern: /\b(girders?|steel\s*beams?|i[\s-]*beams?)\b/gi, element: 'girder', mech: 'girder' },
+  { pattern: /\b(scaffolds?|scaffolding)\b/gi, element: 'scaffold', mech: 'scaffold' },
+  { pattern: /\b(pillars?|columns?|ruins?)\b/gi, element: 'pillar', mech: 'pillar' },
+  { pattern: /\b(particle\s*emitters?|emitters?|sparks?|embers?)\b/gi, element: 'particleemitter', mech: 'particleemitter' },
+  { pattern: /\b(pine\s*trees?|pines?|evergreens?)\b/gi, element: 'pinetree', mech: 'pinetree' },
+  { pattern: /\b(trees?|oak\s*trees?)\b/gi, element: 'tree', mech: 'tree' },
+  { pattern: /\b(bushes?|shrubs?)\b/gi, element: 'bush', mech: 'bush' },
+  { pattern: /\b(flowers?|wildflowers?)\b/gi, element: 'flower', mech: 'flower' },
+  { pattern: /\b(rocks?|boulders?)\b/gi, element: 'rock', mech: 'rock' },
+  { pattern: /\b(lanterns?|street\s*lamps?|lamps?)\b/gi, element: 'lantern', mech: 'lantern' },
+  { pattern: /\b(fences?|wooden\s*fences?)\b/gi, element: 'fence', mech: 'fence' },
+  { pattern: /\b(signposts?|signs?)\b/gi, element: 'signpost', mech: 'signpost' },
+  { pattern: /\b(arrows?|direction\s*arrows?)\b/gi, element: 'arrow', mech: 'arrow' },
+  { pattern: /\b(text\s*labels?|texts?)\b/gi, element: 'text', mech: 'text' },
+  { pattern: /\b(jack[\s-]*o[\s-]*lanterns?)\b/gi, element: 'jackolantern', mech: 'jackolantern' },
+  { pattern: /\b(pumpkins?)\b/gi, element: 'pumpkin', mech: 'pumpkin' },
+  { pattern: /\b(snowmen|snowman)\b/gi, element: 'snowman', mech: 'snowman' },
+  { pattern: /\b(presents?|gifts?)\b/gi, element: 'present', mech: 'present' },
+  { pattern: /\b(christmas\s*trees?|xmas\s*trees?)\b/gi, element: 'christmastree', mech: 'christmastree' },
+  { pattern: /\b(candy\s*canes?)\b/gi, element: 'candycane', mech: 'candycane' },
+  { pattern: /\b(turkeys?)\b/gi, element: 'turkey', mech: 'turkey' },
+  { pattern: /\b(cornucopias?)\b/gi, element: 'cornucopia', mech: 'cornucopia' },
+  { pattern: /\b(pumpkin\s*pies?|pies?)\b/gi, element: 'pumpkinpie', mech: 'pumpkinpie' },
+  { pattern: /\b(hay\s*bales?|hay)\b/gi, element: 'haybale', mech: 'haybale' },
+];
+
+export function analyzePromptIntent(
+  prompt: string,
+  requestedTheme: string,
+  requestedDifficulty: string,
+  requestedGameMode: string,
+  model: TrainedCorpusModel
+): PromptIntent {
+  const cleanPrompt = stripEmojisLocal(prompt);
+  const lower = cleanPrompt.toLowerCase();
+  const keywords = lower.split(/[^a-z0-9]+/).filter((w) => w.length >= 2);
+
+  let theme = 'Grassland';
+  if (requestedTheme && requestedTheme !== 'Auto' && requestedTheme !== 'Custom') {
+    theme = requestedTheme;
+  } else if (/\b(volcano|lava|magma|fire|inferno|ember)\b/.test(lower)) {
+    theme = 'Volcano';
+  } else if (/\b(cyber|neon|tech|robot|laser|factory|city|matrix|synth|futur)\b/.test(lower)) {
+    theme = 'Cyber';
+  } else if (/\b(cosmic|space|galaxy|star|moon|planet|astro|void|orbit|black\s*hole)\b/.test(lower)) {
+    theme = 'Cosmic';
+  } else if (/\b(underground|cave|cavern|dungeon|mine|crypt|deep|tunnel)\b/.test(lower)) {
+    theme = 'Underground';
+  } else if (/\b(halloween|spooky|ghost|pumpkin|haunted|witch|scary)\b/.test(lower)) {
+    theme = 'Halloween';
+  } else if (/\b(christmas|xmas|snow|winter|santa|holiday|candycane|arctic)\b/.test(lower)) {
+    theme = 'Christmas';
+  } else if (/\b(thanksgiving|autumn|fall|harvest|turkey|hay)\b/.test(lower)) {
+    theme = 'Thanksgiving';
+  } else if (/\b(paper|paperwhite|sketch|notebook)\b/.test(lower)) {
+    theme = 'Paper';
+  } else if (/\b(retro|8bit|pixel|arcade|classic)\b/.test(lower)) {
+    theme = 'Retro';
+  } else if (/\b(new world|crystal|skyline)\b/.test(lower)) {
+    theme = 'New World';
+  } else if ((model.storage.preferredThemes || []).length > 0) {
+    theme = model.storage.preferredThemes![0];
+  } else {
+    const rankedThemes = Object.entries(model.stats.themeCounts).sort((a, b) => b[1] - a[1]);
+    if (rankedThemes.length > 0) theme = rankedThemes[0][0];
+  }
+
+  let difficulty: PromptIntent['difficulty'] = 'Normal';
+  if (['Easy', 'Normal', 'Hard', 'Insane'].includes(requestedDifficulty)) {
+    difficulty = requestedDifficulty as PromptIntent['difficulty'];
+  } else if (/\b(insane|extreme|kaizo|impossible|brutal|nightmare)\b/.test(lower)) {
+    difficulty = 'Insane';
+  } else if (/\b(hard|tough|challenge|tricky|expert|difficult)\b/.test(lower)) {
+    difficulty = 'Hard';
+  } else if (/\b(easy|chill|relax|beginner|casual|simple|gentle)\b/.test(lower)) {
+    difficulty = 'Easy';
+  } else if (
+    ['Easy', 'Normal', 'Hard', 'Insane'].includes(model.storage.preferredDifficulty || '')
+  ) {
+    difficulty = model.storage.preferredDifficulty as PromptIntent['difficulty'];
+  }
+
+  let gameMode: PromptIntent['gameMode'] = 'classic';
+  if (
+    ['classic', 'coin_hunt', 'speed_trial', 'hardcore', 'low_gravity'].includes(requestedGameMode)
+  ) {
+    gameMode = requestedGameMode as PromptIntent['gameMode'];
+  } else if (/\b(coin\s*hunt|vault|collect\s*all|all\s*coins|treasure\s*hunt)\b/.test(lower)) {
+    gameMode = 'coin_hunt';
+  } else if (/\b(speed\s*trial|speedrun|timed|countdown|time\s*attack)\b/.test(lower)) {
+    gameMode = 'speed_trial';
+  } else if (/\b(hardcore|one\s*life|permadeath)\b/.test(lower)) {
+    gameMode = 'hardcore';
+  } else if (/\b(low\s*gravity|moon\s*gravity|floaty|zero\s*g)\b/.test(lower)) {
+    gameMode = 'low_gravity';
+  }
+
+  let direction: PromptIntent['direction'] = 'forward';
+  if (/\b(backward|backwards|right to left|right-to-left|reverse)\b/.test(lower)) {
+    direction = 'backwards';
+  } else if (/\b(vertical|tower|climb|skyward|ascend|shaft|tall)\b/.test(lower)) {
+    direction = 'vertical';
+  } else if (/\b(branch|branching|split|secret|hub|maze|alternate|multi[\s-]*path)\b/.test(lower)) {
+    direction = 'branching';
+  }
+
+  const wantsUseEverything =
+    /\b(use\s+everything|all\s+the\s+things|every\s+element|every\s+block|every\s+item|everything\s+in\s+(?:the\s+)?game|all\s+elements|all\s+mechanics|all\s+blocks|all\s+items|mega\s+showcase)\b/.test(
+      lower
+    );
+
+  let length: PromptIntent['length'] = 'medium';
+  if (/\b(tiny|short|mini|quick|compact|small)\b/.test(lower) && !wantsUseEverything) {
+    length = 'short';
+  } else if (/\b(long|huge|giant|epic|mega|massive|marathon|big)\b/.test(lower) || wantsUseEverything) {
+    length = 'long';
+  } else if (model.storage.preferredLength === 'short' || model.storage.preferredLength === 'long') {
+    length = model.storage.preferredLength;
+  }
+
+  // Segment clauses on negation triggers so negative phrasing doesn't register positive elements
+  const negativeMatches: string[] = [];
+  const negativePhraseRe = /\b(?:no|without|zero|avoid|skip|remove|delete|never\s+use|don'?t\s+use|do\s+not\s+use)\s+([^.,;!?]+)/gi;
+  let negM: RegExpExecArray | null;
+  let positiveOnlyText = lower;
+  while ((negM = negativePhraseRe.exec(lower)) !== null) {
+    negativeMatches.push(negM[1]);
+    positiveOnlyText = positiveOnlyText.replace(negM[0], ' ');
+  }
+
+  const forbiddenElements = new Set<string>();
+  const negativeCorpus = negativeMatches.join(' , ');
+
+  const wantsNoText = /\b(text|texts|signs?|signposts?|labels?|words?)\b/.test(negativeCorpus);
+  const wantsNoEnemies = /\b(enemies|enemy|monsters?|bad\s*guys?|bosses?|mobs?)\b/.test(negativeCorpus) || /\bpeaceful\b/.test(lower);
+  const wantsNoSpikes = /\b(spikes?|thorns?)\b/.test(negativeCorpus);
+  const wantsNoLava = /\b(lava|magma|fire)\b/.test(negativeCorpus);
+  const wantsNoWater = /\b(water|pools?|swim|ocean)\b/.test(negativeCorpus);
+  const wantsNoSaws = /\b(saws?|sawblades?|blades?)\b/.test(negativeCorpus);
+  const wantsNoFalling = /\b(falling\s*platforms?|crumble|fragile)\b/.test(negativeCorpus);
+  const wantsNoBlackHoles = /\b(black\s*holes?|vortex)\b/.test(negativeCorpus);
+  const wantsNoFog = /\b(fog|fog\s*zones?|darkness|mist)\b/.test(negativeCorpus);
+  const wantsNoCheckpoints = /\b(checkpoints?|save\s*flags?)\b/.test(negativeCorpus);
+
+  if (wantsNoText) {
+    forbiddenElements.add('text');
+    forbiddenElements.add('signpost');
+  }
+  if (wantsNoEnemies) {
+    ENEMY_TYPES_SET.forEach((e) => forbiddenElements.add(e));
+  }
+  if (/\bboss(es)?\b/.test(negativeCorpus)) forbiddenElements.add('boss');
+  if (wantsNoSpikes) forbiddenElements.add('spike');
+  if (wantsNoLava) forbiddenElements.add('lava');
+  if (wantsNoWater) forbiddenElements.add('water');
+  if (wantsNoSaws) forbiddenElements.add('sawblade');
+  if (wantsNoFalling) {
+    forbiddenElements.add('fallingplatform');
+    forbiddenElements.add('crumble');
+  }
+  if (wantsNoBlackHoles) forbiddenElements.add('blackhole');
+  if (wantsNoFog) forbiddenElements.add('fogzone');
+
+  for (const matcher of ELEMENT_PHRASE_MATCHERS) {
+    matcher.pattern.lastIndex = 0;
+    if (matcher.pattern.test(negativeCorpus)) {
+      forbiddenElements.add(matcher.element);
+    }
+  }
+
+  const mechanics = new Set<string>();
+  const explicitElements = new Set<string>();
+  const requestedCounts = new Map<string, number>();
+
+  for (const matcher of ELEMENT_PHRASE_MATCHERS) {
+    matcher.pattern.lastIndex = 0;
+    if (matcher.pattern.test(positiveOnlyText)) {
+      if (!forbiddenElements.has(matcher.element)) {
+        explicitElements.add(matcher.element);
+        if (matcher.mech) mechanics.add(matcher.mech);
+      }
+    }
+  }
+
+  // Extract explicit numeric counts like "5 springs", "three portals", "4 chests"
+  const wordNumbers: Record<string, number> = {
+    one: 1,
+    two: 2,
+    three: 3,
+    four: 4,
+    five: 5,
+    six: 6,
+    seven: 7,
+    eight: 8,
+    ten: 10,
+  };
+  const countRegex = /\b(\d+|one|two|three|four|five|six|seven|eight|ten)\s+([a-z]+(?:\s+[a-z]+)?)/gi;
+  let cm: RegExpExecArray | null;
+  while ((cm = countRegex.exec(positiveOnlyText)) !== null) {
+    const rawNum = cm[1].toLowerCase();
+    const numVal = /^\d+$/.test(rawNum) ? parseInt(rawNum, 10) : wordNumbers[rawNum] || 0;
+    if (numVal < 1 || numVal > 24) continue;
+    const phrase = cm[2];
+    for (const matcher of ELEMENT_PHRASE_MATCHERS) {
+      matcher.pattern.lastIndex = 0;
+      if (matcher.pattern.test(phrase) && !forbiddenElements.has(matcher.element)) {
+        explicitElements.add(matcher.element);
+        if (matcher.mech) mechanics.add(matcher.mech);
+        const prev = requestedCounts.get(matcher.element) || 0;
+        requestedCounts.set(matcher.element, Math.max(prev, Math.min(numVal, 16)));
+      }
+    }
+  }
+
+  // Enrich pairs so puzzles always work together cleanly
+  if (explicitElements.has('key') || explicitElements.has('lockeddoor')) {
+    if (!forbiddenElements.has('key') && !forbiddenElements.has('lockeddoor')) {
+      explicitElements.add('key');
+      explicitElements.add('lockeddoor');
+      mechanics.add('key_door');
+    }
+  }
+  if (explicitElements.has('switchblock') || explicitElements.has('bridgeblock')) {
+    if (!forbiddenElements.has('switchblock') && !forbiddenElements.has('bridgeblock')) {
+      explicitElements.add('switchblock');
+      explicitElements.add('bridgeblock');
+      mechanics.add('switch_bridge');
+    }
+  }
+
+  // If user asked for "all the things" / "use everything", mark EVERY standard + seasonal element (except forbidden)!
+  if (wantsUseEverything) {
+    for (const el of [
+      ...ALL_STANDARD_ELEMENTS,
+      ...HALLOWEEN_SEASONAL_ELEMENTS,
+      ...CHRISTMAS_SEASONAL_ELEMENTS,
+      ...THANKSGIVING_SEASONAL_ELEMENTS,
+    ]) {
+      if (el === 'spawn' || el === 'flag' || el === 'coinvault') continue;
+      if (!forbiddenElements.has(el)) {
+        explicitElements.add(el);
+        mechanics.add(el);
+      }
+    }
+    if (!forbiddenElements.has('switchblock') && !forbiddenElements.has('bridgeblock')) {
+      mechanics.add('switch_bridge');
+    }
+    if (!forbiddenElements.has('key') && !forbiddenElements.has('lockeddoor')) {
+      mechanics.add('key_door');
+    }
+  }
+
+  // Subtle theme enrichments when user didn't contradict them
+  if (theme === 'Volcano' && !wantsNoLava) mechanics.add('lava');
+  if (theme === 'Cyber') {
+    if (!forbiddenElements.has('conveyor')) mechanics.add('conveyor');
+    if (!wantsNoEnemies && !forbiddenElements.has('laserbeam')) mechanics.add('laserbeam');
+  }
+  if (theme === 'Cosmic') {
+    if (!forbiddenElements.has('bumperorb')) mechanics.add('bumperorb');
+    if (!forbiddenElements.has('starcoin')) mechanics.add('starcoin');
+  }
+  if (theme === 'Underground') {
+    if (!forbiddenElements.has('crate')) mechanics.add('crate');
+    if (!wantsNoFog) mechanics.add('fogzone');
+  }
+
+  const wantsCheckpoint = gameMode !== 'hardcore' && !wantsNoCheckpoints;
+
+  return {
+    theme,
+    difficulty,
+    gameMode,
+    direction,
+    length,
+    wantsNoText,
+    wantsNoEnemies,
+    wantsNoSpikes,
+    wantsNoLava,
+    wantsNoWater,
+    wantsNoSaws,
+    wantsNoFalling,
+    wantsNoBlackHoles,
+    wantsNoFog,
+    wantsCheckpoint,
+    wantsUseEverything,
+    mechanics,
+    explicitElements,
+    forbiddenElements,
+    requestedCounts,
+    keywords,
+  };
+}
+
+export function buildProceduralCustomTheme(prompt: string, themeNameHint?: string) {
+  const lower = `${prompt} ${themeNameHint || ''}`.toLowerCase();
+  let palette: {
+    name: string;
+    description: string;
+    skyTop: string;
+    skyMid: string;
+    skyBottom: string;
+    groundColor: string;
+    grassTopColor: string;
+    grassHighlight: string;
+    platformColor: string;
+    platformHighlight: string;
+    accentColor: string;
+    celestialType: 'sun' | 'moon' | 'ringed_planet' | 'star' | 'aurora' | 'none';
+    celestialColor: string;
+    silhouetteType: 'hills' | 'mountains' | 'spires' | 'city' | 'dunes' | 'none';
+    silhouetteColor: string;
+    particleType: 'snow' | 'embers' | 'stars' | 'spores' | 'rain' | 'none';
+    particleColor: string;
+  } = {
+    name: themeNameHint || 'Prism Horizon',
+    description: 'Custom atmosphere synthesized by Cubio.ai in-house engine.',
+    skyTop: '#0f172a',
+    skyMid: '#1e1b4b',
+    skyBottom: '#312e81',
+    groundColor: '#1e293b',
+    grassTopColor: '#38bdf8',
+    grassHighlight: '#7dd3fc',
+    platformColor: '#3730a3',
+    platformHighlight: '#818cf8',
+    accentColor: '#38bdf8',
+    celestialType: 'moon',
+    celestialColor: '#fef08a',
+    silhouetteType: 'mountains',
+    silhouetteColor: '#0f172a',
+    particleType: 'stars',
+    particleColor: '#bae6fd',
+  };
+
+  if (/\b(sakura|cherry|blossom|pink|candy|pastel)\b/.test(lower)) {
+    palette = {
+      name: themeNameHint || 'Sakura Dusk',
+      description: 'Warm twilight cherry blossom skyline.',
+      skyTop: '#3b0764',
+      skyMid: '#9d174d',
+      skyBottom: '#fbcfe8',
+      groundColor: '#4c1d95',
+      grassTopColor: '#f472b6',
+      grassHighlight: '#fbcfe8',
+      platformColor: '#831843',
+      platformHighlight: '#f9a8d4',
+      accentColor: '#f472b6',
+      celestialType: 'moon',
+      celestialColor: '#fdf2f8',
+      silhouetteType: 'hills',
+      silhouetteColor: '#500724',
+      particleType: 'spores',
+      particleColor: '#fbcfe8',
+    };
+  } else if (/\b(ocean|deep|aqua|reef|water|sea|coral)\b/.test(lower)) {
+    palette = {
+      name: themeNameHint || 'Abyssal Reef',
+      description: 'Bioluminescent deep sea cavern.',
+      skyTop: '#042f2e',
+      skyMid: '#0f766e',
+      skyBottom: '#155e75',
+      groundColor: '#134e4a',
+      grassTopColor: '#2dd4bf',
+      grassHighlight: '#99f6e4',
+      platformColor: '#0e7490',
+      platformHighlight: '#67e8f9',
+      accentColor: '#22d3ee',
+      celestialType: 'aurora',
+      celestialColor: '#5eead4',
+      silhouetteType: 'spires',
+      silhouetteColor: '#042f2e',
+      particleType: 'spores',
+      particleColor: '#a5f3fc',
+    };
+  } else if (/\b(neon|cyber|synth|arcade|retro|grid|laser)\b/.test(lower)) {
+    palette = {
+      name: themeNameHint || 'Neon Grid',
+      description: 'Electric cyber skyline.',
+      skyTop: '#09090b',
+      skyMid: '#1e1b4b',
+      skyBottom: '#4c1d95',
+      groundColor: '#18181b',
+      grassTopColor: '#06b6d4',
+      grassHighlight: '#67e8f9',
+      platformColor: '#312e81',
+      platformHighlight: '#c084fc',
+      accentColor: '#22d3ee',
+      celestialType: 'ringed_planet',
+      celestialColor: '#f472b6',
+      silhouetteType: 'city',
+      silhouetteColor: '#09090b',
+      particleType: 'stars',
+      particleColor: '#67e8f9',
+    };
+  } else if (/\b(toxic|slime|acid|swamp|poison|emerald|jade)\b/.test(lower)) {
+    palette = {
+      name: themeNameHint || 'Toxic Cavern',
+      description: 'Glowing emerald underground depths.',
+      skyTop: '#052e16',
+      skyMid: '#14532d',
+      skyBottom: '#166534',
+      groundColor: '#1c1917',
+      grassTopColor: '#4ade80',
+      grassHighlight: '#bbf7d0',
+      platformColor: '#15803d',
+      platformHighlight: '#86efac',
+      accentColor: '#4ade80',
+      celestialType: 'aurora',
+      celestialColor: '#86efac',
+      silhouetteType: 'spires',
+      silhouetteColor: '#052e16',
+      particleType: 'spores',
+      particleColor: '#bef264',
+    };
+  } else if (/\b(sunset|golden|desert|sand|dune|amber|canyon)\b/.test(lower)) {
+    palette = {
+      name: themeNameHint || 'Golden Dunes',
+      description: 'Sunlit canyon and desert ridge.',
+      skyTop: '#7c2d12',
+      skyMid: '#ea580c',
+      skyBottom: '#fde047',
+      groundColor: '#78350f',
+      grassTopColor: '#f59e0b',
+      grassHighlight: '#fde68a',
+      platformColor: '#92400e',
+      platformHighlight: '#fbbf24',
+      accentColor: '#fbbf24',
+      celestialType: 'sun',
+      celestialColor: '#fef08a',
+      silhouetteType: 'dunes',
+      silhouetteColor: '#451a03',
+      particleType: 'embers',
+      particleColor: '#fde68a',
+    };
+  } else if (/\b(storm|thunder|rain|cloud|sky|heaven|wind)\b/.test(lower)) {
+    palette = {
+      name: themeNameHint || 'Storm Citadel',
+      description: 'High altitude storm clouds with crackling skyline.',
+      skyTop: '#0f172a',
+      skyMid: '#1e293b',
+      skyBottom: '#475569',
+      groundColor: '#334155',
+      grassTopColor: '#7dd3fc',
+      grassHighlight: '#e0f2fe',
+      platformColor: '#475569',
+      platformHighlight: '#93c5fd',
+      accentColor: '#38bdf8',
+      celestialType: 'aurora',
+      celestialColor: '#bae6fd',
+      silhouetteType: 'mountains',
+      silhouetteColor: '#0f172a',
+      particleType: 'rain',
+      particleColor: '#7dd3fc',
+    };
+  }
+
+  return {
+    customTheme: {
+      id: `theme_ih_${Date.now()}`,
+      ...palette,
+    },
+    customColors: [
+      { id: `col_ih_${Date.now()}_1`, name: `${palette.name} Primary`, hex: palette.accentColor },
+      { id: `col_ih_${Date.now()}_2`, name: `${palette.name} Glow`, hex: palette.grassHighlight },
+    ],
+  };
+}
+
+export function buildProceduralCustomObjects(prompt: string, theme: string, rng: () => number) {
+  const lower = prompt.toLowerCase();
+  const stamp = Date.now();
+  const accent =
+    theme === 'Volcano'
+      ? '#f97316'
+      : theme === 'Cyber'
+      ? '#22d3ee'
+      : theme === 'Cosmic'
+      ? '#a855f7'
+      : theme === 'Christmas'
+      ? '#38bdf8'
+      : theme === 'Halloween'
+      ? '#f59e0b'
+      : '#34d399';
+
+  const objects: Array<Record<string, any>> = [];
+  const wantsEnemy = /\b(bad guy|bad guys|enemy|enemies|boss|monster|minion|guard|bot|slime|drone|guardian)\b/.test(
+    lower
+  );
+
+  const enemyName =
+    theme === 'Cyber'
+      ? 'Cyber Drone'
+      : theme === 'Volcano'
+      ? 'Magma Imp'
+      : theme === 'Cosmic'
+      ? 'Void Stalker'
+      : 'Shadow Sentinel';
+
+  objects.push({
+    id: 'ai_obj_1',
+    name: enemyName,
+    desc: wantsEnemy ? 'Stompable patrol guard coded by Cubio.ai' : 'Coded patrolling guardian',
+    behavior: 'hazard',
+    width: 36,
+    height: 36,
+    svgCode: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><defs><linearGradient id="g1_${stamp}" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stop-color="${accent}"/><stop offset="100%" stop-color="#1e1b4b"/></linearGradient></defs><polygon points="14,22 22,6 30,20" fill="${accent}"/><polygon points="50,22 42,6 34,20" fill="${accent}"/><rect x="10" y="16" width="44" height="38" rx="14" fill="url(#g1_${stamp})" stroke="#ffffff" stroke-width="2.5"/><circle cx="24" cy="34" r="5" fill="#fef08a"/><circle cx="40" cy="34" r="5" fill="#fef08a"/><circle cx="24" cy="34" r="2" fill="#0f172a"/><circle cx="40" cy="34" r="2" fill="#0f172a"/><path d="M22 45 L32 41 L42 45" stroke="#ffffff" stroke-width="2.5" fill="none" stroke-linecap="round"/></svg>`,
+    blocks: [
+      {
+        type: 'on_tick',
+        children: [
+          { type: 'oscillate_item', axis: 'horizontal', range: 96, speed: 2.2 },
+          {
+            type: 'if_then_else',
+            condition: 'player_falling',
+            children: [{ type: 'spawn_particles', color: accent, amount: 10 }],
+            elseChildren: [],
+          },
+        ],
+      },
+    ],
+    useCustomCode: true,
+    code: [
+      'function onTick(api) {',
+      '  if (!api.isVisible()) return;',
+      "  api.oscillate('horizontal', 96, 2.2);",
+      '  if (api.touchingPlayer()) {',
+      '    if (api.stompCheck()) {',
+      '      api.bouncePlayer(-13);',
+      "      api.spawnParticles('#fef08a', 14);",
+      "      api.playSound('coin');",
+      '      api.hideItem();',
+      '    } else {',
+      '      api.hurtPlayer();',
+      '    }',
+      '  }',
+      '}',
+    ].join('\n'),
+  });
+
+  objects.push({
+    id: 'ai_obj_2',
+    name: 'Pulse Geyser',
+    desc: 'High-energy launcher pad coded by Cubio.ai',
+    behavior: 'spring',
+    width: 36,
+    height: 32,
+    svgCode: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><rect x="8" y="42" width="48" height="14" rx="6" fill="#334155" stroke="#ffffff" stroke-width="2"/><ellipse cx="32" cy="34" rx="22" ry="12" fill="${accent}" stroke="#e0f2fe" stroke-width="2.5"/><path d="M22 24 L32 10 L42 24" fill="#fef08a" stroke="#ffffff" stroke-width="2"/></svg>`,
+    blocks: [
+      {
+        type: 'on_touch',
+        children: [
+          { type: 'launch_player', vx: 0, vy: -17 },
+          { type: 'spawn_particles', color: accent, amount: 14 },
+          { type: 'play_sound', soundName: 'spring' },
+        ],
+      },
+    ],
+  });
+
+  objects.push({
+    id: 'ai_obj_3',
+    name: 'Prism Shard',
+    desc: 'Collectible energy crystal coded by Cubio.ai',
+    behavior: 'coin',
+    width: 28,
+    height: 28,
+    svgCode: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><polygon points="32,4 54,28 32,60 10,28" fill="#facc15" stroke="#ffffff" stroke-width="3"/><polygon points="32,12 44,28 32,48 20,28" fill="#fef08a"/></svg>`,
+  });
+
+  if (rng() > 0.2) {
+    objects.push({
+      id: 'ai_obj_4',
+      name: 'Rune Pillar',
+      desc: 'Decorative glowing monument',
+      behavior: 'decor',
+      width: 40,
+      height: 64,
+      svgCode: `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64"><rect x="16" y="8" width="32" height="50" rx="4" fill="#1e293b" stroke="${accent}" stroke-width="2.5"/><circle cx="32" cy="26" r="7" fill="${accent}"/><rect x="26" y="40" width="12" height="10" rx="2" fill="#94a3b8"/></svg>`,
+    });
+  }
+
+  return objects;
+}
+
+function buildTitleFromPrompt(
+  prompt: string,
+  intent: PromptIntent,
+  model: TrainedCorpusModel
+): string {
+  const words = stripEmojisLocal(prompt)
+    .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter(
+      (w) =>
+        w.length >= 3 &&
+        ![
+          'make',
+          'create',
+          'build',
+          'level',
+          'map',
+          'with',
+          'that',
+          'this',
+          'from',
+          'into',
+          'want',
+          'please',
+          'game',
+          'cubio',
+          'uses',
+          'using',
+          'use',
+        ].includes(w.toLowerCase())
+    );
+
+  const picked = words
+    .slice(0, 3)
+    .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase());
+
+  let candidate = intent.wantsUseEverything
+    ? `${intent.theme} Grand Gauntlet`
+    : picked.length >= 2
+    ? picked.join(' ')
+    : `${intent.theme} ${picked[0] || 'Course'}`;
+
+  if (intent.direction === 'backwards' && !/reverse|back/i.test(candidate)) {
+    candidate = `Reverse ${candidate}`;
+  } else if (intent.direction === 'vertical' && !/tower|climb|sky/i.test(candidate)) {
+    candidate = `${candidate} Tower`;
+  }
+  const safe = censorMapTitleForDisplay(candidate.slice(0, 48), `${intent.theme} Course`);
+  if (model.stats.sampleMapTitles.some((t) => t.toLowerCase() === safe.toLowerCase())) {
+    return `${safe} II`.slice(0, 48);
+  }
+  return safe;
+}
+
+export function getSolidTypeForTheme(
+  theme: string,
+  intent: PromptIntent
+): { groundType: string; topType: string; platformType: string } {
+  if (intent.explicitElements.has('ice') && !intent.forbiddenElements.has('ice')) {
+    return { groundType: 'ice', topType: 'ice', platformType: 'platform' };
+  }
+  if (intent.explicitElements.has('slime') && !intent.forbiddenElements.has('slime')) {
+    return { groundType: 'slime', topType: 'slime', platformType: 'platform' };
+  }
+  switch (theme) {
+    case 'Cyber':
+      return { groundType: 'metal', topType: 'metal', platformType: 'scaffold' };
+    case 'Volcano':
+      return { groundType: 'stone', topType: 'stone', platformType: 'girder' };
+    case 'Underground':
+      return { groundType: 'brick', topType: 'stone', platformType: 'wood' };
+    case 'Cosmic':
+      return { groundType: 'glassblock', topType: 'metal', platformType: 'platform' };
+    case 'Christmas':
+      return { groundType: 'ice', topType: 'grass', platformType: 'platform' };
+    case 'Thanksgiving':
+      return { groundType: 'wood', topType: 'grass', platformType: 'platform' };
+    case 'Paper':
+      return { groundType: 'brick', topType: 'wood', platformType: 'platform' };
+    case 'Retro':
+      return { groundType: 'brick', topType: 'brick', platformType: 'girder' };
+    default:
+      return { groundType: 'ground', topType: 'grass', platformType: 'platform' };
+  }
+}
+
+function defaultDimsForType(elType: string): { width: number; height: number } {
+  switch (elType) {
+    case 'spawn':
+    case 'spring':
+    case 'spikeball':
+    case 'starcoin':
+    case 'switchblock':
+    case 'scaleblock':
+    case 'spike':
+    case 'crate':
+    case 'particleemitter':
+    case 'dragonegg':
+    case 'spawner':
+    case 'trigger':
+      return { width: 32, height: 32 };
+    case 'coin':
+    case 'pumpkin':
+      return { width: 24, height: 24 };
+    case 'key':
+    case 'present':
+    case 'pumpkinpie':
+    case 'jackolantern':
+      return { width: 26, height: 26 };
+    case 'invisibilitytoken':
+    case 'shieldorb':
+      return { width: 28, height: 28 };
+    case 'bumperorb':
+    case 'dashring':
+    case 'haybale':
+      return { width: 36, height: 36 };
+    case 'gravityflip':
+      return { width: 36, height: 36 };
+    case 'chaser':
+    case 'hopper':
+      return { width: 30, height: 30 };
+    case 'flyer':
+      return { width: 34, height: 26 };
+    case 'turret':
+      return { width: 32, height: 34 };
+    case 'boss':
+      return { width: 56, height: 56 };
+    case 'checkpoint':
+      return { width: 32, height: 60 };
+    case 'flag':
+      return { width: 40, height: 80 };
+    case 'coinvault':
+      return { width: 48, height: 64 };
+    case 'portal':
+      return { width: 36, height: 56 };
+    case 'lockeddoor':
+      return { width: 36, height: 64 };
+    case 'chest':
+      return { width: 36, height: 32 };
+    case 'windfan':
+      return { width: 40, height: 40 };
+    case 'sawblade':
+      return { width: 44, height: 44 };
+    case 'blackhole':
+      return { width: 48, height: 48 };
+    case 'laserbeam':
+      return { width: 24, height: 112 };
+    case 'boostpad':
+      return { width: 80, height: 18 };
+    case 'bouncewall':
+      return { width: 32, height: 96 };
+    case 'trapdoor':
+      return { width: 80, height: 18 };
+    case 'gravitypipe':
+      return { width: 128, height: 28 };
+    case 'platform':
+    case 'movingplatform':
+    case 'fallingplatform':
+    case 'cloudpad':
+    case 'bridgeblock':
+    case 'conveyor':
+      return { width: 128, height: 24 };
+    case 'crumble':
+    case 'beatblock':
+      return { width: 80, height: 32 };
+    case 'water':
+      return { width: 192, height: 96 };
+    case 'lava':
+      return { width: 192, height: 64 };
+    case 'fogzone':
+      return { width: 288, height: 224 };
+    case 'tree':
+      return { width: 80, height: 112 };
+    case 'pinetree':
+      return { width: 64, height: 112 };
+    case 'bush':
+      return { width: 64, height: 36 };
+    case 'flower':
+      return { width: 36, height: 32 };
+    case 'rock':
+      return { width: 48, height: 34 };
+    case 'lantern':
+      return { width: 32, height: 72 };
+    case 'fence':
+      return { width: 80, height: 36 };
+    case 'signpost':
+      return { width: 40, height: 48 };
+    case 'pillar':
+      return { width: 36, height: 128 };
+    case 'arrow':
+      return { width: 48, height: 48 };
+    case 'text':
+      return { width: 144, height: 40 };
+    case 'snowman':
+      return { width: 32, height: 48 };
+    case 'christmastree':
+      return { width: 40, height: 56 };
+    case 'candycane':
+      return { width: 24, height: 36 };
+    case 'turkey':
+      return { width: 36, height: 38 };
+    case 'cornucopia':
+      return { width: 40, height: 34 };
+    case 'girder':
+      return { width: 128, height: 24 };
+    case 'scaffold':
+      return { width: 128, height: 48 };
+    default:
+      return { width: 128, height: 96 };
+  }
+}
+
+function buildElementPropsForType(
+  elType: string,
+  intent: PromptIntent,
+  indexSeed: number
+): Record<string, any> {
+  const dir = intent.direction === 'backwards' ? 'left' : 'right';
+  switch (elType) {
+    case 'spike':
+      return { spikeDir: 'up' };
+    case 'movingplatform':
+      return { moving: true, moveAxis: indexSeed % 2 === 1 ? 'vertical' : 'horizontal', moveRange: 96, moveSpeed: 2.2 };
+    case 'fallingplatform':
+      return { fallDelayMs: 260, respawnDelayMs: 3000 };
+    case 'crumble':
+      return { fallDelayMs: 420, respawnDelayMs: 3000 };
+    case 'sawblade':
+      return { moveAxis: 'horizontal', moveRange: 112, moveSpeed: 2.4 };
+    case 'boostpad':
+      return { boostDir: dir };
+    case 'conveyor':
+      return { boostDir: dir };
+    case 'beatblock':
+      return { beatColor: indexSeed % 2 === 0 ? 'red' : 'blue' };
+    case 'windfan':
+      return { windDir: 'up', windRange: 240, windStrength: 4.5 };
+    case 'switchblock':
+      return { switchColor: 'red' };
+    case 'bridgeblock':
+      return { switchColor: 'red', bridgeDefaultOpen: false };
+    case 'scaleblock':
+      return { scaleMode: indexSeed % 2 === 0 ? 'grow' : 'shrink' };
+    case 'invisibilitytoken':
+      return { invisDurationSec: 6 };
+    case 'portal':
+      return { portalChannel: 'A' };
+    case 'gravityflip':
+      return { flipDirection: 'toggle' };
+    case 'gravitypipe':
+      return { pipeEnemyLimit: 3, pipeCollapseMs: 1300, respawnDelayMs: 3500 };
+    case 'trapdoor':
+      return { trapDelayMs: 220, trapRecloseMs: 2000 };
+    case 'crate':
+      return { crateRespawn: true, crateColor: '#b45309' };
+    case 'fogzone':
+      return { fogIntensity: 0.84, fogLightRadius: 190, fogColor: '#020617' };
+    case 'blackhole':
+      return { blackHoleRadius: 160, blackHoleStrength: 380 };
+    case 'chest':
+      return { chestCoins: 15 };
+    case 'boss':
+      return { bossHp: 120, chaseSpeed: 2.2, patrolRange: 160, detectionRange: 420 };
+    case 'turret':
+      return { fireIntervalMs: 1800, detectionRange: 380 };
+    case 'chaser':
+    case 'hopper':
+    case 'flyer':
+    case 'spikeball':
+      return { chaseSpeed: intent.difficulty === 'Insane' ? 3.1 : 2.3, patrolRange: 120 };
+    case 'spawner':
+      return { spawnEnemyType: 'chaser', spawnerMode: 'max_duration', spawnerIntervalSec: 4, spawnerMaxCount: 3, spawnerDurationSec: 18 };
+    case 'trigger':
+      return { triggerShape: 'diamond', triggerEvent: 'on_touch_trigger', triggerOnce: true, triggerOutputs: [{ id: `out_${Date.now()}_${indexSeed}`, action: 'say', text: 'Keep going!' }] };
+    case 'dragonegg':
+      return { dragonHatchSec: 4, dragonBreath: 'fire' };
+    case 'particleemitter':
+      return {
+        emitterKind: intent.theme === 'Volcano' ? 'embers' : intent.theme === 'Christmas' ? 'snow' : 'sparks',
+        emitterDir: 'up',
+        emitterRate: 14,
+        emitterColor: intent.theme === 'Volcano' ? '#f97316' : '#38bdf8',
+        emitterHiddenInPlay: true,
+        behavior: 'decor',
+      };
+    case 'text':
+      return { text: 'Advance!', color: '#38bdf8', fontSize: 20, rotation: 0, behavior: 'decor' };
+    case 'arrow':
+      return { color: '#38bdf8', rotation: intent.direction === 'backwards' ? 180 : 0, behavior: 'decor' };
+    default:
+      return {};
+  }
+}
+
+/**
+ * Pass 4 + Reachability Verifier:
+ * - Purges ALL forbidden elements
+ * - Verifies EVERY requested positive element & numeric count is actually placed & supported
+ * - Ensures player spawn is safe, goal is present, and forward platforms are jump-reachable
+ */
+export function verifyAndEnforcePromptCompliance(
+  elements: Array<Record<string, any>>,
+  intent: PromptIntent,
+  mat: { groundType: string; topType: string; platformType: string },
+  stamp: number
+): Array<Record<string, any>> {
+  let seq = 1;
+  const nextId = (prefix: string) => `${prefix}_${stamp}_${seq++}`;
+
+  // 1. Negative constraint purge
+  const filtered = elements.filter((el) => {
+    if (!el || typeof el.type !== 'string') return false;
+    if (intent.forbiddenElements.has(el.type)) return false;
+    if (intent.wantsNoText && (el.type === 'text' || el.type === 'signpost')) return false;
+    if (intent.wantsNoEnemies && ENEMY_TYPES_SET.has(el.type)) return false;
+    if (intent.wantsNoSpikes && el.type === 'spike') return false;
+    if (intent.wantsNoLava && el.type === 'lava') return false;
+    if (intent.wantsNoWater && el.type === 'water') return false;
+    if (intent.wantsNoSaws && el.type === 'sawblade') return false;
+    if (intent.wantsNoFalling && (el.type === 'fallingplatform' || el.type === 'crumble')) return false;
+    if (intent.wantsNoBlackHoles && el.type === 'blackhole') return false;
+    if (intent.wantsNoFog && el.type === 'fogzone') return false;
+    return true;
+  });
+
+  // Sort standable surfaces left to right (excluding immediate spawn zone)
+  const spawnEl = filtered.find((e) => e.type === 'spawn');
+  const getCandidateSurfaces = () => {
+    const rawSurfaces = filtered
+      .filter((e) => STANDABLE_SURFACE_SET.has(e.type) && Number(e.width || 0) >= 64)
+      .sort((a, b) => Number(a.x || 0) - Number(b.x || 0));
+
+    const safeFromSpawn = rawSurfaces.filter((s) => {
+      if (!spawnEl) return true;
+      const sx = Number(spawnEl.x) + 16;
+      const sy = Number(spawnEl.y) + 16;
+      const cx = Number(s.x) + Number(s.width) * 0.5;
+      const cy = Number(s.y);
+      return Math.hypot(cx - sx, cy - sy) > 128;
+    });
+    return safeFromSpawn.length > 0 ? safeFromSpawn : rawSurfaces;
+  };
+
+  // Track occupied slots so many elements in "use everything" spread cleanly without stacking
+  const occupiedSpots: Array<{ x: number; y: number }> = filtered.map((e) => ({
+    x: Number(e.x || 0) + Number(e.width || 32) * 0.5,
+    y: Number(e.y || 0) + Number(e.height || 32) * 0.5,
+  }));
+
+  const isSpotCrowded = (cx: number, cy: number, minDist = 36) =>
+    occupiedSpots.some((p) => Math.abs(p.x - cx) < minDist && Math.abs(p.y - cy) < minDist);
+
+  const registerSpot = (x: number, y: number, w: number, h: number) => {
+    occupiedSpots.push({ x: x + w * 0.5, y: y + h * 0.5 });
+  };
+
+  const placeOnSafeSurface = (
+    elType: string,
+    surfaceIndexHint: number,
+    extra: Record<string, any> = {}
+  ) => {
+    const surfaces = getCandidateSurfaces();
+    if (surfaces.length === 0) return;
+    const surf = surfaces[Math.abs(surfaceIndexHint) % surfaces.length];
+    const dims = defaultDimsForType(elType);
+    const props = buildElementPropsForType(elType, intent, surfaceIndexHint);
+
+    // Terrain / zone blocks need thoughtful placement rather than overlapping ground floor
+    if (
+      elType === 'platform' ||
+      elType === 'movingplatform' ||
+      elType === 'fallingplatform' ||
+      elType === 'cloudpad' ||
+      elType === 'beatblock' ||
+      elType === 'conveyor' ||
+      elType === 'bridgeblock' ||
+      elType === 'crumble' ||
+      elType === 'gravitypipe' ||
+      elType === 'trapdoor'
+    ) {
+      const altOffset = (surfaceIndexHint % 3) * 16;
+      const px = snap16(surf.x + Math.max(8, surf.width * 0.5 - dims.width * 0.5) + (surfaceIndexHint % 2 === 0 ? -16 : 16));
+      const py = snap16(surf.y - 96 - altOffset);
+      registerSpot(px, py, dims.width, dims.height);
+      filtered.push({
+        id: nextId('ai_req'),
+        type: elType,
+        x: px,
+        y: py,
+        width: dims.width,
+        height: dims.height,
+        ...props,
+        ...extra,
+      });
+      return;
+    }
+
+    if (elType === 'water') {
+      const wx = snap16(surf.x + surf.width + 16);
+      filtered.push({
+        id: nextId('ai_req_wfloor'),
+        type: mat.groundType,
+        x: wx,
+        y: snap16(surf.y + 80),
+        width: dims.width,
+        height: 48,
+      });
+      filtered.push({
+        id: nextId('ai_req'),
+        type: 'water',
+        x: wx,
+        y: snap16(surf.y - 16),
+        width: dims.width,
+        height: 96,
+      });
+      filtered.push({
+        id: nextId('ai_req_wdock'),
+        type: mat.platformType,
+        x: wx + dims.width - 72,
+        y: snap16(surf.y),
+        width: 72,
+        height: 24,
+      });
+      return;
+    }
+
+    if (elType === 'lava') {
+      filtered.push({
+        id: nextId('ai_req'),
+        type: 'lava',
+        x: snap16(surf.x - 16),
+        y: snap16(surf.y + 48),
+        width: Math.max(160, Number(surf.width || 192)),
+        height: 64,
+      });
+      return;
+    }
+
+    if (elType === 'fogzone') {
+      filtered.push({
+        id: nextId('ai_req'),
+        type: 'fogzone',
+        x: snap16(surf.x - 32),
+        y: snap16(surf.y - 192),
+        width: 288,
+        height: 224,
+        ...props,
+      });
+      return;
+    }
+
+    if (
+      elType === 'flyer' ||
+      elType === 'blackhole' ||
+      elType === 'dashring' ||
+      elType === 'bumperorb' ||
+      elType === 'sawblade'
+    ) {
+      const fx = snap16(
+        surf.x + surf.width * 0.5 - dims.width * 0.5 + ((surfaceIndexHint % 3) - 1) * 40
+      );
+      const fy = snap16(
+        surf.y - (elType === 'blackhole' ? 144 : elType === 'sawblade' ? 80 : 104)
+      );
+      registerSpot(fx, fy, dims.width, dims.height);
+      filtered.push({
+        id: nextId('ai_req'),
+        type: elType,
+        x: fx,
+        y: fy,
+        width: dims.width,
+        height: dims.height,
+        ...props,
+        ...extra,
+      });
+      return;
+    }
+
+    if (elType === 'portal') {
+      const sA = surfaces[0];
+      const sB = surfaces[surfaces.length - 1];
+      filtered.push({
+        id: nextId('ai_req_pA'),
+        type: 'portal',
+        x: snap16(sA.x + 32),
+        y: sA.y - 56,
+        width: 36,
+        height: 56,
+        portalChannel: 'A',
+      });
+      if (sB !== sA) {
+        filtered.push({
+          id: nextId('ai_req_pB'),
+          type: 'portal',
+          x: snap16(sB.x + Math.max(32, sB.width - 72)),
+          y: sB.y - 56,
+          width: 36,
+          height: 56,
+          portalChannel: 'A',
+        });
+      }
+      return;
+    }
+
+    if (elType === 'spring') {
+      const spX = snap16(surf.x + Math.min(Math.max(16, surf.width * 0.28), surf.width - 48));
+      registerSpot(spX, surf.y - 32, 32, 32);
+      filtered.push({
+        id: nextId('ai_req_sp'),
+        type: 'spring',
+        x: spX,
+        y: surf.y - 32,
+        width: 32,
+        height: 32,
+      });
+      filtered.push({
+        id: nextId('ai_req_sp_shelf'),
+        type: mat.platformType,
+        x: snap16(spX + 32),
+        y: snap16(surf.y - 144),
+        width: 144,
+        height: 24,
+      });
+      filtered.push({
+        id: nextId('ai_req_sp_coin'),
+        type: 'coin',
+        x: snap16(spX + 80),
+        y: snap16(surf.y - 184),
+        width: 24,
+        height: 24,
+      });
+      return;
+    }
+
+    // 5 horizontal slots + anti-overlap step so "use everything" distributes cleanly across surfaces
+    const offsetSlots = [0.14, 0.34, 0.52, 0.7, 0.86];
+    let elX = snap16(surf.x + surf.width * offsetSlots[surfaceIndexHint % offsetSlots.length] - dims.width * 0.5);
+    let elevationLift =
+      elType === 'coin' ||
+      elType === 'starcoin' ||
+      elType === 'invisibilitytoken' ||
+      elType === 'shieldorb' ||
+      elType === 'scaleblock'
+        ? 44
+        : dims.height;
+
+    for (let attempt = 0; attempt < offsetSlots.length; attempt++) {
+      const slotFrac = offsetSlots[(surfaceIndexHint + attempt) % offsetSlots.length];
+      const candX = snap16(
+        clampNum(
+          surf.x + surf.width * slotFrac - dims.width * 0.5,
+          surf.x + 8,
+          Math.max(surf.x + 8, surf.x + surf.width - dims.width - 8)
+        )
+      );
+      const candY = snap16(surf.y - elevationLift);
+      if (!isSpotCrowded(candX + dims.width * 0.5, candY + dims.height * 0.5, 34)) {
+        elX = candX;
+        break;
+      }
+      if (attempt === offsetSlots.length - 1) {
+        elX = candX;
+        if (elType === 'coin' || elType === 'starcoin' || elType === 'arrow' || elType === 'text') {
+          elevationLift += 48;
+        }
+      }
+    }
+
+    const finalY = snap16(surf.y - elevationLift);
+    registerSpot(elX, finalY, dims.width, dims.height);
+    filtered.push({
+      id: nextId('ai_req'),
+      type: elType,
+      x: elX,
+      y: finalY,
+      width: dims.width,
+      height: dims.height,
+      ...props,
+      ...extra,
+    });
+  };
+
+  // 2. Enforce EVERY explicit positive element & requested count
+  const existingCounts = new Map<string, number>();
+  for (const el of filtered) {
+    existingCounts.set(el.type, (existingCounts.get(el.type) || 0) + 1);
+  }
+
+  let placementIdx = 0;
+  for (const reqEl of intent.explicitElements) {
+    if (intent.forbiddenElements.has(reqEl)) continue;
+    // Starcoin rule: Cubio requires 3 starcoins when starcoins are present unless user explicitly gave a different count
+    const defaultMin = reqEl === 'portal' ? 2 : reqEl === 'starcoin' ? 3 : 1;
+    const minWanted = Math.max(1, intent.requestedCounts.get(reqEl) || defaultMin);
+    const have = existingCounts.get(reqEl) || 0;
+    const missing = minWanted - have;
+    if (missing <= 0) continue;
+
+    if (reqEl === 'portal') {
+      placeOnSafeSurface('portal', placementIdx++);
+      existingCounts.set('portal', (existingCounts.get('portal') || 0) + 2);
+      continue;
+    }
+
+    for (let k = 0; k < missing; k++) {
+      const extraProps: Record<string, any> =
+        reqEl === 'starcoin' ? { starIndex: Math.min(3, have + k + 1) } : {};
+      placeOnSafeSurface(reqEl, placementIdx++, extraProps);
+      existingCounts.set(reqEl, (existingCounts.get(reqEl) || 0) + 1);
+    }
+  }
+
+  // Ensure paired mechanics stay paired if one half exists
+  const hasKey = filtered.some((e) => e.type === 'key');
+  const hasDoor = filtered.some((e) => e.type === 'lockeddoor');
+  if (hasDoor && !hasKey && !intent.forbiddenElements.has('key')) {
+    placeOnSafeSurface('key', 0, { keyColor: 'gold' });
+  } else if (hasKey && !hasDoor && !intent.forbiddenElements.has('lockeddoor')) {
+    placeOnSafeSurface('lockeddoor', Math.max(1, getCandidateSurfaces().length - 1), {
+      keyColor: 'gold',
+    });
+  }
+
+  const hasSwitch = filtered.some((e) => e.type === 'switchblock');
+  const hasBridge = filtered.some((e) => e.type === 'bridgeblock');
+  if (hasBridge && !hasSwitch && !intent.forbiddenElements.has('switchblock')) {
+    placeOnSafeSurface('switchblock', 0, { switchColor: 'red' });
+  } else if (hasSwitch && !hasBridge && !intent.forbiddenElements.has('bridgeblock')) {
+    placeOnSafeSurface('bridgeblock', 1, { switchColor: 'red', bridgeDefaultOpen: false });
+  }
+
+  // 3. Verify jump reachability between consecutive horizontal main-path surfaces (forward mode)
+  if (intent.direction !== 'vertical') {
+    const mainFloors = filtered
+      .filter(
+        (e) =>
+          STANDABLE_SURFACE_SET.has(e.type) &&
+          Number(e.width || 0) >= 64 &&
+          Number(e.y || 0) >= 80 &&
+          Number(e.y || 0) <= 680
+      )
+      .sort((a, b) => Number(a.x) - Number(b.x));
+
+    for (let i = 0; i < mainFloors.length - 1; i++) {
+      const a = mainFloors[i];
+      const b = mainFloors[i + 1];
+      const gapX = Number(b.x) - (Number(a.x) + Number(a.width));
+      const rise = Number(a.y) - Number(b.y); // positive if b is higher
+      if (gapX > 152 || rise > 110) {
+        // Check if already bridged by a portal, spring, or dashring nearby
+        const bridged = filtered.some(
+          (m) =>
+            (m.type === 'spring' || m.type === 'windfan' || m.type === 'dashring' || m.type === 'portal') &&
+            Number(m.x) >= Number(a.x) - 32 &&
+            Number(m.x) <= Number(b.x) + 32
+        );
+        if (!bridged && gapX > 48 && gapX < 900) {
+          const steps = Math.max(1, Math.ceil(gapX / 176));
+          for (let s = 1; s <= steps; s++) {
+            const t = s / (steps + 1);
+            const px = snap16(Number(a.x) + Number(a.width) + gapX * t - 48);
+            const py = snap16(Number(a.y) + (Number(b.y) - Number(a.y)) * t);
+            filtered.push({
+              id: nextId('ai_bridge_step'),
+              type: mat.platformType,
+              x: px,
+              y: py,
+              width: 96,
+              height: 24,
+            });
+          }
+          if (rise > 110) {
+            filtered.push({
+              id: nextId('ai_climb_spring'),
+              type: 'spring',
+              x: snap16(Number(a.x) + Number(a.width) - 48),
+              y: Number(a.y) - 32,
+              width: 32,
+              height: 32,
+            });
+          }
+        }
+      }
+    }
+  }
+
+  return filtered;
+}
+
+function modifyExistingMapInHouse(
+  existingMap: any,
+  prompt: string,
+  intent: PromptIntent,
+  model: TrainedCorpusModel,
+  selectedAddons: SelectedAddonSpec[],
+  allowCustomProps: boolean,
+  allowCustomTheme: boolean,
+  requestedCustomThemeName?: string
+) {
+  const rng = createRng(`${prompt}:${Date.now()}`);
+  const elements: Array<Record<string, any>> = (
+    Array.isArray(existingMap.elements) ? existingMap.elements : []
+  ).map((e: any) => ({ ...e }));
+  const stamp = Date.now();
+  let customObjects: Array<Record<string, any>> = [];
+
+  if (allowCustomProps) {
+    customObjects = buildProceduralCustomObjects(prompt, intent.theme, rng);
+  }
+
+  let customTheme: any = existingMap.customTheme;
+  let customColors: any[] = [];
+  if (allowCustomTheme) {
+    const built = buildProceduralCustomTheme(prompt, requestedCustomThemeName);
+    customTheme = built.customTheme;
+    customColors = built.customColors;
+  }
+
+  // Filter removals requested by user
+  const workingEls = elements.filter((e) => {
+    if (intent.forbiddenElements.has(e.type)) return false;
+    if (intent.wantsNoText && (e.type === 'text' || e.type === 'signpost')) return false;
+    if (intent.wantsNoEnemies && ENEMY_TYPES_SET.has(e.type)) return false;
+    if (intent.wantsNoSpikes && e.type === 'spike') return false;
+    if (intent.wantsNoLava && e.type === 'lava') return false;
+    if (intent.wantsNoWater && e.type === 'water') return false;
+    if (intent.wantsNoSaws && e.type === 'sawblade') return false;
+    return true;
+  });
+
+  const solids = workingEls
+    .filter((e) => SOLID_FOR_MOTIF.has(e.type) && Number(e.width || 0) >= 48)
+    .sort((a, b) => Number(a.x || 0) - Number(b.x || 0));
+
+  const lower = prompt.toLowerCase();
+
+  // Reverse spawn & flag if asked
+  if (intent.direction === 'backwards') {
+    const sp = workingEls.find((e) => e.type === 'spawn');
+    const gl = workingEls.find((e) => e.type === 'flag' || e.type === 'coinvault');
+    if (sp && gl && sp.x < gl.x) {
+      const sx = sp.x;
+      const sy = sp.y;
+      sp.x = gl.x;
+      sp.y = gl.y + gl.height - sp.height;
+      gl.x = sx;
+      gl.y = sy + sp.height - gl.height;
+    }
+  }
+
+  const spawn = workingEls.find((e) => e.type === 'spawn');
+  const candidateSolids = solids.filter((s) => {
+    if (!spawn) return true;
+    return Math.abs(s.x + s.width / 2 - (spawn.x + 16)) > 120;
+  });
+
+  const addOnSolid = (
+    solid: any,
+    type: string,
+    w: number,
+    h: number,
+    extra: Record<string, any> = {},
+    idx = 0
+  ) => {
+    workingEls.push({
+      id: `ih_mod_${stamp}_${idx}_${workingEls.length}`,
+      type,
+      x: snap16(solid.x + Math.max(16, solid.width / 2 - w / 2)),
+      y: Math.round(solid.y - h),
+      width: w,
+      height: h,
+      ...extra,
+    });
+  };
+
+  if (customObjects.length > 0 && candidateSolids.length > 0) {
+    customObjects.forEach((co, idx) => {
+      const target = candidateSolids[idx % candidateSolids.length];
+      addOnSolid(target, co.id, co.width, co.height, {}, 80 + idx);
+    });
+  }
+
+  for (const addon of selectedAddons) {
+    const firstEl = (addon.elements || [])[0];
+    if (firstEl && candidateSolids.length > 0) {
+      addOnSolid(
+        candidateSolids[0],
+        firstEl.id,
+        firstEl.defaultW || 36,
+        firstEl.defaultH || 36,
+        {},
+        95
+      );
+    }
+  }
+
+  if (/\b(extend|longer|more sections|add section|expand)\b/.test(lower) && solids.length > 0) {
+    const last = solids[solids.length - 1];
+    const mat = getSolidTypeForTheme(intent.theme, intent);
+    let cursorX = last.x + last.width + 96;
+    const baseY = last.y;
+    for (let s = 0; s < 3; s++) {
+      const w = 192;
+      const y = baseY - (s % 2 === 1 ? 48 : 0);
+      workingEls.push({
+        id: `ih_ext_${stamp}_${s}`,
+        type: mat.topType,
+        x: snap16(cursorX),
+        y: snap16(y),
+        width: w,
+        height: 128,
+      });
+      workingEls.push({
+        id: `ih_ext_coin_${stamp}_${s}`,
+        type: 'coin',
+        x: snap16(cursorX + 80),
+        y: snap16(y - 48),
+        width: 24,
+        height: 24,
+      });
+      cursorX += w + 96;
+    }
+    const goal = workingEls.find((e) => e.type === 'flag' || e.type === 'coinvault');
+    if (goal) {
+      goal.x = snap16(cursorX - 160);
+      goal.y = snap16(baseY - goal.height);
+    }
+  }
+
+  const mat = getSolidTypeForTheme(intent.theme, intent);
+  const verifiedElements = verifyAndEnforcePromptCompliance(workingEls, intent, mat, stamp);
+
+  const nextDesc = stripEmojisLocal(
+    existingMap.description ||
+      `Updated with Cubio.ai (${model.stats.totalMapsCount} maps trained)`
+  ).slice(0, 200);
+
+  return {
+    title: stripEmojisLocal(
+      String(existingMap.title || buildTitleFromPrompt(prompt, intent, model))
+    ).slice(0, 48),
+    description: nextDesc,
+    theme:
+      customTheme?.name ||
+      (intent.theme !== 'Grassland' || requestedCustomThemeName
+        ? intent.theme
+        : existingMap.theme || intent.theme),
+    ...(customTheme ? { customTheme } : {}),
+    ...(customColors.length > 0 ? { customColors } : {}),
+    difficulty: intent.difficulty || existingMap.difficulty || 'Normal',
+    gameMode: intent.gameMode || existingMap.gameMode || 'classic',
+    ...(intent.gameMode === 'speed_trial'
+      ? { timeLimitSec: Number(existingMap.timeLimitSec || 55) }
+      : {}),
+    elements: verifiedElements,
+    ...(customObjects.length > 0 ? { customObjects } : {}),
+  };
+}
+
+export function generateInHouseMap(params: {
+  prompt: string;
+  requestedTheme: string;
+  requestedDifficulty: string;
+  requestedGameMode: string;
+  selectedAddons: SelectedAddonSpec[];
+  model: TrainedCorpusModel;
+  allowCustomProps: boolean;
+  allowCustomTheme: boolean;
+  requestedCustomThemeName?: string;
+  existingMap?: any;
+}) {
+  const {
+    prompt,
+    requestedTheme,
+    requestedDifficulty,
+    requestedGameMode,
+    selectedAddons,
+    model,
+    allowCustomProps,
+    allowCustomTheme,
+    requestedCustomThemeName,
+    existingMap,
+  } = params;
+
+  const intent = analyzePromptIntent(
+    prompt,
+    requestedTheme,
+    requestedDifficulty,
+    requestedGameMode,
+    model
+  );
+
+  if (existingMap && Array.isArray(existingMap.elements)) {
+    return modifyExistingMapInHouse(
+      existingMap,
+      prompt,
+      intent,
+      model,
+      selectedAddons,
+      allowCustomProps,
+      allowCustomTheme,
+      requestedCustomThemeName
+    );
+  }
+
+  const rng = createRng(`${prompt}|${intent.theme}|${intent.difficulty}|${Date.now()}`);
+  const stamp = Date.now();
+  const elements: Array<Record<string, any>> = [];
+  let seq = 0;
+  const add = (el: Record<string, any>) => {
+    seq++;
+    elements.push({ id: `ih_${stamp}_${seq}`, ...el });
+  };
+
+  let customTheme: any = undefined;
+  let customColors: any[] = [];
+  if (allowCustomTheme || requestedTheme === 'Custom') {
+    const built = buildProceduralCustomTheme(prompt, requestedCustomThemeName);
+    customTheme = built.customTheme;
+    customColors = built.customColors;
+  }
+
+  const customObjects = allowCustomProps
+    ? buildProceduralCustomObjects(prompt, intent.theme, rng)
+    : [];
+
+  const mat = getSolidTypeForTheme(intent.theme, intent);
+  const gapBase =
+    intent.difficulty === 'Easy'
+      ? 64
+      : intent.difficulty === 'Normal'
+      ? 80
+      : intent.difficulty === 'Hard'
+      ? 96
+      : 112;
+
+  const explicitMechanicCount = Math.max(intent.explicitElements.size, intent.mechanics.size);
+  const sectionCount = intent.wantsUseEverything
+    ? 12
+    : intent.length === 'short'
+    ? Math.max(4, Math.min(6, Math.ceil(explicitMechanicCount * 0.7) + 3))
+    : intent.length === 'long'
+    ? Math.max(9, Math.min(13, Math.ceil(explicitMechanicCount * 0.8) + 6))
+    : Math.max(6, Math.min(10, Math.max(Math.round(model.stats.avgSpanPx / 250) || 6, explicitMechanicCount + 3)));
+
+  // Build ordered queue of dedicated mechanic showcases so EVERY requested feature gets its own playable section
+  const plannedMechanics: string[] = [];
+  const priorityOrder = [
+    'spring',
+    'portal',
+    'switch_bridge',
+    'key_door',
+    'gravityflip',
+    'crate',
+    'water',
+    'boostpad',
+    'bouncewall',
+    'dashring',
+    'cloudpad',
+    'bumperorb',
+    'windfan',
+    'scaleblock',
+    'invisibilitytoken',
+    'shieldorb',
+    'movingplatform',
+    'fallingplatform',
+    'crumble',
+    'beatblock',
+    'conveyor',
+    'gravitypipe',
+    'trapdoor',
+    'sawblade',
+    'laserbeam',
+    'blackhole',
+    'fogzone',
+    'turret',
+    'flyer',
+    'hopper',
+    'spikeball',
+    'chaser',
+    'spawner',
+    'dragonegg',
+    'chest',
+    'starcoin',
+  ];
+  for (const m of priorityOrder) {
+    if (intent.mechanics.has(m)) {
+      plannedMechanics.push(m);
+    }
+  }
+
+  const matchingMotifs = model.motifs.filter(
+    (m) =>
+      (m.theme === intent.theme || rng() > 0.45) &&
+      (!intent.wantsNoEnemies || m.category !== 'enemy') &&
+      (!intent.wantsNoSpikes || m.category !== 'hazard')
+  );
+
+  const pickAddonDecor = () => {
+    for (const addon of selectedAddons) {
+      if (addon.id === 'builtin_christmas' || addon.id === 'christmas') return 'christmastree';
+      if (addon.id === 'builtin_halloween' || addon.id === 'halloween') return 'jackolantern';
+      if (addon.id === 'builtin_thanksgiving' || addon.id === 'thanksgiving') return 'turkey';
+      const decor = (addon.elements || []).find(
+        (e) => e.behavior === 'decor' || e.behavior === 'coin'
+      );
+      if (decor) return decor;
+    }
+    return null;
+  };
+  const decorSpec = pickAddonDecor();
+
+  const decorateSurface = (bx: number, by: number, bw: number, sectionIdx: number) => {
+    if (decorSpec && typeof decorSpec === 'string') {
+      const h = decorSpec === 'christmastree' ? 56 : decorSpec === 'turkey' ? 38 : 26;
+      const w = decorSpec === 'christmastree' ? 40 : decorSpec === 'turkey' ? 36 : 26;
+      add({ type: decorSpec, x: snap16(bx + 16), y: by - h, width: w, height: h });
+    } else if (decorSpec && typeof decorSpec === 'object') {
+      add({
+        type: decorSpec.id,
+        x: snap16(bx + 16),
+        y: by - (decorSpec.defaultH || 36),
+        width: decorSpec.defaultW || 36,
+        height: decorSpec.defaultH || 36,
+      });
+    } else if (sectionIdx % 2 === 0 && bw >= 160) {
+      const prop =
+        intent.theme === 'Cyber' || intent.theme === 'Underground'
+          ? 'lantern'
+          : intent.theme === 'Christmas'
+          ? 'pinetree'
+          : intent.theme === 'Volcano'
+          ? 'rock'
+          : 'tree';
+      const dims =
+        prop === 'lantern'
+          ? [32, 72]
+          : prop === 'pinetree'
+          ? [64, 112]
+          : prop === 'rock'
+          ? [48, 34]
+          : [80, 112];
+      add({
+        type: prop,
+        x: snap16(bx + 16),
+        y: by - dims[1],
+        width: dims[0],
+        height: dims[1],
+      });
+    }
+    if (
+      (intent.explicitElements.has('particleemitter') || sectionIdx === 1) &&
+      !intent.forbiddenElements.has('particleemitter')
+    ) {
+      add({
+        type: 'particleemitter',
+        x: snap16(bx + bw / 2 - 16),
+        y: by - 48,
+        width: 32,
+        height: 32,
+        emitterKind:
+          intent.theme === 'Volcano'
+            ? 'embers'
+            : intent.theme === 'Christmas'
+            ? 'snow'
+            : 'sparks',
+        emitterDir: 'up',
+        emitterRate: 12,
+        emitterColor: intent.theme === 'Volcano' ? '#f97316' : '#38bdf8',
+        emitterHiddenInPlay: true,
+        behavior: 'decor',
+      });
+    }
+  };
+
+  if (intent.direction === 'vertical') {
+    // Vertical Tower Layout (Bottom-to-Top)
+    add({ type: mat.topType, x: 64, y: 448, width: 320, height: 144 });
+    add({ type: 'spawn', x: 112, y: 416, width: 32, height: 32 });
+    add({ type: 'spring', x: 304, y: 416, width: 32, height: 32 });
+
+    let curY = 448;
+    for (let i = 0; i < sectionCount; i++) {
+      const goRight = i % 2 === 0;
+      const stepUp = i % 2 === 0 ? 128 : 80;
+      curY -= stepUp;
+      const platX = goRight ? 256 : 64;
+      const platW = 192;
+      add({
+        type:
+          i % 3 === 1 && intent.mechanics.has('movingplatform')
+            ? 'movingplatform'
+            : mat.platformType,
+        x: platX,
+        y: curY,
+        width: platW,
+        height: 24,
+        ...(i % 3 === 1 && intent.mechanics.has('movingplatform')
+          ? { moving: true, moveAxis: 'horizontal', moveRange: 80, moveSpeed: 2 }
+          : {}),
+      });
+      add({ type: 'coin', x: platX + 48, y: curY - 40, width: 24, height: 24 });
+      add({ type: 'coin', x: platX + 112, y: curY - 40, width: 24, height: 24 });
+
+      if (i % 2 === 0 || intent.mechanics.has('spring')) {
+        add({ type: 'spring', x: platX + platW - 48, y: curY - 32, width: 32, height: 32 });
+      }
+      if (intent.wantsCheckpoint && i === Math.floor(sectionCount / 2)) {
+        add({ type: 'checkpoint', x: platX + 80, y: curY - 60, width: 32, height: 60 });
+      }
+      if (
+        !intent.wantsNoEnemies &&
+        i > 0 &&
+        i < sectionCount - 1 &&
+        (intent.mechanics.has('flyer') || rng() > 0.55)
+      ) {
+        add({
+          type: 'flyer',
+          x: goRight ? 128 : 304,
+          y: curY - 48,
+          width: 34,
+          height: 26,
+          chaseSpeed: 2.2,
+        });
+      }
+    }
+
+    const topY = curY - 80;
+    add({ type: mat.topType, x: 112, y: topY, width: 256, height: 96 });
+    add({
+      type: intent.gameMode === 'coin_hunt' ? 'coinvault' : 'flag',
+      x: 224,
+      y: topY - (intent.gameMode === 'coin_hunt' ? 64 : 80),
+      width: intent.gameMode === 'coin_hunt' ? 48 : 40,
+      height: intent.gameMode === 'coin_hunt' ? 64 : 80,
+    });
+  } else {
+    // Horizontal / Backwards / Branching Architectural Course
+    const dir = intent.direction === 'backwards' ? -1 : 1;
+    let curX = dir === 1 ? 32 : 2200;
+    let curY = 448;
+
+    const startW = 288;
+    const startBlockX = dir === 1 ? curX : curX - startW;
+    add({ type: mat.topType, x: startBlockX, y: curY, width: startW, height: 160 });
+    add({
+      type: 'spawn',
+      x: dir === 1 ? startBlockX + 48 : startBlockX + startW - 80,
+      y: curY - 32,
+      width: 32,
+      height: 32,
+    });
+    decorateSurface(startBlockX, curY, startW, 0);
+    curX = dir === 1 ? startBlockX + startW : startBlockX;
+
+    let starCoinPlaced = 0;
+    let mechCursor = 0;
+
+    for (let s = 1; s <= sectionCount; s++) {
+      const gap = gapBase + (rng() > 0.65 ? 16 : 0);
+      curX += dir * gap;
+
+      // Coin arc over jump gap
+      add({
+        type: 'coin',
+        x: snap16(curX - dir * Math.round(gap / 2) - 12),
+        y: curY - 64,
+        width: 24,
+        height: 24,
+      });
+
+      const scheduledMech =
+        mechCursor < plannedMechanics.length ? plannedMechanics[mechCursor++] : null;
+
+      // Dedicated Spring High-Rise Launch Section when spring is requested
+      if (scheduledMech === 'spring') {
+        const lowW = 192;
+        const highW = 208;
+        const lowBx = dir === 1 ? curX : curX - lowW;
+        add({ type: mat.topType, x: lowBx, y: curY, width: lowW, height: 160 });
+        const springX = dir === 1 ? lowBx + lowW - 64 : lowBx + 32;
+        add({ type: 'spring', x: springX, y: curY - 32, width: 32, height: 32 });
+        // Guiding coins ascending along spring arc
+        const highY = clampNum(curY - 144, 128, 400);
+        add({
+          type: 'coin',
+          x: snap16(springX + dir * 24),
+          y: snap16(curY - 112),
+          width: 24,
+          height: 24,
+        });
+
+        const highBx = dir === 1 ? lowBx + lowW + 48 : lowBx - 48 - highW;
+        add({ type: mat.topType, x: highBx, y: highY, width: highW, height: 160 });
+        add({
+          type: 'coin',
+          x: snap16(highBx + highW / 2 - 12),
+          y: highY - 44,
+          width: 24,
+          height: 24,
+        });
+        curY = highY;
+        curX = dir === 1 ? highBx + highW : highBx;
+        continue;
+      }
+
+      // Dedicated Gravity Flip Ceiling Inversion Section
+      if (scheduledMech === 'gravityflip') {
+        const segW = 320;
+        const bx = dir === 1 ? curX : curX - segW;
+        add({ type: mat.topType, x: bx, y: curY, width: 144, height: 160 });
+        add({
+          type: 'gravityflip',
+          x: snap16(bx + 80),
+          y: curY - 36,
+          width: 36,
+          height: 36,
+          flipDirection: 'up',
+        });
+        const ceilY = clampNum(curY - 208, 64, 240);
+        add({ type: mat.topType, x: bx + 64, y: ceilY, width: 256, height: 32 });
+        add({ type: 'coin', x: bx + 160, y: ceilY + 48, width: 24, height: 24 });
+        const returnX = bx + 256;
+        add({
+          type: 'gravityflip',
+          x: returnX,
+          y: ceilY + 32,
+          width: 36,
+          height: 36,
+          flipDirection: 'down',
+        });
+        add({ type: mat.topType, x: bx + 208, y: curY, width: 144, height: 160 });
+        curX = dir === 1 ? bx + 352 : bx;
+        continue;
+      }
+
+      // Dedicated Switch + Bridge Puzzle Section
+      if (scheduledMech === 'switch_bridge') {
+        const bx = dir === 1 ? curX : curX - 352;
+        add({ type: mat.topType, x: bx, y: curY, width: 144, height: 160 });
+        add({
+          type: 'switchblock',
+          x: snap16(bx + 64),
+          y: curY - 32,
+          width: 32,
+          height: 32,
+          switchColor: 'red',
+        });
+        add({
+          type: 'bridgeblock',
+          x: snap16(bx + 144),
+          y: curY,
+          width: 144,
+          height: 24,
+          switchColor: 'red',
+          bridgeDefaultOpen: false,
+        });
+        add({ type: mat.topType, x: snap16(bx + 288), y: curY, width: 128, height: 160 });
+        curX = dir === 1 ? bx + 416 : bx;
+        continue;
+      }
+
+      // Dedicated Portal Warp Chamber Section
+      if (scheduledMech === 'portal') {
+        const bx = dir === 1 ? curX : curX - 240;
+        add({ type: mat.topType, x: bx, y: curY, width: 224, height: 160 });
+        add({
+          type: 'portal',
+          x: snap16(bx + (dir === 1 ? 144 : 40)),
+          y: curY - 56,
+          width: 36,
+          height: 56,
+          portalChannel: 'A',
+        });
+        const warpY = clampNum(curY - 128, 160, 448);
+        const destBx = dir === 1 ? bx + 320 : bx - 320;
+        add({ type: mat.topType, x: destBx, y: warpY, width: 224, height: 160 });
+        add({
+          type: 'portal',
+          x: snap16(destBx + (dir === 1 ? 32 : 152)),
+          y: warpY - 56,
+          width: 36,
+          height: 56,
+          portalChannel: 'A',
+        });
+        add({ type: 'coin', x: snap16(destBx + 112), y: warpY - 44, width: 24, height: 24 });
+        curY = warpY;
+        curX = dir === 1 ? destBx + 224 : destBx;
+        continue;
+      }
+
+      // Dedicated Swim Basin Section
+      if (scheduledMech === 'water') {
+        const bx = dir === 1 ? curX : curX - 256;
+        add({ type: mat.groundType, x: bx, y: curY + 80, width: 256, height: 80 });
+        add({ type: 'water', x: bx, y: curY - 16, width: 256, height: 96 });
+        add({ type: mat.platformType, x: bx + (dir === 1 ? 176 : 0), y: curY, width: 80, height: 24 });
+        add({ type: 'coin', x: snap16(bx + 116), y: curY + 16, width: 24, height: 24 });
+        curX = dir === 1 ? bx + 256 : bx;
+        continue;
+      }
+
+      // Elevation adjustment for standard section
+      const dy = rng() > 0.5 ? -32 : rng() > 0.45 ? 32 : 0;
+      curY = clampNum(snap16(curY + dy), 160, 512);
+
+      // Consider learned corpus motif only in forward mode when no explicit structural mechanic overrides this slot
+      const motif =
+        !scheduledMech &&
+        dir === 1 &&
+        matchingMotifs.length > 0 &&
+        s % 2 === 1
+          ? matchingMotifs[Math.floor(rng() * Math.min(matchingMotifs.length, 14))]
+          : null;
+
+      if (motif && motif.spanPx >= 192 && motif.spanPx <= 480) {
+        for (const mel of motif.elements) {
+          if (intent.forbiddenElements.has(mel.type)) continue;
+          if (intent.wantsNoSpikes && mel.type === 'spike') continue;
+          if (intent.wantsNoEnemies && ENEMY_TYPES_SET.has(mel.type)) continue;
+          const mappedType =
+            mel.type === 'grass' || mel.type === 'ground'
+              ? mat.topType
+              : mel.type === 'platform'
+              ? mat.platformType
+              : mel.type;
+          const copy: Record<string, any> = {
+            ...mel,
+            type: mappedType,
+            x: snap16(curX + Number(mel.dx || 0)),
+            y: clampNum(snap16(curY + Number(mel.dy || 0)), -400, 640),
+          };
+          delete copy.dx;
+          delete copy.dy;
+          add(copy);
+        }
+        curX += motif.spanPx;
+        continue;
+      }
+
+      const blockW = intent.difficulty === 'Easy' ? 256 : 240;
+      const bx = dir === 1 ? curX : curX - blockW;
+
+      if (intent.mechanics.has('lava') && !intent.wantsNoLava && s % 2 === 0) {
+        add({ type: 'lava', x: bx - 48, y: curY + 48, width: blockW + 96, height: 80 });
+      }
+
+      const surfaceTypesFromScheduled: Record<string, string> = {
+        movingplatform: 'movingplatform',
+        fallingplatform: 'fallingplatform',
+        crumble: 'crumble',
+        beatblock: 'beatblock',
+        conveyor: 'conveyor',
+        cloudpad: 'cloudpad',
+      };
+      const blockType =
+        (scheduledMech && surfaceTypesFromScheduled[scheduledMech]) || mat.topType;
+
+      const isThin = [
+        'movingplatform',
+        'fallingplatform',
+        'platform',
+        'scaffold',
+        'conveyor',
+        'girder',
+        'cloudpad',
+      ].includes(blockType);
+
+      add({
+        type: blockType,
+        x: bx,
+        y: curY,
+        width: blockW,
+        height: isThin ? 24 : 160,
+        ...(blockType === 'movingplatform'
+          ? { moving: true, moveAxis: 'horizontal', moveRange: 96, moveSpeed: 2.2 }
+          : {}),
+        ...(blockType === 'conveyor' ? { boostDir: dir === 1 ? 'right' : 'left' } : {}),
+        ...(blockType === 'beatblock' ? { beatColor: s % 2 === 0 ? 'blue' : 'red' } : {}),
+      });
+
+      if (intent.wantsCheckpoint && s === Math.floor(sectionCount / 2)) {
+        add({ type: 'checkpoint', x: snap16(bx + 32), y: curY - 60, width: 32, height: 60 });
+      }
+
+      add({
+        type: 'coin',
+        x: snap16(bx + blockW / 2 - 12),
+        y: curY - 44,
+        width: 24,
+        height: 24,
+      });
+
+      // Place scheduled mechanic on this section cleanly
+      if (scheduledMech === 'key_door') {
+        add({ type: 'key', x: snap16(bx + 32), y: curY - 80, width: 26, height: 26, keyColor: 'gold' });
+        add({
+          type: 'lockeddoor',
+          x: snap16(bx + blockW - 56),
+          y: curY - 64,
+          width: 36,
+          height: 64,
+          keyColor: 'gold',
+        });
+      } else if (scheduledMech === 'crate') {
+        add({
+          type: 'crate',
+          x: snap16(bx + 72),
+          y: curY - 32,
+          width: 32,
+          height: 32,
+          crateRespawn: true,
+          crateColor: '#b45309',
+        });
+      } else if (scheduledMech === 'boostpad') {
+        add({
+          type: 'boostpad',
+          x: snap16(bx + blockW / 2 - 40),
+          y: curY - 18,
+          width: 80,
+          height: 18,
+          boostDir: dir === 1 ? 'right' : 'left',
+        });
+      } else if (scheduledMech === 'bouncewall') {
+        add({
+          type: 'bouncewall',
+          x: snap16(bx + blockW - 36),
+          y: curY - 96,
+          width: 32,
+          height: 96,
+        });
+      } else if (scheduledMech === 'dashring') {
+        add({
+          type: 'dashring',
+          x: snap16(bx + blockW + Math.round(gap / 2) - 18),
+          y: curY - 96,
+          width: 36,
+          height: 36,
+        });
+      } else if (scheduledMech === 'bumperorb') {
+        add({
+          type: 'bumperorb',
+          x: snap16(bx + blockW / 2 - 18),
+          y: curY - 96,
+          width: 36,
+          height: 36,
+        });
+      } else if (scheduledMech === 'windfan') {
+        add({
+          type: 'windfan',
+          x: snap16(bx + blockW / 2 - 20),
+          y: curY - 40,
+          width: 40,
+          height: 40,
+          windDir: 'up',
+          windRange: 240,
+          windStrength: 4.5,
+        });
+      } else if (scheduledMech === 'scaleblock') {
+        add({
+          type: 'scaleblock',
+          x: snap16(bx + 80),
+          y: curY - 40,
+          width: 32,
+          height: 32,
+          scaleMode: 'grow',
+        });
+      } else if (scheduledMech === 'invisibilitytoken') {
+        add({
+          type: 'invisibilitytoken',
+          x: snap16(bx + 80),
+          y: curY - 40,
+          width: 28,
+          height: 28,
+          invisDurationSec: 6,
+        });
+      } else if (scheduledMech === 'shieldorb') {
+        add({
+          type: 'shieldorb',
+          x: snap16(bx + 80),
+          y: curY - 40,
+          width: 28,
+          height: 28,
+        });
+      } else if (scheduledMech === 'gravitypipe') {
+        add({
+          type: 'gravitypipe',
+          x: snap16(bx + 40),
+          y: curY - 80,
+          width: 144,
+          height: 28,
+          pipeEnemyLimit: 3,
+          pipeCollapseMs: 1300,
+        });
+      } else if (scheduledMech === 'trapdoor') {
+        add({
+          type: 'trapdoor',
+          x: snap16(bx + 64),
+          y: curY - 64,
+          width: 80,
+          height: 18,
+          trapDelayMs: 220,
+          trapRecloseMs: 2000,
+        });
+      } else if (scheduledMech === 'fogzone') {
+        add({
+          type: 'fogzone',
+          x: bx - 32,
+          y: curY - 208,
+          width: 320,
+          height: 224,
+          fogIntensity: 0.85,
+          fogLightRadius: 190,
+          fogColor: '#020617',
+        });
+      } else if (scheduledMech === 'blackhole') {
+        add({
+          type: 'blackhole',
+          x: snap16(bx + blockW / 2 - 24),
+          y: curY - 160,
+          width: 48,
+          height: 48,
+          blackHoleRadius: 160,
+          blackHoleStrength: 380,
+        });
+      } else if (scheduledMech === 'sawblade') {
+        add({
+          type: 'sawblade',
+          x: snap16(bx + blockW / 2 - 22),
+          y: curY - 88,
+          width: 44,
+          height: 44,
+          moveAxis: 'horizontal',
+          moveRange: 112,
+          moveSpeed: 2.4,
+        });
+      } else if (scheduledMech === 'laserbeam') {
+        add({
+          type: 'laserbeam',
+          x: snap16(bx + blockW - 48),
+          y: curY - 128,
+          width: 24,
+          height: 112,
+        });
+      } else if (scheduledMech === 'chest') {
+        add({
+          type: 'chest',
+          x: snap16(bx + 96),
+          y: curY - 32,
+          width: 36,
+          height: 32,
+          chestCoins: 20,
+        });
+      } else if (scheduledMech === 'starcoin' && starCoinPlaced < 3) {
+        starCoinPlaced++;
+        add({
+          type: 'starcoin',
+          x: snap16(bx + 96),
+          y: curY - 96,
+          width: 32,
+          height: 32,
+          starIndex: starCoinPlaced,
+        });
+      } else if (
+        scheduledMech &&
+        ['turret', 'flyer', 'hopper', 'spikeball', 'chaser', 'spawner', 'dragonegg'].includes(scheduledMech) &&
+        !intent.wantsNoEnemies
+      ) {
+        const dims = defaultDimsForType(scheduledMech);
+        const yOff = scheduledMech === 'flyer' ? 96 : dims.height;
+        add({
+          type: scheduledMech,
+          x: snap16(bx + blockW - 64),
+          y: curY - yOff,
+          width: dims.width,
+          height: dims.height,
+          ...buildElementPropsForType(scheduledMech, intent, s),
+        });
+      }
+
+      const isCheckpointSec = intent.wantsCheckpoint && s === Math.floor(sectionCount / 2);
+      if (!isCheckpointSec && !scheduledMech) {
+        if (!intent.wantsNoSpikes && (intent.mechanics.has('spike') || (intent.difficulty !== 'Easy' && s % 2 === 1))) {
+          add({
+            type: 'spike',
+            x: snap16(bx + blockW / 2 - 16),
+            y: curY - 32,
+            width: 32,
+            height: 32,
+            spikeDir: 'up',
+          });
+        }
+        if (!intent.wantsNoEnemies && s % 2 === 0) {
+          add({
+            type: 'chaser',
+            x: snap16(bx + blockW - 56),
+            y: curY - 30,
+            width: 30,
+            height: 30,
+            chaseSpeed: intent.difficulty === 'Insane' ? 3.2 : 2.3,
+          });
+        }
+      }
+
+      if (customObjects.length > 0 && !isCheckpointSec) {
+        const obj = customObjects[(s - 1) % customObjects.length];
+        add({
+          type: obj.id,
+          x: snap16(bx + 48),
+          y: curY - (obj.height || 36),
+          width: obj.width || 36,
+          height: obj.height || 36,
+        });
+      }
+
+      if (selectedAddons.length > 0 && s <= selectedAddons.length) {
+        const addon = selectedAddons[s - 1];
+        const aEl = (addon.elements || [])[0];
+        if (aEl) {
+          add({
+            type: aEl.id,
+            x: snap16(bx + 32),
+            y: curY - (aEl.defaultH || 36),
+            width: aEl.defaultW || 36,
+            height: aEl.defaultH || 36,
+          });
+        }
+      }
+
+      decorateSurface(bx, curY, blockW, s);
+      curX += dir * blockW;
+    }
+
+    // Goal Pad (with Boss if requested)
+    curX += dir * gapBase;
+    const goalW = intent.mechanics.has('boss') ? 352 : 288;
+    const goalBx = dir === 1 ? curX : curX - goalW;
+    add({ type: mat.topType, x: goalBx, y: curY, width: goalW, height: 160 });
+    if (intent.mechanics.has('boss') && !intent.wantsNoEnemies) {
+      add({
+        type: 'boss',
+        x: snap16(goalBx + 96),
+        y: curY - 56,
+        width: 56,
+        height: 56,
+        bossHp: 120,
+        chaseSpeed: 2.2,
+      });
+    }
+    add({
+      type: intent.gameMode === 'coin_hunt' ? 'coinvault' : 'flag',
+      x: dir === 1 ? goalBx + goalW - 80 : goalBx + 32,
+      y: curY - (intent.gameMode === 'coin_hunt' ? 64 : 80),
+      width: intent.gameMode === 'coin_hunt' ? 48 : 40,
+      height: intent.gameMode === 'coin_hunt' ? 64 : 80,
+    });
+  }
+
+  // Pass 4: Strict Prompt Compliance Verification & Physics Reachability Audit
+  const finalElements = verifyAndEnforcePromptCompliance(elements, intent, mat, stamp);
+
+  const title = buildTitleFromPrompt(prompt, intent, model);
+  const description = stripEmojisLocal(
+    `Built by Cubio.ai (${model.stats.modelName}) trained on ${model.stats.totalMapsCount} maps, ${model.stats.usersAnalyzedCount} users, and local storage.`
+  ).slice(0, 210);
+
+  return {
+    title,
+    description,
+    theme: customTheme?.name || intent.theme,
+    ...(customTheme ? { customTheme } : {}),
+    ...(customColors.length > 0 ? { customColors } : {}),
+    difficulty: intent.difficulty,
+    gameMode: intent.gameMode,
+    ...(intent.gameMode === 'speed_trial' ? { timeLimitSec: 50 } : {}),
+    elements: finalElements,
+    ...(customObjects.length > 0 ? { customObjects } : {}),
+  };
+}
+
+export function generateInHousePlugin(
+  prompt: string,
+  model: TrainedCorpusModel
+): {
+  pluginTitle: string;
+  pluginDescription: string;
+  itemName: string;
+  itemDescription: string;
+  baseBehavior: 'solid' | 'hazard' | 'spring' | 'decor' | 'coin';
+  shapes: Array<{
+    id: string;
+    kind: string;
+    x: number;
+    y: number;
+    width: number;
+    height: number;
+    radius: number;
+    color: string;
+    strokeColor: string;
+    strokeWidth: number;
+    opacity: number;
+    rotation: number;
+  }>;
+  blocks: any[];
+  code?: string;
+  useCustomCode: boolean;
+} {
+  const cleanPrompt = stripEmojisLocal(prompt).trim();
+  const lower = cleanPrompt.toLowerCase();
+
+  const words = cleanPrompt
+    .replace(/[^a-zA-Z0-9\s-]/g, ' ')
+    .split(/\s+/)
+    .filter(
+      (w) =>
+        w.length >= 3 &&
+        !['make', 'create', 'build', 'plugin', 'item', 'with', 'that', 'when', 'player'].includes(
+          w.toLowerCase()
+        )
+    );
+  const titleBase =
+    words
+      .slice(0, 2)
+      .map((w) => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
+      .join(' ') || 'Custom Relic';
+
+  const isEnemy =
+    /\b(enemy|bad guy|boss|monster|guard|patrol|stomp|chase|slime|bot|drone)\b/.test(lower);
+  const isSpring = /\b(spring|bounce|jump|launch|geyser|trampoline|orb)\b/.test(lower);
+  const isCoin = /\b(coin|gem|crystal|star|treasure|reward|loot|magnet)\b/.test(lower);
+  const isShield = /\b(shield|armor|protect|invincib)\b/.test(lower);
+  const isGravity = /\b(gravity|float|low g|moon)\b/.test(lower);
+  const isKeyAction = /\b(key|press|space|shift|dash|ability|e key|f key)\b/.test(lower);
+  const isSolid = /\b(block|platform|wall|bridge|brick|crate)\b/.test(lower);
+
+  let baseBehavior: 'solid' | 'hazard' | 'spring' | 'decor' | 'coin' = 'decor';
+  if (isEnemy) baseBehavior = 'hazard';
+  else if (isSpring) baseBehavior = 'spring';
+  else if (isCoin) baseBehavior = 'coin';
+  else if (isSolid) baseBehavior = 'solid';
+
+  const primaryColor = isEnemy
+    ? '#ef4444'
+    : isSpring
+    ? '#38bdf8'
+    : isCoin
+    ? '#facc15'
+    : isShield
+    ? '#22d3ee'
+    : isGravity
+    ? '#a855f7'
+    : '#6366f1';
+
+  const stamp = Date.now();
+  const shapes = isEnemy
+    ? [
+        {
+          id: `shp_${stamp}_1`,
+          kind: 'rect',
+          x: 50,
+          y: 54,
+          width: 58,
+          height: 52,
+          radius: 26,
+          color: '#991b1b',
+          strokeColor: '#fca5a5',
+          strokeWidth: 3,
+          opacity: 1,
+          rotation: 0,
+        },
+        {
+          id: `shp_${stamp}_2`,
+          kind: 'triangle',
+          x: 28,
+          y: 22,
+          width: 18,
+          height: 18,
+          radius: 10,
+          color: primaryColor,
+          strokeColor: '#ffffff',
+          strokeWidth: 2,
+          opacity: 1,
+          rotation: 0,
+        },
+        {
+          id: `shp_${stamp}_3`,
+          kind: 'triangle',
+          x: 72,
+          y: 22,
+          width: 18,
+          height: 18,
+          radius: 10,
+          color: primaryColor,
+          strokeColor: '#ffffff',
+          strokeWidth: 2,
+          opacity: 1,
+          rotation: 0,
+        },
+        {
+          id: `shp_${stamp}_4`,
+          kind: 'circle',
+          x: 38,
+          y: 48,
+          width: 14,
+          height: 14,
+          radius: 7,
+          color: '#fef08a',
+          strokeColor: '#0f172a',
+          strokeWidth: 2,
+          opacity: 1,
+          rotation: 0,
+        },
+        {
+          id: `shp_${stamp}_5`,
+          kind: 'circle',
+          x: 62,
+          y: 48,
+          width: 14,
+          height: 14,
+          radius: 7,
+          color: '#fef08a',
+          strokeColor: '#0f172a',
+          strokeWidth: 2,
+          opacity: 1,
+          rotation: 0,
+        },
+      ]
+    : isCoin || isShield || isGravity
+    ? [
+        {
+          id: `shp_${stamp}_1`,
+          kind: 'ring',
+          x: 50,
+          y: 50,
+          width: 72,
+          height: 72,
+          radius: 36,
+          color: primaryColor,
+          strokeColor: '#ffffff',
+          strokeWidth: 3,
+          opacity: 0.9,
+          rotation: 0,
+        },
+        {
+          id: `shp_${stamp}_2`,
+          kind: 'star',
+          x: 50,
+          y: 50,
+          width: 46,
+          height: 46,
+          radius: 23,
+          color: '#fef08a',
+          strokeColor: primaryColor,
+          strokeWidth: 2,
+          opacity: 1,
+          rotation: 0,
+        },
+      ]
+    : isSolid
+    ? [
+        {
+          id: `shp_${stamp}_1`,
+          kind: 'rect',
+          x: 50,
+          y: 50,
+          width: 76,
+          height: 76,
+          radius: 38,
+          color: '#334155',
+          strokeColor: primaryColor,
+          strokeWidth: 4,
+          opacity: 1,
+          rotation: 0,
+        },
+        {
+          id: `shp_${stamp}_2`,
+          kind: 'star',
+          x: 50,
+          y: 50,
+          width: 32,
+          height: 32,
+          radius: 16,
+          color: primaryColor,
+          strokeColor: '#ffffff',
+          strokeWidth: 2,
+          opacity: 0.95,
+          rotation: 0,
+        },
+      ]
+    : [
+        {
+          id: `shp_${stamp}_1`,
+          kind: 'circle',
+          x: 50,
+          y: 50,
+          width: 68,
+          height: 68,
+          radius: 34,
+          color: primaryColor,
+          strokeColor: '#e0f2fe',
+          strokeWidth: 3,
+          opacity: 1,
+          rotation: 0,
+        },
+        {
+          id: `shp_${stamp}_2`,
+          kind: 'triangle',
+          x: 50,
+          y: 46,
+          width: 34,
+          height: 34,
+          radius: 17,
+          color: '#fef08a',
+          strokeColor: '#ffffff',
+          strokeWidth: 2,
+          opacity: 1,
+          rotation: 0,
+        },
+      ];
+
+  const blocks: any[] = [];
+  let code = '';
+  let useCustomCode = false;
+
+  if (isEnemy) {
+    useCustomCode = true;
+    blocks.push({
+      id: `blk_${stamp}_tick`,
+      type: 'on_tick',
+      children: [
+        { id: `blk_${stamp}_ch`, type: 'chase_player', speed: 2.2 },
+        {
+          id: `blk_${stamp}_ite`,
+          type: 'if_then_else',
+          condition: 'player_falling',
+          children: [{ id: `blk_${stamp}_p1`, type: 'spawn_particles', color: '#fef08a', amount: 12 }],
+          elseChildren: [{ id: `blk_${stamp}_p2`, type: 'spawn_particles', color: primaryColor, amount: 4 }],
+        },
+      ],
+    });
+    code = [
+      'function onTick(api) {',
+      '  if (!api.isVisible()) return;',
+      '  if (api.distanceToPlayer() < 320) {',
+      '    api.chasePlayer(2.2);',
+      '  } else {',
+      "    api.oscillate('horizontal', 80, 1.8);",
+      '  }',
+      '  if (api.touchingPlayer()) {',
+      '    if (api.stompCheck()) {',
+      '      api.bouncePlayer(-13);',
+      '      api.giveCoin(2);',
+      "      api.spawnParticles('#fef08a', 16);",
+      "      api.playSound('coin');",
+      '      api.hideItem();',
+      '    } else {',
+      '      api.hurtPlayer();',
+      '    }',
+      '  }',
+      '}',
+    ].join('\n');
+  } else if (isKeyAction) {
+    const keyCode = /\bspace\b/.test(lower)
+      ? 'Space'
+      : /\bshift\b/.test(lower)
+      ? 'ShiftLeft'
+      : /\bf\b/.test(lower)
+      ? 'KeyF'
+      : 'KeyE';
+    blocks.push({
+      id: `blk_${stamp}_tick`,
+      type: 'on_tick',
+      children: [
+        {
+          id: `blk_${stamp}_ikp`,
+          type: 'if_key_pressed',
+          keyCode,
+          children: [
+            {
+              id: `blk_${stamp}_it`,
+              type: 'if_then',
+              condition: 'player_near',
+              conditionValue: 180,
+              children: [
+                { id: `blk_${stamp}_lp`, type: 'launch_player', vx: 6, vy: -14 },
+                { id: `blk_${stamp}_sp`, type: 'spawn_particles', color: primaryColor, amount: 14 },
+                { id: `blk_${stamp}_ps`, type: 'play_sound', soundName: 'spring' },
+              ],
+            },
+          ],
+        },
+      ],
+    });
+  } else if (isShield) {
+    blocks.push({
+      id: `blk_${stamp}_touch`,
+      type: 'on_touch',
+      children: [
+        { id: `blk_${stamp}_sh`, type: 'grant_shield', seconds: 6 },
+        { id: `blk_${stamp}_sp`, type: 'spawn_particles', color: primaryColor, amount: 16 },
+        { id: `blk_${stamp}_ps`, type: 'play_sound', soundName: 'checkpoint' },
+        { id: `blk_${stamp}_hi`, type: 'hide_item' },
+      ],
+    });
+  } else if (isGravity) {
+    blocks.push({
+      id: `blk_${stamp}_touch`,
+      type: 'on_touch',
+      children: [
+        { id: `blk_${stamp}_sg`, type: 'set_gravity', scale: 0.55 },
+        { id: `blk_${stamp}_sp`, type: 'spawn_particles', color: primaryColor, amount: 14 },
+        { id: `blk_${stamp}_ps`, type: 'play_sound', soundName: 'spring' },
+      ],
+    });
+  } else if (isCoin) {
+    blocks.push({
+      id: `blk_${stamp}_touch`,
+      type: 'on_touch',
+      children: [
+        { id: `blk_${stamp}_gc`, type: 'give_coin', amount: 3 },
+        { id: `blk_${stamp}_sp`, type: 'spawn_particles', color: '#facc15', amount: 14 },
+        { id: `blk_${stamp}_ps`, type: 'play_sound', soundName: 'coin' },
+        { id: `blk_${stamp}_hi`, type: 'hide_item' },
+      ],
+    });
+  } else {
+    blocks.push({
+      id: `blk_${stamp}_touch`,
+      type: 'on_touch',
+      children: [
+        { id: `blk_${stamp}_lp`, type: 'launch_player', vx: 0, vy: -16 },
+        { id: `blk_${stamp}_sp`, type: 'spawn_particles', color: primaryColor, amount: 14 },
+        { id: `blk_${stamp}_ps`, type: 'play_sound', soundName: 'spring' },
+      ],
+    });
+  }
+
+  return {
+    pluginTitle: `${titleBase} Plugin`.slice(0, 48),
+    pluginDescription:
+      `In-house plugin built from ${model.stats.totalMapsCount} maps & storage data for: ${cleanPrompt}`.slice(
+        0,
+        180
+      ),
+    itemName: titleBase.slice(0, 32),
+    itemDescription: cleanPrompt.slice(0, 140),
+    baseBehavior,
+    shapes,
+    blocks,
+    ...(code ? { code, useCustomCode } : { useCustomCode: false }),
+  };
+}
+
+// =========================================================================
+// CUBIO.AI PROJECT STITCH BACKEND ENGINE
+// Curates map sequence + generates smooth cohesive transitions between maps
+// =========================================================================
+
+export interface StitchMapCandidateMeta {
+  id: string;
+  title?: string;
+  theme?: string;
+  difficulty?: string;
+  playCount?: number;
+  clearCount?: number;
+  likesCount?: number;
+  elementTypes?: string[];
+  hasGravityFlip?: boolean;
+}
+
+export interface StitchSequencePlanResult {
+  orderedMapIds: string[];
+  seamDirectives: Array<{
+    fromMapId: string;
+    toMapId: string;
+    bridgeMaterial: string;
+    accentMechanic: 'coins' | 'spring' | 'boostpad' | 'dashring' | 'windfan';
+    transitionStyle: 'smooth' | 'ascending' | 'turbo';
+  }>;
+  modelName: string;
+}
+
+const DIFFICULTY_RANK: Record<string, number> = {
+  Easy: 1,
+  Normal: 2,
+  Hard: 3,
+  Insane: 4,
+};
+
+function themeMaterialForStitch(theme?: string): string {
+  switch (theme) {
+    case 'Cyber':
+      return 'metal';
+    case 'Volcano':
+      return 'stone';
+    case 'Underground':
+      return 'brick';
+    case 'Cosmic':
+      return 'glassblock';
+    case 'Christmas':
+      return 'ice';
+    case 'Thanksgiving':
+      return 'wood';
+    default:
+      return 'grass';
+  }
+}
+
+export function planProjectStitchWithCubioAi(params: {
+  candidates: StitchMapCandidateMeta[];
+  model?: TrainedCorpusModel | null;
+  lastMapId?: string;
+  seed?: string;
+}): StitchSequencePlanResult {
+  const { candidates, model, lastMapId, seed } = params;
+  if (!candidates || candidates.length === 0) {
+    return {
+      orderedMapIds: [],
+      seamDirectives: [],
+      modelName: model?.stats.modelName || 'cubio-inhouse-v1',
+    };
+  }
+
+  const rng = createRng(seed || `stitch:${Date.now()}:${candidates.length}`);
+  const preferredThemes = new Set((model?.storage.preferredThemes || []).map((t) => t.toLowerCase()));
+  const prefDiffRank =
+    DIFFICULTY_RANK[model?.storage.preferredDifficulty || 'Normal'] || 2;
+
+  const remaining = [...candidates];
+  const ordered: StitchMapCandidateMeta[] = [];
+
+  // Score first map: avoid extreme difficulty shock right at start, favor verified/popular & user storage preferences
+  remaining.sort((a, b) => {
+    const scoreOf = (m: StitchMapCandidateMeta) => {
+      const rank = DIFFICULTY_RANK[m.difficulty || 'Normal'] || 2;
+      const diffFit = 5 - Math.abs(rank - Math.min(2, prefDiffRank)) * 2;
+      const prefBoost = m.theme && preferredThemes.has(m.theme.toLowerCase()) ? 4 : 0;
+      const pop = Math.min(6, (m.likesCount || 0) * 1.5 + (m.clearCount || 0) * 0.15);
+      const avoidLast = lastMapId && m.id === lastMapId ? -20 : 0;
+      return diffFit + prefBoost + pop + avoidLast + rng() * 2.5;
+    };
+    return scoreOf(b) - scoreOf(a);
+  });
+
+  const first = remaining.shift()!;
+  ordered.push(first);
+
+  while (remaining.length > 0) {
+    const prev = ordered[ordered.length - 1];
+    const prevRank = DIFFICULTY_RANK[prev.difficulty || 'Normal'] || 2;
+    let bestIdx = 0;
+    let bestScore = -Infinity;
+
+    for (let i = 0; i < remaining.length; i++) {
+      const cand = remaining[i];
+      const candRank = DIFFICULTY_RANK[cand.difficulty || 'Normal'] || 2;
+      let score = 0;
+      // Prefer gentle progression (+/- 1 difficulty step)
+      const rankDiff = Math.abs(candRank - prevRank);
+      score += rankDiff <= 1 ? 6 : -3;
+      // Encourage theme variety across transitions while avoiding jarring repeats
+      if (cand.theme !== prev.theme) score += 4;
+      if (cand.theme && preferredThemes.has(cand.theme.toLowerCase())) score += 2;
+      // Mechanic transition affinity from trained corpus
+      const affinityMap = model?.themeMechanicAffinity[cand.theme || 'Grassland'];
+      if (affinityMap && Array.isArray(cand.elementTypes)) {
+        let affSum = 0;
+        for (const t of cand.elementTypes.slice(0, 6)) {
+          affSum += Math.min(3, (affinityMap[t] || 0) * 0.05);
+        }
+        score += affSum;
+      }
+      score += rng() * 3.2;
+      if (score > bestScore) {
+        bestScore = score;
+        bestIdx = i;
+      }
+    }
+    ordered.push(remaining.splice(bestIdx, 1)[0]);
+  }
+
+  const seamDirectives: StitchSequencePlanResult['seamDirectives'] = [];
+  for (let i = 0; i < ordered.length - 1; i++) {
+    const a = ordered[i];
+    const b = ordered[i + 1];
+    const aTypes = new Set(a.elementTypes || []);
+    const bTypes = new Set(b.elementTypes || []);
+    let accentMechanic: 'coins' | 'spring' | 'boostpad' | 'dashring' | 'windfan' = 'coins';
+    if (bTypes.has('dashring') || aTypes.has('dashring')) accentMechanic = 'dashring';
+    else if (bTypes.has('boostpad') || b.theme === 'Cyber') accentMechanic = 'boostpad';
+    else if (bTypes.has('windfan')) accentMechanic = 'windfan';
+    else if (bTypes.has('spring')) accentMechanic = 'spring';
+
+    const rankA = DIFFICULTY_RANK[a.difficulty || 'Normal'] || 2;
+    const rankB = DIFFICULTY_RANK[b.difficulty || 'Normal'] || 2;
+    seamDirectives.push({
+      fromMapId: a.id,
+      toMapId: b.id,
+      bridgeMaterial: themeMaterialForStitch(b.theme || a.theme),
+      accentMechanic,
+      transitionStyle: rankB > rankA ? 'ascending' : accentMechanic === 'boostpad' ? 'turbo' : 'smooth',
+    });
+  }
+
+  return {
+    orderedMapIds: ordered.map((m) => m.id),
+    seamDirectives,
+    modelName: model?.stats.modelName || 'cubio-inhouse-v1',
+  };
+}
+
+/**
+ * Generates cohesive AI-tuned decoration/guide accents at a Project Stitch seam
+ * so transitions between stitched courses feel smooth and handcrafted.
+ */
+export function buildAiSeamEnhancements(params: {
+  prefix: string;
+  seamX: number;
+  seamY: number;
+  islandWidth: number;
+  prevTheme?: string;
+  nextTheme?: string;
+  accentMechanic?: 'coins' | 'spring' | 'boostpad' | 'dashring' | 'windfan';
+}): Array<Record<string, any>> {
+  const { prefix, seamX, seamY, islandWidth, prevTheme, nextTheme, accentMechanic } = params;
+  const out: Array<Record<string, any>> = [];
+  const theme = nextTheme || prevTheme || 'Grassland';
+  const mat = themeMaterialForStitch(theme);
+
+  // Subtle decorative lantern / rune beacon on the left side of checkpoint island
+  const markerType =
+    theme === 'Cyber' || theme === 'Underground' || theme === 'Cosmic' ? 'lantern' : 'flower';
+  const mh = markerType === 'lantern' ? 72 : 32;
+  const mw = markerType === 'lantern' ? 32 : 36;
+  out.push({
+    id: `${prefix}_ai_beacon`,
+    type: markerType,
+    x: Math.round(seamX + 14),
+    y: Math.round(seamY - mh),
+    width: mw,
+    height: mh,
+    behavior: 'decor',
+  });
+
+  // Subtle directional arrow + particle atmosphere at checkpoint island
+  out.push({
+    id: `${prefix}_ai_arrow`,
+    type: 'arrow',
+    x: Math.round(seamX + islandWidth - 48),
+    y: Math.round(seamY - 56),
+    width: 48,
+    height: 48,
+    color: theme === 'Volcano' ? '#f97316' : theme === 'Cyber' ? '#22d3ee' : '#34d399',
+    rotation: 0,
+    behavior: 'decor',
+  });
+
+  if (accentMechanic === 'boostpad' && mat !== 'ice') {
+    out.push({
+      id: `${prefix}_ai_boost`,
+      type: 'boostpad',
+      x: Math.round(seamX + islandWidth - 68),
+      y: Math.round(seamY - 18),
+      width: 64,
+      height: 18,
+      boostDir: 'right',
+    });
+  }
+
+  return out;
+}

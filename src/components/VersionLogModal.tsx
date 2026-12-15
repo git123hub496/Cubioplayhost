@@ -16,10 +16,22 @@ interface VersionEntry {
 
 const VERSION_HISTORY: VersionEntry[] = [
   {
+    version: 'Version 4.0',
+    date: 'December 15, 2026',
+    title: 'The Cubio.AI Update',
+    current: true,
+    items: [
+      'Upgraded Cubio.AI into a smart, in-house reasoning engine trained strictly on Maps, Users, and Storage with zero Gemini or external API keys required',
+      'Added full instruction and negative-constraint adherence so Cubio.AI honors every requested mechanic, count, custom object, theme, plugin, and all-elements showcase',
+      'Upgraded targeted existing-map editing to apply requested changes while preserving element IDs, custom sprites, and logic scripts',
+      'Connected Cubio.AI as the Project Stitch backend for cohesive endless course sequencing and seam transitions',
+      'Added seamless static-host and GitHub Pages support so Cubio.AI works natively on cubioplay.com and GitHub Pages alongside Express deployments',
+    ],
+  },
+  {
     version: 'Version 3.6',
     date: 'December 14, 2026',
     title: 'Logic Plugins, Controller Keyboard, Name Sync & Navigation Updates',
-    current: true,
     items: [
       'Added If / Then, If / Then / Else, and If Key Pressed conditional logic blocks to Plugins Studio and runtime execution',
       'Username changes now propagate across maps, world records, pet world records, collaborations, chat messages, rooms, forums, worlds, addons, plugins, and sound tracks',

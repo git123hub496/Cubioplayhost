@@ -4,7 +4,7 @@ import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
-const CUBIO_APP_VERSION = '3.6.0';
+const CUBIO_APP_VERSION = '4.0.0';
 const CUBIO_BUILD_ID = `${CUBIO_APP_VERSION}-${Date.now().toString(36)}`;
 
 function versionManifestPlugin() {

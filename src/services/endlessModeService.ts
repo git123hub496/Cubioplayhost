@@ -6,6 +6,12 @@ import {
   isHalloweenEnabled,
   isThanksgivingEnabled,
 } from './addonService';
+import {
+  buildAiSeamEnhancements,
+  planProjectStitchWithCubioAi,
+  type StitchSequencePlanResult,
+} from './cubioAiEngine';
+import { planStitchWithGameAi } from './gameAiService';
 
 // Exact Cubio physics constants from GameCanvas.tsx
 const PLAYER_WIDTH = 30;
@@ -1264,7 +1270,9 @@ function stitchSourceMapChunk(
   prevContentMaxX: number,
   prevHadGravityFlip: boolean,
   prevTailRescueAnchors: { x: number; y: number }[] = [],
-  preAnalyzed?: AnalyzedMap
+  preAnalyzed?: AnalyzedMap,
+  aiSeamDirective?: StitchSequencePlanResult['seamDirectives'][number],
+  prevTheme?: ThemeType
 ): EndlessChunkAppendResult & {
   tailRescueAnchors: { x: number; y: number }[];
 } {
@@ -1460,10 +1468,26 @@ function stitchSourceMapChunk(
     });
   }
 
-  // Seam Checkpoint Island
+  // Seam Checkpoint Island (theme-aware material guided by Cubio.ai Stitch backend)
+  const islandMaterial =
+    aiSeamDirective?.bridgeMaterial ||
+    (sourceMap.theme === 'Cyber'
+      ? 'metal'
+      : sourceMap.theme === 'Volcano'
+      ? 'stone'
+      : sourceMap.theme === 'Underground'
+      ? 'brick'
+      : sourceMap.theme === 'Cosmic'
+      ? 'glassblock'
+      : sourceMap.theme === 'Christmas'
+      ? 'ice'
+      : sourceMap.theme === 'Thanksgiving'
+      ? 'wood'
+      : 'grass');
+
   addedElements.push({
     id: `${chunkPrefix}_seam_pad`,
-    type: 'grass',
+    type: islandMaterial,
     x: seamX,
     y: seamY,
     width: islandWidth,
@@ -1481,6 +1505,19 @@ function stitchSourceMapChunk(
     width: 40,
     height: 48,
   });
+
+  const aiSeamAccents = buildAiSeamEnhancements({
+    prefix: chunkPrefix,
+    seamX,
+    seamY,
+    islandWidth,
+    prevTheme: prevTheme ? String(prevTheme) : undefined,
+    nextTheme: String(sourceMap.theme),
+    accentMechanic: aiSeamDirective?.accentMechanic,
+  });
+  for (const accentEl of aiSeamAccents) {
+    addedElements.push(accentEl as LevelElement);
+  }
 
   // Align incoming chunk cleanly past Checkpoint Island
   const chunkDesiredMinX = seamX + islandWidth + 115;
@@ -1682,8 +1719,62 @@ function collectLowerTailAnchors(
   return anchors.slice(0, 3);
 }
 
-// Track tail rescue anchors per EndlessRunSession cleanly without polluting exported interface types
+// Track tail rescue anchors & Cubio.ai Stitch directives per EndlessRunSession cleanly
 const sessionRescueAnchorsMap = new WeakMap<EndlessRunSession, { x: number; y: number }[]>();
+const sessionStitchDirectivesMap = new WeakMap<
+  EndlessRunSession,
+  Map<string, StitchSequencePlanResult['seamDirectives'][number]>
+>();
+
+function indexDirectives(plan?: StitchSequencePlanResult) {
+  const map = new Map<string, StitchSequencePlanResult['seamDirectives'][number]>();
+  for (const d of plan?.seamDirectives || []) {
+    map.set(`${d.fromMapId}::${d.toMapId}`, d);
+    map.set(`*::${d.toMapId}`, d);
+  }
+  return map;
+}
+
+function buildAiOrderedQueueFromPool(
+  pool: GameMap[],
+  lastId?: string,
+  plan?: StitchSequencePlanResult
+): string[] {
+  if (plan && Array.isArray(plan.orderedMapIds) && plan.orderedMapIds.length > 0) {
+    const validSet = new Set(pool.map((m) => m.id));
+    const ordered = plan.orderedMapIds.filter((id) => validSet.has(id));
+    const missing = pool.map((m) => m.id).filter((id) => !ordered.includes(id));
+    const combined = [...ordered, ...missing];
+    if (lastId && combined.length > 1 && combined[0] === lastId) {
+      const first = combined.shift()!;
+      combined.push(first);
+    }
+    return combined;
+  }
+
+  const syncPlan = planProjectStitchWithCubioAi({
+    candidates: pool.slice(0, 80).map((m) => ({
+      id: m.id,
+      title: m.title,
+      theme: m.theme,
+      difficulty: m.difficulty,
+      playCount: m.playCount,
+      clearCount: m.clearCount,
+      likesCount: m.likesCount,
+      elementTypes: Array.from(new Set((m.elements || []).map((e) => e.type))).slice(0, 20),
+      hasGravityFlip: Boolean(m.elements?.some((e) => e.type === 'gravityflip')),
+    })),
+    lastMapId: lastId,
+    seed: `sync_${Date.now()}`,
+  });
+  const validSet = new Set(pool.map((m) => m.id));
+  const ordered = syncPlan.orderedMapIds.filter((id) => validSet.has(id));
+  const missing = buildShuffledQueue(
+    pool.filter((m) => !ordered.includes(m.id)),
+    lastId
+  );
+  return [...ordered, ...missing];
+}
 
 function pickPlayableNextMap(session: EndlessRunSession): {
   map: GameMap;
@@ -1697,7 +1788,7 @@ function pickPlayableNextMap(session: EndlessRunSession): {
   for (let attempt = 0; attempt < maxTries; attempt++) {
     if (session.queueIds.length === 0) {
       const lastId = session.chunks[session.chunks.length - 1]?.sourceMapId;
-      session.queueIds = buildShuffledQueue(session.pool, lastId);
+      session.queueIds = buildAiOrderedQueueFromPool(session.pool, lastId);
     }
     const nextId = session.queueIds.shift();
     const cand = session.pool.find((m) => m.id === nextId);
@@ -1714,10 +1805,14 @@ function pickPlayableNextMap(session: EndlessRunSession): {
   return { map: fallback, analyzed: analyzeAndNormalizeMap(fallback) };
 }
 
-export function createInitialEndlessSession(sourcePool: GameMap[]): EndlessRunSession {
+function createEndlessSessionWithPlan(
+  sourcePool: GameMap[],
+  aiPlan?: StitchSequencePlanResult
+): EndlessRunSession {
   const pool = getOfflineCapableEndlessPool(sourcePool);
   const runId = `endless_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-  const queueIds = buildShuffledQueue(pool);
+  const queueIds = buildAiOrderedQueueFromPool(pool, undefined, aiPlan);
+  const directivesMap = indexDirectives(aiPlan);
 
   const session: EndlessRunSession = {
     runId,
@@ -1732,8 +1827,8 @@ export function createInitialEndlessSession(sourcePool: GameMap[]): EndlessRunSe
     initialMap: {
       id: runId,
       title: 'Project Stitch',
-      description: 'Continuous math-stitched run across community and classic courses.',
-      authorName: 'Project Stitch Engine',
+      description: 'Continuous Cubio.ai stitched run across community and classic courses.',
+      authorName: 'Cubio.ai Project Stitch',
       authorId: 'endless',
       elements: [],
       verified: true,
@@ -1746,6 +1841,7 @@ export function createInitialEndlessSession(sourcePool: GameMap[]): EndlessRunSe
       createdAt: new Date().toISOString(),
     },
   };
+  sessionStitchDirectivesMap.set(session, directivesMap);
 
   const firstPick = pickPlayableNextMap(session);
   const r0 = stitchSourceMapChunk(
@@ -1766,6 +1862,9 @@ export function createInitialEndlessSession(sourcePool: GameMap[]): EndlessRunSe
   session.prevHadGravityFlip = r0.hadGravityFlip;
 
   const secondPick = pickPlayableNextMap(session);
+  const d01 =
+    directivesMap.get(`${firstPick.map.id}::${secondPick.map.id}`) ||
+    directivesMap.get(`*::${secondPick.map.id}`);
   const r1 = stitchSourceMapChunk(
     secondPick.map,
     1,
@@ -1774,7 +1873,9 @@ export function createInitialEndlessSession(sourcePool: GameMap[]): EndlessRunSe
     session.currentContentMaxX,
     session.prevHadGravityFlip,
     r0.tailRescueAnchors,
-    secondPick.analyzed
+    secondPick.analyzed,
+    d01,
+    firstPick.map.theme
   );
   session.chunks.push(r1.chunk);
   session.chunkIndex = 2;
@@ -1807,10 +1908,38 @@ export function createInitialEndlessSession(sourcePool: GameMap[]): EndlessRunSe
   return session;
 }
 
+export function createInitialEndlessSession(sourcePool: GameMap[]): EndlessRunSession {
+  return createEndlessSessionWithPlan(sourcePool);
+}
+
+/**
+ * Calls Cubio.ai Project Stitch Backend (/api/cubio-ai/stitch) to sequence courses and generate
+ * smooth seam directives, transparently falling back in browser on GitHub Pages / cubioplay.com.
+ */
+export async function createAiAssistedEndlessSession(
+  sourcePool: GameMap[]
+): Promise<EndlessRunSession> {
+  const pool = getOfflineCapableEndlessPool(sourcePool);
+  try {
+    const aiPlan = await planStitchWithGameAi({
+      maps: pool,
+      seed: `stitch_${Date.now().toString(36)}`,
+    });
+    return createEndlessSessionWithPlan(pool, aiPlan);
+  } catch {
+    return createEndlessSessionWithPlan(pool);
+  }
+}
+
 export function appendNextEndlessChunk(session: EndlessRunSession): EndlessChunkAppendResult {
   const nextPick = pickPlayableNextMap(session);
   const idx = session.chunkIndex;
   const prevRescueAnchors = sessionRescueAnchorsMap.get(session) || [];
+  const prevChunk = session.chunks[session.chunks.length - 1];
+  const directivesMap = sessionStitchDirectivesMap.get(session);
+  const directive =
+    (prevChunk && directivesMap?.get(`${prevChunk.sourceMapId}::${nextPick.map.id}`)) ||
+    directivesMap?.get(`*::${nextPick.map.id}`);
 
   const res = stitchSourceMapChunk(
     nextPick.map,
@@ -1820,7 +1949,9 @@ export function appendNextEndlessChunk(session: EndlessRunSession): EndlessChunk
     session.currentContentMaxX,
     session.prevHadGravityFlip,
     prevRescueAnchors,
-    nextPick.analyzed
+    nextPick.analyzed,
+    directive,
+    prevChunk?.theme
   );
   session.chunks.push(res.chunk);
   session.chunkIndex = idx + 1;
@@ -1831,3 +1962,4 @@ export function appendNextEndlessChunk(session: EndlessRunSession): EndlessChunk
   sessionRescueAnchorsMap.set(session, res.tailRescueAnchors);
   return res;
 }
+

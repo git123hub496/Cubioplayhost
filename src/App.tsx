@@ -191,6 +191,7 @@ import {
 import {
   EndlessRunSession,
   EndlessRunSummary,
+  createAiAssistedEndlessSession,
   createInitialEndlessSession,
   getOfflineCapableEndlessPool,
   loadEndlessMapPool,
@@ -623,15 +624,13 @@ export default function App() {
     setEndlessCountdown(3);
     sounds.playJump();
 
-    // Enrich with cloud community maps if online while countdown animates (offline safe)
-    loadEndlessMapPool(preferredMaps, 1800)
-      .then((fullPool) => {
+    // Enrich with cloud community maps & Cubio.ai Project Stitch backend while countdown animates
+    loadEndlessMapPool(preferredMaps, 1600)
+      .then((fullPool) => createAiAssistedEndlessSession(fullPool))
+      .then((upgraded) => {
         if (endlessLaunchTokenRef.current !== token) return;
-        if (fullPool.length > immediatePool.length) {
-          const upgraded = createInitialEndlessSession(fullPool);
-          endlessPreparedRef.current = upgraded;
-          setEndlessCountdownTitle(upgraded.chunks[0]?.sourceTitle || 'Random Course');
-        }
+        endlessPreparedRef.current = upgraded;
+        setEndlessCountdownTitle(upgraded.chunks[0]?.sourceTitle || 'Random Course');
       })
       .catch(() => {});
   }, []);
