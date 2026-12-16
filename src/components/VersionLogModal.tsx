@@ -22,7 +22,8 @@ const VERSION_HISTORY: VersionEntry[] = [
     current: true,
     items: [
       'Upgraded Cubio AI across level generation, NPC chat, and Project Stitch to cubio-v3',
-      'Added the Cubio Expansion Pack (/extensions) featuring 3x Giant Elixir, Enemy Morph (Chaser, Hopper, Flyer), Coin Magnet, Time Slowmo, and Phase Ghost powerups',
+      'Added the Cubio Expansion Pack (/extensions) featuring 3x Giant Elixir, Enemy Morph, Coin Magnet, Time Slowmo, Phase Ghost, Rainbow Bounce Block, Mystery Surprise Box, Turbo Slide Block, and Moon Bubble Zone',
+      'Updated Extensions (/extensions) to work cleanly like Official Add-ons inside the app with instant Enable / Disable / Remove toggles and no computer file downloads',
       'Added Train Tracks to the Car Extension so builders can route trains along custom track paths and elevations',
       'Added realistic gravity, solid floor landing, and wall collision for Cubio NPCs',
       'Overhauled Project Stitch to merge courses directly flush without wood bridge blocks between parts and filter out disconnected or nonsensical vertical/underground maps',
@@ -35,7 +36,7 @@ const VERSION_HISTORY: VersionEntry[] = [
     date: 'December 15, 2026',
     title: 'The Extensions, Vehicles, NPC AI & Motion 5.0 Update',
     items: [
-      'Launched Official Extensions (/extensions) with cloud-to-computer pack downloads and mandatory map extension checks before playing',
+      'Launched Official Extensions (/extensions) as in-app official add-on packs with map compatibility checks before playing',
       'Added the NPC Extension with Cubio NPC powered by cubio-v2 autonomous text chat and voice input/output via E',
       'Added the Car Extension powered by cubio-v2 with NPC Cars, Trucks, Sports Cars, Buses, and Train crossing obstacles',
       'Added interactive Doors directly into the base game with toggle open/close and paired warp modes',

@@ -188,6 +188,10 @@ const STANDARD_ELEMENT_TYPES = [
   'exp_magnet',
   'exp_slowmo',
   'exp_phase',
+  'exp_rainbow_bounce',
+  'exp_surprise_box',
+  'exp_turbo_ice',
+  'exp_zero_g_zone',
 ] as const;
 
 const STANDARD_ELEMENT_SET = new Set<string>(STANDARD_ELEMENT_TYPES);

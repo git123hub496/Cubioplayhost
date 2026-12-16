@@ -104,6 +104,7 @@ import {
   drawTrainElement,
   drawTrainTrackElement,
   drawExpansionElement,
+  drawExpansionFunBlock,
 } from '../services/v5ElementsRenderer';
 import { askCubioNpcAi } from '../services/gameAiService';
 import { speakAsHuman, cancelHumanSpeech } from '../services/humanVoiceService';
@@ -3888,6 +3889,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type === 'wood' ||
           elem.type === 'stone' ||
           elem.type === 'girder' ||
+          elem.type === 'exp_rainbow_bounce' ||
+          elem.type === 'exp_surprise_box' ||
+          elem.type === 'exp_turbo_ice' ||
           isActiveCrumble ||
           isActivePipe ||
           isClosedTrapdoor ||
@@ -3982,12 +3986,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const collectedInvisTokens = new Set<string>();
     const collectedShieldOrbs = new Set<string>();
     const collectedExpansionTokens = new Set<string>();
+    const openedSurpriseBoxes = new Set<string>();
     let dashRingCooldown = 0;
     let portalCooldown = 0;
     let activePortalLockId: string | null = null;
     let standingOnIce = false;
+    let standingOnTurboIce = false;
     let touchingSlime = false;
     let inWater = false;
+    let inZeroGZone = false;
     let swimStrokeCooldown = 0;
     let boostMomentumTimer = 0;
     let boostPadCooldown = 0;
@@ -4602,6 +4609,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       phaseTotalSec = 0;
       collectedInvisTokens.clear();
       collectedExpansionTokens.clear();
+      openedSurpriseBoxes.clear();
       restoreUncollectedCoinPositions(true);
       setInvisHud(null);
       syncExpansionHud(true);
@@ -4609,8 +4617,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       activePortalLockId = null;
       portalWarpRings.length = 0;
       standingOnIce = false;
+      standingOnTurboIce = false;
       touchingSlime = false;
       inWater = false;
+      inZeroGZone = false;
       swimStrokeCooldown = 0;
       boostMomentumTimer = 0;
       boostPadCooldown = 0;
@@ -6796,6 +6806,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           collectedInvisTokens.clear();
           collectedShieldOrbs.clear();
           collectedExpansionTokens.clear();
+          openedSurpriseBoxes.clear();
           restoreUncollectedCoinPositions(false);
           dashRingCooldown = 0;
           setInvisHud(null);
@@ -6803,8 +6814,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           portalCooldown = 0;
           activePortalLockId = null;
           standingOnIce = false;
+          standingOnTurboIce = false;
           touchingSlime = false;
           inWater = false;
+          inZeroGZone = false;
           swimStrokeCooldown = 0;
           boostMomentumTimer = 0;
           boostPadCooldown = 0;
@@ -7172,6 +7185,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             e.type === 'wood' ||
             e.type === 'stone' ||
             e.type === 'girder' ||
+            e.type === 'exp_rainbow_bounce' ||
+            e.type === 'exp_surprise_box' ||
+            e.type === 'exp_turbo_ice' ||
             Boolean(e.customImg && e.behavior === 'solid')
           );
         };
@@ -7636,10 +7652,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      // Horizontal Movement Physics (Keyboard / Mobile Joystick + Controller Joysticks + Ice / Slime / Water / Boost Momentum + Plugin Speed Scale)
-      const accel = (inWater ? 0.45 : touchingSlime ? 0.36 : standingOnIce ? 0.24 : 0.85) * Math.max(0.7, speedScale);
-      const maxSpeed = (inWater ? 3.8 : touchingSlime ? 2.55 : standingOnIce ? 6.2 : 5.6) * speedScale;
-      const friction = inWater ? 0.9 : touchingSlime ? 0.65 : standingOnIce ? 0.985 : boostMomentumTimer > 0 ? 0.965 : 0.82;
+      // Horizontal Movement Physics (Keyboard / Mobile Joystick + Controller Joysticks + Ice / Turbo Ice / Slime / Water / Boost Momentum + Plugin Speed Scale)
+      const turboScale = standingOnTurboIce ? 1.62 : 1;
+      const accel =
+        (inWater ? 0.45 : touchingSlime ? 0.36 : standingOnTurboIce ? 1.15 : standingOnIce ? 0.24 : 0.85) *
+        Math.max(0.7, speedScale);
+      const maxSpeed =
+        (inWater ? 3.8 : touchingSlime ? 2.55 : standingOnIce ? 6.2 : 5.6) *
+        turboScale *
+        speedScale;
+      const friction = inWater
+        ? 0.9
+        : touchingSlime
+        ? 0.65
+        : standingOnTurboIce
+        ? 0.94
+        : standingOnIce
+        ? 0.985
+        : boostMomentumTimer > 0
+        ? 0.965
+        : 0.82;
 
       if (
         inputRef.current.left ||
@@ -7690,18 +7722,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (Math.abs(player.vx) < 0.08) player.vx = 0;
       }
 
-      if (standingOnIce && player.isGrounded && Math.abs(player.vx) > 2.2 && Math.random() < 0.35) {
+      if ((standingOnIce || standingOnTurboIce) && player.isGrounded && Math.abs(player.vx) > 2.2 && Math.random() < (standingOnTurboIce ? 0.55 : 0.35)) {
         particles.push({
           x: player.x + player.width / 2 + (Math.random() - 0.5) * 12,
           y: gravityDir === 1 ? player.y + player.height - 2 : player.y + 2,
           vx: -player.vx * 0.18 + (Math.random() - 0.5) * 0.8,
           vy: gravityDir === 1 ? -0.4 - Math.random() * 0.8 : 0.4 + Math.random() * 0.8,
-          color: Math.random() > 0.4 ? '#e0f2fe' : '#7dd3fc',
+          color: standingOnTurboIce ? (Math.random() > 0.4 ? '#22d3ee' : '#38bdf8') : (Math.random() > 0.4 ? '#e0f2fe' : '#7dd3fc'),
           size: 2.5 + Math.random() * 2,
           alpha: 0.85,
           life: 0,
           maxLife: 16,
-          shape: 'circle',
+          shape: standingOnTurboIce ? 'spark' : 'circle',
         });
       }
 
@@ -7781,9 +7813,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         pluginJustJumped = false;
       } else {
         const phaseFloatScale = phaseTimer > 0 ? 0.68 : 1;
-        const gravity = (activeGameMode === 'low_gravity' ? 0.28 : 0.52) * gravityScale * phaseFloatScale;
+        const zeroGScale = inZeroGZone ? 0.24 : 1;
+        const gravity =
+          (activeGameMode === 'low_gravity' ? 0.28 : 0.52) * gravityScale * phaseFloatScale * zeroGScale;
         let maxFallSpeed = (activeGameMode === 'low_gravity' ? 8.5 : 13.5) * Math.max(0.6, Math.sqrt(gravityScale));
-        if (activeMorphKind === 'flyer') {
+        if (inZeroGZone) {
+          maxFallSpeed = Math.min(maxFallSpeed, 4.2);
+        } else if (activeMorphKind === 'flyer') {
           maxFallSpeed = Math.min(maxFallSpeed, 4.4);
         } else if (phaseTimer > 0) {
           maxFallSpeed = Math.min(maxFallSpeed, 7.2);
@@ -7793,6 +7829,42 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           gravityDir === 1
             ? Math.min(player.vy, maxFallSpeed)
             : Math.max(player.vy, -maxFallSpeed);
+
+        if (inZeroGZone && !player.isGrounded) {
+          const holdingZeroGUp =
+            inputRef.current.up ||
+            inputRef.current.jumpPressed ||
+            ctrlJumpHeld ||
+            joyUpNow ||
+            touchJumpNow;
+          if (holdingZeroGUp) {
+            if (gravityDir === 1) {
+              player.vy = Math.max(-5.2, player.vy - 0.42);
+            } else {
+              player.vy = Math.min(5.2, player.vy + 0.42);
+            }
+          } else if (waterDiveHeld) {
+            if (gravityDir === 1) {
+              player.vy = Math.min(4.8, player.vy + 0.35);
+            } else {
+              player.vy = Math.max(-4.8, player.vy - 0.35);
+            }
+          }
+          if (Math.random() < 0.22) {
+            particles.push({
+              x: player.x + Math.random() * player.width,
+              y: player.y + Math.random() * player.height,
+              vx: (Math.random() - 0.5) * 0.6,
+              vy: (Math.random() - 0.5) * 0.6,
+              color: '#c7d2fe',
+              size: 2 + Math.random() * 1.5,
+              alpha: 0.7,
+              life: 0,
+              maxLife: 20,
+              shape: 'circle',
+            });
+          }
+        }
 
         // Coyote time & Jump buffer logic
         if (player.isGrounded) {
@@ -8368,6 +8440,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type === 'wood' ||
           elem.type === 'stone' ||
           elem.type === 'girder' ||
+          elem.type === 'exp_rainbow_bounce' ||
+          elem.type === 'exp_surprise_box' ||
+          elem.type === 'exp_turbo_ice' ||
           isActiveCrumble ||
           isActivePipe ||
           isClosedTrapdoor ||
@@ -8559,8 +8634,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const wasGroundedMp = wasGrounded;
       const wasInWater = inWater;
       let touchingWaterNow = false;
+      let touchingZeroGNow = false;
       player.isGrounded = false;
       standingOnIce = false;
+      standingOnTurboIce = false;
       standingPlatformId = null;
       standingCrateId = null;
       standingVehicleId = null;
@@ -8606,6 +8683,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + player.height - 4 > elem.y
           ) {
             touchingWaterNow = true;
+          }
+        }
+
+        // Cubio Expansion Pack: Moon Bubble Zero-G Zone (translucent float field)
+        if (elem.type === 'exp_zero_g_zone') {
+          if (
+            player.x + 4 < elem.x + elem.width &&
+            player.x + player.width - 4 > elem.x &&
+            player.y + 4 < elem.y + elem.height &&
+            player.y + player.height - 4 > elem.y
+          ) {
+            touchingZeroGNow = true;
           }
         }
 
@@ -8696,6 +8785,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           elem.type === 'wood' ||
           elem.type === 'stone' ||
           elem.type === 'girder' ||
+          elem.type === 'exp_rainbow_bounce' ||
+          elem.type === 'exp_surprise_box' ||
+          elem.type === 'exp_turbo_ice' ||
           isActiveCrumble ||
           isActivePipe ||
           isClosedTrapdoor ||
@@ -8758,76 +8850,185 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             if (gravityDir === 1) {
               if (player.vy > 0) {
                 player.y = elemTopY - player.height;
-                player.vy = 0;
-                player.isGrounded = true;
-                if (elem.type === 'ice') {
-                  standingOnIce = true;
-                }
-                if (elem.type === 'conveyor') {
-                  const beltDir = elem.boostDir === 'left' ? -1 : 1;
-                  player.x += beltDir * 2.1 * speedScale;
-                }
-                if (isActivePipe && gpState) {
-                  gpState.playerStanding = true;
-                }
-                if (elem.type === 'crumble' && dpState) {
-                  if (playerScale >= 2.5 && player.vy > 1.5) {
-                    dpState.collapseState = 'broken';
-                    dpState.opacity = 0;
-                    dpState.stateTimerMs = elem.respawnDelayMs ?? 3000;
-                    sounds.playCrumble();
-                    screenShake = Math.max(screenShake, 4.5);
-                    if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
-                      mpSend({ k: 'plat', t: 'dp', id: elem.id, st: 'broken' });
-                    }
-                    continue;
+                if (elem.type === 'exp_rainbow_bounce') {
+                  const jumpHeld = Boolean(
+                    inputRef.current.up || ctrlJumpHeld || joyUpNow || touchJumpNow
+                  );
+                  player.vy = jumpHeld ? -17.0 : -14.8;
+                  player.isGrounded = false;
+                  player.squashX = 0.72;
+                  player.squashY = 1.38;
+                  sounds.playSpring();
+                  const prism = ['#f43f5e', '#facc15', '#34d399', '#38bdf8', '#c084fc'];
+                  for (let ri = 0; ri < 12; ri++) {
+                    particles.push({
+                      x: player.x + player.width / 2 + (Math.random() - 0.5) * 18,
+                      y: elemTopY,
+                      vx: (Math.random() - 0.5) * 4.5,
+                      vy: -1.6 - Math.random() * 3.8,
+                      color: prism[ri % prism.length],
+                      size: 3 + Math.random() * 2,
+                      alpha: 1,
+                      life: 0,
+                      maxLife: 22,
+                      shape: 'spark',
+                    });
                   }
-                  standingPlatformId = elem.id;
-                  if (dpState.collapseState === 'idle') {
-                    dpState.collapseState = 'shaking';
-                    dpState.stateTimerMs = elem.fallDelayMs ?? 450;
-                    if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
-                      mpSend({ k: 'plat', t: 'dp', id: elem.id, st: 'shaking' });
+                } else {
+                  player.vy = 0;
+                  player.isGrounded = true;
+                  if (elem.type === 'ice') {
+                    standingOnIce = true;
+                  }
+                  if (elem.type === 'exp_turbo_ice') {
+                    standingOnTurboIce = true;
+                  }
+                  if (elem.type === 'exp_surprise_box' && !openedSurpriseBoxes.has(elem.id)) {
+                    openedSurpriseBoxes.add(elem.id);
+                    coinsEarned += 3;
+                    setCoinsCollected(coinsEarned);
+                    collectWalletCoin(elem.id + '_box', 3);
+                    sounds.playCoin();
+                    showPluginToast('+3 Surprise Coins!');
+                    const confetti = ['#f43f5e', '#facc15', '#34d399', '#38bdf8', '#c084fc'];
+                    for (let ci = 0; ci < 14; ci++) {
+                      const ang = -Math.PI * 0.1 - Math.random() * Math.PI * 0.8;
+                      const spd = 2 + Math.random() * 4;
+                      particles.push({
+                        x: elem.x + elem.width / 2 + (Math.random() - 0.5) * 14,
+                        y: elem.y + 4,
+                        vx: Math.cos(ang) * spd,
+                        vy: Math.sin(ang) * spd,
+                        color: confetti[ci % confetti.length],
+                        size: 3 + Math.random() * 2,
+                        alpha: 1,
+                        life: 0,
+                        maxLife: 24,
+                        shape: 'spark',
+                      });
                     }
                   }
-                }
-                if (!wasGrounded) {
-                  sounds.playLand();
-                  player.squashX = 1.35;
-                  player.squashY = 0.72;
-                  spawnLandDust(player.x, player.y);
+                  if (elem.type === 'conveyor') {
+                    const beltDir = elem.boostDir === 'left' ? -1 : 1;
+                    player.x += beltDir * 2.1 * speedScale;
+                  }
+                  if (isActivePipe && gpState) {
+                    gpState.playerStanding = true;
+                  }
+                  if (elem.type === 'crumble' && dpState) {
+                    if (playerScale >= 2.5 && player.vy > 1.5) {
+                      dpState.collapseState = 'broken';
+                      dpState.opacity = 0;
+                      dpState.stateTimerMs = elem.respawnDelayMs ?? 3000;
+                      sounds.playCrumble();
+                      screenShake = Math.max(screenShake, 4.5);
+                      if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+                        mpSend({ k: 'plat', t: 'dp', id: elem.id, st: 'broken' });
+                      }
+                      continue;
+                    }
+                    standingPlatformId = elem.id;
+                    if (dpState.collapseState === 'idle') {
+                      dpState.collapseState = 'shaking';
+                      dpState.stateTimerMs = elem.fallDelayMs ?? 450;
+                      if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+                        mpSend({ k: 'plat', t: 'dp', id: elem.id, st: 'shaking' });
+                      }
+                    }
+                  }
+                  if (!wasGrounded) {
+                    sounds.playLand();
+                    player.squashX = 1.35;
+                    player.squashY = 0.72;
+                    spawnLandDust(player.x, player.y);
+                  }
                 }
               } else if (player.vy < 0) {
                 player.y = elem.y + elem.height;
                 player.vy = 0;
+                if (elem.type === 'exp_surprise_box' && !openedSurpriseBoxes.has(elem.id)) {
+                  openedSurpriseBoxes.add(elem.id);
+                  coinsEarned += 3;
+                  setCoinsCollected(coinsEarned);
+                  collectWalletCoin(elem.id + '_box', 3);
+                  sounds.playCoin();
+                  showPluginToast('+3 Surprise Coins!');
+                  const confetti = ['#f43f5e', '#facc15', '#34d399', '#38bdf8', '#c084fc'];
+                  for (let ci = 0; ci < 14; ci++) {
+                    const ang = -Math.PI * 0.1 - Math.random() * Math.PI * 0.8;
+                    const spd = 2 + Math.random() * 4;
+                    particles.push({
+                      x: elem.x + elem.width / 2 + (Math.random() - 0.5) * 14,
+                      y: elem.y + 4,
+                      vx: Math.cos(ang) * spd,
+                      vy: Math.sin(ang) * spd,
+                      color: confetti[ci % confetti.length],
+                      size: 3 + Math.random() * 2,
+                      alpha: 1,
+                      life: 0,
+                      maxLife: 24,
+                      shape: 'spark',
+                    });
+                  }
+                }
               }
             } else {
               if (player.vy < 0) {
                 player.y = elem.y + elem.height;
-                player.vy = 0;
-                player.isGrounded = true;
-                if (elem.type === 'ice') {
-                  standingOnIce = true;
-                }
-                if (isActivePipe && gpState) {
-                  gpState.playerStanding = true;
-                }
-                if (elem.type === 'crumble' && dpState) {
-                  standingPlatformId = elem.id;
-                  if (dpState.collapseState === 'idle') {
-                    dpState.collapseState = 'shaking';
-                    dpState.stateTimerMs = elem.fallDelayMs ?? 450;
+                if (elem.type === 'exp_rainbow_bounce') {
+                  const jumpHeld = Boolean(
+                    inputRef.current.up || ctrlJumpHeld || joyUpNow || touchJumpNow
+                  );
+                  player.vy = jumpHeld ? 17.0 : 14.8;
+                  player.isGrounded = false;
+                  player.squashX = 0.72;
+                  player.squashY = 1.38;
+                  sounds.playSpring();
+                } else {
+                  player.vy = 0;
+                  player.isGrounded = true;
+                  if (elem.type === 'ice') {
+                    standingOnIce = true;
                   }
-                }
-                if (!wasGrounded) {
-                  sounds.playLand();
-                  player.squashX = 1.35;
-                  player.squashY = 0.72;
-                  spawnLandDust(player.x, player.y);
+                  if (elem.type === 'exp_turbo_ice') {
+                    standingOnTurboIce = true;
+                  }
+                  if (elem.type === 'exp_surprise_box' && !openedSurpriseBoxes.has(elem.id)) {
+                    openedSurpriseBoxes.add(elem.id);
+                    coinsEarned += 3;
+                    setCoinsCollected(coinsEarned);
+                    collectWalletCoin(elem.id + '_box', 3);
+                    sounds.playCoin();
+                    showPluginToast('+3 Surprise Coins!');
+                  }
+                  if (isActivePipe && gpState) {
+                    gpState.playerStanding = true;
+                  }
+                  if (elem.type === 'crumble' && dpState) {
+                    standingPlatformId = elem.id;
+                    if (dpState.collapseState === 'idle') {
+                      dpState.collapseState = 'shaking';
+                      dpState.stateTimerMs = elem.fallDelayMs ?? 450;
+                    }
+                  }
+                  if (!wasGrounded) {
+                    sounds.playLand();
+                    player.squashX = 1.35;
+                    player.squashY = 0.72;
+                    spawnLandDust(player.x, player.y);
+                  }
                 }
               } else if (player.vy > 0) {
                 player.y = elemTopY - player.height;
                 player.vy = 0;
+                if (elem.type === 'exp_surprise_box' && !openedSurpriseBoxes.has(elem.id)) {
+                  openedSurpriseBoxes.add(elem.id);
+                  coinsEarned += 3;
+                  setCoinsCollected(coinsEarned);
+                  collectWalletCoin(elem.id + '_box', 3);
+                  sounds.playCoin();
+                  showPluginToast('+3 Surprise Coins!');
+                }
               }
             }
           }
@@ -9831,6 +10032,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       inWater = touchingWaterNow;
+      inZeroGZone = touchingZeroGNow;
       touchingSlime = touchingSlimeNow;
       if (inWater !== wasInWater) {
         sounds.playSplash();
@@ -9877,6 +10079,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 e.type === 'wood' ||
                 e.type === 'stone' ||
                 e.type === 'girder' ||
+                e.type === 'exp_rainbow_bounce' ||
+                e.type === 'exp_surprise_box' ||
+                e.type === 'exp_turbo_ice' ||
                 (e.type === 'beatblock' && isBeatBlockSolid(e.beatColor, beatSec)) ||
                 (e.type === 'bridgeblock' && isBridgeBlockSolid(e)) ||
                 (e.type === 'lockeddoor' && !unlockedDoorIds.has(e.id)) ||
@@ -14552,6 +14757,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           drawExpansionElement(ctx, elem.type, elem.x, elem.y, elem.width, elem.height, animSec, {
             morphEnemyType: elem.morphEnemyType,
             activeCooldown: elem.type === 'exp_giant_3x' && playerScale === 3,
+          });
+        }
+
+        // Cubio Expansion Pack Fun Blocks
+        if (
+          elem.type === 'exp_rainbow_bounce' ||
+          elem.type === 'exp_surprise_box' ||
+          elem.type === 'exp_turbo_ice' ||
+          elem.type === 'exp_zero_g_zone'
+        ) {
+          drawExpansionFunBlock(ctx, elem.type, elem.x, elem.y, elem.width, elem.height, animSec, {
+            opened: openedSurpriseBoxes.has(elem.id),
           });
         }
 

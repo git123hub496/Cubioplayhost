@@ -27,32 +27,36 @@ export interface OfficialExtensionDefinition {
   shortTag: string;
   version: string;
   aiModel: 'cubio-v3';
+  officialOnly: true;
   description: string;
   summary: string;
   accentFrom: string;
   accentTo: string;
-  sizeKb: number;
   elementTypes: ElementType[];
   items: OfficialExtensionElementMeta[];
 }
 
 export interface CloudExtensionRecord extends OfficialExtensionDefinition {
-  downloadsCount: number;
+  installCount: number;
   cloudSyncedAt: string;
   payloadVersion: string;
 }
 
-export interface DownloadedExtensionEntry {
+export interface InstalledExtensionEntry {
   id: OfficialExtensionId;
   title: string;
   version: string;
-  downloadedAt: string;
-  source: 'cloud' | 'file';
-  sizeKb: number;
+  added: boolean;
+  enabled: boolean;
+  installedAt: string;
   elementTypes: ElementType[];
 }
 
-const DOWNLOADED_EXTENSIONS_STORAGE_KEY = 'cag_downloaded_extensions_v1';
+// Legacy alias kept for compatibility across callers
+export type DownloadedExtensionEntry = InstalledExtensionEntry;
+
+const INSTALLED_EXTENSIONS_STORAGE_KEY = 'cag_official_extensions_v1';
+const LEGACY_EXTENSIONS_STORAGE_KEY = 'cag_downloaded_extensions_v1';
 
 export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
   {
@@ -61,13 +65,13 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
     shortTag: 'cubio-v3 AI',
     version: '6.0.0',
     aiModel: 'cubio-v3',
+    officialOnly: true,
     description:
-      'Adds interactive Cubio NPC characters powered autonomously by cubio-v3 with live text chat and voice input/output via E.',
+      'Adds interactive Cubio NPC characters powered autonomously by cubio-v3 with real gravity and live text & voice chat via E.',
     summary:
-      'Place customizable Cubio NPC characters with real gravity and smarter cubio-v3 intelligence. Walk up and press E to chat or talk using your microphone.',
+      'Official pack adding customizable Cubio NPC characters with real gravity and smarter cubio-v3 conversation. Walk up and press E to chat by text or voice.',
     accentFrom: '#38bdf8',
     accentTo: '#6366f1',
-    sizeKb: 196,
     elementTypes: ['cubio_npc'],
     items: [
       {
@@ -88,14 +92,21 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
     shortTag: 'cubio-v3 Vehicles',
     version: '6.0.0',
     aiModel: 'cubio-v3',
+    officialOnly: true,
     description:
       'Adds CubioAI-driven NPC cars, heavy trucks, sports cars, buses, Trains, and custom Train Track routes.',
     summary:
-      'Populate city streets, bridges, and railways with autonomous CubioAI vehicles. Lay Train Tracks to route speeding Trains exactly where you want them to go.',
+      'Official vehicle add-on pack featuring autonomous CubioAI cars, buses, trucks, speeding Trains, and steel Train Tracks to guide where trains go.',
     accentFrom: '#f59e0b',
     accentTo: '#ef4444',
-    sizeKb: 268,
-    elementTypes: ['npc_car', 'car_truck', 'car_sportscar', 'car_bus', 'car_train', 'car_train_track'],
+    elementTypes: [
+      'npc_car',
+      'car_truck',
+      'car_sportscar',
+      'car_bus',
+      'car_train',
+      'car_train_track',
+    ],
     items: [
       {
         type: 'npc_car',
@@ -137,7 +148,8 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
         type: 'car_train',
         label: 'Train Obstacle',
         category: 'Car Extension',
-        description: 'High-speed locomotive with trailing railcars that rides along placed Train Tracks or sweeps crossings.',
+        description:
+          'High-speed locomotive with trailing railcars that rides along placed Train Tracks or sweeps crossings.',
         defaultW: 156,
         defaultH: 52,
         accentColor: '#dc2626',
@@ -146,7 +158,8 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
         type: 'car_train_track',
         label: 'Train Track',
         category: 'Car Extension',
-        description: 'Steel rail path telling Trains the exact horizontal and elevated route to follow.',
+        description:
+          'Steel rail path telling Trains the exact horizontal and elevated route to follow.',
         defaultW: 128,
         defaultH: 16,
         accentColor: '#64748b',
@@ -156,23 +169,74 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
   {
     id: 'ext_expansion',
     title: 'Cubio Expansion Pack',
-    shortTag: 'cubio-v3 Powers',
-    version: '6.0.0',
+    shortTag: 'cubio-v3 Powers & Fun Blocks',
+    version: '6.1.0',
     aiModel: 'cubio-v3',
+    officialOnly: true,
     description:
-      'Expands gameplay with 3x Giant Powerups, Enemy Morph disguises, Coin Magnets, Time Slow orbs, and Ghost Phase pads.',
+      'Official expansion adding fun blocks (Rainbow Bounce, Mystery Surprise Box, Turbo Slide, Moon Bubble) plus 3x Bigger, Enemy Morph, Coin Magnet, Time Slow, and Ghost Phase.',
     summary:
-      'Adds major expansion mechanics: grow 3x bigger to smash obstacles, morph into an enemy to slip past patrols, pull coins with magnets, slow world time, and phase through hazards.',
+      'Packs playful interactive blocks and major powerups together: bounce sky-high on Rainbow Bounce blocks, smash Mystery Boxes for coins, zip across Turbo Slides, float in Moon Bubbles, grow 3x bigger, or morph into enemies.',
     accentFrom: '#a855f7',
     accentTo: '#ec4899',
-    sizeKb: 224,
-    elementTypes: ['exp_giant_3x', 'exp_enemy_morph', 'exp_magnet', 'exp_slowmo', 'exp_phase'],
+    elementTypes: [
+      'exp_rainbow_bounce',
+      'exp_surprise_box',
+      'exp_turbo_ice',
+      'exp_zero_g_zone',
+      'exp_giant_3x',
+      'exp_enemy_morph',
+      'exp_magnet',
+      'exp_slowmo',
+      'exp_phase',
+    ],
     items: [
+      {
+        type: 'exp_rainbow_bounce',
+        label: 'Rainbow Bounce Block',
+        category: 'Cubio Expansion Pack',
+        description:
+          'Solid prism glass block that automatically launches you sky-high with rainbow sparks whenever you land on top.',
+        defaultW: 64,
+        defaultH: 32,
+        accentColor: '#ec4899',
+      },
+      {
+        type: 'exp_surprise_box',
+        label: 'Mystery Surprise Box',
+        category: 'Cubio Expansion Pack',
+        description:
+          'Glowing ? prize block — bonk it from underneath or hop on top to burst out confetti and +3 bonus coins.',
+        defaultW: 40,
+        defaultH: 40,
+        accentColor: '#facc15',
+      },
+      {
+        type: 'exp_turbo_ice',
+        label: 'Turbo Slide Block',
+        category: 'Cubio Expansion Pack',
+        description:
+          'Neon cyan turbo glass block that boosts your horizontal dash speed across wide gaps with bright spark trails.',
+        defaultW: 96,
+        defaultH: 32,
+        accentColor: '#22d3ee',
+      },
+      {
+        type: 'exp_zero_g_zone',
+        label: 'Moon Bubble Block',
+        category: 'Cubio Expansion Pack',
+        description:
+          'Translucent zero-gravity glass field — step inside to float weightlessly and swim smoothly in midair.',
+        defaultW: 96,
+        defaultH: 96,
+        accentColor: '#818cf8',
+      },
       {
         type: 'exp_giant_3x',
         label: '3x Bigger',
         category: 'Cubio Expansion Pack',
-        description: 'Grows your player to 3x massive scale, crushing crumble blocks and regular enemies on stomp.',
+        description:
+          'Grows your player to 3x massive scale, crushing crumble blocks and regular enemies on stomp.',
         defaultW: 38,
         defaultH: 38,
         accentColor: '#f97316',
@@ -181,7 +245,8 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
         type: 'exp_enemy_morph',
         label: 'Enemy Morph',
         category: 'Cubio Expansion Pack',
-        description: 'Morphs you into a Chaser, Hopper, or Flyer enemy disguise so foes ignore you.',
+        description:
+          'Morphs you into a Chaser, Hopper, or Flyer enemy disguise so foes ignore you.',
         defaultW: 36,
         defaultH: 36,
         accentColor: '#a855f7',
@@ -190,7 +255,8 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
         type: 'exp_magnet',
         label: 'Coin Magnet',
         category: 'Cubio Expansion Pack',
-        description: 'Attracts nearby coins and star coins smoothly straight to your player.',
+        description:
+          'Attracts nearby coins and star coins smoothly straight to your player.',
         defaultW: 34,
         defaultH: 34,
         accentColor: '#ef4444',
@@ -199,7 +265,8 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
         type: 'exp_slowmo',
         label: 'Time Slow',
         category: 'Cubio Expansion Pack',
-        description: 'Slows enemies, turrets, and moving hazards while keeping your movement responsive.',
+        description:
+          'Slows enemies, turrets, and moving hazards while keeping your movement responsive.',
         defaultW: 34,
         defaultH: 34,
         accentColor: '#06b6d4',
@@ -208,7 +275,8 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
         type: 'exp_phase',
         label: 'Ghost Phase',
         category: 'Cubio Expansion Pack',
-        description: 'Grants brief translucent ghost float and temporary immunity to hazards and enemies.',
+        description:
+          'Grants brief translucent ghost float and temporary immunity to hazards and enemies.',
         defaultW: 34,
         defaultH: 34,
         accentColor: '#e2e8f0',
@@ -236,50 +304,129 @@ export function getExtensionIdForElementType(type: string): OfficialExtensionId 
   return ELEMENT_TO_EXTENSION_ID.get(type) ?? null;
 }
 
-export function getDownloadedExtensionsMap(): Record<string, DownloadedExtensionEntry> {
+export function getInstalledExtensionsMap(): Record<string, InstalledExtensionEntry> {
   try {
-    const raw = localStorage.getItem(DOWNLOADED_EXTENSIONS_STORAGE_KEY);
+    const raw =
+      localStorage.getItem(INSTALLED_EXTENSIONS_STORAGE_KEY) ||
+      localStorage.getItem(LEGACY_EXTENSIONS_STORAGE_KEY);
     if (!raw) return {};
     const parsed = JSON.parse(raw);
     if (parsed && typeof parsed === 'object') {
-      return parsed as Record<string, DownloadedExtensionEntry>;
+      const normalized: Record<string, InstalledExtensionEntry> = {};
+      for (const ext of OFFICIAL_EXTENSIONS) {
+        const rec = parsed[ext.id];
+        if (rec && typeof rec === 'object') {
+          normalized[ext.id] = {
+            id: ext.id,
+            title: ext.title,
+            version: ext.version,
+            added: rec.added !== false,
+            enabled: rec.enabled !== false,
+            installedAt: String(rec.installedAt || rec.downloadedAt || new Date().toISOString()),
+            elementTypes: [...ext.elementTypes],
+          };
+        }
+      }
+      return normalized;
     }
   } catch {}
   return {};
 }
 
-function saveDownloadedExtensionsMap(mapObj: Record<string, DownloadedExtensionEntry>): void {
+function saveInstalledExtensionsMap(mapObj: Record<string, InstalledExtensionEntry>): void {
   try {
-    localStorage.setItem(DOWNLOADED_EXTENSIONS_STORAGE_KEY, JSON.stringify(mapObj));
+    localStorage.setItem(INSTALLED_EXTENSIONS_STORAGE_KEY, JSON.stringify(mapObj));
   } catch {}
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('cag_extensions_changed'));
   }
 }
 
+export function isExtensionAdded(id: string): boolean {
+  const mapObj = getInstalledExtensionsMap();
+  return Boolean(mapObj[id]?.added);
+}
+
+export function isExtensionEnabled(id: string): boolean {
+  const mapObj = getInstalledExtensionsMap();
+  return Boolean(mapObj[id]?.added && mapObj[id]?.enabled);
+}
+
+export function getEnabledExtensionIds(): OfficialExtensionId[] {
+  const mapObj = getInstalledExtensionsMap();
+  return OFFICIAL_EXTENSIONS.filter((ext) => Boolean(mapObj[ext.id]?.added && mapObj[ext.id]?.enabled)).map(
+    (ext) => ext.id
+  );
+}
+
+export function removeOfficialExtension(id: OfficialExtensionId): void {
+  const mapObj = getInstalledExtensionsMap();
+  if (mapObj[id]) {
+    delete mapObj[id];
+    saveInstalledExtensionsMap(mapObj);
+  }
+}
+
+export function disableOfficialExtension(id: OfficialExtensionId): void {
+  const mapObj = getInstalledExtensionsMap();
+  if (mapObj[id]) {
+    mapObj[id] = { ...mapObj[id], enabled: false };
+    saveInstalledExtensionsMap(mapObj);
+  }
+}
+
+export function toggleOfficialExtension(id: OfficialExtensionId): boolean {
+  const def = getExtensionDefinition(id);
+  if (!def) return false;
+  const mapObj = getInstalledExtensionsMap();
+  const cur = mapObj[id];
+  if (cur && cur.added && cur.enabled) {
+    mapObj[id] = { ...cur, enabled: false };
+    saveInstalledExtensionsMap(mapObj);
+    return false;
+  }
+  mapObj[id] = {
+    id: def.id,
+    title: def.title,
+    version: def.version,
+    added: true,
+    enabled: true,
+    installedAt: cur?.installedAt || new Date().toISOString(),
+    elementTypes: [...def.elementTypes],
+  };
+  saveInstalledExtensionsMap(mapObj);
+  return true;
+}
+
+// Compatibility aliases used throughout editor / play gates
+export function getDownloadedExtensionsMap(): Record<string, InstalledExtensionEntry> {
+  const all = getInstalledExtensionsMap();
+  const activeOnly: Record<string, InstalledExtensionEntry> = {};
+  for (const [k, v] of Object.entries(all)) {
+    if (v.added && v.enabled) activeOnly[k] = v;
+  }
+  return activeOnly;
+}
+
 export function isExtensionDownloaded(id: string): boolean {
-  const mapObj = getDownloadedExtensionsMap();
-  return Boolean(mapObj[id]);
+  return isExtensionEnabled(id);
 }
 
 export function getDownloadedExtensionIds(): OfficialExtensionId[] {
-  const mapObj = getDownloadedExtensionsMap();
-  return OFFICIAL_EXTENSIONS.filter((ext) => Boolean(mapObj[ext.id])).map((ext) => ext.id);
+  return getEnabledExtensionIds();
 }
 
 export function removeDownloadedExtension(id: OfficialExtensionId): void {
-  const mapObj = getDownloadedExtensionsMap();
-  if (mapObj[id]) {
-    delete mapObj[id];
-    saveDownloadedExtensionsMap(mapObj);
-  }
+  removeOfficialExtension(id);
 }
 
 /**
  * Inspects both explicit `map.requiredExtensionIds` and every placed element inside `map.elements`
  * to compute the exact list of official extensions required to play or publish the map.
  */
-export function getMapRequiredExtensionIds(map: Partial<GameMap> | null | undefined): OfficialExtensionId[] {
+export function getMapRequiredExtensionIds(
+  map: Partial<GameMap> | null | undefined
+): OfficialExtensionId[] {
   if (!map) return [];
   const required = new Set<OfficialExtensionId>();
 
@@ -301,10 +448,12 @@ export function getMapRequiredExtensionIds(map: Partial<GameMap> | null | undefi
   return Array.from(required);
 }
 
-export function getMissingExtensionsForMap(map: Partial<GameMap> | null | undefined): OfficialExtensionDefinition[] {
+export function getMissingExtensionsForMap(
+  map: Partial<GameMap> | null | undefined
+): OfficialExtensionDefinition[] {
   const reqIds = getMapRequiredExtensionIds(map);
   return reqIds
-    .filter((id) => !isExtensionDownloaded(id))
+    .filter((id) => !isExtensionEnabled(id))
     .map((id) => getExtensionDefinition(id))
     .filter((ext): ext is OfficialExtensionDefinition => Boolean(ext));
 }
@@ -314,7 +463,7 @@ export function mapNeedsExtension(map: Partial<GameMap> | null | undefined): boo
 }
 
 /**
- * Ensures official extension records exist in Firestore `extensions` collection and returns cloud stats.
+ * Syncs official extension metadata with Firestore `extensions` catalog (official-only, built-in packs).
  */
 export async function fetchCloudExtensionsCatalog(): Promise<CloudExtensionRecord[]> {
   const recordsById = new Map<string, CloudExtensionRecord>();
@@ -322,7 +471,7 @@ export async function fetchCloudExtensionsCatalog(): Promise<CloudExtensionRecor
   for (const ext of OFFICIAL_EXTENSIONS) {
     recordsById.set(ext.id, {
       ...ext,
-      downloadsCount: 0,
+      installCount: 0,
       cloudSyncedAt: new Date().toISOString(),
       payloadVersion: ext.version,
     });
@@ -339,14 +488,13 @@ export async function fetchCloudExtensionsCatalog(): Promise<CloudExtensionRecor
       if (base) {
         recordsById.set(id, {
           ...base,
-          downloadsCount: Math.max(0, Number(data?.downloadsCount || 0)),
+          installCount: Math.max(0, Number(data?.installCount ?? data?.downloadsCount ?? 0)),
           cloudSyncedAt: String(data?.cloudSyncedAt || new Date().toISOString()),
           payloadVersion: String(data?.version || base.version),
         });
       }
     });
 
-    // Seed any missing official extension doc to cloud silently
     await Promise.all(
       OFFICIAL_EXTENSIONS.filter((ext) => !existingIds.has(ext.id)).map((ext) =>
         setDoc(
@@ -356,10 +504,10 @@ export async function fetchCloudExtensionsCatalog(): Promise<CloudExtensionRecor
             title: ext.title,
             version: ext.version,
             aiModel: ext.aiModel,
+            officialOnly: true,
             description: ext.description,
             elementTypes: ext.elementTypes,
-            sizeKb: ext.sizeKb,
-            downloadsCount: 0,
+            installCount: 0,
             cloudSyncedAt: new Date().toISOString(),
           },
           { merge: true }
@@ -374,19 +522,20 @@ export async function fetchCloudExtensionsCatalog(): Promise<CloudExtensionRecor
 }
 
 /**
- * Downloads an official extension pack from Firestore Cloud (`extensions/{id}`)
- * into computer/browser storage so maps using it can be played and edited.
+ * Adds & enables an Official Extension right inside the app (just like Official Add-ons — no file downloads).
  */
-export async function downloadExtensionFromCloud(
+export async function enableOfficialExtension(
   id: OfficialExtensionId,
-  options?: { saveFileToComputer?: boolean }
-): Promise<DownloadedExtensionEntry> {
+  options?: { enableImmediately?: boolean }
+): Promise<InstalledExtensionEntry> {
   const def = getExtensionDefinition(id);
   if (!def) {
     throw new Error('Official extension not found.');
   }
 
+  const shouldEnable = options?.enableImmediately !== false;
   let version = def.version;
+
   try {
     const ref = doc(db, 'extensions', id);
     const snap = await getDoc(ref);
@@ -398,7 +547,7 @@ export async function downloadExtensionFromCloud(
       await setDoc(
         ref,
         {
-          downloadsCount: increment(1),
+          installCount: increment(1),
           cloudSyncedAt: new Date().toISOString(),
         },
         { merge: true }
@@ -411,92 +560,38 @@ export async function downloadExtensionFromCloud(
           title: def.title,
           version: def.version,
           aiModel: def.aiModel,
+          officialOnly: true,
           description: def.description,
           elementTypes: def.elementTypes,
-          sizeKb: def.sizeKb,
-          downloadsCount: 1,
+          installCount: 1,
           cloudSyncedAt: new Date().toISOString(),
         },
         { merge: true }
       ).catch(() => {});
     }
   } catch {
-    // Offline/cache fallback still installs official pack locally
+    // Works seamlessly offline too
   }
 
-  const entry: DownloadedExtensionEntry = {
+  const currentMap = getInstalledExtensionsMap();
+  const entry: InstalledExtensionEntry = {
     id: def.id,
     title: def.title,
     version,
-    downloadedAt: new Date().toISOString(),
-    source: 'cloud',
-    sizeKb: def.sizeKb,
+    added: true,
+    enabled: shouldEnable,
+    installedAt: currentMap[id]?.installedAt || new Date().toISOString(),
     elementTypes: [...def.elementTypes],
   };
 
-  const currentMap = getDownloadedExtensionsMap();
   currentMap[id] = entry;
-  saveDownloadedExtensionsMap(currentMap);
-
-  if (options?.saveFileToComputer) {
-    exportExtensionPackageFile(def);
-  }
-
+  saveInstalledExtensionsMap(currentMap);
   return entry;
 }
 
-/**
- * Downloads a `.cubioext` package file directly to the user's computer Downloads folder.
- */
-export function exportExtensionPackageFile(ext: OfficialExtensionDefinition): void {
-  if (typeof window === 'undefined' || typeof document === 'undefined') return;
-  try {
-    const payload = JSON.stringify(
-      {
-        format: 'cubio-official-extension',
-        schemaVersion: '6.0',
-        id: ext.id,
-        title: ext.title,
-        version: ext.version,
-        aiModel: ext.aiModel,
-        description: ext.description,
-        elementTypes: ext.elementTypes,
-        items: ext.items,
-        exportedAt: new Date().toISOString(),
-      },
-      null,
-      2
-    );
-    const blob = new Blob([payload], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `${ext.id}-v${ext.version}.cubioext`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
-    window.setTimeout(() => URL.revokeObjectURL(url), 1500);
-  } catch {}
-}
-
-export function importExtensionPackageJson(rawJson: string): DownloadedExtensionEntry {
-  const parsed = JSON.parse(rawJson) as Record<string, any>;
-  const id = String(parsed?.id || '') as OfficialExtensionId;
-  const def = getExtensionDefinition(id);
-  if (!def || parsed?.format !== 'cubio-official-extension') {
-    throw new Error('Invalid Cubio Extension package file.');
-  }
-  const entry: DownloadedExtensionEntry = {
-    id: def.id,
-    title: def.title,
-    version: String(parsed?.version || def.version),
-    downloadedAt: new Date().toISOString(),
-    source: 'file',
-    sizeKb: def.sizeKb,
-    elementTypes: [...def.elementTypes],
-  };
-  const currentMap = getDownloadedExtensionsMap();
-  currentMap[def.id] = entry;
-  saveDownloadedExtensionsMap(currentMap);
-  return entry;
+// Compatibility alias for existing callers
+export async function downloadExtensionFromCloud(
+  id: OfficialExtensionId
+): Promise<InstalledExtensionEntry> {
+  return enableOfficialExtension(id, { enableImmediately: true });
 }

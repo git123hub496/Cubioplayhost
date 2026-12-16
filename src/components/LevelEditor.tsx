@@ -156,7 +156,6 @@ import {
   Maximize2,
   Crosshair,
   Puzzle,
-  Download,
 } from 'lucide-react';
 import {
   drawDoorElement,
@@ -165,11 +164,12 @@ import {
   drawTrainElement,
   drawTrainTrackElement,
   drawExpansionElement,
+  drawExpansionFunBlock,
 } from '../services/v5ElementsRenderer';
 import {
   OFFICIAL_EXTENSIONS,
   OfficialExtensionId,
-  downloadExtensionFromCloud,
+  enableOfficialExtension,
   getDownloadedExtensionsMap,
   getExtensionIdForElementType,
   getMapRequiredExtensionIds,
@@ -410,6 +410,10 @@ const ELEMENT_PALETTE: PaletteItem[] = [
   { type: 'exp_magnet', label: 'Coin Magnet', defaultW: 34, defaultH: 34, color: '#ef4444', desc: 'Expansion Pack: Pull nearby coins and star coins smoothly toward you' },
   { type: 'exp_slowmo', label: 'Time Slow', defaultW: 34, defaultH: 34, color: '#06b6d4', desc: 'Expansion Pack: Slow down enemies and hazards while keeping crisp control' },
   { type: 'exp_phase', label: 'Ghost Phase', defaultW: 34, defaultH: 34, color: '#e2e8f0', desc: 'Expansion Pack: Brief ghost float with temporary hazard and enemy immunity' },
+  { type: 'exp_rainbow_bounce', label: 'Rainbow Bounce Block', defaultW: 64, defaultH: 32, color: '#ec4899', desc: 'Expansion Pack: Solid prism block that launches players sky-high with rainbow sparks' },
+  { type: 'exp_surprise_box', label: 'Mystery Surprise Box', defaultW: 40, defaultH: 40, color: '#facc15', desc: 'Expansion Pack: Solid ? box — bonk or stomp it to pop confetti and +3 bonus coins' },
+  { type: 'exp_turbo_ice', label: 'Turbo Slide Block', defaultW: 96, defaultH: 32, color: '#22d3ee', desc: 'Expansion Pack: High-speed neon slide block that surges horizontal speed with spark trails' },
+  { type: 'exp_zero_g_zone', label: 'Moon Bubble Block', defaultW: 96, defaultH: 96, color: '#818cf8', desc: 'Expansion Pack: Translucent zero-gravity glass bubble for weightless midair floating' },
 ];
 
 const CORE_PALETTE_CATEGORIES: Array<{
@@ -822,7 +826,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     sounds.playClick();
     setDownloadingExtId(extId);
     try {
-      await downloadExtensionFromCloud(extId);
+      await enableOfficialExtension(extId, { enableImmediately: true });
       setDownloadedExtMap(getDownloadedExtensionsMap());
       sounds.playVictory();
     } catch {
@@ -856,7 +860,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     const reqExtId = getExtensionIdForElementType(toolType);
     if (reqExtId && !downloadedExtMap[reqExtId]) {
       sounds.playSpikeDeath();
-      setPublishNotice('Download the required Official Extension pack in the Extensions palette section first.');
+      setPublishNotice('Enable the required Official Extension pack in the Extensions palette section first.');
       return;
     }
     sounds.playClick();
@@ -4457,6 +4461,13 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         drawExpansionElement(ctx, elem.type, elem.x, elem.y, elem.width, elem.height, 0, {
           morphEnemyType: elem.morphEnemyType,
         });
+      } else if (
+        elem.type === 'exp_rainbow_bounce' ||
+        elem.type === 'exp_surprise_box' ||
+        elem.type === 'exp_turbo_ice' ||
+        elem.type === 'exp_zero_g_zone'
+      ) {
+        drawExpansionFunBlock(ctx, elem.type, elem.x, elem.y, elem.width, elem.height, 0);
       } else if (elem.type === 'chest') {
         drawTreasureChest(
           ctx,
@@ -6717,8 +6728,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                 onClick={() => handleDownloadExtensionFromPalette(ext.id)}
                                 className="px-1.5 py-0.5 rounded-lg bg-sky-500/30 hover:bg-sky-500/45 border border-sky-300/40 text-[9px] font-black text-white flex items-center gap-1 cursor-pointer shrink-0"
                               >
-                                {busy ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Download className="w-2.5 h-2.5" />}
-                                <span>Get</span>
+                                {busy ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Plus className="w-2.5 h-2.5" />}
+                                <span>Enable</span>
                               </button>
                             )}
                           </div>
@@ -6746,7 +6757,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                             </div>
                           ) : (
                             <div className="text-[9px] text-neutral-300 px-0.5">
-                              Download required to place ({ext.items.length} items).
+                              Enable official pack to place ({ext.items.length} items).
                             </div>
                           )}
                         </div>
@@ -7129,7 +7140,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                 </button>
                                 {hasPack ? (
                                   <span className="text-[9px] font-bold text-emerald-300 px-1.5 py-0.5 rounded bg-emerald-500/15 border border-emerald-400/30 shrink-0">
-                                    Ready
+                                    Enabled
                                   </span>
                                 ) : (
                                   <button
@@ -7138,8 +7149,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                     onClick={() => handleDownloadExtensionFromPalette(ext.id)}
                                     className="px-1.5 py-0.5 rounded bg-sky-500/30 hover:bg-sky-500/45 border border-sky-300/45 text-[9px] font-black text-white flex items-center gap-1 cursor-pointer shrink-0"
                                   >
-                                    {busy ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Download className="w-2.5 h-2.5" />}
-                                    <span>Get Pack</span>
+                                    {busy ? <Loader2 className="w-2.5 h-2.5 animate-spin" /> : <Plus className="w-2.5 h-2.5" />}
+                                    <span>Enable</span>
                                   </button>
                                 )}
                               </div>
@@ -7168,7 +7179,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                                     })
                                   ) : (
                                     <div className="px-2 py-1.5 text-[10px] text-neutral-300">
-                                      Download {ext.title} from cloud to unlock {ext.items.map((i) => i.label).join(', ')}. Players will also download it to play this map.
+                                      Enable {ext.title} inside the app to unlock {ext.items.map((i) => i.label).join(', ')}. Players can also enable this official pack when opening your map.
                                     </div>
                                   )}
                                 </div>

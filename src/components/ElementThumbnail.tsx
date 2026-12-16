@@ -1121,6 +1121,46 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
           <circle cx="13.6" cy="11.5" r="0.9" fill="#0f172a" />
         </svg>
       )}
+
+      {type === 'exp_rainbow_bounce' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <defs>
+            <linearGradient id="expRbGrad" x1="0" y1="0" x2="1" y2="1">
+              <stop offset="0%" stopColor="#f43f5e" />
+              <stop offset="35%" stopColor="#facc15" />
+              <stop offset="68%" stopColor="#34d399" />
+              <stop offset="100%" stopColor="#818cf8" />
+            </linearGradient>
+          </defs>
+          <rect x="2.5" y="6" width="19" height="12" rx="3.5" fill="url(#expRbGrad)" stroke="#ffffff" strokeWidth="1.4" />
+          <path d="M8.5 13.5 L12 9.5 L15.5 13.5" fill="none" stroke="#ffffff" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+
+      {type === 'exp_surprise_box' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="3" y="3" width="18" height="18" rx="4" fill="#facc15" fillOpacity="0.72" stroke="#fef08a" strokeWidth="1.5" />
+          <text x="12" y="16" textAnchor="middle" fill="#ffffff" fontSize="13" fontWeight="900">
+            ?
+          </text>
+        </svg>
+      )}
+
+      {type === 'exp_turbo_ice' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2.5" y="6.5" width="19" height="11" rx="3" fill="#06b6d4" fillOpacity="0.7" stroke="#e0f2fe" strokeWidth="1.4" />
+          <path d="M7.5 9.5 L10.5 12 L7.5 14.5 M13 9.5 L16 12 L13 14.5" fill="none" stroke="#ffffff" strokeWidth="1.7" strokeLinecap="round" strokeLinejoin="round" />
+        </svg>
+      )}
+
+      {type === 'exp_zero_g_zone' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="3" y="3" width="18" height="18" rx="6" fill="#818cf8" fillOpacity="0.28" stroke="#a5b4fc" strokeWidth="1.4" strokeDasharray="3 2" />
+          <circle cx="9.5" cy="10" r="1.4" fill="#e0e7ff" />
+          <circle cx="14.5" cy="13.5" r="1.8" fill="#e0e7ff" />
+          <circle cx="12" cy="7.5" r="0.9" fill="#ffffff" />
+        </svg>
+      )}
     </div>
   );
 };

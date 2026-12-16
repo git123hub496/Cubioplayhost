@@ -813,7 +813,11 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         case 'exp_enemy_morph':
         case 'exp_magnet':
         case 'exp_slowmo':
-        case 'exp_phase': {
+        case 'exp_phase':
+        case 'exp_rainbow_bounce':
+        case 'exp_surprise_box':
+        case 'exp_turbo_ice':
+        case 'exp_zero_g_zone': {
           ctx.fillStyle =
             el.type === 'exp_giant_3x'
               ? '#f97316'
@@ -823,6 +827,14 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
               ? '#ef4444'
               : el.type === 'exp_slowmo'
               ? '#06b6d4'
+              : el.type === 'exp_rainbow_bounce'
+              ? '#ec4899'
+              : el.type === 'exp_surprise_box'
+              ? '#facc15'
+              : el.type === 'exp_turbo_ice'
+              ? '#22d3ee'
+              : el.type === 'exp_zero_g_zone'
+              ? 'rgba(129, 140, 248, 0.35)'
               : '#e2e8f0';
           ctx.fillRect(x, y, w, h);
           ctx.strokeStyle = '#ffffff';

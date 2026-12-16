@@ -1,11 +1,11 @@
 import React, { useState } from 'react';
-import { Bot, Car, Check, Cloud, Download, HardDriveDownload, Lock, Sparkles, X } from 'lucide-react';
+import { Bot, Car, Check, Lock, Plus, Power, Sparkles, X } from 'lucide-react';
 import { GameMap } from '../types';
 import {
   OfficialExtensionDefinition,
-  downloadExtensionFromCloud,
+  enableOfficialExtension,
   getMissingExtensionsForMap,
-  isExtensionDownloaded,
+  isExtensionEnabled,
 } from '../services/extensionService';
 import { sounds } from '../services/sound';
 
@@ -25,8 +25,8 @@ export const ExtensionRequirementModal: React.FC<ExtensionRequirementModalProps>
   const [missingList, setMissingList] = useState<OfficialExtensionDefinition[]>(() =>
     getMissingExtensionsForMap(map)
   );
-  const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [isDownloadingAll, setIsDownloadingAll] = useState(false);
+  const [activatingId, setActivatingId] = useState<string | null>(null);
+  const [isActivatingAll, setIsActivatingAll] = useState(false);
 
   const refreshMissing = () => {
     const next = getMissingExtensionsForMap(map);
@@ -34,37 +34,37 @@ export const ExtensionRequirementModal: React.FC<ExtensionRequirementModalProps>
     return next;
   };
 
-  const handleDownloadOne = async (ext: OfficialExtensionDefinition, saveFile = false) => {
-    if (downloadingId || isDownloadingAll) return;
+  const handleEnableOne = async (ext: OfficialExtensionDefinition) => {
+    if (activatingId || isActivatingAll) return;
     sounds.playClick();
-    setDownloadingId(ext.id);
+    setActivatingId(ext.id);
     try {
-      await downloadExtensionFromCloud(ext.id, { saveFileToComputer: saveFile });
-      sounds.playCoin();
+      await enableOfficialExtension(ext.id, { enableImmediately: true });
+      sounds.playVictory();
       const remaining = refreshMissing();
       if (remaining.length === 0) {
         onProceed();
       }
     } finally {
-      setDownloadingId(null);
+      setActivatingId(null);
     }
   };
 
-  const handleDownloadAllAndPlay = async () => {
-    if (isDownloadingAll) return;
+  const handleEnableAllAndPlay = async () => {
+    if (isActivatingAll) return;
     sounds.playClick();
-    setIsDownloadingAll(true);
+    setIsActivatingAll(true);
     try {
       for (const ext of missingList) {
-        await downloadExtensionFromCloud(ext.id);
+        await enableOfficialExtension(ext.id, { enableImmediately: true });
       }
-      sounds.playCoin();
+      sounds.playVictory();
       const remaining = refreshMissing();
       if (remaining.length === 0) {
         onProceed();
       }
     } finally {
-      setIsDownloadingAll(false);
+      setIsActivatingAll(false);
     }
   };
 
@@ -83,9 +83,9 @@ export const ExtensionRequirementModal: React.FC<ExtensionRequirementModalProps>
               <Lock className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="text-lg font-black tracking-tight">Extension Pack Required</h2>
+              <h2 className="text-lg font-black tracking-tight">Official Extension Required</h2>
               <p className="text-xs text-slate-700 dark:text-slate-300">
-                &quot;{map.title}&quot; requires official extension{missingList.length === 1 ? '' : 's'} downloaded from the cloud to play.
+                &quot;{map.title}&quot; uses official extension pack{missingList.length === 1 ? '' : 's'}. Enable {missingList.length === 1 ? 'it' : 'them'} right here to play.
               </p>
             </div>
           </div>
@@ -104,9 +104,9 @@ export const ExtensionRequirementModal: React.FC<ExtensionRequirementModalProps>
 
         <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
           {missingList.map((ext) => {
-            const downloaded = isExtensionDownloaded(ext.id);
+            const enabled = isExtensionEnabled(ext.id);
             const IconComp = ext.id === 'ext_npc' ? Bot : ext.id === 'ext_expansion' ? Sparkles : Car;
-            const busy = downloadingId === ext.id;
+            const busy = activatingId === ext.id;
             return (
               <div
                 key={ext.id}
@@ -122,7 +122,12 @@ export const ExtensionRequirementModal: React.FC<ExtensionRequirementModalProps>
                     <IconComp className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
-                    <div className="text-sm font-black truncate">{ext.title}</div>
+                    <div className="flex items-center gap-1.5">
+                      <span className="text-sm font-black truncate">{ext.title}</span>
+                      <span className="px-1.5 py-0.5 rounded bg-white/40 dark:bg-white/15 text-[9px] font-black uppercase">
+                        Official
+                      </span>
+                    </div>
                     <div className="text-[11px] text-slate-700 dark:text-slate-300 leading-snug">
                       {ext.description}
                     </div>
@@ -130,32 +135,21 @@ export const ExtensionRequirementModal: React.FC<ExtensionRequirementModalProps>
                 </div>
 
                 <div className="flex items-center gap-1.5 shrink-0">
-                  {downloaded ? (
+                  {enabled ? (
                     <span className="px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/45 text-emerald-800 dark:text-emerald-200 text-xs font-black inline-flex items-center gap-1">
                       <Check className="w-3.5 h-3.5" />
-                      <span>Ready</span>
+                      <span>Enabled</span>
                     </span>
                   ) : (
-                    <>
-                      <button
-                        type="button"
-                        disabled={busy || isDownloadingAll}
-                        onClick={() => handleDownloadOne(ext, false)}
-                        className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-sky-500/80 hover:bg-sky-500 disabled:opacity-60 border border-white/40 text-white text-xs font-black inline-flex items-center gap-1.5 shadow transition cursor-pointer"
-                      >
-                        <Cloud className="w-3.5 h-3.5" />
-                        <span>{busy ? 'Getting...' : 'Get Pack'}</span>
-                      </button>
-                      <button
-                        type="button"
-                        disabled={busy || isDownloadingAll}
-                        onClick={() => handleDownloadOne(ext, true)}
-                        title="Download pack to your computer Downloads folder too"
-                        className="p-1.5 rounded-xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/20 border border-white/45 dark:border-white/20 text-slate-800 dark:text-white transition cursor-pointer"
-                      >
-                        <HardDriveDownload className="w-3.5 h-3.5" />
-                      </button>
-                    </>
+                    <button
+                      type="button"
+                      disabled={busy || isActivatingAll}
+                      onClick={() => handleEnableOne(ext)}
+                      className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-sky-500/80 hover:bg-sky-500 disabled:opacity-60 border border-white/40 text-white text-xs font-black inline-flex items-center gap-1.5 shadow transition cursor-pointer"
+                    >
+                      <Plus className="w-3.5 h-3.5" />
+                      <span>{busy ? 'Enabling...' : 'Enable'}</span>
+                    </button>
                   )}
                 </div>
               </div>
@@ -166,15 +160,15 @@ export const ExtensionRequirementModal: React.FC<ExtensionRequirementModalProps>
         <div className="flex flex-col sm:flex-row gap-2.5 pt-1">
           <button
             type="button"
-            disabled={isDownloadingAll || downloadingId !== null}
-            onClick={handleDownloadAllAndPlay}
+            disabled={isActivatingAll || activatingId !== null}
+            onClick={handleEnableAllAndPlay}
             className="flex-1 py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-emerald-500/80 hover:bg-emerald-500 disabled:opacity-60 border border-emerald-300/60 text-white text-xs font-black flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
           >
-            <Download className="w-4 h-4" />
+            <Power className="w-4 h-4" />
             <span>
-              {isDownloadingAll
-                ? 'Downloading from Cloud...'
-                : `Download ${missingList.length > 1 ? 'All ' : ''}from Cloud & Play`}
+              {isActivatingAll
+                ? 'Enabling Packs...'
+                : `Enable ${missingList.length > 1 ? 'All ' : ''}& Play`}
             </span>
           </button>
 
@@ -188,7 +182,7 @@ export const ExtensionRequirementModal: React.FC<ExtensionRequirementModalProps>
               }}
               className="py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/20 border border-white/55 dark:border-white/20 text-xs font-bold transition cursor-pointer"
             >
-              Open /extensions
+              Open Extensions
             </button>
           )}
         </div>

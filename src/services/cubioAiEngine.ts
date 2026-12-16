@@ -202,6 +202,10 @@ export const ALL_STANDARD_ELEMENTS = [
   'cloudpad',
   'dragonegg',
   'door',
+  'exp_rainbow_bounce',
+  'exp_surprise_box',
+  'exp_turbo_ice',
+  'exp_zero_g_zone',
 ] as const;
 
 export const HALLOWEEN_SEASONAL_ELEMENTS = ['pumpkin', 'jackolantern'] as const;
@@ -3939,6 +3943,10 @@ const ELEMENT_FRIENDLY_NAMES: Record<string, { singular: string; plural: string;
   exp_magnet: { singular: 'coin magnet', plural: 'coin magnets', category: 'powerup' },
   exp_slowmo: { singular: 'time slowmo orb', plural: 'time slowmo orbs', category: 'powerup' },
   exp_phase: { singular: 'phase ghost cloak', plural: 'phase ghost cloaks', category: 'powerup' },
+  exp_rainbow_bounce: { singular: 'rainbow bounce block', plural: 'rainbow bounce blocks', category: 'platform' },
+  exp_surprise_box: { singular: 'mystery surprise box', plural: 'mystery surprise boxes', category: 'collectible' },
+  exp_turbo_ice: { singular: 'turbo slide block', plural: 'turbo slide blocks', category: 'platform' },
+  exp_zero_g_zone: { singular: 'moon bubble zone', plural: 'moon bubble zones', category: 'terrain' },
   cubio_npc: { singular: 'person', plural: 'people', category: 'npc' },
   signpost: { singular: 'signpost', plural: 'signposts', category: 'decor' },
   text: { singular: 'sign', plural: 'signs', category: 'decor' },
@@ -4179,12 +4187,32 @@ const MECHANIC_EXPLANATIONS: Array<{
     explanation: 'Phase Ghost makes you translucent with soft floating and lets you pass right through spikes, lasers, and enemies safely.',
   },
   {
+    keys: ['rainbow bounce', 'rainbow block', 'exp_rainbow_bounce'],
+    type: 'exp_rainbow_bounce',
+    explanation: 'Rainbow Bounce Blocks launch you sky-high with rainbow sparks when you land on top — hold Jump for maximum height.',
+  },
+  {
+    keys: ['surprise box', 'mystery box', 'question block', 'exp_surprise_box'],
+    type: 'exp_surprise_box',
+    explanation: 'Mystery Surprise Boxes pop confetti and award +3 bonus coins the first time you bump or step on them.',
+  },
+  {
+    keys: ['turbo slide', 'turbo ice', 'speed ice', 'exp_turbo_ice'],
+    type: 'exp_turbo_ice',
+    explanation: 'Turbo Slide Blocks send you gliding across terrain at super speed with neon cyan sparks.',
+  },
+  {
+    keys: ['moon bubble', 'zero g', 'zero gravity', 'exp_zero_g_zone'],
+    type: 'exp_zero_g_zone',
+    explanation: 'Moon Bubble zones lower gravity dramatically so you can float, swim, and steer freely through midair.',
+  },
+  {
     keys: ['expansion pack', 'cubio expansion'],
-    explanation: 'The Cubio Expansion Pack adds five powerups: 3x Giant, Enemy Morph, Coin Magnet, Time Slowmo, and Phase Ghost.',
+    explanation: 'The Cubio Expansion Pack is an official add-on with 3x Giant, Enemy Morph, Coin Magnet, Time Slowmo, Phase Ghost, Rainbow Bounce, Mystery Surprise Box, Turbo Slide, and Moon Bubble blocks.',
   },
   {
     keys: ['extension', 'extensions'],
-    explanation: 'Extensions are official add-on packs like NPCs, Vehicles, and the Cubio Expansion Pack in /extensions.',
+    explanation: 'Extensions are official add-on packs like NPCs, Vehicles, and the Cubio Expansion Pack that you can enable right inside /extensions without any computer downloads.',
   },
 ];
 
@@ -4194,7 +4222,7 @@ const NOUN_TO_ELEMENT_TYPES: Array<{ patterns: RegExp; types: string[]; label: s
   { patterns: /\b(spike|spikes)\b/, types: ['spike'], label: 'spikes' },
   { patterns: /\b(lava|magma)\b/, types: ['lava'], label: 'lava' },
   { patterns: /\b(saw|saws|sawblade|sawblades)\b/, types: ['sawblade'], label: 'sawblades' },
-  { patterns: /\b(spring|springs|bounce pad|trampoline)\b/, types: ['spring'], label: 'spring pads' },
+  { patterns: /\b(spring|springs|bounce pad|trampoline)\b/, types: ['spring', 'exp_rainbow_bounce'], label: 'spring pads' },
   { patterns: /\b(boost|boostpad|boost pad|speed pad)\b/, types: ['boostpad'], label: 'boost pads' },
   { patterns: /\b(portal|portals|warp)\b/, types: ['portal'], label: 'portals' },
   { patterns: /\b(door|doors)\b/, types: ['door', 'lockeddoor'], label: 'doors' },
@@ -4203,7 +4231,21 @@ const NOUN_TO_ELEMENT_TYPES: Array<{ patterns: RegExp; types: string[]; label: s
   { patterns: /\b(train track|train tracks|rails|track)\b/, types: ['car_train_track'], label: 'train tracks' },
   { patterns: /\b(train|trains)\b/, types: ['car_train'], label: 'trains' },
   { patterns: /\b(car|cars|truck|trucks|bus|buses|vehicle|vehicles|traffic)\b/, types: ['npc_car', 'car_truck', 'car_sportscar', 'car_bus'], label: 'vehicles' },
-  { patterns: /\b(powerup|powerups|giant|morph|magnet|slowmo|phase)\b/, types: ['exp_giant_3x', 'exp_enemy_morph', 'exp_magnet', 'exp_slowmo', 'exp_phase'], label: 'expansion powerups' },
+  {
+    patterns: /\b(powerup|powerups|giant|morph|magnet|slowmo|phase|rainbow|surprise|mystery|turbo|moon bubble|zero-g|zero g)\b/,
+    types: [
+      'exp_giant_3x',
+      'exp_enemy_morph',
+      'exp_magnet',
+      'exp_slowmo',
+      'exp_phase',
+      'exp_rainbow_bounce',
+      'exp_surprise_box',
+      'exp_turbo_ice',
+      'exp_zero_g_zone',
+    ],
+    label: 'expansion powerups & fun blocks',
+  },
   { patterns: /\b(enemy|enemies|monster|monsters|chaser|hopper|flyer|turret|boss)\b/, types: ['chaser', 'hopper', 'flyer', 'turret', 'spikeball', 'boss'], label: 'enemies' },
   { patterns: /\b(platform|platforms|moving platform)\b/, types: ['platform', 'movingplatform', 'fallingplatform', 'crumble', 'beatblock'], label: 'platforms' },
   { patterns: /\b(ice)\b/, types: ['ice'], label: 'ice' },

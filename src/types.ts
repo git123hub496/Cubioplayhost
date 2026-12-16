@@ -85,6 +85,10 @@ export type ElementType =
   | 'exp_magnet'
   | 'exp_slowmo'
   | 'exp_phase'
+  | 'exp_rainbow_bounce'
+  | 'exp_surprise_box'
+  | 'exp_turbo_ice'
+  | 'exp_zero_g_zone'
   | string;
 
 export type TriggerEventType =
