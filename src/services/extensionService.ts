@@ -9,7 +9,7 @@ import {
 import { db } from '../firebase';
 import { ElementType, GameMap } from '../types';
 
-export type OfficialExtensionId = 'ext_npc' | 'ext_cars';
+export type OfficialExtensionId = 'ext_npc' | 'ext_cars' | 'ext_expansion';
 
 export interface OfficialExtensionElementMeta {
   type: ElementType;
@@ -26,7 +26,7 @@ export interface OfficialExtensionDefinition {
   title: string;
   shortTag: string;
   version: string;
-  aiModel: 'cubio-v2';
+  aiModel: 'cubio-v3';
   description: string;
   summary: string;
   accentFrom: string;
@@ -58,16 +58,16 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
   {
     id: 'ext_npc',
     title: 'NPC Extension',
-    shortTag: 'cubio-v2 AI',
-    version: '5.0.0',
-    aiModel: 'cubio-v2',
+    shortTag: 'cubio-v3 AI',
+    version: '6.0.0',
+    aiModel: 'cubio-v3',
     description:
-      'Adds interactive Cubio NPC characters powered autonomously by cubio-v2 with live text chat and voice input/output via E.',
+      'Adds interactive Cubio NPC characters powered autonomously by cubio-v3 with live text chat and voice input/output via E.',
     summary:
-      'Place customizable Cubio NPC characters in any level. Players walk up and press E to chat or talk using their microphone, with anyone able to name the NPC or let CubioAI run it on its own.',
+      'Place customizable Cubio NPC characters with real gravity and smarter cubio-v3 intelligence. Walk up and press E to chat or talk using your microphone.',
     accentFrom: '#38bdf8',
     accentTo: '#6366f1',
-    sizeKb: 184,
+    sizeKb: 196,
     elementTypes: ['cubio_npc'],
     items: [
       {
@@ -75,7 +75,7 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
         label: 'Cubio NPC',
         category: 'NPC Extension',
         description:
-          'Interactive CubioAI companion. Press E to open text and voice conversation powered by cubio-v2.',
+          'Interactive CubioAI companion with real gravity. Press E to open smart text and voice conversation powered by cubio-v3.',
         defaultW: 36,
         defaultH: 40,
         accentColor: '#38bdf8',
@@ -85,17 +85,17 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
   {
     id: 'ext_cars',
     title: 'Car Extension',
-    shortTag: 'cubio-v2 Vehicles',
-    version: '5.0.0',
-    aiModel: 'cubio-v2',
+    shortTag: 'cubio-v3 Vehicles',
+    version: '6.0.0',
+    aiModel: 'cubio-v3',
     description:
-      'Adds CubioAI-driven NPC cars, heavy trucks, sports cars, passenger buses, and high-speed Train crossing obstacles.',
+      'Adds CubioAI-driven NPC cars, heavy trucks, sports cars, buses, Trains, and custom Train Track routes.',
     summary:
-      'Populate city streets, bridges, and crossings with autonomous CubioAI vehicles. Ride vehicle roofs across gaps or watch out for speeding Train obstacles.',
+      'Populate city streets, bridges, and railways with autonomous CubioAI vehicles. Lay Train Tracks to route speeding Trains exactly where you want them to go.',
     accentFrom: '#f59e0b',
     accentTo: '#ef4444',
-    sizeKb: 246,
-    elementTypes: ['npc_car', 'car_truck', 'car_sportscar', 'car_bus', 'car_train'],
+    sizeKb: 268,
+    elementTypes: ['npc_car', 'car_truck', 'car_sportscar', 'car_bus', 'car_train', 'car_train_track'],
     items: [
       {
         type: 'npc_car',
@@ -137,10 +137,81 @@ export const OFFICIAL_EXTENSIONS: OfficialExtensionDefinition[] = [
         type: 'car_train',
         label: 'Train Obstacle',
         category: 'Car Extension',
-        description: 'High-speed locomotive with trailing railcars that sweeps crossings on an interval.',
+        description: 'High-speed locomotive with trailing railcars that rides along placed Train Tracks or sweeps crossings.',
         defaultW: 156,
         defaultH: 52,
         accentColor: '#dc2626',
+      },
+      {
+        type: 'car_train_track',
+        label: 'Train Track',
+        category: 'Car Extension',
+        description: 'Steel rail path telling Trains the exact horizontal and elevated route to follow.',
+        defaultW: 128,
+        defaultH: 16,
+        accentColor: '#64748b',
+      },
+    ],
+  },
+  {
+    id: 'ext_expansion',
+    title: 'Cubio Expansion Pack',
+    shortTag: 'cubio-v3 Powers',
+    version: '6.0.0',
+    aiModel: 'cubio-v3',
+    description:
+      'Expands gameplay with 3x Giant Powerups, Enemy Morph disguises, Coin Magnets, Time Slow orbs, and Ghost Phase pads.',
+    summary:
+      'Adds major expansion mechanics: grow 3x bigger to smash obstacles, morph into an enemy to slip past patrols, pull coins with magnets, slow world time, and phase through hazards.',
+    accentFrom: '#a855f7',
+    accentTo: '#ec4899',
+    sizeKb: 224,
+    elementTypes: ['exp_giant_3x', 'exp_enemy_morph', 'exp_magnet', 'exp_slowmo', 'exp_phase'],
+    items: [
+      {
+        type: 'exp_giant_3x',
+        label: '3x Bigger',
+        category: 'Cubio Expansion Pack',
+        description: 'Grows your player to 3x massive scale, crushing crumble blocks and regular enemies on stomp.',
+        defaultW: 38,
+        defaultH: 38,
+        accentColor: '#f97316',
+      },
+      {
+        type: 'exp_enemy_morph',
+        label: 'Enemy Morph',
+        category: 'Cubio Expansion Pack',
+        description: 'Morphs you into a Chaser, Hopper, or Flyer enemy disguise so foes ignore you.',
+        defaultW: 36,
+        defaultH: 36,
+        accentColor: '#a855f7',
+      },
+      {
+        type: 'exp_magnet',
+        label: 'Coin Magnet',
+        category: 'Cubio Expansion Pack',
+        description: 'Attracts nearby coins and star coins smoothly straight to your player.',
+        defaultW: 34,
+        defaultH: 34,
+        accentColor: '#ef4444',
+      },
+      {
+        type: 'exp_slowmo',
+        label: 'Time Slow',
+        category: 'Cubio Expansion Pack',
+        description: 'Slows enemies, turrets, and moving hazards while keeping your movement responsive.',
+        defaultW: 34,
+        defaultH: 34,
+        accentColor: '#06b6d4',
+      },
+      {
+        type: 'exp_phase',
+        label: 'Ghost Phase',
+        category: 'Cubio Expansion Pack',
+        description: 'Grants brief translucent ghost float and temporary immunity to hazards and enemies.',
+        defaultW: 34,
+        defaultH: 34,
+        accentColor: '#e2e8f0',
       },
     ],
   },
@@ -383,7 +454,7 @@ export function exportExtensionPackageFile(ext: OfficialExtensionDefinition): vo
     const payload = JSON.stringify(
       {
         format: 'cubio-official-extension',
-        schemaVersion: '5.0',
+        schemaVersion: '6.0',
         id: ext.id,
         title: ext.title,
         version: ext.version,

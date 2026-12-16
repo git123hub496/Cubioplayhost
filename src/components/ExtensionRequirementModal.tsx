@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Bot, Car, Check, Cloud, Download, HardDriveDownload, Lock, X } from 'lucide-react';
+import { Bot, Car, Check, Cloud, Download, HardDriveDownload, Lock, Sparkles, X } from 'lucide-react';
 import { GameMap } from '../types';
 import {
   OfficialExtensionDefinition,
@@ -105,7 +105,7 @@ export const ExtensionRequirementModal: React.FC<ExtensionRequirementModalProps>
         <div className="space-y-2.5 max-h-72 overflow-y-auto pr-1">
           {missingList.map((ext) => {
             const downloaded = isExtensionDownloaded(ext.id);
-            const IconComp = ext.id === 'ext_npc' ? Bot : Car;
+            const IconComp = ext.id === 'ext_npc' ? Bot : ext.id === 'ext_expansion' ? Sparkles : Car;
             const busy = downloadingId === ext.id;
             return (
               <div

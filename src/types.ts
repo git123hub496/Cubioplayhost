@@ -79,6 +79,12 @@ export type ElementType =
   | 'car_sportscar'
   | 'car_bus'
   | 'car_train'
+  | 'car_train_track'
+  | 'exp_giant_3x'
+  | 'exp_enemy_morph'
+  | 'exp_magnet'
+  | 'exp_slowmo'
+  | 'exp_phase'
   | string;
 
 export type TriggerEventType =
@@ -217,6 +223,9 @@ export interface LevelElement {
   vehicleHazard?: boolean;
   trainIntervalMs?: number;
   trainCars?: number;
+  morphEnemyType?: 'chaser' | 'hopper' | 'flyer';
+  morphDurationSec?: number;
+  powerupDurationSec?: number;
 }
 
 export type BuiltinThemeType =

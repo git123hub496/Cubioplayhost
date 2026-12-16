@@ -623,8 +623,80 @@ export function trainInHouseModel(
     themeCounts[pt] = (themeCounts[pt] || 0) + 3;
   }
 
+  // Incorporate structural PaperWhite & Retro level grammar priors (never copying maps verbatim)
+  const grammarMotifs: LearnedMotifSegment[] = [
+    {
+      id: 'grammar_pw_stairs',
+      sourceTitle: 'PaperWhite Grammar: Stairs & Coin Arc',
+      source: 'cloud',
+      theme: 'Grassland',
+      difficulty: 'Normal',
+      category: 'coins',
+      score: 12,
+      spanPx: 416,
+      elements: [
+        { type: 'platform', dx: 48, dy: -56, width: 104, height: 22 },
+        { type: 'coin', dx: 88, dy: -96, width: 24, height: 24 },
+        { type: 'platform', dx: 192, dy: -112, width: 104, height: 22 },
+        { type: 'coin', dx: 232, dy: -152, width: 24, height: 24 },
+        { type: 'grass', dx: 336, dy: -64, width: 160, height: 160 },
+      ],
+    },
+    {
+      id: 'grammar_pw_spring_cliff',
+      sourceTitle: 'PaperWhite Grammar: Spring Cliff',
+      source: 'cloud',
+      theme: 'Grassland',
+      difficulty: 'Normal',
+      category: 'climb',
+      score: 11,
+      spanPx: 384,
+      elements: [
+        { type: 'stone', dx: 32, dy: 16, width: 112, height: 160 },
+        { type: 'spring', dx: 72, dy: -16, width: 32, height: 32 },
+        { type: 'coin', dx: 144, dy: -128, width: 24, height: 24 },
+        { type: 'grass', dx: 208, dy: -128, width: 176, height: 220 },
+      ],
+    },
+    {
+      id: 'grammar_retro_dual_sky',
+      sourceTitle: 'Retro Grammar: Dual Skyway Alcove',
+      source: 'cloud',
+      theme: 'Grassland',
+      difficulty: 'Hard',
+      category: 'enemy',
+      score: 12,
+      spanPx: 368,
+      elements: [
+        { type: 'grass', dx: 16, dy: 0, width: 288, height: 160 },
+        { type: 'platform', dx: 96, dy: -84, width: 112, height: 22 },
+        { type: 'starcoin', dx: 136, dy: -128, width: 32, height: 32 },
+        { type: 'chaser', dx: 192, dy: -30, width: 30, height: 30, patrolRange: 100, chaseSpeed: 2.2 },
+      ],
+    },
+    {
+      id: 'grammar_retro_crumble_chasm',
+      sourceTitle: 'Retro Grammar: Crumble Chasm',
+      source: 'cloud',
+      theme: 'Underground',
+      difficulty: 'Hard',
+      category: 'gap',
+      score: 10,
+      spanPx: 448,
+      elements: [
+        { type: 'crumble', dx: 48, dy: -16, width: 80, height: 22 },
+        { type: 'crumble', dx: 176, dy: -32, width: 80, height: 22 },
+        { type: 'crumble', dx: 304, dy: -16, width: 80, height: 22 },
+        { type: 'stone', dx: 416, dy: 0, width: 144, height: 160 },
+      ],
+    },
+  ];
+  for (const gm of grammarMotifs) {
+    motifs.push(gm);
+  }
+
   motifs.sort((a, b) => b.score - a.score);
-  const topMotifs = motifs.slice(0, 160);
+  const topMotifs = motifs.slice(0, 180);
 
   const transitions: Record<string, Array<{ type: string; weight: number }>> = {};
   for (const [fromType, nextMap] of transitionCounts.entries()) {
@@ -646,7 +718,7 @@ export function trainInHouseModel(
     .map((m) => m.title);
 
   const stats: InHouseTrainingStats = {
-    modelName: 'cubio-v2',
+    modelName: 'cubio-v3',
     engineType: 'in-house',
     trainedSources: ['maps', 'users', 'storage'],
     totalMapsCount: allMaps.length,
@@ -2224,13 +2296,13 @@ export function generateInHouseMap(params: {
 }) {
   const {
     prompt,
-    requestedTheme,
-    requestedDifficulty,
-    requestedGameMode,
-    selectedAddons,
+    requestedTheme = '',
+    requestedDifficulty = '',
+    requestedGameMode = '',
+    selectedAddons = [],
     model,
-    allowCustomProps,
-    allowCustomTheme,
+    allowCustomProps = false,
+    allowCustomTheme = false,
     requestedCustomThemeName,
     existingMap,
   } = params;
@@ -2488,12 +2560,40 @@ export function generateInHouseMap(params: {
       height: intent.gameMode === 'coin_hunt' ? 64 : 80,
     });
   } else {
-    // Horizontal / Backwards / Branching Architectural Course
-    const dir = intent.direction === 'backwards' ? -1 : 1;
-    let curX = dir === 1 ? 32 : 2200;
-    let curY = 448;
+    // Horizontal / Backwards / Multi-Archetype Architectural Course (PaperWhite + Retro Grammar)
+    type LayoutArchetype =
+      | 'classic_flow'
+      | 'dual_path_sky'
+      | 'stepping_stairs'
+      | 'arena_gauntlet'
+      | 'agile_skyline';
 
-    const startW = 288;
+    const pLow = prompt.toLowerCase();
+    let archetype: LayoutArchetype = 'classic_flow';
+    if (/\b(dual|two path|two route|split|upper|secret|sky|cloud|retro)\b/.test(pLow)) {
+      archetype = 'dual_path_sky';
+    } else if (/\b(stair|step|stairs|climb|bridge|paper|paperwhite|ledge|cliff)\b/.test(pLow)) {
+      archetype = 'stepping_stairs';
+    } else if (/\b(fortress|castle|gauntlet|boss|arena|dungeon|cave|underground|hard)\b/.test(pLow)) {
+      archetype = 'arena_gauntlet';
+    } else if (/\b(speed|fast|dash|agile|wind|skyway|fly|rush)\b/.test(pLow)) {
+      archetype = 'agile_skyline';
+    } else {
+      const choices: LayoutArchetype[] = [
+        'classic_flow',
+        'dual_path_sky',
+        'stepping_stairs',
+        'arena_gauntlet',
+        'agile_skyline',
+      ];
+      archetype = choices[Math.floor(rng() * choices.length)];
+    }
+
+    const dir = intent.direction === 'backwards' ? -1 : 1;
+    let curX = dir === 1 ? 32 : 2400;
+    let curY = archetype === 'agile_skyline' ? 416 : 448;
+
+    const startW = archetype === 'dual_path_sky' ? 256 : 288;
     const startBlockX = dir === 1 ? curX : curX - startW;
     add({ type: mat.topType, x: startBlockX, y: curY, width: startW, height: 160 });
     add({
@@ -2525,7 +2625,7 @@ export function generateInHouseMap(params: {
       const scheduledMech =
         mechCursor < plannedMechanics.length ? plannedMechanics[mechCursor++] : null;
 
-      // Dedicated Spring High-Rise Launch Section when spring is requested
+      // Dedicated Spring High-Rise Launch Section
       if (scheduledMech === 'spring') {
         const lowW = 192;
         const highW = 208;
@@ -2533,7 +2633,6 @@ export function generateInHouseMap(params: {
         add({ type: mat.topType, x: lowBx, y: curY, width: lowW, height: 160 });
         const springX = dir === 1 ? lowBx + lowW - 64 : lowBx + 32;
         add({ type: 'spring', x: springX, y: curY - 32, width: 32, height: 32 });
-        // Guiding coins ascending along spring arc
         const highY = clampNum(curY - 144, 128, 400);
         add({
           type: 'coin',
@@ -2653,6 +2752,91 @@ export function generateInHouseMap(params: {
         continue;
       }
 
+      // Archetype Set-Piece Synthesis when no specific structural mechanic overrides this slot
+      if (!scheduledMech && dir === 1) {
+        const isCheckpointSlot = intent.wantsCheckpoint && s === Math.floor(sectionCount / 2);
+
+        if (archetype === 'stepping_stairs' && !isCheckpointSlot && s % 2 === 1) {
+          // PaperWhite Rising / Falling Coin Stairs + Landing Ridge
+          const stepUp = s % 4 === 1 ? -48 : 32;
+          const y1 = clampNum(curY + stepUp, 176, 496);
+          const y2 = clampNum(y1 + stepUp, 160, 496);
+          add({ type: mat.platformType, x: curX, y: y1, width: 112, height: 22 });
+          add({ type: 'coin', x: snap16(curX + 44), y: y1 - 40, width: 24, height: 24 });
+          add({ type: mat.platformType, x: curX + 160, y: y2, width: 112, height: 22 });
+          add({ type: 'coin', x: snap16(curX + 204), y: y2 - 40, width: 24, height: 24 });
+          const landY = clampNum(y2 + 32, 176, 496);
+          add({ type: mat.topType, x: curX + 320, y: landY, width: 176, height: 180 });
+          curY = landY;
+          curX += 496;
+          continue;
+        }
+
+        if (archetype === 'dual_path_sky' && !isCheckpointSlot && s % 2 === 1) {
+          // Retro Dual-Route: Main lower floor + Optional high platform route with reward
+          const lowW = 304;
+          const bx = curX;
+          add({ type: mat.topType, x: bx, y: curY, width: lowW, height: 160 });
+          const hiY = clampNum(curY - 88, 128, 400);
+          add({ type: mat.platformType, x: bx + 64, y: hiY, width: 128, height: 22 });
+          if (!intent.forbiddenElements.has('starcoin') && starCoinPlaced < 3 && s === 1) {
+            starCoinPlaced++;
+            add({ type: 'starcoin', x: snap16(bx + 112), y: hiY - 40, width: 32, height: 32, starIndex: starCoinPlaced });
+          } else {
+            add({ type: 'coin', x: snap16(bx + 116), y: hiY - 40, width: 24, height: 24 });
+          }
+          if (!intent.wantsNoEnemies && !intent.forbiddenElements.has('chaser')) {
+            add({
+              type: 'chaser',
+              x: snap16(bx + 192),
+              y: curY - 30,
+              width: 30,
+              height: 30,
+              patrolRange: 100,
+              chaseSpeed: intent.difficulty === 'Insane' ? 3.0 : 2.1,
+            });
+          } else {
+            add({ type: 'coin', x: snap16(bx + 192), y: curY - 40, width: 24, height: 24 });
+          }
+          curX += lowW;
+          continue;
+        }
+
+        if (archetype === 'arena_gauntlet' && !isCheckpointSlot && s % 2 === 0) {
+          // Fortified Arena Deck with Overhead Roof + Timed Obstacle
+          const deckW = 288;
+          const bx = curX;
+          add({ type: mat.topType, x: bx, y: curY, width: deckW, height: 160 });
+          add({ type: mat.groundType, x: bx + 48, y: curY - 128, width: 192, height: 32 });
+          if (!intent.wantsNoSpikes && !intent.forbiddenElements.has('spike')) {
+            add({ type: 'spike', x: snap16(bx + 128), y: curY - 24, width: 32, height: 24, spikeDir: 'up' });
+          }
+          add({ type: 'coin', x: snap16(bx + 80), y: curY - 48, width: 24, height: 24 });
+          add({ type: 'coin', x: snap16(bx + 184), y: curY - 48, width: 24, height: 24 });
+          curX += deckW;
+          continue;
+        }
+
+        if (archetype === 'agile_skyline' && !isCheckpointSlot && s % 2 === 1) {
+          // Skyway Aerial Stepping Pads (Cloud / Moving / Bounce / Crumble)
+          const midType =
+            !intent.forbiddenElements.has('cloudpad') && s % 4 === 1
+              ? 'cloudpad'
+              : !intent.forbiddenElements.has('crumble')
+              ? 'crumble'
+              : mat.platformType;
+          const y1 = clampNum(curY - 48, 160, 480);
+          const y2 = clampNum(curY - 16, 160, 480);
+          add({ type: midType, x: curX, y: y1, width: 96, height: 22 });
+          add({ type: 'coin', x: snap16(curX + 36), y: y1 - 44, width: 24, height: 24 });
+          add({ type: mat.platformType, x: curX + 144, y: y2, width: 112, height: 22 });
+          add({ type: 'coin', x: snap16(curX + 188), y: y2 - 44, width: 24, height: 24 });
+          curY = y2;
+          curX += 256;
+          continue;
+        }
+      }
+
       // Elevation adjustment for standard section
       const dy = rng() > 0.5 ? -32 : rng() > 0.45 ? 32 : 0;
       curY = clampNum(snap16(curY + dy), 160, 512);
@@ -2662,8 +2846,8 @@ export function generateInHouseMap(params: {
         !scheduledMech &&
         dir === 1 &&
         matchingMotifs.length > 0 &&
-        s % 2 === 1
-          ? matchingMotifs[Math.floor(rng() * Math.min(matchingMotifs.length, 14))]
+        s % 3 === 2
+          ? matchingMotifs[Math.floor(rng() * Math.min(matchingMotifs.length, 16))]
           : null;
 
       if (motif && motif.spanPx >= 192 && motif.spanPx <= 480) {
@@ -3452,12 +3636,29 @@ function themeMaterialForStitch(theme?: string): string {
       return 'glassblock';
     case 'Christmas':
       return 'ice';
-    case 'Thanksgiving':
-      return 'wood';
     default:
       return 'grass';
   }
 }
+
+const STITCH_STANDABLE_TYPES = new Set([
+  'grass',
+  'ground',
+  'platform',
+  'stone',
+  'brick',
+  'wood',
+  'metal',
+  'girder',
+  'scaffold',
+  'glassblock',
+  'ice',
+  'slime',
+  'haybale',
+  'cloudpad',
+  'conveyor',
+  'movingplatform',
+]);
 
 export function planProjectStitchWithCubioAi(params: {
   candidates: StitchMapCandidateMeta[];
@@ -3466,20 +3667,29 @@ export function planProjectStitchWithCubioAi(params: {
   seed?: string;
 }): StitchSequencePlanResult {
   const { candidates, model, lastMapId, seed } = params;
-  if (!candidates || candidates.length === 0) {
+  const filteredCandidates = (candidates || []).filter((c) => {
+    const types = Array.isArray(c.elementTypes) ? c.elementTypes : [];
+    if (types.length === 0) return true;
+    const hasFloor = types.some((t) => STITCH_STANDABLE_TYPES.has(t));
+    const hasGoal = types.includes('flag') || types.includes('coinvault');
+    return hasFloor && hasGoal;
+  });
+  const activePool = filteredCandidates.length > 0 ? filteredCandidates : candidates;
+
+  if (!activePool || activePool.length === 0) {
     return {
       orderedMapIds: [],
       seamDirectives: [],
-      modelName: model?.stats.modelName || 'cubio-v2',
+      modelName: model?.stats.modelName || 'cubio-v3',
     };
   }
 
-  const rng = createRng(seed || `stitch:${Date.now()}:${candidates.length}`);
+  const rng = createRng(seed || `stitch:${Date.now()}:${activePool.length}`);
   const preferredThemes = new Set((model?.storage.preferredThemes || []).map((t) => t.toLowerCase()));
   const prefDiffRank =
     DIFFICULTY_RANK[model?.storage.preferredDifficulty || 'Normal'] || 2;
 
-  const remaining = [...candidates];
+  const remaining = [...activePool];
   const ordered: StitchMapCandidateMeta[] = [];
 
   // Score first map: avoid extreme difficulty shock right at start, favor verified/popular & user storage preferences
@@ -3558,7 +3768,7 @@ export function planProjectStitchWithCubioAi(params: {
   return {
     orderedMapIds: ordered.map((m) => m.id),
     seamDirectives,
-    modelName: model?.stats.modelName || 'cubio-v2',
+    modelName: model?.stats.modelName || 'cubio-v3',
   };
 }
 
@@ -3718,11 +3928,17 @@ const ELEMENT_FRIENDLY_NAMES: Record<string, { singular: string; plural: string;
   coinvault: { singular: 'coin vault', plural: 'coin vaults', category: 'goal' },
   trigger: { singular: 'trigger', plural: 'triggers', category: 'helper' },
   spawner: { singular: 'enemy spawner', plural: 'enemy spawners', category: 'enemy' },
+  npc_car: { singular: 'car', plural: 'cars', category: 'vehicle' },
   car_train: { singular: 'train crossing', plural: 'train crossings', category: 'vehicle' },
+  car_train_track: { singular: 'train track', plural: 'train tracks', category: 'vehicle' },
   car_truck: { singular: 'truck', plural: 'trucks', category: 'vehicle' },
   car_sportscar: { singular: 'sports car', plural: 'sports cars', category: 'vehicle' },
   car_bus: { singular: 'bus', plural: 'buses', category: 'vehicle' },
-  npc_car: { singular: 'car', plural: 'cars', category: 'vehicle' },
+  exp_giant_3x: { singular: '3x giant elixir', plural: '3x giant elixirs', category: 'powerup' },
+  exp_enemy_morph: { singular: 'enemy morph mask', plural: 'enemy morph masks', category: 'powerup' },
+  exp_magnet: { singular: 'coin magnet', plural: 'coin magnets', category: 'powerup' },
+  exp_slowmo: { singular: 'time slowmo orb', plural: 'time slowmo orbs', category: 'powerup' },
+  exp_phase: { singular: 'phase ghost cloak', plural: 'phase ghost cloaks', category: 'powerup' },
   cubio_npc: { singular: 'person', plural: 'people', category: 'npc' },
   signpost: { singular: 'signpost', plural: 'signposts', category: 'decor' },
   text: { singular: 'sign', plural: 'signs', category: 'decor' },
@@ -3933,8 +4149,42 @@ const MECHANIC_EXPLANATIONS: Array<{
     explanation: 'Plugins let creators attach custom logic blocks or scripts to any level item so it moves, triggers events, or spawns effects.',
   },
   {
+    keys: ['train track', 'car_train_track', 'rail track', 'rails'],
+    type: 'car_train_track',
+    explanation: 'Train tracks guide where trains travel and climb across the map.',
+  },
+  {
+    keys: ['3x giant', 'giant elixir', 'exp_giant_3x', 'bigger', 'giant mode'],
+    type: 'exp_giant_3x',
+    explanation: 'The 3x Giant Elixir grows you three times bigger so you can smash crumble blocks and defeat enemies right on contact.',
+  },
+  {
+    keys: ['enemy morph', 'morph mask', 'exp_enemy_morph', 'disguise'],
+    type: 'exp_enemy_morph',
+    explanation: 'Enemy Morph disguises you as a Chaser, Hopper (extra jump boost), or Flyer (midair glide) so other enemies leave you alone.',
+  },
+  {
+    keys: ['magnet', 'coin magnet', 'exp_magnet'],
+    type: 'exp_magnet',
+    explanation: 'Coin Magnet pulls nearby regular coins and star coins straight toward you automatically.',
+  },
+  {
+    keys: ['slowmo', 'slow motion', 'exp_slowmo', 'time slow'],
+    type: 'exp_slowmo',
+    explanation: 'Time Slowmo slows down nearby enemies and turret shots while keeping you moving at full speed.',
+  },
+  {
+    keys: ['phase ghost', 'phase cloak', 'exp_phase', 'ghost mode'],
+    type: 'exp_phase',
+    explanation: 'Phase Ghost makes you translucent with soft floating and lets you pass right through spikes, lasers, and enemies safely.',
+  },
+  {
+    keys: ['expansion pack', 'cubio expansion'],
+    explanation: 'The Cubio Expansion Pack adds five powerups: 3x Giant, Enemy Morph, Coin Magnet, Time Slowmo, and Phase Ghost.',
+  },
+  {
     keys: ['extension', 'extensions'],
-    explanation: 'Extensions are official add-on packs like NPCs and Vehicles that expand what builders can place in levels.',
+    explanation: 'Extensions are official add-on packs like NPCs, Vehicles, and the Cubio Expansion Pack in /extensions.',
   },
 ];
 
@@ -3950,8 +4200,10 @@ const NOUN_TO_ELEMENT_TYPES: Array<{ patterns: RegExp; types: string[]; label: s
   { patterns: /\b(door|doors)\b/, types: ['door', 'lockeddoor'], label: 'doors' },
   { patterns: /\b(key|keys)\b/, types: ['key'], label: 'keys' },
   { patterns: /\b(checkpoint|checkpoints|save)\b/, types: ['checkpoint'], label: 'checkpoints' },
+  { patterns: /\b(train track|train tracks|rails|track)\b/, types: ['car_train_track'], label: 'train tracks' },
   { patterns: /\b(train|trains)\b/, types: ['car_train'], label: 'trains' },
   { patterns: /\b(car|cars|truck|trucks|bus|buses|vehicle|vehicles|traffic)\b/, types: ['npc_car', 'car_truck', 'car_sportscar', 'car_bus'], label: 'vehicles' },
+  { patterns: /\b(powerup|powerups|giant|morph|magnet|slowmo|phase)\b/, types: ['exp_giant_3x', 'exp_enemy_morph', 'exp_magnet', 'exp_slowmo', 'exp_phase'], label: 'expansion powerups' },
   { patterns: /\b(enemy|enemies|monster|monsters|chaser|hopper|flyer|turret|boss)\b/, types: ['chaser', 'hopper', 'flyer', 'turret', 'spikeball', 'boss'], label: 'enemies' },
   { patterns: /\b(platform|platforms|moving platform)\b/, types: ['platform', 'movingplatform', 'fallingplatform', 'crumble', 'beatblock'], label: 'platforms' },
   { patterns: /\b(ice)\b/, types: ['ice'], label: 'ice' },
@@ -4030,6 +4282,87 @@ function evaluateSimpleMath(raw: string): { expr: string; result: string } | nul
   return null;
 }
 
+function answerGeneralKnowledge(lower: string, userMsg: string): string | null {
+  // Unit conversions & quick numeric facts
+  const convTempC = lower.match(/(-?\d+(?:\.\d+)?)\s*(?:degrees?\s*)?(?:c|celsius)\s*(?:to|in)\s*(?:f|fahrenheit)/);
+  if (convTempC) {
+    const c = Number(convTempC[1]);
+    return `${c} degrees Celsius is ${Number(((c * 9) / 5 + 32).toFixed(1))} degrees Fahrenheit.`;
+  }
+  const convTempF = lower.match(/(-?\d+(?:\.\d+)?)\s*(?:degrees?\s*)?(?:f|fahrenheit)\s*(?:to|in)\s*(?:c|celsius)/);
+  if (convTempF) {
+    const f = Number(convTempF[1]);
+    return `${f} degrees Fahrenheit is ${Number((((f - 32) * 5) / 9).toFixed(1))} degrees Celsius.`;
+  }
+  const convMiles = lower.match(/(-?\d+(?:\.\d+)?)\s*miles?\s*(?:to|in)\s*(?:km|kilometers?)/);
+  if (convMiles) {
+    const m = Number(convMiles[1]);
+    return `${m} miles is about ${Number((m * 1.60934).toFixed(2))} kilometers.`;
+  }
+  const convKm = lower.match(/(-?\d+(?:\.\d+)?)\s*(?:km|kilometers?)\s*(?:to|in)\s*miles?/);
+  if (convKm) {
+    const k = Number(convKm[1]);
+    return `${k} kilometers is about ${Number((k * 0.621371).toFixed(2))} miles.`;
+  }
+  const convFeet = lower.match(/(-?\d+(?:\.\d+)?)\s*(?:ft|feet|foot)\s*(?:to|in)\s*(?:m|meters?)/);
+  if (convFeet) {
+    const ft = Number(convFeet[1]);
+    return `${ft} feet is about ${Number((ft * 0.3048).toFixed(2))} meters.`;
+  }
+
+  // Word manipulation / spelling / counting
+  const spellMatch = userMsg.match(/\bspell\s+(?:the word\s+)?["']?([a-zA-Z]{2,24})["']?/i);
+  if (spellMatch) {
+    const word = spellMatch[1];
+    return `"${word}" is spelled ${word.toUpperCase().split('').join('-')}.`;
+  }
+  const reverseMatch = userMsg.match(/\breverse\s+["']?([a-zA-Z0-9 ]{2,28})["']?/i);
+  if (reverseMatch) {
+    const w = reverseMatch[1].trim();
+    return `"${w}" backwards is "${w.split('').reverse().join('')}".`;
+  }
+
+  // Curated General Knowledge Bank (concise, natural human answers)
+  const kb: Array<{ test: RegExp; answer: string }> = [
+    { test: /\bwhy is the sky blue\b|\bsky blue\b/, answer: 'Sunlight scatters off gases in Earth\'s atmosphere, and short blue wavelengths scatter way more in all directions than red or yellow ones.' },
+    { test: /\b(why is grass green|why are leaves green|chlorophyll|photosynthesis)\b/, answer: 'Plants use a pigment called chlorophyll for photosynthesis — it absorbs red and blue light for energy and reflects green back to our eyes.' },
+    { test: /\b(how many planets|planets in the solar system|order of planets)\b/, answer: 'There are 8 planets orbiting the Sun: Mercury, Venus, Earth, Mars, Jupiter, Saturn, Uranus, and Neptune.' },
+    { test: /\b(largest planet|biggest planet)\b/, answer: 'Jupiter is the biggest planet in our solar system — over eleven times wider than Earth!' },
+    { test: /\b(closest planet to the sun|smallest planet)\b/, answer: 'Mercury is both the smallest major planet and the closest one to the Sun.' },
+    { test: /\b(red planet|mars)\b/, answer: 'Mars looks rusty red because its surface dust is full of iron oxide — literally rust.' },
+    { test: /\b(saturn|rings of saturn)\b/, answer: 'Saturn\'s rings are made of billions of chunks of ice and rock orbiting around the planet.' },
+    { test: /\b(sun|star is the sun|how hot is the sun)\b/, answer: 'The Sun is a huge ball of hot plasma fusing hydrogen into helium — its surface is roughly 5,500 degrees Celsius and sunlight takes about 8 minutes to reach Earth.' },
+    { test: /\b(moon|how far is the moon|phases of the moon)\b/, answer: 'The Moon is Earth\'s natural satellite about 384,000 kilometers away, and its pull on our oceans causes high and low tides.' },
+    { test: /\b(speed of light|how fast is light)\b/, answer: 'Light travels through empty space at about 299,792 kilometers per second — fast enough to loop Earth roughly seven and a half times in one second.' },
+    { test: /\b(speed of sound|mach 1)\b/, answer: 'Sound travels at roughly 343 meters per second (around 767 mph) through warm air at sea level.' },
+    { test: /\b(what is gravity|why do things fall|how does gravity work)\b/, answer: 'Gravity is the force that pulls any two objects with mass toward each other — Earth\'s gravity accelerates falling objects at about 9.8 meters per second squared.' },
+    { test: /\b(black hole|black holes|event horizon)\b/, answer: 'In space, a black hole packs so much mass into a tiny region that not even light can escape once it crosses the event horizon.' },
+    { test: /\b(what is water made of|chemical formula for water|h2o)\b/, answer: 'Water is H2O — two hydrogen atoms bonded to one oxygen atom.' },
+    { test: /\b(boiling point|when does water boil)\b/, answer: 'At sea level, pure water boils at 100 degrees Celsius (212 degrees Fahrenheit).' },
+    { test: /\b(freezing point|when does water freeze)\b/, answer: 'Pure water freezes at 0 degrees Celsius (32 degrees Fahrenheit).' },
+    { test: /\b(why is the ocean salty|saltwater)\b/, answer: 'Rain and rivers slowly dissolve tiny amounts of minerals and salt from rocks on land and carry them into the ocean, where water evaporates and leaves the salt behind.' },
+    { test: /\b(how does rain|rain come from|water cycle|clouds made of)\b/, answer: 'Clouds are tiny water droplets or ice crystals floating in the air. When enough droplets combine and grow heavy, gravity pulls them down as rain or snow.' },
+    { test: /\b(lightning|thunder)\b/, answer: 'Lightning is a giant electrical spark inside storm clouds, and thunder is the shockwave from that spark superheating the surrounding air.' },
+    { test: /\b(fastest animal|fastest land animal|cheetah)\b/, answer: 'The cheetah is the fastest land animal at up to 70 mph, while the peregrine falcon is the fastest overall in a dive at over 200 mph.' },
+    { test: /\b(largest animal|biggest animal|blue whale)\b/, answer: 'The blue whale is the largest animal ever known to live on Earth — reaching nearly 100 feet long.' },
+    { test: /\b(octopus|octopi|how many hearts)\b/, answer: 'An octopus has three hearts and nine brains — one central brain plus a small nerve cluster in each arm.' },
+    { test: /\b(shark|sharks|dinosaur|dinosaurs)\b/, answer: 'Sharks have been swimming Earth\'s oceans for over 400 million years — actually longer than trees or dinosaurs!' },
+    { test: /\b(how many continents|continents)\b/, answer: 'There are 7 continents: Africa, Antarctica, Asia, Europe, North America, Australia (Oceania), and South America.' },
+    { test: /\b(how many oceans|oceans on earth)\b/, answer: 'Earth has 5 named oceans: the Pacific, Atlantic, Indian, Southern, and Arctic Oceans.' },
+    { test: /\b(primary colors|rainbow colors|colors of the rainbow)\b/, answer: 'A rainbow splits white light into red, orange, yellow, green, blue, indigo, and violet. In painting, red, yellow, and blue are classic primary colors, while screens mix red, green, and blue.' },
+    { test: /\b(what is coding|programming|javascript|typescript|python|html)\b/, answer: 'Coding is writing clear step-by-step instructions for a computer — languages like TypeScript, Python, and HTML power everything from games to websites.' },
+    { test: /\b(pi|value of pi)\b/, answer: 'Pi is the ratio of a circle\'s circumference to its diameter, roughly 3.14159.' },
+    { test: /\b(seconds in a day|minutes in a day|hours in a year|days in a year|days in a leap year)\b/, answer: 'There are 24 hours (1,440 minutes, or 86,400 seconds) in a day, and 365 days in a regular year (366 in a leap year).' },
+    { test: /\b(meaning of life|42)\b/, answer: 'If you\'re thinking of sci-fi classics, the famous answer is 42 — though around here it\'s probably nailing a clean run and grabbing every star coin.' },
+    { test: /\b(pizza|tacos|burger|ice cream|chocolate|coffee)\b/, answer: 'Now you\'re making me hungry! Honestly nothing beats freshly baked pizza or cold ice cream after a tough course.' },
+  ];
+
+  for (const item of kb) {
+    if (item.test.test(lower)) return item.answer;
+  }
+  return null;
+}
+
 function interpretNpcPersona(promptRaw: string): {
   role: 'guide' | 'guard' | 'humorous' | 'cautious' | 'racer' | 'merchant' | 'general';
   sharedFact: string | null;
@@ -4078,6 +4411,23 @@ function interpretNpcPersona(promptRaw: string): {
   return { role, sharedFact, secretOrCode, warnTopic };
 }
 
+const STOP_WORDS = new Set([
+  'the', 'and', 'for', 'are', 'but', 'not', 'you', 'all', 'can', 'had', 'her', 'was', 'one', 'our',
+  'out', 'day', 'get', 'has', 'him', 'his', 'how', 'man', 'new', 'now', 'old', 'see', 'two', 'who',
+  'boy', 'did', 'its', 'let', 'put', 'say', 'she', 'too', 'use', 'that', 'with', 'have', 'this',
+  'will', 'your', 'from', 'they', 'know', 'want', 'been', 'good', 'much', 'some', 'time', 'very',
+  'when', 'come', 'here', 'just', 'like', 'long', 'make', 'many', 'more', 'only', 'over', 'such',
+  'take', 'than', 'them', 'well', 'were', 'what', 'there', 'where', 'which', 'about', 'could',
+]);
+
+function extractTopicKeywords(text: string): string[] {
+  return text
+    .toLowerCase()
+    .replace(/[^a-z0-9\s_-]/g, ' ')
+    .split(/\s+/)
+    .filter((w) => w.length >= 3 && !STOP_WORDS.has(w));
+}
+
 function formatReadableElementList(counts: Record<string, number>, maxItems = 6): string {
   const skip = new Set(['spawn', 'ground', 'grass']);
   const entries = Object.entries(counts)
@@ -4098,27 +4448,6 @@ function formatReadableElementList(counts: Record<string, number>, maxItems = 6)
   if (parts.length === 1) return parts[0];
   if (parts.length === 2) return `${parts[0]} and ${parts[1]}`;
   return `${parts.slice(0, -1).join(', ')}, and ${parts[parts.length - 1]}`;
-}
-
-function extractTopicKeywords(text: string): string[] {
-  const stop = new Set([
-    'a', 'an', 'the', 'is', 'are', 'was', 'were', 'be', 'been', 'being',
-    'am', 'i', 'you', 'he', 'she', 'it', 'we', 'they', 'me', 'my', 'your',
-    'our', 'their', 'this', 'that', 'these', 'those', 'what', 'which', 'who',
-    'whom', 'whose', 'where', 'when', 'why', 'how', 'do', 'does', 'did',
-    'can', 'could', 'would', 'should', 'will', 'shall', 'may', 'might', 'must',
-    'have', 'has', 'had', 'in', 'on', 'at', 'to', 'for', 'of', 'with', 'from',
-    'by', 'about', 'as', 'into', 'like', 'through', 'after', 'over', 'between',
-    'out', 'against', 'during', 'without', 'before', 'under', 'around', 'among',
-    'and', 'but', 'or', 'so', 'if', 'then', 'than', 'just', 'really', 'very',
-    'please', 'tell', 'know', 'think', 'say', 'said', 'ask', 'want', 'need',
-    'there', 'here', 'any', 'some', 'much', 'many', 'more', 'most', 'all', 'no', 'not',
-  ]);
-  return text
-    .toLowerCase()
-    .replace(/[^a-z0-9\s]/g, ' ')
-    .split(/\s+/)
-    .filter((w) => w.length >= 2 && !stop.has(w));
 }
 
 export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
@@ -4155,7 +4484,11 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
   };
 
   const safeText = (raw: string): string => {
-    const clean = stripEmojisLocal(raw);
+    const clean = stripEmojisLocal(raw)
+      .replace(/\bbad guys\b/gi, 'enemies')
+      .replace(/\bbad guy\b/gi, 'enemy')
+      .replace(/\bguys\b/gi, 'everyone')
+      .replace(/\bguy\b/gi, 'person');
     return censorMapTitleForDisplay(clean).replace(/\s+/g, ' ').trim();
   };
 
@@ -4238,7 +4571,7 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     return {
       reply: safeText(reply),
       npcName,
-      modelName: ctx.model?.stats.modelName || 'cubio-v2',
+      modelName: ctx.model?.stats.modelName || 'cubio-v3',
     };
   }
 
@@ -4247,7 +4580,7 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     if (pastNpcReplies.length > 0) {
       reply = pickFresh([
         `Hey again, ${playerName}! What would you like to know — anything about ${mapTitle}, or just chatting?`,
-        `Hey! I'm listening — ask me what's inside the map, how something works, or whatever's on your mind.`,
+        `Hey! I'm listening — ask me what's inside the map, a trivia or math question, or whatever's on your mind.`,
         `Hey ${playerName}! Ready when you are. Want a rundown of ${mapTitle} or got a question?`,
       ]);
     } else {
@@ -4258,10 +4591,15 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
   // 3. Math / Arithmetic calculations
   else if (evaluateSimpleMath(userMsg)) {
     const math = evaluateSimpleMath(userMsg)!;
-    reply = `That works out to ${math.result} (${math.expr}). Need help figuring out anything else?`;
+    reply = `That works out to ${math.result} (${math.expr}).`;
   }
 
-  // 4. Interactive mini-requests (coin flip, dice, pick a number, rock paper scissors)
+  // 4. General Real-World Knowledge & Unit Conversions
+  else if (answerGeneralKnowledge(lower, userMsg)) {
+    reply = answerGeneralKnowledge(lower, userMsg)!;
+  }
+
+  // 5. Interactive mini-requests (coin flip, dice, pick a number, rock paper scissors, riddle, fun fact)
   else if (/\b(flip a coin|heads or tails)\b/.test(lower)) {
     const side = hashSeed(`${userMsg}|${Date.now()}`) % 2 === 0 ? 'heads' : 'tails';
     reply = `I flipped one in my head — it landed on ${side}!`;
@@ -4274,9 +4612,20 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
   } else if (/\b(rock paper scissors|rock, paper, scissors)\b/.test(lower)) {
     const moves = ['rock', 'paper', 'scissors'];
     reply = `Alright — three, two, one... I throw ${moves[Math.abs(hashSeed(String(Date.now()))) % 3]}!`;
+  } else if (/\b(riddle)\b/.test(lower)) {
+    reply = pickFresh([
+      `Here's one: What has keys but can't open any locks? A piano — or in my case, a keyboard.`,
+      `Try this: The more of me you take, the more you leave behind. What am I? Footsteps.`,
+    ]);
+  } else if (/\b(fun fact|random fact|tell me a fact|interesting fact)\b/.test(lower)) {
+    reply = pickFresh([
+      `Fun fact: Honey never spoils — archaeologists have found 3,000-year-old jars of honey in Egyptian tombs that were still good.`,
+      `Fun fact: A day on Venus is actually longer than a full year on Venus because it spins super slowly.`,
+      `Fun fact: Sea otters hold hands while sleeping in the water so they don't drift apart.`,
+    ]);
   }
 
-  // 5. Time / Date questions
+  // 6. Time / Date questions
   else if (/\b(what time|current time|what day|today's date|what date|what year)\b/.test(lower)) {
     const now = new Date();
     if (/\b(day|date|year)\b/.test(lower)) {
@@ -4286,17 +4635,17 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     }
   }
 
-  // 6. Memory recall / meta questions about conversation or player
+  // 7. Memory recall / meta questions about conversation or player
   else if (/\b(what did i (just )?say|what did i ask|do you remember|repeat what i said)\b/.test(lower)) {
     const prevUser = pastUserMsgs.length >= 2 ? pastUserMsgs[pastUserMsgs.length - 2] : '';
     reply = prevUser
-      ? `Right before this, you said "${prevUser}". Why do you ask?`
+      ? `Right before this, you said "${prevUser}".`
       : `That was actually the first thing you asked me here!`;
   } else if (/\b(what is my name|what's my name|who am i)\b/.test(lower)) {
     reply = `You're ${playerName}!`;
   }
 
-  // 7. Secret / code / lore check from creator prompt
+  // 8. Secret / code / lore check from creator prompt
   else if (/\b(secret|password|code|passcode|clue)\b/.test(lower)) {
     if (persona.secretOrCode) {
       reply = `Between us, the secret code is "${persona.secretOrCode}".`;
@@ -4313,7 +4662,7 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     }
   }
 
-  // 8. Map Contents / "what is in this map" / "what's ahead" / "describe the level"
+  // 9. Map Contents / "what is in this map" / "what's ahead" / "describe the level"
   else if (
     /\b(what('?s| is) in (this|the) (map|level|course|game|world)|what does (this|the) (map|level) have|what is ahead|what('?s| is) ahead|what('?s| is) coming up|what('?s| is) behind|describe (this|the) (map|level)|tell me about (this|the) (map|level)|layout|overview|in this map)\b/.test(
       lower
@@ -4323,11 +4672,11 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     reply = buildMapDescription(focusAhead);
   }
 
-  // 9. Creator / World Record / Difficulty / Theme / Signs / Other NPCs
+  // 10. Creator / World Record / Difficulty / Theme / Signs / Other NPCs
   else if (/\b(who made|who built|who created|author|creator)\b/.test(lower)) {
     reply = summary.authorName
       ? `${mapTitle} was created by ${stripEmojisLocal(summary.authorName)}.`
-      : `I'm not sure who originally built ${mapTitle}, honestly, I just hang out here!`;
+      : `I'm not sure who originally built ${mapTitle} — I just hang out here!`;
   } else if (/\b(world record|fastest time|best time|record)\b/.test(lower)) {
     reply =
       summary.worldRecordSec && summary.worldRecordHolder
@@ -4350,7 +4699,7 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     }
   }
 
-  // 10. Specific existence / count / location question ("how many X", "are there any X", "where is X")
+  // 11. Specific existence / count / location question ("how many X", "are there any X", "where is X")
   else if (
     /\b(how many|are there|is there|do you see|any|where is|where are|where'?s)\b/.test(lower) &&
     NOUN_TO_ELEMENT_TYPES.some((item) => item.patterns.test(lower))
@@ -4391,7 +4740,7 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     }
   }
 
-  // 11. Navigation / direction questions
+  // 12. Navigation / direction questions
   else if (/\b(where do i go|which way|where to go|lost|direction|how do i get out|where is the end|where is the exit)\b/.test(lower)) {
     const dir = summary.goalDirection || 'to the right';
     const dist =
@@ -4404,7 +4753,7 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     reply = `Keep heading ${dir}${dist} toward ${counts.coinvault ? 'the coin vault' : 'the finish flag'}.${cpNote}`;
   }
 
-  // 12. Mechanic Explanation ("what does X do", "how does X work", "what is a X")
+  // 13. Mechanic Explanation ("what does X do", "how does X work", "what is a X")
   else if (
     /\b(what is a|what's a|what are|what does|how do|how does|explain|tell me about)\b/.test(lower) &&
     MECHANIC_EXPLANATIONS.some((m) => m.keys.some((k) => lower.includes(k)))
@@ -4420,20 +4769,17 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     reply = `${mech.explanation}${mapPresenceNote}`;
   }
 
-  // 13. Who are you / Are you an AI / Are you a bot / Are you real
+  // 14. Identity & personality questions
   else if (/\b(who are you|your name|what are you|are you real|are you human|are you a person|are you a bot|are you an ai|robot)\b/.test(lower)) {
     const roleDesc =
       persona.role === 'guide'
         ? `I'm ${npcName}, and I know ${mapTitle} inside and out if you need directions or tips.`
-        : `I'm ${npcName}, just hanging out around ${mapTitle} and happy to chat or answer questions about the course.`;
+        : `I'm ${npcName}, hanging out in ${mapTitle} and always down to talk or help you scout the course.`;
     reply = persona.sharedFact ? `${roleDesc} Also, ${persona.sharedFact}.` : roleDesc;
-  }
-
-  // 14. How are you
-  else if (/\b(how are you|how's it going|how are ya|how you doing|hows it going)\b/.test(lower)) {
+  } else if (/\b(how are you|how's it going|how are ya|how you doing|hows it going)\b/.test(lower)) {
     reply = pickFresh([
-      `I'm doing great, ${playerName}! Hanging out here in ${mapTitle} and happy to help out. How's your run feeling?`,
-      `Pretty solid! Watching the course and taking it easy. What's on your mind?`,
+      `I'm doing great, ${playerName}! Hanging out here in ${mapTitle} and keeping an eye on things. How's your run going?`,
+      `Pretty solid! Taking in the ${mapTheme.toLowerCase()} scenery. What's on your mind?`,
     ]);
   }
 
@@ -4452,8 +4798,11 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
   else if (/\b(stuck|keep dying|too hard|help|tip|hint|beat|win|advice|teach me)\b/.test(lower)) {
     const realTips: string[] = [];
     const presentTypes = new Set([...Object.keys(counts).filter((k) => counts[k] > 0), ...mechanics]);
+    if (presentTypes.has('exp_giant_3x') || presentTypes.has('exp_phase') || presentTypes.has('exp_enemy_morph')) {
+      realTips.push(`Grab the nearby expansion powerups — 3x Giant crushes enemies, Phase Ghost walks right past spikes, and Enemy Morph hides you from foes.`);
+    }
     if (presentTypes.has('car_train')) {
-      realTips.push(`When the crossing signal flashes and you hear the train horn, jump up onto a ledge or car roof until it passes.`);
+      realTips.push(`When the crossing signal flashes and you hear the train horn, jump onto high ground or wait for the track to clear.`);
     }
     if (['npc_car', 'car_truck', 'car_sportscar', 'car_bus'].some((t) => presentTypes.has(t))) {
       realTips.push(`You can hop onto the roofs of passing cars and buses to ride across wide gaps.`);
@@ -4487,24 +4836,38 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     if (stats && stats.totalMapsCount > 0) {
       const topThemes = stats.preferredThemes.slice(0, 3).join(', ') || 'Grassland';
       const sample = stats.sampleMapTitles.slice(0, 3).join('", "');
-      reply = `Across Cubio right now I know about ${stats.totalMapsCount} maps and ${stats.usersAnalyzedCount} players! Popular themes lately are ${topThemes}${sample ? `, with courses like "${sample}"` : ''}.`;
+      reply = `Across Cubio right now there are ${stats.totalMapsCount} maps and ${stats.usersAnalyzedCount} players! Popular themes lately are ${topThemes}${sample ? `, with courses like "${sample}"` : ''}.`;
     } else {
       reply = `There are always new community levels popping up in Cubio — from quick ${mapTheme.toLowerCase()} runs to custom plugin adventures.`;
     }
   }
 
-  // 18. Short follow-up questions ("why", "how", "tell me more", "what else", "yes", "no") using last NPC message!
+  // 18. Emotions, casual reactions & banter (no parroting!)
+  else if (/^(lol|lmao|haha|hahaha|hehe|cool|nice|awesome|sweet|wow|woah|whoa|oof|rip|bruh|gg|neat|sick|dope)[!?. ]*$/i.test(lower)) {
+    reply = pickFresh([
+      `Right? There's still plenty more up ahead too.`,
+      `Haha yeah — wait till you reach the finish!`,
+      `Good energy. Keep that momentum going!`,
+    ]);
+  } else if (/\b(bored|boring|tired|sleepy|sad|angry|mad|annoyed|frustrated|rage|hate this)\b/.test(lower)) {
+    reply = pickFresh([
+      `Take a second to reset — tough stretches feel way easier after a short breather. Want me to scout what's coming up next so nothing surprises you?`,
+      `I hear you. If you're stuck or just looking for something new, keep an eye out for upper platforms or secret routes up ahead.`,
+    ]);
+  }
+
+  // 19. Short follow-up questions ("why", "how", "tell me more", "what else", "yes", "no") using last NPC message!
   else if (/^(why|how|where|what else|tell me more|explain|more|and\??|really\??|yes|yeah|yep|sure|ok|okay|nope|no)[!?. ]*$/i.test(lower)) {
     const prevLower = lastNpcReply.toLowerCase();
     if (/^(no|nope)\b/.test(lower)) {
-      reply = `No worries! Let me know whenever you want to ask about something else.`;
+      reply = `No worries! Let me know whenever you want to chat or check what's ahead.`;
     } else if (/^(yes|yeah|yep|sure|ok|okay)\b/.test(lower)) {
-      if (prevLower.includes('rundown') || prevLower.includes('what\'s ahead') || prevLower.includes('layout')) {
+      if (prevLower.includes('rundown') || prevLower.includes('what\'s ahead') || prevLower.includes('layout') || prevLower.includes('scout')) {
         reply = buildMapDescription(true);
       } else if (prevLower.includes('tip') || prevLower.includes('help') || prevLower.includes('goal')) {
         reply = buildMapDescription(false);
       } else {
-        reply = `Awesome! Just say what you want to check — I can break down what's in ${mapTitle}, point to the finish, or explain any block or enemy.`;
+        reply = `Cool — just say what you want to check! I can scout what's ahead in ${mapTitle}, point to the goal, or answer questions.`;
       }
     } else if (prevLower.includes('coin')) {
       reply = remainingCoins > 0
@@ -4515,19 +4878,30 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     } else if (lastNpcReply) {
       reply = buildMapDescription(false);
     } else {
-      reply = `Ask me specifically what you're wondering about — like what's in ${mapTitle}, where the goal is, or how a block works!`;
+      reply = `Ask me what you're curious about — like what's ahead in ${mapTitle}, how a powerup works, or a quick trivia question.`;
     }
   }
 
-  // 19. Jokes
+  // 20. Jokes
   else if (/\b(joke|funny|make me laugh)\b/.test(lower)) {
     reply = pickFresh([
       `Why did the square bring a spring pad to lunch? Wanted to bounce before the bill showed up.`,
       `How many tries does it take to clear a ${mapDiff.toLowerCase()} jump? Just one more, every single time.`,
+      `Why do platformer explorers never get lost? They always check the flag first.`,
     ]);
   }
 
-  // 20. Goodbye / thanks
+  // 21. Favorite / Preferences
+  else if (/\b(favorite color|favourite color)\b/.test(lower)) {
+    reply = `Honestly a deep glass blue looks super clean, especially against ${mapTheme} skies.`;
+  } else if (/\b(do you like|favorite|favourite|what do you think of)\b/.test(lower)) {
+    reply = pickFresh([
+      `I'm pretty easygoing — ${mapTheme.toLowerCase()} courses like ${mapTitle} have a great vibe when everything flows smoothly.`,
+      `Honestly, I'm a big fan of clean jumps and clever shortcuts. What kind of levels do you enjoy building or playing?`,
+    ]);
+  }
+
+  // 22. Goodbye / thanks
   else if (/\b(bye|goodbye|later|thanks|thank you|thx|cya|see ya)\b/.test(lower)) {
     reply = pickFresh([
       `Anytime, ${playerName}! Go crush the rest of ${mapTitle}!`,
@@ -4535,38 +4909,35 @@ export function generateNpcChatReply(ctx: NpcChatContext): NpcChatReplyResult {
     ]);
   }
 
-  // 21. Direct general question or statement answering (extracts actual subject words and answers directly — never a preset!)
+  // 23. Direct mechanic match anywhere or honest, zero-echo intelligent response
   else {
-    const keywords = extractTopicKeywords(userMsg);
     const matchedMech = MECHANIC_EXPLANATIONS.find((m) => m.keys.some((k) => lower.includes(k)));
     if (matchedMech) {
       reply = matchedMech.explanation;
-    } else if (/\b(can you|are you able to|do you know)\b/.test(lower)) {
-      const topic = keywords.slice(0, 4).join(' ');
-      reply = topic
-        ? `I know ${mapTitle} inside and out, plus how every Cubio block, enemy, and vehicle works, and I can even do quick math or check your run stats! About ${topic} specifically, tell me what you want to figure out.`
-        : `Yep! I can break down everything placed in ${mapTitle}, tell you which way the finish is, explain any obstacle or plugin block, keep track of your coins and time, or even solve quick math.`;
-    } else if (/\b(do you like|favorite|what do you think of|opinion on)\b/.test(lower)) {
-      const subject = keywords.slice(0, 4).join(' ') || mapTitle;
-      reply = `Honestly, I'm a big fan of ${subject} — especially out here in a ${mapTheme.toLowerCase()} setting like ${mapTitle}. What do you think of it so far?`;
-    } else if (userMsg.endsWith('?') || /^(what|why|how|when|where|who|which|is|are|do|does|did|can|could|would|should)\b/i.test(lower)) {
-      const subject = keywords.slice(0, 5).join(' ');
-      if (subject) {
-        reply = `Good question about ${subject}! Right here in ${mapTitle}, I mostly know the course layout (${formatReadableElementList(counts, 4) || 'platforms and the goal'}), how Cubio mechanics work, and your current progress — ask me specifically how ${subject} connects to the level or give me a bit more detail and I'll answer directly.`;
-      } else {
-        reply = `Not quite sure what you mean there, ${playerName} — could you ask that a little differently?`;
-      }
+    } else if (customPrompt && extractTopicKeywords(userMsg).some((kw) => customPrompt.toLowerCase().includes(kw))) {
+      reply = persona.sharedFact
+        ? `Yeah — ${persona.sharedFact}.`
+        : `${customPrompt}. Anything else you want to ask about ${mapTitle}?`;
+    } else if (/\b(can you|are you able to|what can you do)\b/.test(lower)) {
+      reply = `I know ${mapTitle} inside and out, how every block, vehicle, enemy, and expansion powerup works, plus quick math, unit conversions, science trivia, and run tips.`;
     } else {
-      const topic = keywords.slice(0, 4).join(' ');
-      reply = topic
-        ? `Gotcha, talking about ${topic}! Want to know if there's anything related to that up ahead in ${mapTitle}, or just sharing your thoughts?`
-        : `I hear you, ${playerName}! Ask me anything about ${mapTitle}, how an obstacle works, or whatever else is on your mind.`;
+      const aheadItem = Array.isArray(summary.aheadElements)
+        ? summary.aheadElements
+            .filter((t) => !['ground', 'grass', 'spawn', 'flag'].includes(t))
+            .map((t) => ELEMENT_FRIENDLY_NAMES[t]?.plural || t.replace(/_/g, ' '))[0]
+        : '';
+      const dirHint = summary.goalDirection || 'ahead to the right';
+      reply = pickFresh([
+        `I don't know that specific thing offhand, ${playerName}! I can tell you ${aheadItem ? `there are ${aheadItem} coming up in ${mapTitle}` : `the finish is ${dirHint}`}, or help with math, trivia, and course mechanics.`,
+        `Drawing a blank on that one, sorry! Want a breakdown of ${mapTitle}, tips for what's ahead, or a science or math question instead?`,
+        `Hmm, not totally sure on that — if it's about ${mapTitle}, powerups, math, or trivia though, ask away.`,
+      ]);
     }
   }
 
   return {
     reply: safeText(reply),
     npcName,
-    modelName: ctx.model?.stats.modelName || 'cubio-v2',
+    modelName: ctx.model?.stats.modelName || 'cubio-v3',
   };
 }

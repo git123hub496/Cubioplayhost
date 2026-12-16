@@ -16,10 +16,24 @@ interface VersionEntry {
 
 const VERSION_HISTORY: VersionEntry[] = [
   {
+    version: 'Version 6.0',
+    date: 'December 16, 2026',
+    title: 'Cubio AI v3, Expansion Pack, Train Tracks & Project Stitch Overhaul',
+    current: true,
+    items: [
+      'Upgraded Cubio AI across level generation, NPC chat, and Project Stitch to cubio-v3',
+      'Added the Cubio Expansion Pack (/extensions) featuring 3x Giant Elixir, Enemy Morph (Chaser, Hopper, Flyer), Coin Magnet, Time Slowmo, and Phase Ghost powerups',
+      'Added Train Tracks to the Car Extension so builders can route trains along custom track paths and elevations',
+      'Added realistic gravity, solid floor landing, and wall collision for Cubio NPCs',
+      'Overhauled Project Stitch to merge courses directly flush without wood bridge blocks between parts and filter out disconnected or nonsensical vertical/underground maps',
+      'Trained Cubio AI v3 layout synthesis on Cubio PaperWhite and Retro level grammar for varied multi-path courses and made NPCs answer questions directly without repeating user messages',
+      'Added R keyboard shortcut to replay from the Victory screen and Esc to go back in menus and modals',
+    ],
+  },
+  {
     version: 'Version 5.0',
     date: 'December 15, 2026',
     title: 'The Extensions, Vehicles, NPC AI & Motion 5.0 Update',
-    current: true,
     items: [
       'Launched Official Extensions (/extensions) with cloud-to-computer pack downloads and mandatory map extension checks before playing',
       'Added the NPC Extension with Cubio NPC powered by cubio-v2 autonomous text chat and voice input/output via E',

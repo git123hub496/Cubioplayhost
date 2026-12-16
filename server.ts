@@ -182,6 +182,12 @@ const STANDARD_ELEMENT_TYPES = [
   'car_sportscar',
   'car_bus',
   'car_train',
+  'car_train_track',
+  'exp_giant_3x',
+  'exp_enemy_morph',
+  'exp_magnet',
+  'exp_slowmo',
+  'exp_phase',
 ] as const;
 
 const STANDARD_ELEMENT_SET = new Set<string>(STANDARD_ELEMENT_TYPES);
@@ -459,7 +465,7 @@ const PROVIDER_CONFIG: Record<
   gameai: {
     id: 'gameai',
     label: 'CUBIO.AI',
-    model: 'cubio-v2',
+    model: 'cubio-v3',
     secretName: 'IN_HOUSE_CORPUS',
     rpmLimit: 120,
     rpdLimit: 10000,
@@ -2485,7 +2491,7 @@ async function startServer() {
       );
 
       console.log(
-        `[Cubio.ai In-House] model=cubio-v2; editMode=${Boolean(existingMapRaw)}; trainedOn(maps=${corpus.stats.totalMapsCount}, users=${corpus.stats.usersAnalyzedCount}, storageMaps=${corpus.stats.localStorageMapsCount})`
+        `[Cubio.ai In-House] model=cubio-v3; editMode=${Boolean(existingMapRaw)}; trainedOn(maps=${corpus.stats.totalMapsCount}, users=${corpus.stats.usersAnalyzedCount}, storageMaps=${corpus.stats.localStorageMapsCount})`
       );
 
       const parsed = await requestLevelFromProvider(
@@ -2570,7 +2576,7 @@ async function startServer() {
     try {
       const prompt = stripEmojis(String(req.body?.prompt || '')).trim();
       if (!prompt) {
-        res.status(400).json({ error: 'Please describe the plugin item or bad guy you want Cubio.ai to code.' });
+        res.status(400).json({ error: 'Please describe the plugin item or enemy you want Cubio.ai to code.' });
         return;
       }
 
@@ -2649,7 +2655,7 @@ async function startServer() {
     }
   });
 
-  // Cubio.ai (cubio-v2) Autonomous NPC Chat & Voice Reply Route
+  // Cubio.ai (cubio-v3) Autonomous NPC Chat & Voice Reply Route
   app.post(['/api/cubio-ai/npc-chat', '/api/game-ai/npc-chat'], async (req, res) => {
     try {
       const playerMessage = stripEmojis(String(req.body?.playerMessage || '')).trim();
@@ -2747,7 +2753,7 @@ async function startServer() {
       res.status(500).json({
         reply: 'Good luck out there! Keep moving toward the goal.',
         npcName: String(req.body?.npcName || 'Cubio Guide'),
-        modelName: 'cubio-v2',
+        modelName: 'cubio-v3',
       });
     }
   });

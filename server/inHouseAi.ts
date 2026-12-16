@@ -274,7 +274,7 @@ export async function generateSmartNpcChatReply(ctx: NpcChatContext): Promise<Np
         nearbyNote,
         mapSummaryNote,
         `Context about ${stripEmojisLocal(ctx.playerName || 'your friend')} (only mention naturally if relevant, never recite like telemetry): ${ctx.coinsCollected || 0}/${ctx.coinsTotal || 0} coins, ${ctx.deaths || 0} falls, ${Math.round(ctx.elapsedSec || 0)}s in.`,
-        'Answer the player\'s actual question directly and specifically using the level details above. Do not repeat yourself or recite preset lines. Speak naturally like a real human talking face-to-face: use contractions (I\'m, you\'re, don\'t, it\'s), warmth, and natural spoken rhythm. NEVER refer to yourself as an AI, bot, NPC, or mention prompts/instructions/models. Reply in 1-3 short natural sentences. NEVER use emojis.',
+        'Answer the player\'s actual question directly and specifically with real facts or level details. Never repeat or echo back the user\'s words, never recite preset templates, and never call people guy or guys. Speak naturally like a real human talking face-to-face: use contractions (I\'m, you\'re, don\'t, it\'s), warmth, and natural spoken rhythm. NEVER refer to yourself as an AI, bot, NPC, or mention prompts/instructions/models. Reply in 1-3 short natural sentences. NEVER use emojis.',
       ]
         .filter(Boolean)
         .join(' ');
@@ -302,7 +302,7 @@ export async function generateSmartNpcChatReply(ctx: NpcChatContext): Promise<Np
         const data = (await res.json()) as any;
         const txt = stripEmojisLocal(String(data?.choices?.[0]?.message?.content || ''));
         if (txt) {
-          return { reply: txt, npcName, modelName: 'cubio-v2' };
+          return { reply: txt, npcName, modelName: 'cubio-v3' };
         }
       }
     } catch {}

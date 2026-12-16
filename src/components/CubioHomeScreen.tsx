@@ -150,6 +150,7 @@ import {
   rankMapsByFeedCategory,
   toggleFeedFavoriteMap,
 } from '../services/myFeedService';
+import { isInputCaptureActive } from '../services/controlsService';
 
 interface CubioHomeScreenProps {
   avatar: AvatarConfig;
@@ -317,6 +318,98 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       window.removeEventListener(FEED_UPDATED_EVENT, syncFeed);
     };
   }, []);
+
+  useEffect(() => {
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape' || e.repeat || e.ctrlKey || e.metaKey || e.altKey || isInputCaptureActive()) {
+        return;
+      }
+      if (activeCutscene) {
+        e.preventDefault();
+        e.stopPropagation();
+        setActiveCutscene(null);
+      } else if (showDailyHistoryModal) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowDailyHistoryModal(false);
+      } else if (showSettingsModal) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowSettingsModal(false);
+        setSettingsInitialTab('general');
+      } else if (showProfileModal) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowProfileModal(false);
+      } else if (showVersionLog) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowVersionLog(false);
+      } else if (showCustomizer) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowCustomizer(false);
+      } else if (showAuthModal) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowAuthModal(false);
+      } else if (showTutorialModal) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowTutorialModal(false);
+      } else if (showPartyPicker) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowPartyPicker(false);
+      } else if (showAddonHub) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowAddonHub(false);
+      } else if (showPinPicker) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowPinPicker(false);
+      } else if (showCubiofest) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowCubiofest(false);
+      } else if (showCreatePicker) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowCreatePicker(false);
+      } else if (showEditorChoice) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowEditorChoice(false);
+        loadUserMaps();
+      } else if (showLevelPicker) {
+        e.preventDefault();
+        e.stopPropagation();
+        setShowLevelPicker(false);
+        if (forceRetroOpen) onExitRetroRoute?.();
+      }
+    };
+    window.addEventListener('keydown', handleEsc);
+    return () => window.removeEventListener('keydown', handleEsc);
+  }, [
+    activeCutscene,
+    showDailyHistoryModal,
+    showSettingsModal,
+    showProfileModal,
+    showVersionLog,
+    showCustomizer,
+    showAuthModal,
+    showTutorialModal,
+    showPartyPicker,
+    showAddonHub,
+    showPinPicker,
+    showCubiofest,
+    showCreatePicker,
+    showEditorChoice,
+    showLevelPicker,
+    forceRetroOpen,
+    onExitRetroRoute,
+  ]);
 
   const myFeedRecommendations = useMemo(
     () => rankMapsByFeedCategory(explorePool, feedCategory).slice(0, 3),

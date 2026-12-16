@@ -111,6 +111,7 @@ export function pickHumanVoice(speakerKey?: string): SpeechSynthesisVoice | null
 function formatTextForNaturalSpeech(raw: string): string {
   return String(raw || '')
     .replace(/[\u{1F300}-\u{1FAFF}\u{2600}-\u{27BF}]/gu, '')
+    .replace(/cubio-v3/gi, 'Cubio V 3')
     .replace(/cubio-v2/gi, 'Cubio V 2')
     .replace(/CubioAI/g, 'Cubio A I')
     .replace(/\s*[—–]\s*/g, ', ')

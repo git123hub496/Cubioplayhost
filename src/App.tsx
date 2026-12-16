@@ -1591,9 +1591,106 @@ export default function App() {
     goHomeScreen,
   ]);
 
-  // Keyboard shortcuts: "'" toggles Dev Status overlay, 'k' plays random map
+  // Keyboard shortcuts: "'" toggles Dev Status overlay, 'k' plays random map, 'Escape' goes back in any menu
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      if (
+        e.key === 'Escape' &&
+        !e.repeat &&
+        !e.ctrlKey &&
+        !e.metaKey &&
+        !e.altKey &&
+        !isInputCaptureActive()
+      ) {
+        if (requiredAddonMap) {
+          e.preventDefault();
+          setRequiredAddonMap(null);
+          return;
+        }
+        if (requiredExtensionMap) {
+          e.preventDefault();
+          setRequiredExtensionMap(null);
+          return;
+        }
+        if (showConsolePartyPicker) {
+          e.preventDefault();
+          setShowConsolePartyPicker(false);
+          return;
+        }
+        if (editAccessDenied) {
+          e.preventDefault();
+          navigateTo('title', '/');
+          return;
+        }
+        if (endlessSummary) {
+          e.preventDefault();
+          setEndlessSummary(null);
+          return;
+        }
+        if (endlessCountdown !== null) {
+          e.preventDefault();
+          endlessLaunchTokenRef.current += 1;
+          endlessPreparedRef.current = null;
+          setEndlessCountdown(null);
+          return;
+        }
+        if (nwCutsceneState) {
+          const nextM = nwCutsceneState.nextMap;
+          e.preventDefault();
+          setNwCutsceneState(null);
+          if (nextM) {
+            setVictoryData(null);
+            handlePlayMap(nextM);
+          }
+          return;
+        }
+        if (pendingUpdates.length > 0 && currentView !== 'play' && currentView !== 'split-screen') {
+          e.preventDefault();
+          handleDismissWhatsNew();
+          return;
+        }
+        if (showFirstTimeLoginModal) {
+          e.preventDefault();
+          setShowFirstTimeLoginModal(false);
+          return;
+        }
+        if (showInitialTutorial) {
+          e.preventDefault();
+          setShowInitialTutorial(false);
+          return;
+        }
+        if (showForcedPasswordModal) {
+          e.preventDefault();
+          setShowForcedPasswordModal(false);
+          return;
+        }
+        if (
+          currentView !== 'title' &&
+          currentView !== 'play' &&
+          currentView !== 'editor' &&
+          currentView !== 'split-screen'
+        ) {
+          e.preventDefault();
+          sounds.playClick();
+          if (currentView === 'world-play') {
+            setWorldStageIndex(null);
+            setExploreSection('worlds');
+            navigateTo('explore', '/explore');
+          } else if (currentView === 'sound-editor' && soundEditorReturnMap) {
+            setEditorMap(soundEditorReturnMap);
+            setSoundEditorReturnMap(null);
+            navigateTo('editor', getMapEditPath(soundEditorReturnMap.id));
+          } else if (currentView === 'addon-studio') {
+            navigateTo('addon', '/addon');
+          } else if (currentView === 'plugin-studio') {
+            navigateTo('plugins', '/plugins');
+          } else {
+            goHomeScreen();
+          }
+          return;
+        }
+      }
       const target = e.target as HTMLElement | null;
       if (
         target &&
@@ -1628,7 +1725,29 @@ export default function App() {
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, [currentView, isVerificationMode, worldStageIndex, activeMap.id, handlePlayRandomMap]);
+  }, [
+    currentView,
+    isVerificationMode,
+    worldStageIndex,
+    activeMap.id,
+    handlePlayRandomMap,
+    requiredAddonMap,
+    requiredExtensionMap,
+    showConsolePartyPicker,
+    editAccessDenied,
+    endlessSummary,
+    endlessCountdown,
+    nwCutsceneState,
+    pendingUpdates.length,
+    showFirstTimeLoginModal,
+    showInitialTutorial,
+    showForcedPasswordModal,
+    soundEditorReturnMap,
+    navigateTo,
+    goHomeScreen,
+    handleDismissWhatsNew,
+    handlePlayMap,
+  ]);
 
   // Launch Map in Verification / Test Play mode from Editor
   const handleTestPlayFromEditor = (map: GameMap, verification: boolean) => {

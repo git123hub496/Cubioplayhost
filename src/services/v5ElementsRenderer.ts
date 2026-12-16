@@ -473,3 +473,137 @@ export function drawTrainElement(
 
   ctx.restore();
 }
+
+export function drawTrainTrackElement(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  color = '#64748b'
+): void {
+  ctx.save();
+  // Gravel ballast bed
+  ctx.fillStyle = 'rgba(15, 23, 42, 0.35)';
+  ctx.fillRect(x, y + Math.max(2, h - 5), w, Math.min(5, h));
+
+  // Timber sleepers / ties
+  const tieCount = Math.max(2, Math.floor(w / 18));
+  const step = w / tieCount;
+  ctx.fillStyle = '#78350f';
+  for (let i = 0; i < tieCount; i++) {
+    const tx = x + i * step + (step - 8) * 0.5;
+    ctx.fillRect(tx, y + h * 0.35, 8, Math.max(4, h * 0.6));
+  }
+
+  // Steel top rail & glint
+  ctx.fillStyle = color;
+  ctx.fillRect(x, y + 1, w, Math.max(4, Math.min(6, h * 0.36)));
+  ctx.fillStyle = '#e2e8f0';
+  ctx.fillRect(x, y + 1, w, 1.8);
+
+  // End bumper clips
+  ctx.fillStyle = '#334155';
+  ctx.fillRect(x, y, 4, h);
+  ctx.fillRect(x + w - 4, y, 4, h);
+  ctx.restore();
+}
+
+export function drawExpansionElement(
+  ctx: CanvasRenderingContext2D,
+  type: 'exp_giant_3x' | 'exp_enemy_morph' | 'exp_magnet' | 'exp_slowmo' | 'exp_phase',
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  timeSec = 0,
+  opts?: { morphEnemyType?: 'chaser' | 'hopper' | 'flyer'; activeCooldown?: boolean }
+): void {
+  const bob = Math.sin(timeSec * 3.4 + x * 0.04) * 2.5;
+  const cx = x + w / 2;
+  const cy = y + h / 2 + bob;
+  const r = Math.max(10, Math.min(w, h) * 0.45);
+
+  ctx.save();
+  if (opts?.activeCooldown) ctx.globalAlpha = 0.45;
+
+  const badgeColors: Record<typeof type, { bg: string; border: string; glow: string }> = {
+    exp_giant_3x: { bg: 'rgba(249, 115, 22, 0.35)', border: '#fb923c', glow: 'rgba(249, 115, 22, 0.4)' },
+    exp_enemy_morph: { bg: 'rgba(168, 85, 247, 0.35)', border: '#c084fc', glow: 'rgba(168, 85, 247, 0.4)' },
+    exp_magnet: { bg: 'rgba(239, 68, 68, 0.35)', border: '#f87171', glow: 'rgba(239, 68, 68, 0.4)' },
+    exp_slowmo: { bg: 'rgba(6, 182, 212, 0.35)', border: '#22d3ee', glow: 'rgba(6, 182, 212, 0.4)' },
+    exp_phase: { bg: 'rgba(226, 232, 240, 0.32)', border: '#f8fafc', glow: 'rgba(226, 232, 240, 0.4)' },
+  };
+  const pal = badgeColors[type];
+
+  ctx.shadowColor = pal.glow;
+  ctx.shadowBlur = 12;
+  ctx.fillStyle = pal.bg;
+  ctx.strokeStyle = pal.border;
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.roundRect(cx - r, cy - r, r * 2, r * 2, 9);
+  ctx.fill();
+  ctx.stroke();
+  ctx.shadowBlur = 0;
+
+  if (type === 'exp_giant_3x') {
+    ctx.fillStyle = '#ffffff';
+    ctx.font = `900 ${Math.max(11, Math.round(r * 0.78))}px system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('3X', cx, cy + 1);
+  } else if (type === 'exp_enemy_morph') {
+    const kind = opts?.morphEnemyType || 'chaser';
+    ctx.fillStyle = kind === 'hopper' ? '#a855f7' : kind === 'flyer' ? '#38bdf8' : '#ef4444';
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 1.4;
+    ctx.beginPath();
+    ctx.roundRect(cx - r * 0.52, cy - r * 0.46, r * 1.04, r * 0.92, 4);
+    ctx.fill();
+    ctx.stroke();
+    ctx.fillStyle = '#0f172a';
+    ctx.fillRect(cx - r * 0.28, cy - r * 0.16, r * 0.18, r * 0.2);
+    ctx.fillRect(cx + r * 0.1, cy - r * 0.16, r * 0.18, r * 0.2);
+  } else if (type === 'exp_magnet') {
+    ctx.strokeStyle = '#ef4444';
+    ctx.lineWidth = Math.max(3, r * 0.24);
+    ctx.lineCap = 'butt';
+    ctx.beginPath();
+    ctx.arc(cx, cy + r * 0.08, r * 0.46, Math.PI, 0, false);
+    ctx.stroke();
+    ctx.fillStyle = '#f8fafc';
+    ctx.fillRect(cx - r * 0.58, cy + r * 0.05, r * 0.24, r * 0.34);
+    ctx.fillRect(cx + r * 0.34, cy + r * 0.05, r * 0.24, r * 0.34);
+  } else if (type === 'exp_slowmo') {
+    ctx.strokeStyle = '#ffffff';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(cx, cy, r * 0.52, 0, Math.PI * 2);
+    ctx.stroke();
+    ctx.beginPath();
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx, cy - r * 0.34);
+    ctx.moveTo(cx, cy);
+    ctx.lineTo(cx + r * 0.28, cy + r * 0.1);
+    ctx.stroke();
+  } else if (type === 'exp_phase') {
+    ctx.fillStyle = 'rgba(255,255,255,0.9)';
+    ctx.beginPath();
+    ctx.arc(cx, cy - r * 0.06, r * 0.45, Math.PI, 0);
+    ctx.lineTo(cx + r * 0.45, cy + r * 0.46);
+    ctx.lineTo(cx + r * 0.15, cy + r * 0.3);
+    ctx.lineTo(cx - r * 0.15, cy + r * 0.46);
+    ctx.lineTo(cx - r * 0.45, cy + r * 0.3);
+    ctx.closePath();
+    ctx.fill();
+    ctx.fillStyle = '#0f172a';
+    ctx.beginPath();
+    ctx.arc(cx - r * 0.16, cy - r * 0.05, 1.8, 0, Math.PI * 2);
+    ctx.arc(cx + r * 0.16, cy - r * 0.05, 1.8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  ctx.restore();
+}
+

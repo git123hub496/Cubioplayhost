@@ -8,6 +8,7 @@ import {
   Download,
   HardDriveDownload,
   Puzzle,
+  Sparkles,
   Trash2,
 } from 'lucide-react';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
@@ -171,7 +172,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({ onBack, onOpenEd
           </div>
           <div className="flex items-center gap-2 text-xs font-bold text-slate-700 dark:text-slate-200">
             <span className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/30 dark:bg-white/[0.08] border border-white/45 dark:border-white/15">
-              AI Engine: cubio-v2
+              AI Engine: cubio-v3
             </span>
             <span className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/30 dark:bg-white/[0.08] border border-white/45 dark:border-white/15">
               Play Gate: Mandatory
@@ -183,7 +184,7 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({ onBack, onOpenEd
           {cloudRecords.map((ext) => {
             const installed = downloadedMap[ext.id];
             const isBusy = downloadingId === ext.id;
-            const IconComp = ext.id === 'ext_npc' ? Bot : Car;
+            const IconComp = ext.id === 'ext_npc' ? Bot : ext.id === 'ext_expansion' ? Sparkles : Car;
 
             return (
               <div

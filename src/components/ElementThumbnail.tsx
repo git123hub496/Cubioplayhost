@@ -1065,6 +1065,62 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
           <circle cx="19" cy="17.6" r="2" fill="#0f172a" stroke="#cbd5e1" strokeWidth="0.8" />
         </svg>
       )}
+
+      {type === 'car_train_track' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="2" y="13" width="20" height="4" rx="1" fill="#334155" opacity="0.55" />
+          <rect x="4" y="11.5" width="2.6" height="6" rx="0.6" fill="#78350f" />
+          <rect x="8.8" y="11.5" width="2.6" height="6" rx="0.6" fill="#78350f" />
+          <rect x="13.6" y="11.5" width="2.6" height="6" rx="0.6" fill="#78350f" />
+          <rect x="18.2" y="11.5" width="2.6" height="6" rx="0.6" fill="#78350f" />
+          <rect x="2" y="9.5" width="20" height="3" rx="0.8" fill="#64748b" />
+          <rect x="2" y="9.5" width="20" height="1.1" fill="#e2e8f0" />
+        </svg>
+      )}
+
+      {type === 'exp_giant_3x' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="3" y="3" width="18" height="18" rx="5" fill="#f97316" fillOpacity="0.35" stroke="#fb923c" strokeWidth="1.5" />
+          <text x="12" y="15.2" textAnchor="middle" fill="#ffffff" fontSize="9.5" fontWeight="900">
+            3X
+          </text>
+        </svg>
+      )}
+
+      {type === 'exp_enemy_morph' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="3" y="3" width="18" height="18" rx="5" fill="#a855f7" fillOpacity="0.35" stroke="#c084fc" strokeWidth="1.5" />
+          <rect x="7" y="7.5" width="10" height="9" rx="2.5" fill="#ef4444" stroke="#ffffff" strokeWidth="1" />
+          <rect x="9.2" y="10.4" width="1.8" height="2.1" fill="#0f172a" />
+          <rect x="13" y="10.4" width="1.8" height="2.1" fill="#0f172a" />
+        </svg>
+      )}
+
+      {type === 'exp_magnet' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="3" y="3" width="18" height="18" rx="5" fill="#ef4444" fillOpacity="0.32" stroke="#f87171" strokeWidth="1.5" />
+          <path d="M7.5 13.5 A4.5 4.5 0 0 1 16.5 13.5" fill="none" stroke="#ef4444" strokeWidth="2.8" />
+          <rect x="6.2" y="13.2" width="2.6" height="3.8" fill="#f8fafc" />
+          <rect x="15.2" y="13.2" width="2.6" height="3.8" fill="#f8fafc" />
+        </svg>
+      )}
+
+      {type === 'exp_slowmo' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="3" y="3" width="18" height="18" rx="5" fill="#06b6d4" fillOpacity="0.32" stroke="#22d3ee" strokeWidth="1.5" />
+          <circle cx="12" cy="12" r="5" fill="none" stroke="#ffffff" strokeWidth="1.6" />
+          <path d="M12 8.8 V12 L14.8 13" fill="none" stroke="#ffffff" strokeWidth="1.6" strokeLinecap="round" />
+        </svg>
+      )}
+
+      {type === 'exp_phase' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="3" y="3" width="18" height="18" rx="5" fill="#e2e8f0" fillOpacity="0.28" stroke="#f8fafc" strokeWidth="1.5" />
+          <path d="M7.5 12 A4.5 4.5 0 0 1 16.5 12 V17 L14.2 15.4 L12 17 L9.8 15.4 L7.5 17 Z" fill="#f8fafc" />
+          <circle cx="10.4" cy="11.5" r="0.9" fill="#0f172a" />
+          <circle cx="13.6" cy="11.5" r="0.9" fill="#0f172a" />
+        </svg>
+      )}
     </div>
   );
 };

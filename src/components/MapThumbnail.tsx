@@ -802,6 +802,34 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           ctx.fillRect(x, y, w, h);
           break;
         }
+        case 'car_train_track': {
+          ctx.fillStyle = '#78350f';
+          ctx.fillRect(x, y + h * 0.35, w, h * 0.65);
+          ctx.fillStyle = el.color || '#94a3b8';
+          ctx.fillRect(x, y, w, Math.max(minPx * 1.5, h * 0.4));
+          break;
+        }
+        case 'exp_giant_3x':
+        case 'exp_enemy_morph':
+        case 'exp_magnet':
+        case 'exp_slowmo':
+        case 'exp_phase': {
+          ctx.fillStyle =
+            el.type === 'exp_giant_3x'
+              ? '#f97316'
+              : el.type === 'exp_enemy_morph'
+              ? '#a855f7'
+              : el.type === 'exp_magnet'
+              ? '#ef4444'
+              : el.type === 'exp_slowmo'
+              ? '#06b6d4'
+              : '#e2e8f0';
+          ctx.fillRect(x, y, w, h);
+          ctx.strokeStyle = '#ffffff';
+          ctx.lineWidth = Math.max(minPx, 1.5);
+          ctx.strokeRect(x, y, w, h);
+          break;
+        }
         case 'portal': {
           if (isRetroThumb) {
             drawRetroPortal(ctx, x, y, w, h, el.portalChannel || 'A', 0, 0);

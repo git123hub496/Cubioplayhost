@@ -106,7 +106,7 @@ export const GameAiSettingsPanel: React.FC<GameAiSettingsPanelProps> = ({
             Active Engine
           </div>
           <div className="text-sm font-black font-mono text-slate-900 dark:text-white">
-            {trainingStats?.modelName || quotaStatus?.model || 'cubio-v2'}
+            {trainingStats?.modelName || quotaStatus?.model || 'cubio-v3'}
           </div>
         </div>
         <div className="flex flex-wrap gap-3 text-xs">

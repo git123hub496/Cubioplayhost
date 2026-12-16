@@ -7,7 +7,6 @@ import {
   isThanksgivingEnabled,
 } from './addonService';
 import {
-  buildAiSeamEnhancements,
   planProjectStitchWithCubioAi,
   type StitchSequencePlanResult,
 } from './cubioAiEngine';
@@ -174,6 +173,9 @@ interface AnalyzedMap {
   exitTakeoffX: number;
   exitFloorY: number;
   hasGravityFlip: boolean;
+  hasRealEntrySupport: boolean;
+  hasRealExitSupport: boolean;
+  isSensical: boolean;
   waterExitDocks: WaterExitDock[];
   isPlayable: boolean;
 }
@@ -210,7 +212,7 @@ function canCubioComfortablyReach(gapX: number, dy: number): boolean {
   if (dy < -COMFORT_STEP_RISE) return false;
   if (dy > COMFORT_SAFE_DROP_Y) return false;
   if (gapX > COMFORT_SINGLE_GAP_X) return false;
-  return gapX <= computeJumpReachX(dy, -JUMP_VY, 0.65);
+  return gapX <= computeJumpReachX(dy, JUMP_VY, 0.65);
 }
 
 function mapNeedsDisabledAddon(map: GameMap): boolean {
@@ -262,7 +264,23 @@ export function isValidEndlessSourceMap(map: GameMap | null | undefined): map is
       solidCount++;
     }
   }
-  return solidCount >= 1;
+  return solidCount >= 2;
+}
+
+const analyzedMapCache = new WeakMap<GameMap, AnalyzedMap>();
+
+function getAnalyzedCached(map: GameMap): AnalyzedMap {
+  const cached = analyzedMapCache.get(map);
+  if (cached) return cached;
+  const computed = analyzeAndNormalizeMap(map);
+  analyzedMapCache.set(map, computed);
+  return computed;
+}
+
+export function isSensicalEndlessSourceMap(map: GameMap | null | undefined): map is GameMap {
+  if (!isValidEndlessSourceMap(map)) return false;
+  const analyzed = getAnalyzedCached(map);
+  return analyzed.isPlayable && analyzed.isSensical;
 }
 
 export function getOfflineCapableEndlessPool(preferredMaps?: GameMap[]): GameMap[] {
@@ -270,7 +288,7 @@ export function getOfflineCapableEndlessPool(preferredMaps?: GameMap[]): GameMap
   const addAll = (list: GameMap[] | undefined | null) => {
     if (!Array.isArray(list)) return;
     for (const m of list) {
-      if (isValidEndlessSourceMap(m) && !byId.has(m.id)) {
+      if (isSensicalEndlessSourceMap(m) && !byId.has(m.id)) {
         byId.set(m.id, m);
       }
     }
@@ -282,7 +300,9 @@ export function getOfflineCapableEndlessPool(preferredMaps?: GameMap[]): GameMap
   addAll(DEFAULT_MAPS);
 
   const result = Array.from(byId.values());
-  return result.length > 0 ? result : DEFAULT_MAPS.filter(isValidEndlessSourceMap);
+  if (result.length > 0) return result;
+  const defaultSensical = DEFAULT_MAPS.filter(isSensicalEndlessSourceMap);
+  return defaultSensical.length > 0 ? defaultSensical : DEFAULT_MAPS.filter(isValidEndlessSourceMap);
 }
 
 export async function loadEndlessMapPool(
@@ -718,9 +738,33 @@ function isBlockedByWallBetween(
   b: ReachNode,
   walls: LevelElement[]
 ): boolean {
-  if (a.x2 >= b.x1 && a.x1 <= b.x2) return false;
   const gapLeft = a.x2 < b.x1 ? a.x2 : b.x2;
   const gapRight = a.x2 < b.x1 ? b.x1 : a.x1;
+
+  // Overhead ceiling check when climbing significantly upward from a -> b
+  if (b.y1 < a.y2 - 36) {
+    const coverLeft = a.x1 + 16;
+    const coverRight = a.x2 - 16;
+    const toRight = b.x1 >= a.x2 - 40;
+    for (const w of walls) {
+      if (w.id === a.id || w.id === b.id) continue;
+      if (w.width < 24 || w.height < 16) continue;
+      const wRight = w.x + w.width;
+      const wBottom = w.y + w.height;
+      // Must lie vertically above surface a and low enough to block reaching surface b
+      if (wBottom <= a.y2 - 24 && w.y >= b.y1 - 36 && w.y <= a.y2 - 40) {
+        // Blocks if ceiling spans almost all of surface a, OR roofs the takeoff corridor to b
+        const roofsWholeA = w.x <= coverLeft && wRight >= coverRight;
+        const roofsTakeoffRight = toRight && w.x <= a.x2 - 16 && wRight >= Math.min(b.x1 + 16, a.x2 + 24);
+        const roofsTakeoffLeft = !toRight && wRight >= a.x1 + 16 && w.x <= Math.max(b.x2 - 16, a.x1 - 24);
+        if (roofsWholeA || roofsTakeoffRight || roofsTakeoffLeft) {
+          return true;
+        }
+      }
+    }
+  }
+
+  if (a.x2 >= b.x1 && a.x1 <= b.x2) return false;
   if (gapRight - gapLeft < 8) return false;
 
   const ceilingClearY = Math.min(a.y1, b.y1) - PLAYER_HEIGHT - 8;
@@ -746,7 +790,7 @@ function canTraverseNodes(a: ReachNode, b: ReachNode, walls: LevelElement[]): bo
   const maxUp = a.hasMobilityBoost ? 280 : a.hasSpring ? 245 : 114;
   if (dy < -maxUp) return false;
 
-  const launchVy = a.hasMobilityBoost ? SPRING_VY * 1.15 : a.hasSpring ? SPRING_VY : -JUMP_VY;
+  const launchVy = a.hasMobilityBoost ? SPRING_VY * 1.15 : a.hasSpring ? SPRING_VY : JUMP_VY;
   const speedScale = a.hasMobilityBoost ? 1.55 : 0.9;
   const maxReachX = computeJumpReachX(Math.max(-maxUp, dy), launchVy, speedScale) + 28;
   if (gapX > maxReachX) return false;
@@ -889,10 +933,12 @@ function analyzeAndNormalizeMap(sourceMap: GameMap): AnalyzedMap {
 
   let entryLandingX = entrySupport ? Math.round(entrySupport.x) : Math.round(entryX - 50);
 
-  const needsEntryPad =
-    !entrySupport ||
-    FRAGILE_SURFACE_TYPES.has(entrySupport.type) ||
-    !hasSupportBeneath(permanentSolids, entryX - 10, 32, entryFloorY);
+  const hasRealEntrySupport = Boolean(
+    entrySupport &&
+      !FRAGILE_SURFACE_TYPES.has(entrySupport.type) &&
+      hasSupportBeneath(permanentSolids, entryX - 10, 32, entryFloorY)
+  );
+  const needsEntryPad = !hasRealEntrySupport;
   if (needsEntryPad) {
     const padX = Math.round(Math.min(entryLandingX, entryX - 48));
     const padW = Math.max(120, Math.round(entryX - padX + 56));
@@ -941,10 +987,12 @@ function analyzeAndNormalizeMap(sourceMap: GameMap): AnalyzedMap {
   exitFloorY = ledge.takeoffY;
   let activeExitSurface = ledge.surface || exitSupport;
 
-  const needsExitPad =
-    !activeExitSurface ||
-    FRAGILE_SURFACE_TYPES.has(activeExitSurface.type) ||
-    !hasSupportBeneath(permanentSolids, exitX - 10, 32, exitFloorY);
+  const hasRealExitSupport = Boolean(
+    activeExitSurface &&
+      !FRAGILE_SURFACE_TYPES.has(activeExitSurface.type) &&
+      hasSupportBeneath(permanentSolids, exitX - 10, 32, exitFloorY)
+  );
+  const needsExitPad = !hasRealExitSupport;
   if (needsExitPad) {
     const padX = Math.round(exitX - 36);
     const padW = Math.max(120, Math.round(exitTakeoffX - padX + 20));
@@ -1240,8 +1288,87 @@ function analyzeAndNormalizeMap(sourceMap: GameMap): AnalyzedMap {
     }
   }
 
+  // Trim any disconnected clutter strictly left of entryLandingX so merged chunks butt cleanly
+  for (let i = sanitized.length - 1; i >= 0; i--) {
+    const el = sanitized[i];
+    if (el.id.startsWith('endless_')) continue;
+    if (el.x + el.width < entryLandingX - 20) {
+      sanitized.splice(i, 1);
+    }
+  }
+
   bbox = computeBoundingBox(sanitized);
   const hasGravityFlip = sanitized.some((e) => e.type === 'gravityflip');
+
+  // Evaluate whether this map makes structural sense for Project Stitch:
+  // eliminate maps with missing start/goal support, huge vertical drops right at spawn,
+  // wild vertical shaft scatter, or dead-end underground/split sections.
+  let isSensical = isPlayable && hasRealEntrySupport && hasRealExitSupport;
+  if (isSensical) {
+    const horizontalSpan = exitTakeoffX - entryLandingX;
+    const verticalSpan = bbox.maxY - bbox.minY;
+    const startToGoalDy = Math.abs(exitFloorY - entryFloorY);
+    const sanitizedStandables = sanitized.filter(isSolidStandable);
+
+    if (horizontalSpan < 220 || bbox.maxX - bbox.minX < 250 || sanitizedStandables.length < 2) {
+      isSensical = false;
+    } else if (verticalSpan > 640 || startToGoalDy > 260) {
+      isSensical = false;
+    } else if (entryFloorY - bbox.minY > 420 && bbox.maxY - entryFloorY > 240) {
+      isSensical = false;
+    } else {
+      // Check immediate continuity after spawn (no sudden plummet into void right off start)
+      const nearStartFollowup = sanitizedStandables.some(
+        (s) =>
+          s.x + s.width > entryX + 24 &&
+          s.x <= entryX + 260 &&
+          s.y >= entryFloorY - 150 &&
+          s.y <= entryFloorY + 155
+      );
+      if (!nearStartFollowup && exitTakeoffX > entryX + 260) {
+        isSensical = false;
+      }
+    }
+
+    if (isSensical && entryNodeId && exitNodeId) {
+      // Evaluate original structure without synthetic endless_fix_ / endless_escape_ patches
+      const origElements = sanitized.filter(
+        (e) => !e.id.startsWith('endless_escape_') && !e.id.startsWith('endless_fix_')
+      );
+      const origStandables = origElements.filter(isSolidStandable);
+      const walls = origElements.filter((e) => FULL_BLOCKER_WALL_TYPES.has(e.type));
+      const nodes = buildReachNodes(origElements);
+      const portalAdj = findPortalLinks(origElements, nodes);
+      const reachedFromStart = computeReachableSet([entryNodeId], nodes, walls, portalAdj);
+      const exitSet = new Set([exitNodeId]);
+      const mainFloorBandY = Math.max(entryFloorY, exitFloorY);
+
+      if (!reachedFromStart.has(exitNodeId)) {
+        isSensical = false;
+      }
+
+      if (isSensical) {
+        for (const n of nodes) {
+          if (!reachedFromStart.has(n.id) || n.id === exitNodeId) continue;
+          const width = n.x2 - n.x1;
+          if (width < 56) continue;
+          const isDeepLowerSection = n.baseY > mainFloorBandY + 105;
+          const hasOverheadCeiling = origStandables.some(
+            (ceil) =>
+              ceil.id !== n.id &&
+              ceil.x < n.x2 - 12 &&
+              ceil.x + ceil.width > n.x1 + 12 &&
+              ceil.y + ceil.height <= n.baseY - 40 &&
+              ceil.y >= n.baseY - 260
+          );
+          if ((isDeepLowerSection || hasOverheadCeiling) && !canReachAnyTargetFromNode(n.id, exitSet, nodes, walls, portalAdj)) {
+            isSensical = false;
+            break;
+          }
+        }
+      }
+    }
+  }
 
   return {
     elements: sanitized,
@@ -1257,6 +1384,9 @@ function analyzeAndNormalizeMap(sourceMap: GameMap): AnalyzedMap {
     exitTakeoffX,
     exitFloorY,
     hasGravityFlip,
+    hasRealEntrySupport,
+    hasRealExitSupport,
+    isSensical,
     waterExitDocks,
     isPlayable,
   };
@@ -1411,67 +1541,38 @@ function stitchSourceMapChunk(
     };
   }
 
-  // CHUNK >= 1: True Edge Takeoff + Physics Bridge + Lower/Water Rescue + Checkpoint Island + Landing Bridge
-  const islandWidth = 184;
-  const islandHeight = 40;
+  // CHUNK >= 1: Direct Flush Merge (no wooden blocks or floating bridge gaps between parts)
+  const desiredShiftY = prevExitY - analyzed.entryFloorY;
+  const minAllowedShiftY = SAFE_WORLD_MIN_Y - analyzed.minY;
+  const maxAllowedShiftY = SAFE_WORLD_MAX_Y - analyzed.maxY;
+  const shiftY =
+    minAllowedShiftY <= maxAllowedShiftY
+      ? clamp(desiredShiftY, minAllowedShiftY, maxAllowedShiftY)
+      : (SAFE_WORLD_MIN_Y + SAFE_WORLD_MAX_Y) * 0.5 - (analyzed.minY + analyzed.maxY) * 0.5;
 
-  // Bias seamY gently toward comfort middle, but ALSO respect lower water/rescue anchors so we don't strand the player 250px down
-  let targetSeamY = lerp(prevExitY, 420, 0.2);
-  if (prevTailRescueAnchors.length > 0) {
-    const lowestAnchorY = Math.max(...prevTailRescueAnchors.map((a) => a.y));
-    if (lowestAnchorY > prevExitY + 90) {
-      targetSeamY = lerp(targetSeamY, Math.min(540, lowestAnchorY - 40), 0.35);
-    }
-  }
-  seamY = Math.round(clamp(targetSeamY, 160, 620));
-
-  const maxUsefulTailX = Math.min(prevContentMaxX, prevExitEdgeX + 180);
-  seamX = Math.round(Math.max(prevExitEdgeX + 125, maxUsefulTailX + 95));
-
-  const incomingBridge = buildReachableBridge(
-    `${chunkPrefix}_in`,
-    Math.round(prevExitEdgeX),
-    Math.round(prevExitY),
-    seamX,
-    seamY,
-    true
-  );
-  addedElements.push(...incomingBridge);
-
-  // Rescue routes from ANY lower water dock or lower ledge in previous chunk's tail zone up to Checkpoint Island!
-  for (let rIdx = 0; rIdx < prevTailRescueAnchors.length; rIdx++) {
-    const anchor = prevTailRescueAnchors[rIdx];
-    const dyFromAnchor = seamY - anchor.y;
-    const gapFromAnchor = seamX - anchor.x;
-    if (gapFromAnchor > 10 && (!canCubioComfortablyReach(gapFromAnchor, dyFromAnchor) || dyFromAnchor < -36)) {
-      const rescueBridge = buildReachableBridge(
-        `${chunkPrefix}_rescue_${rIdx}`,
-        anchor.x,
-        anchor.y,
-        seamX,
-        seamY,
-        false
-      );
-      addedElements.push(...rescueBridge);
-    }
-  }
+  // Merge Chunk N's entry edge flush directly against Chunk N-1's exit edge
+  seamX = Math.round(prevExitEdgeX);
+  const shiftX = seamX - analyzed.entryLandingX;
+  const transformedEntryY = Math.round(analyzed.entryFloorY + shiftY);
+  seamY = transformedEntryY;
 
   if (prevHadGravityFlip) {
     addedElements.push({
       id: `${chunkPrefix}_grav_reset`,
       type: 'gravityflip',
-      x: seamX - 18,
-      y: seamY - 120,
+      x: seamX - 16,
+      y: Math.min(prevExitY, transformedEntryY) - 120,
       width: 34,
       height: 120,
       flipDirection: 'down',
     });
   }
 
-  // Seam Checkpoint Island (theme-aware material guided by Cubio.ai Stitch backend)
-  const islandMaterial =
-    aiSeamDirective?.bridgeMaterial ||
-    (sourceMap.theme === 'Cyber'
+  // Only add a theme-matched solid seam cap (never wood) if vertical clamping caused an elevation step
+  const seamMaterial =
+    aiSeamDirective?.bridgeMaterial && aiSeamDirective.bridgeMaterial !== 'wood'
+      ? aiSeamDirective.bridgeMaterial
+      : sourceMap.theme === 'Cyber'
       ? 'metal'
       : sourceMap.theme === 'Volcano'
       ? 'stone'
@@ -1481,22 +1582,23 @@ function stitchSourceMapChunk(
       ? 'glassblock'
       : sourceMap.theme === 'Christmas'
       ? 'ice'
-      : sourceMap.theme === 'Thanksgiving'
-      ? 'wood'
-      : 'grass');
+      : 'grass';
 
-  addedElements.push({
-    id: `${chunkPrefix}_seam_pad`,
-    type: islandMaterial,
-    x: seamX,
-    y: seamY,
-    width: islandWidth,
-    height: islandHeight,
-  });
+  if (Math.abs(transformedEntryY - prevExitY) > 10) {
+    const stepTop = Math.max(prevExitY, transformedEntryY);
+    addedElements.push({
+      id: `${chunkPrefix}_seam_cap`,
+      type: seamMaterial,
+      x: seamX - 24,
+      y: stepTop,
+      width: 64,
+      height: Math.max(36, Math.abs(transformedEntryY - prevExitY) + 32),
+    });
+  }
 
   checkpointId = `${chunkPrefix}_checkpoint`;
-  checkpointX = seamX + Math.round(islandWidth * 0.5 - 20);
-  checkpointY = seamY - 48;
+  checkpointX = Math.max(seamX + 6, Math.round(analyzed.entryX + shiftX - 20));
+  checkpointY = transformedEntryY - 48;
   addedElements.push({
     id: checkpointId,
     type: 'checkpoint',
@@ -1506,66 +1608,36 @@ function stitchSourceMapChunk(
     height: 48,
   });
 
-  const aiSeamAccents = buildAiSeamEnhancements({
-    prefix: chunkPrefix,
-    seamX,
-    seamY,
-    islandWidth,
-    prevTheme: prevTheme ? String(prevTheme) : undefined,
-    nextTheme: String(sourceMap.theme),
-    accentMechanic: aiSeamDirective?.accentMechanic,
-  });
-  for (const accentEl of aiSeamAccents) {
-    addedElements.push(accentEl as LevelElement);
-  }
-
-  // Align incoming chunk cleanly past Checkpoint Island
-  const chunkDesiredMinX = seamX + islandWidth + 115;
-  const shiftX = chunkDesiredMinX - analyzed.minX;
-
-  const desiredShiftY = seamY - analyzed.entryFloorY;
-  const minAllowedShiftY = SAFE_WORLD_MIN_Y - analyzed.minY;
-  const maxAllowedShiftY = SAFE_WORLD_MAX_Y - analyzed.maxY;
-  const shiftY =
-    minAllowedShiftY <= maxAllowedShiftY
-      ? clamp(desiredShiftY, minAllowedShiftY, maxAllowedShiftY)
-      : (SAFE_WORLD_MIN_Y + SAFE_WORLD_MAX_Y) * 0.5 - (analyzed.minY + analyzed.maxY) * 0.5;
-
-  const transformedLandingEdgeX = Math.round(analyzed.entryLandingX + shiftX);
-  const transformedEntryY = Math.round(analyzed.entryFloorY + shiftY);
-
-  const outgoingBridge = buildReachableBridge(
-    `${chunkPrefix}_out`,
-    seamX + islandWidth,
-    seamY,
-    Math.max(seamX + islandWidth + 40, transformedLandingEdgeX),
-    transformedEntryY,
-    true
-  );
-  addedElements.push(...outgoingBridge);
-
   const idMap = new Map<string, string>();
   for (const el of analyzed.elements) {
     idMap.set(el.id, `${chunkPrefix}_${el.id}`);
   }
 
-  const cpSafeLeft = seamX - 68;
-  const cpSafeRight = seamX + islandWidth + 68;
-  const cpSafeTop = seamY - 120;
-  const cpSafeBottom = seamY + 90;
+  const cpSafeLeft = checkpointX - 54;
+  const cpSafeRight = checkpointX + 94;
+  const cpSafeTop = checkpointY - 72;
+  const cpSafeBottom = transformedEntryY + 48;
 
   const chunkWorldElements: LevelElement[] = [];
 
   for (const el of analyzed.elements) {
     if (el.type === 'spawn') continue;
 
-    const nx = Math.round(el.x + shiftX);
+    let nx = Math.round(el.x + shiftX);
+    let nWidth = el.width;
     const ny = Math.round(el.y + shiftY);
+
+    // Prevent incoming decor/blocks from spilling backward over the previous chunk's exit zone
+    if (nx < seamX) {
+      if (nx + nWidth <= seamX + 4) continue;
+      nWidth = nx + nWidth - seamX;
+      nx = seamX;
+    }
 
     if (
       HAZARD_TYPES.has(el.type) &&
       nx < cpSafeRight &&
-      nx + el.width > cpSafeLeft &&
+      nx + nWidth > cpSafeLeft &&
       ny < cpSafeBottom &&
       ny + el.height > cpSafeTop
     ) {
@@ -1591,6 +1663,7 @@ function stitchSourceMapChunk(
       id: idMap.get(el.id) || `${chunkPrefix}_${el.id}`,
       x: nx,
       y: ny,
+      width: nWidth,
       ...(el.type === 'portal' ? { portalScopeId: chunkPrefix } : {}),
       ...(el.triggerTargetBlockId
         ? {
@@ -1636,8 +1709,8 @@ function stitchSourceMapChunk(
     }
   }
 
-  const endX = Math.round(analyzed.maxX + shiftX);
-  const nextExitEdgeX = Math.round(analyzed.exitTakeoffX + shiftX);
+  const endX = Math.max(seamX + 120, Math.round(analyzed.maxX + shiftX));
+  const nextExitEdgeX = Math.max(seamX + 120, Math.round(analyzed.exitTakeoffX + shiftX));
   const nextExitY = Math.round(analyzed.exitFloorY + shiftY);
 
   const tailRescueAnchors = collectLowerTailAnchors(
@@ -1794,15 +1867,17 @@ function pickPlayableNextMap(session: EndlessRunSession): {
     const cand = session.pool.find((m) => m.id === nextId);
     if (!cand) continue;
 
-    const analyzed = analyzeAndNormalizeMap(cand);
-    if (analyzed.isPlayable) {
+    const analyzed = getAnalyzedCached(cand);
+    if (analyzed.isPlayable && analyzed.isSensical) {
       return { map: cand, analyzed };
     }
   }
 
   // Fallback to guaranteed verified DEFAULT_MAPS
-  const fallback = DEFAULT_MAPS[Math.floor(Math.random() * DEFAULT_MAPS.length)] || DEFAULT_MAPS[0];
-  return { map: fallback, analyzed: analyzeAndNormalizeMap(fallback) };
+  const safeDefaults = DEFAULT_MAPS.filter(isSensicalEndlessSourceMap);
+  const poolFallback = safeDefaults.length > 0 ? safeDefaults : DEFAULT_MAPS;
+  const fallback = poolFallback[Math.floor(Math.random() * poolFallback.length)] || DEFAULT_MAPS[0];
+  return { map: fallback, analyzed: getAnalyzedCached(fallback) };
 }
 
 function createEndlessSessionWithPlan(

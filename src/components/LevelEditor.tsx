@@ -163,6 +163,8 @@ import {
   drawCubioNpcElement,
   drawVehicleElement,
   drawTrainElement,
+  drawTrainTrackElement,
+  drawExpansionElement,
 } from '../services/v5ElementsRenderer';
 import {
   OFFICIAL_EXTENSIONS,
@@ -396,12 +398,18 @@ const ELEMENT_PALETTE: PaletteItem[] = [
   { type: 'pillar', label: 'Pillar', defaultW: 32, defaultH: 128, color: '#cbd5e1', desc: 'Pass-through architectural column for buildings and temples' },
   { type: 'particleemitter', label: 'Particle Emitter', defaultW: 32, defaultH: 32, color: '#38bdf8', desc: 'Emits sparks, embers, snow, bubbles, stars, smoke, or confetti' },
   { type: 'door', label: 'Door', defaultW: 36, defaultH: 64, color: '#b45309', desc: 'Interactive base-game door: press E to open/close or warp to a matching channel' },
-  { type: 'cubio_npc', label: 'Cubio NPC', defaultW: 36, defaultH: 40, color: '#38bdf8', desc: 'NPC Extension: Press E to chat or talk with voice powered by cubio-v2' },
+  { type: 'cubio_npc', label: 'Cubio NPC', defaultW: 36, defaultH: 40, color: '#38bdf8', desc: 'NPC Extension: Press E to chat or talk with voice powered by cubio-v3' },
   { type: 'npc_car', label: 'NPC Car', defaultW: 64, defaultH: 34, color: '#38bdf8', desc: 'Car Extension: CubioAI cruising car with rideable roof' },
   { type: 'car_truck', label: 'Truck', defaultW: 96, defaultH: 46, color: '#f59e0b', desc: 'Car Extension: Heavy CubioAI cargo truck with wide trailer roof' },
   { type: 'car_sportscar', label: 'Sports Car', defaultW: 68, defaultH: 28, color: '#ef4444', desc: 'Car Extension: High-speed CubioAI sports coupe' },
   { type: 'car_bus', label: 'Bus', defaultW: 118, defaultH: 48, color: '#eab308', desc: 'Car Extension: Long passenger bus acting as a moving bridge' },
-  { type: 'car_train', label: 'Train Obstacle', defaultW: 156, defaultH: 52, color: '#dc2626', desc: 'Car Extension: High-speed locomotive and railcars obstacle on timed crossings' },
+  { type: 'car_train', label: 'Train Obstacle', defaultW: 156, defaultH: 52, color: '#dc2626', desc: 'Car Extension: High-speed locomotive and railcars obstacle on tracks or crossings' },
+  { type: 'car_train_track', label: 'Train Track', defaultW: 128, defaultH: 16, color: '#64748b', desc: 'Car Extension: Steel rail segment that directs nearby Trains where to travel' },
+  { type: 'exp_giant_3x', label: '3x Bigger', defaultW: 38, defaultH: 38, color: '#f97316', desc: 'Expansion Pack: Grow 3x bigger and crush crumble blocks and regular foes on stomp' },
+  { type: 'exp_enemy_morph', label: 'Enemy Morph', defaultW: 36, defaultH: 36, color: '#a855f7', desc: 'Expansion Pack: Disguise yourself as an enemy so enemies ignore you' },
+  { type: 'exp_magnet', label: 'Coin Magnet', defaultW: 34, defaultH: 34, color: '#ef4444', desc: 'Expansion Pack: Pull nearby coins and star coins smoothly toward you' },
+  { type: 'exp_slowmo', label: 'Time Slow', defaultW: 34, defaultH: 34, color: '#06b6d4', desc: 'Expansion Pack: Slow down enemies and hazards while keeping crisp control' },
+  { type: 'exp_phase', label: 'Ghost Phase', defaultW: 34, defaultH: 34, color: '#e2e8f0', desc: 'Expansion Pack: Brief ghost float with temporary hazard and enemy immunity' },
 ];
 
 const CORE_PALETTE_CATEGORIES: Array<{
@@ -2070,6 +2078,16 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           : undefined,
       trainIntervalMs: type === 'car_train' ? 4200 : undefined,
       trainCars: type === 'car_train' ? 2 : undefined,
+      morphEnemyType: type === 'exp_enemy_morph' ? 'chaser' : undefined,
+      morphDurationSec: type === 'exp_enemy_morph' ? 12 : undefined,
+      powerupDurationSec:
+        type === 'exp_magnet'
+          ? 14
+          : type === 'exp_slowmo'
+          ? 10
+          : type === 'exp_phase'
+          ? 6
+          : undefined,
     };
 
     const existingSpawn = mapRef.current.elements.find((e) => e.type === 'spawn');
@@ -4427,6 +4445,18 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           0,
           false
         );
+      } else if (elem.type === 'car_train_track') {
+        drawTrainTrackElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.color || '#64748b');
+      } else if (
+        elem.type === 'exp_giant_3x' ||
+        elem.type === 'exp_enemy_morph' ||
+        elem.type === 'exp_magnet' ||
+        elem.type === 'exp_slowmo' ||
+        elem.type === 'exp_phase'
+      ) {
+        drawExpansionElement(ctx, elem.type, elem.x, elem.y, elem.width, elem.height, 0, {
+          morphEnemyType: elem.morphEnemyType,
+        });
       } else if (elem.type === 'chest') {
         drawTreasureChest(
           ctx,
@@ -8352,7 +8382,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     <div className="backdrop-blur-md bg-white/5 border border-sky-400/35 rounded-xl p-3 flex flex-col gap-2.5">
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-sky-300 font-bold uppercase tracking-wide">
-                          Cubio NPC (cubio-v2)
+                          Cubio NPC (cubio-v3)
                         </span>
                         <span className="text-[10px] font-mono text-sky-200">Press E</span>
                       </div>
@@ -8379,7 +8409,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                             : 'bg-black/30 border-white/15 text-neutral-300'
                         }`}
                       >
-                        Brain: {(selectedElement.npcAutoMode ?? true) ? 'cubio-v2 Autonomous' : 'Custom Role'}
+                        Brain: {(selectedElement.npcAutoMode ?? true) ? 'cubio-v3 Autonomous' : 'Custom Role'}
                       </button>
                       <div>
                         <label className="text-[10px] text-neutral-300 block mb-1">
@@ -8390,7 +8420,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                           value={selectedElement.npcPrompt ?? ''}
                           maxLength={220}
                           onChange={(e) => updateSelected({ npcPrompt: e.target.value })}
-                          placeholder="Leave blank to let cubio-v2 decide automatically..."
+                          placeholder="Leave blank to let cubio-v3 decide automatically..."
                           className="w-full backdrop-blur-md bg-black/40 border border-white/20 rounded-lg px-2.5 py-1.5 text-white text-[11px] focus:outline-none focus:border-sky-400"
                         />
                       </div>
@@ -8436,7 +8466,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     <div className="backdrop-blur-md bg-white/5 border border-amber-400/35 rounded-xl p-3 flex flex-col gap-2.5">
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-amber-300 font-bold uppercase tracking-wide">
-                          {selectedElement.type === 'car_train' ? 'Train Crossing (cubio-v2)' : 'CubioAI Vehicle'}
+                          {selectedElement.type === 'car_train' ? 'Train Crossing (cubio-v3)' : 'CubioAI Vehicle'}
                         </span>
                         <span className="text-[10px] font-mono text-amber-200 uppercase">
                           {selectedElement.vehicleDir || 'right'}
@@ -8558,6 +8588,124 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                           />
                         ))}
                       </div>
+                    </div>
+                  )}
+
+                  {/* Train Track Route Controls */}
+                  {selectedElement.type === 'car_train_track' && (
+                    <div className="backdrop-blur-md bg-white/5 border border-slate-400/35 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-slate-200 font-bold uppercase tracking-wide">
+                          Train Track Path
+                        </span>
+                        <span className="text-[10px] font-mono text-slate-300">{selectedElement.width}px</span>
+                      </div>
+                      <p className="text-[11px] text-neutral-300 leading-snug">
+                        Connect track segments side-by-side or stepped in height near a Train Obstacle so the train follows this exact path.
+                      </p>
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {['#64748b', '#94a3b8', '#f59e0b', '#ef4444', '#38bdf8'].map((c) => (
+                          <button
+                            key={c}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ color: c });
+                            }}
+                            className={`w-5 h-5 rounded-full border cursor-pointer ${
+                              (selectedElement.color || '#64748b') === c ? 'border-white ring-2 ring-cyan-400' : 'border-white/25'
+                            }`}
+                            style={{ backgroundColor: c }}
+                          />
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {/* Cubio Expansion Pack Controls */}
+                  {(selectedElement.type === 'exp_enemy_morph' ||
+                    selectedElement.type === 'exp_magnet' ||
+                    selectedElement.type === 'exp_slowmo' ||
+                    selectedElement.type === 'exp_phase') && (
+                    <div className="backdrop-blur-md bg-white/5 border border-purple-400/35 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-purple-300 font-bold uppercase tracking-wide">
+                          Expansion Powerup
+                        </span>
+                        <span className="text-[10px] font-mono text-purple-200">
+                          {selectedElement.type === 'exp_enemy_morph'
+                            ? `${selectedElement.morphDurationSec ?? 12}s`
+                            : `${selectedElement.powerupDurationSec ?? (selectedElement.type === 'exp_phase' ? 6 : selectedElement.type === 'exp_slowmo' ? 10 : 14)}s`}
+                        </span>
+                      </div>
+                      {selectedElement.type === 'exp_enemy_morph' && (
+                        <>
+                          <div>
+                            <label className="text-[10px] text-neutral-300 block mb-1">Disguise Form</label>
+                            <div className="grid grid-cols-3 gap-1.5">
+                              {(['chaser', 'hopper', 'flyer'] as const).map((kind) => (
+                                <button
+                                  key={kind}
+                                  type="button"
+                                  onClick={() => {
+                                    sounds.playClick();
+                                    updateSelected({ morphEnemyType: kind });
+                                  }}
+                                  className={`py-1.5 rounded-lg text-[11px] font-bold border capitalize transition cursor-pointer ${
+                                    (selectedElement.morphEnemyType || 'chaser') === kind
+                                      ? 'bg-purple-500/35 border-purple-300 text-white'
+                                      : 'bg-black/30 border-white/15 text-neutral-300'
+                                  }`}
+                                >
+                                  {kind}
+                                </button>
+                              ))}
+                            </div>
+                          </div>
+                          <div>
+                            <div className="flex justify-between text-[10px] text-neutral-300 mb-1">
+                              <span>Morph Duration</span>
+                              <span className="font-mono">
+                                {(selectedElement.morphDurationSec ?? 12) === 0
+                                  ? 'Full Level'
+                                  : `${selectedElement.morphDurationSec ?? 12}s`}
+                              </span>
+                            </div>
+                            <input
+                              type="range"
+                              min={0}
+                              max={30}
+                              step={2}
+                              value={selectedElement.morphDurationSec ?? 12}
+                              onChange={(e) => updateSelected({ morphDurationSec: Number(e.target.value) })}
+                              className="w-full accent-purple-400"
+                            />
+                          </div>
+                        </>
+                      )}
+                      {selectedElement.type !== 'exp_enemy_morph' && (
+                        <div>
+                          <div className="flex justify-between text-[10px] text-neutral-300 mb-1">
+                            <span>Effect Duration</span>
+                            <span className="font-mono">
+                              {selectedElement.powerupDurationSec ??
+                                (selectedElement.type === 'exp_phase' ? 6 : selectedElement.type === 'exp_slowmo' ? 10 : 14)}s
+                            </span>
+                          </div>
+                          <input
+                            type="range"
+                            min={3}
+                            max={30}
+                            step={1}
+                            value={
+                              selectedElement.powerupDurationSec ??
+                              (selectedElement.type === 'exp_phase' ? 6 : selectedElement.type === 'exp_slowmo' ? 10 : 14)
+                            }
+                            onChange={(e) => updateSelected({ powerupDurationSec: Number(e.target.value) })}
+                            className="w-full accent-purple-400"
+                          />
+                        </div>
+                      )}
                     </div>
                   )}
 

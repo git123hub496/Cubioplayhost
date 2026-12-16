@@ -102,6 +102,8 @@ import {
   drawCubioNpcElement,
   drawVehicleElement,
   drawTrainElement,
+  drawTrainTrackElement,
+  drawExpansionElement,
 } from '../services/v5ElementsRenderer';
 import { askCubioNpcAi } from '../services/gameAiService';
 import { speakAsHuman, cancelHumanSpeech } from '../services/humanVoiceService';
@@ -2285,6 +2287,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   });
   const [doorLockedNotice, setDoorLockedNotice] = useState<string | null>(null);
   const [invisHud, setInvisHud] = useState<{ remaining: number; total: number } | null>(null);
+  const [expansionHud, setExpansionHud] = useState<{
+    morphKind: 'chaser' | 'hopper' | 'flyer' | null;
+    morphRemaining: number;
+    morphTotal: number;
+    morphInfinite: boolean;
+    magnetRemaining: number;
+    magnetTotal: number;
+    slowmoRemaining: number;
+    slowmoTotal: number;
+    phaseRemaining: number;
+    phaseTotal: number;
+  } | null>(null);
   const [nearbyInteraction, setNearbyInteraction] = useState<{
     kind: 'door' | 'npc';
     elemId: string;
@@ -3912,8 +3926,62 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     let invisTimer = 0;
     let invisTotalSec = 0;
     let lastInvisHudTenth = -1;
+    let morphTimer = 0;
+    let morphTotalSec = 0;
+    let morphInfinite = false;
+    let activeMorphKind: 'chaser' | 'hopper' | 'flyer' | null = null;
+    let magnetTimer = 0;
+    let magnetTotalSec = 0;
+    let slowmoTimer = 0;
+    let slowmoTotalSec = 0;
+    let phaseTimer = 0;
+    let phaseTotalSec = 0;
+    let lastExpansionHudKey = '';
+    const syncExpansionHud = (force = false) => {
+      const key = `${activeMorphKind || ''}|${morphInfinite ? 1 : 0}|${Math.ceil(morphTimer * 10)}|${Math.ceil(magnetTimer * 10)}|${Math.ceil(slowmoTimer * 10)}|${Math.ceil(phaseTimer * 10)}`;
+      if (!force && key === lastExpansionHudKey) return;
+      lastExpansionHudKey = key;
+      if (!activeMorphKind && magnetTimer <= 0 && slowmoTimer <= 0 && phaseTimer <= 0) {
+        setExpansionHud(null);
+      } else {
+        setExpansionHud({
+          morphKind: activeMorphKind,
+          morphRemaining: morphTimer,
+          morphTotal: Math.max(0.5, morphTotalSec),
+          morphInfinite,
+          magnetRemaining: magnetTimer,
+          magnetTotal: Math.max(0.5, magnetTotalSec),
+          slowmoRemaining: slowmoTimer,
+          slowmoTotal: Math.max(0.5, slowmoTotalSec),
+          phaseRemaining: phaseTimer,
+          phaseTotal: Math.max(0.5, phaseTotalSec),
+        });
+      }
+    };
+    const coinOriginPos = new Map<string, { x: number; y: number }>();
+    for (const el of elements) {
+      if (el.type === 'coin' || el.type === 'starcoin') {
+        coinOriginPos.set(el.id, { x: el.x, y: el.y });
+      }
+    }
+    const restoreUncollectedCoinPositions = (restoreAll = false) => {
+      for (const el of elements) {
+        if (el.type !== 'coin' && el.type !== 'starcoin') continue;
+        const orig = coinOriginPos.get(el.id);
+        if (!orig) continue;
+        if (
+          restoreAll ||
+          (el.type === 'coin' && !collectedCoins.has(el.id)) ||
+          (el.type === 'starcoin' && !collectedStarCoins.has(el.id))
+        ) {
+          el.x = orig.x;
+          el.y = orig.y;
+        }
+      }
+    };
     const collectedInvisTokens = new Set<string>();
     const collectedShieldOrbs = new Set<string>();
+    const collectedExpansionTokens = new Set<string>();
     let dashRingCooldown = 0;
     let portalCooldown = 0;
     let activePortalLockId: string | null = null;
@@ -4219,7 +4287,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const openedDoorIds = new Set<string>();
     const npcRuntimeState = new Map<
       string,
-      { x: number; initialX: number; dir: 1 | -1; pauseTimer: number; isMoving: boolean }
+      {
+        x: number;
+        y: number;
+        initialX: number;
+        initialY: number;
+        vy: number;
+        dir: 1 | -1;
+        pauseTimer: number;
+        isMoving: boolean;
+        onGround: boolean;
+      }
     >();
     const vehicleRuntimeState = new Map<
       string,
@@ -4227,6 +4305,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         x: number;
         y: number;
         initialX: number;
+        initialY: number;
         prevX: number;
         dir: 1 | -1;
         wheelPhase: number;
@@ -4236,6 +4315,62 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     >();
     let standingVehicleId: string | null = null;
+
+    const getAttachedTracksForTrain = (trainElem: LevelElement, initX: number, initY: number): LevelElement[] => {
+      const allTracks = elements.filter(
+        (el) => el.type === 'car_train_track' && !hiddenElementIds.has(el.id)
+      );
+      if (allTracks.length === 0) return [];
+      const trainBottom = initY + trainElem.height;
+      const trainCx = initX + trainElem.width / 2;
+      const attached = new Map<string, LevelElement>();
+      for (const tr of allTracks) {
+        const trCx = tr.x + tr.width / 2;
+        if (Math.abs(tr.y - trainBottom) <= 88 && Math.abs(trCx - trainCx) <= 520) {
+          attached.set(tr.id, tr);
+        }
+      }
+      if (attached.size === 0) return [];
+      let expanded = true;
+      while (expanded) {
+        expanded = false;
+        const current = Array.from(attached.values());
+        for (const tr of allTracks) {
+          if (attached.has(tr.id)) continue;
+          const nearAny = current.some((cur) => {
+            const xGap = Math.max(0, tr.x - (cur.x + cur.width), cur.x - (tr.x + tr.width));
+            const yDiff = Math.abs(tr.y - cur.y);
+            return xGap <= 96 && yDiff <= 64;
+          });
+          if (nearAny) {
+            attached.set(tr.id, tr);
+            expanded = true;
+          }
+        }
+      }
+      return Array.from(attached.values()).sort((a, b) => a.x - b.x);
+    };
+
+    const sampleTrainTrackY = (tracks: LevelElement[], centerX: number, fallbackY: number): number => {
+      if (tracks.length === 0) return fallbackY;
+      for (const tr of tracks) {
+        if (centerX >= tr.x && centerX <= tr.x + tr.width) {
+          return tr.y;
+        }
+      }
+      let leftSeg: LevelElement | null = null;
+      let rightSeg: LevelElement | null = null;
+      for (const tr of tracks) {
+        if (tr.x + tr.width < centerX) leftSeg = tr;
+        else if (!rightSeg && tr.x > centerX) rightSeg = tr;
+      }
+      if (leftSeg && rightSeg) {
+        const span = Math.max(1, rightSeg.x - (leftSeg.x + leftSeg.width));
+        const t = Math.max(0, Math.min(1, (centerX - (leftSeg.x + leftSeg.width)) / span));
+        return leftSeg.y + (rightSeg.y - leftSeg.y) * t;
+      }
+      return (leftSeg || rightSeg || tracks[0]).y;
+    };
 
     const resetV5ElementsState = () => {
       openedDoorIds.clear();
@@ -4248,10 +4383,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else if (el.type === 'cubio_npc') {
           npcRuntimeState.set(el.id, {
             x: el.x,
+            y: el.y,
             initialX: el.x,
+            initialY: el.y,
+            vy: 0,
             dir: 1,
             pauseTimer: 0.6,
             isMoving: false,
+            onGround: false,
           });
         } else if (
           el.type === 'npc_car' ||
@@ -4265,6 +4404,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             x: el.x,
             y: el.y,
             initialX: el.x,
+            initialY: el.y,
             prevX: el.x,
             dir: initDir,
             wheelPhase: 0,
@@ -4450,8 +4590,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       invisTimer = 0;
       invisTotalSec = 0;
       lastInvisHudTenth = -1;
+      morphTimer = 0;
+      morphTotalSec = 0;
+      morphInfinite = false;
+      activeMorphKind = null;
+      magnetTimer = 0;
+      magnetTotalSec = 0;
+      slowmoTimer = 0;
+      slowmoTotalSec = 0;
+      phaseTimer = 0;
+      phaseTotalSec = 0;
       collectedInvisTokens.clear();
+      collectedExpansionTokens.clear();
+      restoreUncollectedCoinPositions(true);
       setInvisHud(null);
+      syncExpansionHud(true);
       portalCooldown = 0;
       activePortalLockId = null;
       portalWarpRings.length = 0;
@@ -5370,7 +5523,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const triggerDeath = (cause: 'spike' | 'lava' | 'fall' | 'reset', killerId?: string) => {
       if (player.dead) return;
-      if (cause !== 'fall' && cause !== 'reset' && respawnGraceTimer > 0) {
+      if (cause !== 'fall' && cause !== 'reset' && (respawnGraceTimer > 0 || phaseTimer > 0)) {
         return;
       }
       if (cause !== 'fall' && cause !== 'reset' && shieldTimer > 0) {
@@ -6121,6 +6274,63 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           setInvisHud({ remaining: invisTimer, total: Math.max(0.5, invisTotalSec) });
         }
       }
+      if (activeMorphKind && !morphInfinite) {
+        morphTimer = Math.max(0, morphTimer - dt);
+        if (morphTimer <= 0) {
+          morphTimer = 0;
+          morphTotalSec = 0;
+          activeMorphKind = null;
+          showPluginToast('Enemy Morph Ended');
+        }
+      }
+      if (magnetTimer > 0) {
+        magnetTimer = Math.max(0, magnetTimer - dt);
+        if (magnetTimer <= 0) {
+          magnetTimer = 0;
+          magnetTotalSec = 0;
+        } else if (!player.dead) {
+          const pxMid = player.x + player.width / 2;
+          const pyMid = player.y + player.height / 2;
+          const pullSpeed = 340 * dt;
+          for (const coinEl of elements) {
+            if (hiddenElementIds.has(coinEl.id)) continue;
+            if (coinEl.type === 'coin' && !collectedCoins.has(coinEl.id)) {
+              const cx = coinEl.x + coinEl.width / 2;
+              const cy = coinEl.y + coinEl.height / 2;
+              const d = Math.hypot(pxMid - cx, pyMid - cy);
+              if (d > 2 && d <= 265) {
+                const step = Math.min(d, pullSpeed * (1 + (1 - d / 265) * 0.9));
+                coinEl.x += ((pxMid - cx) / d) * step;
+                coinEl.y += ((pyMid - cy) / d) * step;
+              }
+            } else if (coinEl.type === 'starcoin' && !collectedStarCoins.has(coinEl.id)) {
+              const cx = coinEl.x + coinEl.width / 2;
+              const cy = coinEl.y + coinEl.height / 2;
+              const d = Math.hypot(pxMid - cx, pyMid - cy);
+              if (d > 2 && d <= 265) {
+                const step = Math.min(d, pullSpeed * (1 + (1 - d / 265) * 0.9));
+                coinEl.x += ((pxMid - cx) / d) * step;
+                coinEl.y += ((pyMid - cy) / d) * step;
+              }
+            }
+          }
+        }
+      }
+      if (slowmoTimer > 0) {
+        slowmoTimer = Math.max(0, slowmoTimer - dt);
+        if (slowmoTimer <= 0) {
+          slowmoTimer = 0;
+          slowmoTotalSec = 0;
+        }
+      }
+      if (phaseTimer > 0) {
+        phaseTimer = Math.max(0, phaseTimer - dt);
+        if (phaseTimer <= 0) {
+          phaseTimer = 0;
+          phaseTotalSec = 0;
+        }
+      }
+      syncExpansionHud(false);
       if (portalCooldown > 0) {
         portalCooldown = Math.max(0, portalCooldown - dt);
       }
@@ -6573,10 +6783,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           invisTimer = 0;
           invisTotalSec = 0;
           lastInvisHudTenth = -1;
+          morphTimer = 0;
+          morphTotalSec = 0;
+          morphInfinite = false;
+          activeMorphKind = null;
+          magnetTimer = 0;
+          magnetTotalSec = 0;
+          slowmoTimer = 0;
+          slowmoTotalSec = 0;
+          phaseTimer = 0;
+          phaseTotalSec = 0;
           collectedInvisTokens.clear();
           collectedShieldOrbs.clear();
+          collectedExpansionTokens.clear();
+          restoreUncollectedCoinPositions(false);
           dashRingCooldown = 0;
           setInvisHud(null);
+          syncExpansionHud(true);
           portalCooldown = 0;
           activePortalLockId = null;
           standingOnIce = false;
@@ -7557,8 +7780,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
         pluginJustJumped = false;
       } else {
-        const gravity = (activeGameMode === 'low_gravity' ? 0.28 : 0.52) * gravityScale;
-        const maxFallSpeed = (activeGameMode === 'low_gravity' ? 8.5 : 13.5) * Math.max(0.6, Math.sqrt(gravityScale));
+        const phaseFloatScale = phaseTimer > 0 ? 0.68 : 1;
+        const gravity = (activeGameMode === 'low_gravity' ? 0.28 : 0.52) * gravityScale * phaseFloatScale;
+        let maxFallSpeed = (activeGameMode === 'low_gravity' ? 8.5 : 13.5) * Math.max(0.6, Math.sqrt(gravityScale));
+        if (activeMorphKind === 'flyer') {
+          maxFallSpeed = Math.min(maxFallSpeed, 4.4);
+        } else if (phaseTimer > 0) {
+          maxFallSpeed = Math.min(maxFallSpeed, 7.2);
+        }
         player.vy += gravity * gravityDir;
         player.vy =
           gravityDir === 1
@@ -7579,10 +7808,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           player.jumpBufferTimer -= 1;
         }
 
-        // Execute Jump (reduced jump height when on slime)
+        // Execute Jump (reduced jump height when on slime; boosted for Hopper morph)
         pluginJustJumped = false;
+        const holdingAirGlide = Boolean(
+          activeMorphKind === 'flyer' &&
+            !player.isGrounded &&
+            (inputRef.current.up || ctrlJumpHeld || joyUpNow || touchJumpNow)
+        );
+        if (holdingAirGlide) {
+          player.vy = gravityDir === 1 ? Math.min(player.vy, 1.4) : Math.max(player.vy, -1.4);
+        }
         if (player.jumpBufferTimer > 0 && player.coyoteTimer > 0) {
-          const baseJump = activeGameMode === 'low_gravity' ? -10.2 : -11.2;
+          const baseJump = (activeGameMode === 'low_gravity' ? -10.2 : -11.2) * (activeMorphKind === 'hopper' ? 1.18 : 1);
           player.vy = (touchingSlime ? baseJump * 0.66 : baseJump) * gravityDir;
           player.coyoteTimer = 0;
           player.jumpBufferTimer = 0;
@@ -7590,6 +7827,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           player.squashX = 0.72;
           player.squashY = 1.35;
           pluginJustJumped = true;
+          sounds.playJump();
+        } else if (
+          activeMorphKind === 'flyer' &&
+          player.jumpBufferTimer > 0 &&
+          !player.isGrounded
+        ) {
+          player.vy = -7.8 * gravityDir;
+          player.jumpBufferTimer = 0;
+          player.squashX = 0.85;
+          player.squashY = 1.18;
           sounds.playJump();
         }
       }
@@ -8524,6 +8771,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   gpState.playerStanding = true;
                 }
                 if (elem.type === 'crumble' && dpState) {
+                  if (playerScale >= 2.5 && player.vy > 1.5) {
+                    dpState.collapseState = 'broken';
+                    dpState.opacity = 0;
+                    dpState.stateTimerMs = elem.respawnDelayMs ?? 3000;
+                    sounds.playCrumble();
+                    screenShake = Math.max(screenShake, 4.5);
+                    if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+                      mpSend({ k: 'plat', t: 'dp', id: elem.id, st: 'broken' });
+                    }
+                    continue;
+                  }
                   standingPlatformId = elem.id;
                   if (dpState.collapseState === 'idle') {
                     dpState.collapseState = 'shaking';
@@ -8876,6 +9134,88 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 alpha: 1,
                 life: 0,
                 maxLife: 22,
+                shape: 'spark',
+              });
+            }
+          }
+        }
+
+        // Cubio Expansion Pack: 3x Bigger
+        if (elem.type === 'exp_giant_3x' && scaleCooldown <= 0) {
+          if (
+            player.x < elem.x + elem.width &&
+            player.x + player.width > elem.x &&
+            player.y < elem.y + elem.height &&
+            player.y + player.height > elem.y
+          ) {
+            if (playerScale !== 3) {
+              applyPlayerScaleTo(3);
+              showPluginToast('3x Giant Power!');
+              if (SCALE_BLOCKS_AFFECT_EVERYONE) mpSend({ k: 'scale', to: 3 });
+              else mpSend({ k: 'scale_p', s: 3 });
+            }
+          }
+        }
+
+        // Cubio Expansion Pack: Enemy Morph, Coin Magnet, Time Slow, Ghost Phase
+        if (
+          (elem.type === 'exp_enemy_morph' ||
+            elem.type === 'exp_magnet' ||
+            elem.type === 'exp_slowmo' ||
+            elem.type === 'exp_phase') &&
+          !collectedExpansionTokens.has(elem.id)
+        ) {
+          if (
+            player.x < elem.x + elem.width &&
+            player.x + player.width > elem.x &&
+            player.y < elem.y + elem.height &&
+            player.y + player.height > elem.y
+          ) {
+            collectedExpansionTokens.add(elem.id);
+            sounds.playCheckpoint();
+            if (elem.type === 'exp_enemy_morph') {
+              const rawDur = Number(elem.morphDurationSec ?? 12);
+              activeMorphKind = elem.morphEnemyType || 'chaser';
+              if (rawDur <= 0) {
+                morphInfinite = true;
+                morphTimer = 0;
+                morphTotalSec = 0;
+              } else {
+                morphInfinite = false;
+                morphTimer = rawDur;
+                morphTotalSec = rawDur;
+              }
+              showPluginToast(`Morphed into ${activeMorphKind}!`);
+            } else if (elem.type === 'exp_magnet') {
+              const dur = Math.max(2, Number(elem.powerupDurationSec ?? 14));
+              magnetTimer = dur;
+              magnetTotalSec = dur;
+              showPluginToast('Coin Magnet Active!');
+            } else if (elem.type === 'exp_slowmo') {
+              const dur = Math.max(2, Number(elem.powerupDurationSec ?? 10));
+              slowmoTimer = dur;
+              slowmoTotalSec = dur;
+              showPluginToast('Time Slow Active!');
+            } else if (elem.type === 'exp_phase') {
+              const dur = Math.max(2, Number(elem.powerupDurationSec ?? 6));
+              phaseTimer = dur;
+              phaseTotalSec = dur;
+              showPluginToast('Ghost Phase Active!');
+            }
+            syncExpansionHud(true);
+            for (let i = 0; i < 16; i++) {
+              const ang = Math.random() * Math.PI * 2;
+              const spd = 1.4 + Math.random() * 3.4;
+              particles.push({
+                x: elem.x + elem.width / 2,
+                y: elem.y + elem.height / 2,
+                vx: Math.cos(ang) * spd,
+                vy: Math.sin(ang) * spd,
+                color: elem.type === 'exp_magnet' ? '#f87171' : elem.type === 'exp_slowmo' ? '#22d3ee' : elem.type === 'exp_phase' ? '#f8fafc' : '#c084fc',
+                size: 3 + Math.random() * 2.5,
+                alpha: 1,
+                life: 0,
+                maxLife: 24,
                 shape: 'spark',
               });
             }
@@ -9585,12 +9925,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else if (elem.type === 'cubio_npc') {
           let st = npcRuntimeState.get(elem.id);
           if (!st) {
-            st = { x: elem.x, initialX: elem.x, dir: 1, pauseTimer: 0.6, isMoving: false };
+            st = {
+              x: elem.x,
+              y: elem.y,
+              initialX: elem.x,
+              initialY: elem.y,
+              vy: 0,
+              dir: 1,
+              pauseTimer: 0.6,
+              isMoving: false,
+              onGround: false,
+            };
             npcRuntimeState.set(elem.id, st);
           }
           const nCx = st.x + elem.width / 2;
-          const nCy = elem.y + elem.height / 2;
+          const nCy = st.y + elem.height / 2;
           const dist = Math.hypot(pCxV5 - nCx, pCyV5 - nCy);
+          const prevNpcX = st.x;
           if (dist < 110) {
             st.dir = pCxV5 >= nCx ? 1 : -1;
             st.isMoving = false;
@@ -9612,7 +9963,83 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               st.isMoving = false;
             }
           }
+          // Horizontal wall collision for NPC
+          for (const sb of solidBlocks) {
+            if (
+              st.x < sb.x + sb.width &&
+              st.x + elem.width > sb.x &&
+              st.y + 3 < sb.y + sb.height &&
+              st.y + elem.height - 3 > sb.y
+            ) {
+              if (st.x > prevNpcX) {
+                st.x = sb.x - elem.width;
+                st.dir = -1;
+              } else if (st.x < prevNpcX) {
+                st.x = sb.x + sb.width;
+                st.dir = 1;
+              }
+              st.pauseTimer = 0.5;
+              st.isMoving = false;
+              break;
+            }
+          }
+          // Vertical gravity & standable floor collision for NPC
+          const prevBottom = st.y + elem.height;
+          st.vy = Math.min(10.5, st.vy + 0.52 * 60 * dt);
+          st.y += st.vy * 60 * dt;
+          st.onGround = false;
+          for (const sb of solidBlocks) {
+            if (
+              st.x + 2 < sb.x + sb.width &&
+              st.x + elem.width - 2 > sb.x &&
+              st.y < sb.y + sb.height &&
+              st.y + elem.height > sb.y
+            ) {
+              if (st.vy >= 0 && prevBottom <= sb.y + 10) {
+                st.y = sb.y - elem.height;
+                st.vy = 0;
+                st.onGround = true;
+              } else if (st.vy < 0) {
+                st.y = sb.y + sb.height;
+                st.vy = 0;
+              }
+            }
+          }
+          if (!st.onGround && st.vy >= 0) {
+            for (const plat of elements) {
+              if (hiddenElementIds.has(plat.id)) continue;
+              if (
+                plat.type !== 'platform' &&
+                plat.type !== 'scaffold' &&
+                plat.type !== 'movingplatform' &&
+                plat.type !== 'fallingplatform' &&
+                plat.type !== 'cloudpad'
+              ) {
+                continue;
+              }
+              const dpPlat = dynamicPlatformById.get(plat.id);
+              if (dpPlat && dpPlat.collapseState === 'broken') continue;
+              if (
+                st.x + 2 < plat.x + plat.width &&
+                st.x + elem.width - 2 > plat.x &&
+                prevBottom <= plat.y + 8 &&
+                st.y + elem.height >= plat.y
+              ) {
+                st.y = plat.y - elem.height;
+                st.vy = 0;
+                st.onGround = true;
+                break;
+              }
+            }
+          }
+          if (st.y > 1900) {
+            st.x = st.initialX;
+            st.y = st.initialY;
+            st.vy = 0;
+            st.onGround = false;
+          }
           elem.x = st.x;
+          elem.y = st.y;
           if (!player.dead && dist < bestNearestDist) {
             bestNearestDist = dist;
             nextNearest = {
@@ -9633,6 +10060,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               x: elem.x,
               y: elem.y,
               initialX: elem.x,
+              initialY: elem.y,
               prevX: elem.x,
               dir: elem.vehicleDir === 'left' ? -1 : 1,
               wheelPhase: 0,
@@ -9687,6 +10115,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               x: elem.x,
               y: elem.y,
               initialX: elem.x,
+              initialY: elem.y,
               prevX: elem.x,
               dir: elem.vehicleDir === 'left' ? -1 : 1,
               wheelPhase: 0,
@@ -9697,13 +10126,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             vehicleRuntimeState.set(elem.id, st);
           }
           st.prevX = st.x;
-          const sweepHalf = Math.max(220, (elem.patrolRange ?? 700) * 0.5);
+          const attachedTracks = getAttachedTracksForTrain(elem, st.initialX, st.initialY);
+          const trackMinX =
+            attachedTracks.length > 0
+              ? attachedTracks[0].x
+              : st.initialX - Math.max(220, (elem.patrolRange ?? 700) * 0.5);
+          const trackMaxX =
+            attachedTracks.length > 0
+              ? attachedTracks[attachedTracks.length - 1].x + attachedTracks[attachedTracks.length - 1].width
+              : st.initialX + Math.max(220, (elem.patrolRange ?? 700) * 0.5);
           const speedPxPerSec = Math.max(2, elem.vehicleSpeed ?? 7.5) * 65;
           const dtMsV5 = dt * 1000;
 
           if (st.trainPhase === 'waiting') {
             st.trainTimerMs -= dtMsV5;
-            st.x = st.dir === 1 ? st.initialX - sweepHalf - elem.width : st.initialX + sweepHalf;
+            st.x = st.dir === 1 ? trackMinX - elem.width : trackMaxX;
             if (st.trainTimerMs <= 0) {
               st.trainPhase = 'warning';
               st.trainTimerMs = 1150;
@@ -9720,16 +10157,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             st.trainTimerMs -= dtMsV5;
             if (st.trainTimerMs <= 0) {
               st.trainPhase = 'active';
-              st.x =
-                st.dir === 1 ? st.initialX - sweepHalf - elem.width : st.initialX + sweepHalf;
+              st.x = st.dir === 1 ? trackMinX - elem.width : trackMaxX;
             }
           } else {
             st.x += st.dir * speedPxPerSec * dt;
             st.wheelPhase += st.dir * speedPxPerSec * dt * 0.18;
             const pastEnd =
-              st.dir === 1
-                ? st.x > st.initialX + sweepHalf
-                : st.x + elem.width < st.initialX - sweepHalf;
+              st.dir === 1 ? st.x > trackMaxX : st.x + elem.width < trackMinX;
+            if (attachedTracks.length > 0) {
+              const railSurfaceY = sampleTrainTrackY(
+                attachedTracks,
+                st.x + elem.width / 2,
+                st.initialY + elem.height
+              );
+              st.y = railSurfaceY - elem.height;
+              elem.y = st.y;
+            }
             if (
               !player.dead &&
               player.x + 4 < st.x + elem.width - 4 &&
@@ -11263,13 +11706,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      const dtMs = dt * 1000;
+      const enemyTimeFactor = slowmoTimer > 0 ? 0.38 : 1;
+      const dtMs = dt * 1000 * enemyTimeFactor;
       const playerCenterX = player.x + player.width / 2;
       const playerCenterY = player.y + player.height / 2;
 
       // In a room, enemies go after whichever live player is closest, not only the local one.
       const getEnemyTarget = (ecx: number, ecy: number): { x: number; y: number; visible: boolean } => {
-        let best = { x: playerCenterX, y: playerCenterY, visible: !player.dead && invisTimer <= 0 };
+        let best = {
+          x: playerCenterX,
+          y: playerCenterY,
+          visible: !player.dead && invisTimer <= 0 && !activeMorphKind,
+        };
         if (!localMpRef.current) return best;
         let bestD = best.visible ? Math.hypot(playerCenterX - ecx, playerCenterY - ecy) : Infinity;
         for (const pid of Object.keys(partyRef.current?.players || {})) {
@@ -11359,8 +11807,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               enemy.vx = enemy.facing === 'right' ? patrolSpeed : -patrolSpeed;
             }
 
-            enemy.x += enemy.vx;
-            enemy.walkTimer += Math.abs(enemy.vx) * 0.15;
+            enemy.x += enemy.vx * enemyTimeFactor;
+            enemy.walkTimer += Math.abs(enemy.vx * enemyTimeFactor) * 0.15;
 
             for (const block of solidBlocks) {
               if (
@@ -11390,7 +11838,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             }
 
-            enemy.y += enemy.vy;
+            enemy.y += enemy.vy * enemyTimeFactor;
             enemy.isGrounded = false;
             for (const block of solidBlocks) {
               if (
@@ -11410,8 +11858,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             }
           } else if (enemy.kind === 'hopper') {
-            enemy.vy = Math.min(enemy.vy + 0.48, 10.5);
-            enemy.walkTimer += dt * 4;
+            enemy.vy = Math.min(enemy.vy + 0.48 * enemyTimeFactor, 10.5);
+            enemy.walkTimer += dt * enemyTimeFactor * 4;
             const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 260;
             enemy.isAlert = seesPlayer;
 
@@ -11493,8 +11941,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               const hoverTargetY = enemy.initialY + Math.sin(enemy.walkTimer * 3) * 14;
               enemy.vy = (hoverTargetY - enemy.y) * 0.12;
             }
-            enemy.x += enemy.vx;
-            enemy.y += enemy.vy;
+            enemy.x += enemy.vx * enemyTimeFactor;
+            enemy.y += enemy.vy * enemyTimeFactor;
           } else if (enemy.kind === 'turret') {
             const turretMuzzleOriginY = enemy.y + enemy.height * 0.44;
             const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange;
@@ -11533,8 +11981,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             if (enemy.x <= minX) enemy.facing = 'right';
             else if (enemy.x >= maxX) enemy.facing = 'left';
             enemy.vx = (enemy.facing === 'right' ? 1 : -1) * enemy.chaseSpeed;
-            enemy.x += enemy.vx;
-            enemy.spinAngle += enemy.vx * 0.14;
+            enemy.x += enemy.vx * enemyTimeFactor;
+            enemy.spinAngle += enemy.vx * enemyTimeFactor * 0.14;
 
             for (const block of solidBlocks) {
               if (
@@ -12002,6 +12450,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 player.x = enemy.x + enemy.width;
               }
               player.vx = 0;
+            } else if (
+              playerScale >= 2.5 &&
+              enemy.kind !== 'boss' &&
+              enemy.kind !== 'dragon' &&
+              enemy.kind !== 'spikeball'
+            ) {
+              onEnemyDefeated(enemy);
+            } else if (activeMorphKind && enemy.kind !== 'boss' && enemy.kind !== 'dragon') {
+              // Disguised as an enemy: patrols do not attack you on body contact
             } else {
               triggerDeath(
                 'spike',
@@ -12016,11 +12473,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
         const bolt = enemyProjectiles[i];
         if (bolt.kind === 'rock') {
-          bolt.vy = Math.min(bolt.vy + 0.16, 8.5);
+          bolt.vy = Math.min(bolt.vy + 0.16 * enemyTimeFactor, 8.5);
         }
-        bolt.x += bolt.vx;
-        bolt.y += bolt.vy;
-        bolt.life -= 1;
+        bolt.x += bolt.vx * enemyTimeFactor;
+        bolt.y += bolt.vy * enemyTimeFactor;
+        bolt.life -= enemyTimeFactor;
 
         let removeBolt = bolt.life <= 0;
 
@@ -13994,7 +14451,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           );
         }
 
-        // Cubio NPC (cubio-v2 powered)
+        // Cubio NPC (cubio-v3 powered)
         if (elem.type === 'cubio_npc') {
           const st = npcRuntimeState.get(elem.id);
           drawCubioNpcElement(ctx, elem.x, elem.y, elem.width, elem.height, {
@@ -14029,29 +14486,40 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           );
         }
 
+        // Placed Train Track Path
+        if (elem.type === 'car_train_track') {
+          drawTrainTrackElement(ctx, elem.x, elem.y, elem.width, elem.height, elem.color || '#64748b');
+        }
+
         // High-Speed Train Obstacle & Crossing Track
         if (elem.type === 'car_train') {
           const st = vehicleRuntimeState.get(elem.id);
           const initX = st?.initialX ?? elem.x;
-          const sweepHalf = Math.max(220, (elem.patrolRange ?? 700) * 0.5);
-          const trackLeft = initX - sweepHalf;
-          const trackRight = initX + sweepHalf;
-          const railY = elem.y + elem.height - 4;
-          ctx.save();
-          ctx.fillStyle = 'rgba(100, 116, 139, 0.55)';
-          for (let tx = trackLeft; tx < trackRight; tx += 22) {
-            ctx.fillRect(tx, railY + 2, 10, 4);
+          const initY = st?.initialY ?? elem.y;
+          const hasExplicitTracks = getAttachedTracksForTrain(elem, initX, initY).length > 0;
+          if (!hasExplicitTracks) {
+            const sweepHalf = Math.max(220, (elem.patrolRange ?? 700) * 0.5);
+            const trackLeft = initX - sweepHalf;
+            const trackRight = initX + sweepHalf;
+            const railY = elem.y + elem.height - 4;
+            ctx.save();
+            ctx.fillStyle = 'rgba(100, 116, 139, 0.55)';
+            for (let tx = trackLeft; tx < trackRight; tx += 22) {
+              ctx.fillRect(tx, railY + 2, 10, 4);
+            }
+            ctx.fillStyle = '#cbd5e1';
+            ctx.fillRect(trackLeft, railY, trackRight - trackLeft, 3);
+            ctx.restore();
           }
-          ctx.fillStyle = '#cbd5e1';
-          ctx.fillRect(trackLeft, railY, trackRight - trackLeft, 3);
 
+          ctx.save();
           const isWarn = st?.trainPhase === 'warning' || st?.trainPhase === 'active';
           const flashOn = isWarn && Math.floor(animSec * 8) % 2 === 0;
           ctx.fillStyle = '#1e293b';
-          ctx.fillRect(initX - 3, elem.y + elem.height - 44, 6, 44);
+          ctx.fillRect(initX - 3, initY + elem.height - 44, 6, 44);
           ctx.fillStyle = flashOn ? '#ef4444' : isWarn ? '#7f1d1d' : '#475569';
           ctx.beginPath();
-          ctx.arc(initX, elem.y + elem.height - 44, 6, 0, Math.PI * 2);
+          ctx.arc(initX, initY + elem.height - 44, 6, 0, Math.PI * 2);
           ctx.fill();
           ctx.restore();
 
@@ -14070,6 +14538,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               flashOn
             );
           }
+        }
+
+        // Cubio Expansion Pack Powerups
+        if (
+          elem.type === 'exp_giant_3x' ||
+          ((elem.type === 'exp_enemy_morph' ||
+            elem.type === 'exp_magnet' ||
+            elem.type === 'exp_slowmo' ||
+            elem.type === 'exp_phase') &&
+            !collectedExpansionTokens.has(elem.id))
+        ) {
+          drawExpansionElement(ctx, elem.type, elem.x, elem.y, elem.width, elem.height, animSec, {
+            morphEnemyType: elem.morphEnemyType,
+            activeCooldown: elem.type === 'exp_giant_3x' && playerScale === 3,
+          });
         }
 
         // Treasure Chest
@@ -15178,7 +15661,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.restore();
         }
         ctx.save();
-        if (invisTimer > 0) {
+        if (phaseTimer > 0) {
+          ctx.globalAlpha = 0.46 + Math.sin(animSec * 14) * 0.1;
+        } else if (invisTimer > 0) {
           ctx.globalAlpha = 0.24 + Math.sin(animSec * 10) * 0.05;
         } else if (respawnGraceTimer > 0) {
           ctx.globalAlpha = 0.52 + Math.sin(animSec * 28) * 0.25;
@@ -15187,13 +15672,54 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const drawSize = visSquare ? Math.max(4, scaleVisSize) : player.width;
         const drawW = visSquare ? drawSize : player.width;
         const drawH = visSquare ? drawSize : player.height;
+        const drawX = player.x + (player.width - drawW) / 2;
+        const drawY = gravityDir === 1 ? player.y + player.height - drawH : player.y;
         const playerIsPaper = isPaperAtX(player.x + player.width * 0.5);
         const playerIsRetro = isRetroAtX(player.x + player.width * 0.5);
-        if (playerIsRetro) {
+        if (activeMorphKind === 'chaser') {
+          drawChaserEnemy(
+            ctx,
+            drawX,
+            drawY,
+            drawW,
+            drawH,
+            player.facing,
+            true,
+            false,
+            1,
+            animSec * 6
+          );
+        } else if (activeMorphKind === 'hopper') {
+          drawHopperEnemy(
+            ctx,
+            drawX,
+            drawY,
+            drawW,
+            drawH,
+            player.facing,
+            !player.isGrounded,
+            false,
+            1,
+            animSec
+          );
+        } else if (activeMorphKind === 'flyer') {
+          drawFlyerEnemy(
+            ctx,
+            drawX,
+            drawY,
+            drawW,
+            drawH,
+            player.facing,
+            true,
+            false,
+            1,
+            animSec
+          );
+        } else if (playerIsRetro) {
           drawRetroAvatar(
             ctx,
-            player.x + (player.width - drawW) / 2,
-            gravityDir === 1 ? player.y + player.height - drawH : player.y,
+            drawX,
+            drawY,
             drawW,
             drawH,
             player.facing,
@@ -15205,8 +15731,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else if (playerIsPaper) {
           drawPaperAvatar(
             ctx,
-            player.x + (player.width - drawW) / 2,
-            gravityDir === 1 ? player.y + player.height - drawH : player.y,
+            drawX,
+            drawY,
             drawW,
             drawH,
             player.facing,
@@ -15218,8 +15744,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         } else {
           drawCharacterAvatar(
             ctx,
-            player.x + (player.width - drawW) / 2,
-            gravityDir === 1 ? player.y + player.height - drawH : player.y,
+            drawX,
+            drawY,
             drawW,
             drawH,
             player.facing,
@@ -15233,9 +15759,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           );
         }
         ctx.restore();
-        if (invisTimer > 0) {
+        if (invisTimer > 0 || phaseTimer > 0 || magnetTimer > 0 || slowmoTimer > 0) {
           ctx.save();
-          ctx.strokeStyle = 'rgba(103, 232, 249, 0.55)';
+          ctx.strokeStyle =
+            phaseTimer > 0
+              ? 'rgba(248, 250, 252, 0.7)'
+              : slowmoTimer > 0
+              ? 'rgba(34, 211, 238, 0.65)'
+              : magnetTimer > 0
+              ? 'rgba(248, 113, 113, 0.6)'
+              : 'rgba(103, 232, 249, 0.55)';
           ctx.lineWidth = 1.4;
           ctx.setLineDash([4, 3]);
           ctx.beginPath();
@@ -16401,6 +16934,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 }}
               />
             </div>
+          </div>
+        )}
+
+        {/* Cubio Expansion Pack Active Powerup HUD Pills */}
+        {expansionHud?.morphKind && (
+          <div className="px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-purple-950/40 border border-purple-300/40 text-purple-100 font-mono font-bold text-xs sm:text-sm shadow-2xl flex items-center gap-2 tabular-nums">
+            <span className="capitalize">{expansionHud.morphKind} Morph</span>
+            <span className="text-white">
+              {expansionHud.morphInfinite ? 'Active' : `${expansionHud.morphRemaining.toFixed(1)}s`}
+            </span>
+          </div>
+        )}
+        {expansionHud && expansionHud.magnetRemaining > 0 && (
+          <div className="px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-rose-950/40 border border-rose-300/40 text-rose-100 font-mono font-bold text-xs sm:text-sm shadow-2xl flex items-center gap-2 tabular-nums">
+            <span>Magnet</span>
+            <span className="text-white">{expansionHud.magnetRemaining.toFixed(1)}s</span>
+          </div>
+        )}
+        {expansionHud && expansionHud.slowmoRemaining > 0 && (
+          <div className="px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-cyan-950/40 border border-cyan-300/40 text-cyan-100 font-mono font-bold text-xs sm:text-sm shadow-2xl flex items-center gap-2 tabular-nums">
+            <span>Slow-Mo</span>
+            <span className="text-white">{expansionHud.slowmoRemaining.toFixed(1)}s</span>
+          </div>
+        )}
+        {expansionHud && expansionHud.phaseRemaining > 0 && (
+          <div className="px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-slate-900/45 border border-white/40 text-slate-100 font-mono font-bold text-xs sm:text-sm shadow-2xl flex items-center gap-2 tabular-nums">
+            <span>Phase</span>
+            <span className="text-white">{expansionHud.phaseRemaining.toFixed(1)}s</span>
           </div>
         )}
 
@@ -17906,7 +18467,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         </div>
       )}
 
-      {/* Cubio NPC Chat & Voice Modal (cubio-v2, blurred transparent glass) */}
+      {/* Cubio NPC Chat & Voice Modal (cubio-v3, blurred transparent glass) */}
       {activeNpcChat && (
         <div
           className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/35 backdrop-blur-md"
@@ -17920,7 +18481,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               <div className="min-w-0">
                 <div className="text-sm font-black truncate">{activeNpcChat.npcName}</div>
                 <div className="text-[11px] text-sky-200/90 font-semibold">
-                  Powered by cubio-v2
+                  Powered by cubio-v3
                 </div>
               </div>
               <div className="flex items-center gap-1.5 shrink-0">

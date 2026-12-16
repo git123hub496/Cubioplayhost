@@ -21,6 +21,8 @@ import {
   saveLocalMap,
 } from './mapStorage';
 import { DEFAULT_MAPS } from './defaultMaps';
+import { getPaperWhiteLevels } from './paperWhiteCampaign';
+import { getRetroLevels } from './retroCampaign';
 import {
   installAddon,
   isAddonEnabled,
@@ -360,16 +362,18 @@ async function buildBrowserTrainedCorpus(forceRefresh = false): Promise<TrainedC
   }
 
   const localMaps = getLocalMaps();
+  const paperSample = getPaperWhiteLevels().filter((_, idx) => idx % 4 === 0);
+  const retroSample = getRetroLevels().filter((_, idx) => idx % 2 === 0);
   const seenIds = new Set<string>();
   const combinedSource: GameMap[] = [];
-  for (const m of [...exploreMaps, ...localMaps, ...DEFAULT_MAPS]) {
+  for (const m of [...exploreMaps, ...localMaps, ...DEFAULT_MAPS, ...paperSample, ...retroSample]) {
     if (m && m.id && !seenIds.has(m.id)) {
       seenIds.add(m.id);
       combinedSource.push(m);
     }
   }
 
-  const corpusMaps: CorpusMapInput[] = combinedSource.slice(0, 220).map((m) => {
+  const corpusMaps: CorpusMapInput[] = combinedSource.slice(0, 260).map((m) => {
     const els = Array.isArray(m.elements) ? m.elements : [];
     const sp = els.find((e) => e.type === 'spawn');
     const gl = els.find((e) => e.type === 'flag' || e.type === 'coinvault');
@@ -425,7 +429,7 @@ function buildStaticQuotaSnapshot(stats: GameAiTrainingStats): GameAiQuotaStatus
     providerLabel: 'CUBIO.AI',
     secretName: 'IN_HOUSE_CORPUS',
     configured: true,
-    model: stats.modelName || 'cubio-v2',
+    model: stats.modelName || 'cubio-v3',
     status: 'ready',
     rpmUsed: 1,
     rpmLimit: 120,
@@ -449,12 +453,12 @@ function buildStaticQuotaSnapshot(stats: GameAiTrainingStats): GameAiQuotaStatus
       gameai: {
         id: 'gameai',
         label: 'CUBIO.AI',
-        model: stats.modelName || 'cubio-v2',
+        model: stats.modelName || 'cubio-v3',
         secretName: 'IN_HOUSE_CORPUS',
         configured: true,
       },
-      groq: { id: 'groq', label: 'CUBIO.AI', model: 'cubio-v2', secretName: 'IN_HOUSE_CORPUS', configured: true },
-      chatgpt: { id: 'chatgpt', label: 'CUBIO.AI', model: 'cubio-v2', secretName: 'IN_HOUSE_CORPUS', configured: true },
+      groq: { id: 'groq', label: 'CUBIO.AI', model: 'cubio-v3', secretName: 'IN_HOUSE_CORPUS', configured: true },
+      chatgpt: { id: 'chatgpt', label: 'CUBIO.AI', model: 'cubio-v3', secretName: 'IN_HOUSE_CORPUS', configured: true },
     },
   };
 }
@@ -1324,7 +1328,7 @@ export async function planStitchWithGameAi(params: {
 }
 
 // =========================================================================
-// CubioAI (cubio-v2) Autonomous NPC Chat & Voice Assistant Client
+// CubioAI (cubio-v3) Autonomous NPC Chat & Voice Assistant Client
 // =========================================================================
 export async function askCubioNpcAi(params: {
   npcName: string;
@@ -1360,7 +1364,7 @@ export async function askCubioNpcAi(params: {
     return {
       reply: stripEmojisLocal(remote.reply),
       npcName: String(remote.npcName || params.npcName || 'Cubio Guide'),
-      modelName: String(remote.modelName || 'cubio-v2'),
+      modelName: String(remote.modelName || 'cubio-v3'),
     };
   }
 

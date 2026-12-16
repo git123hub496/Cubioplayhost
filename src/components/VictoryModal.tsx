@@ -35,6 +35,7 @@ import {
   recordFeedMapLiked,
   toggleFeedFavoriteMap,
 } from '../services/myFeedService';
+import { isInputCaptureActive } from '../services/controlsService';
 
 interface VictoryModalProps {
   map: GameMap;
@@ -201,6 +202,54 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
       window.clearTimeout(t2);
     };
   }, [wonWorldRecord]);
+
+  useEffect(() => {
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.repeat || e.ctrlKey || e.metaKey || e.altKey || isInputCaptureActive()) {
+        return;
+      }
+      const target = e.target as HTMLElement | null;
+      if (
+        target &&
+        (target.tagName === 'INPUT' ||
+          target.tagName === 'TEXTAREA' ||
+          target.tagName === 'SELECT' ||
+          target.isContentEditable)
+      ) {
+        return;
+      }
+      if (e.code === 'KeyR' && (!party || isPartyHost)) {
+        e.preventDefault();
+        e.stopPropagation();
+        sounds.playClick();
+        onReplay();
+        return;
+      }
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        e.stopPropagation();
+        sounds.playClick();
+        if (isVerificationMode && onContinueToPublish) {
+          onContinueToPublish();
+        } else if (worldProgress && onReturnToWorldTimeline) {
+          onReturnToWorldTimeline();
+        } else {
+          onBackToMenu();
+        }
+      }
+    };
+    window.addEventListener('keydown', handleKeyDown, true);
+    return () => window.removeEventListener('keydown', handleKeyDown, true);
+  }, [
+    party,
+    isPartyHost,
+    isVerificationMode,
+    worldProgress,
+    onReplay,
+    onContinueToPublish,
+    onReturnToWorldTimeline,
+    onBackToMenu,
+  ]);
 
   const formattedTime = (ms: number) => formatRecordTimeMs(ms);
 
