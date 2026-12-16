@@ -888,7 +888,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           {
             id: 'extensions',
             title: 'Extensions',
-            subtitle: 'Official NPC & Car packs',
+            subtitle: 'Official NPC, Car & Expansion packs',
             icon: Puzzle,
             tint: softTileTint,
             iconColor: softIconTone,

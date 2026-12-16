@@ -3,7 +3,7 @@ import { Bot, Car, Check, Lock, Plus, Power, Sparkles, X } from 'lucide-react';
 import { GameMap } from '../types';
 import {
   OfficialExtensionDefinition,
-  enableOfficialExtension,
+  addOfficialExtensionSync,
   getMissingExtensionsForMap,
   isExtensionEnabled,
 } from '../services/extensionService';
@@ -34,12 +34,12 @@ export const ExtensionRequirementModal: React.FC<ExtensionRequirementModalProps>
     return next;
   };
 
-  const handleEnableOne = async (ext: OfficialExtensionDefinition) => {
+  const handleEnableOne = (ext: OfficialExtensionDefinition) => {
     if (activatingId || isActivatingAll) return;
     sounds.playClick();
     setActivatingId(ext.id);
     try {
-      await enableOfficialExtension(ext.id, { enableImmediately: true });
+      addOfficialExtensionSync(ext.id, { enableImmediately: true });
       sounds.playVictory();
       const remaining = refreshMissing();
       if (remaining.length === 0) {
@@ -50,13 +50,13 @@ export const ExtensionRequirementModal: React.FC<ExtensionRequirementModalProps>
     }
   };
 
-  const handleEnableAllAndPlay = async () => {
+  const handleEnableAllAndPlay = () => {
     if (isActivatingAll) return;
     sounds.playClick();
     setIsActivatingAll(true);
     try {
       for (const ext of missingList) {
-        await enableOfficialExtension(ext.id, { enableImmediately: true });
+        addOfficialExtensionSync(ext.id, { enableImmediately: true });
       }
       sounds.playVictory();
       const remaining = refreshMissing();

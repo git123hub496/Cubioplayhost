@@ -304,38 +304,49 @@ export function getExtensionIdForElementType(type: string): OfficialExtensionId 
   return ELEMENT_TO_EXTENSION_ID.get(type) ?? null;
 }
 
+let memoryExtensionsCache: Record<string, InstalledExtensionEntry> | null = null;
+
+function normalizeInstalledMap(parsed: unknown): Record<string, InstalledExtensionEntry> {
+  const normalized: Record<string, InstalledExtensionEntry> = {};
+  if (!parsed || typeof parsed !== 'object') return normalized;
+  const recObj = parsed as Record<string, any>;
+  for (const ext of OFFICIAL_EXTENSIONS) {
+    const rec = recObj[ext.id];
+    if (rec && typeof rec === 'object') {
+      normalized[ext.id] = {
+        id: ext.id,
+        title: ext.title,
+        version: ext.version,
+        added: rec.added !== false,
+        enabled: rec.enabled !== false,
+        installedAt: String(rec.installedAt || rec.downloadedAt || new Date().toISOString()),
+        elementTypes: [...ext.elementTypes],
+      };
+    }
+  }
+  return normalized;
+}
+
 export function getInstalledExtensionsMap(): Record<string, InstalledExtensionEntry> {
   try {
     const raw =
       localStorage.getItem(INSTALLED_EXTENSIONS_STORAGE_KEY) ||
       localStorage.getItem(LEGACY_EXTENSIONS_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed = JSON.parse(raw);
-    if (parsed && typeof parsed === 'object') {
-      const normalized: Record<string, InstalledExtensionEntry> = {};
-      for (const ext of OFFICIAL_EXTENSIONS) {
-        const rec = parsed[ext.id];
-        if (rec && typeof rec === 'object') {
-          normalized[ext.id] = {
-            id: ext.id,
-            title: ext.title,
-            version: ext.version,
-            added: rec.added !== false,
-            enabled: rec.enabled !== false,
-            installedAt: String(rec.installedAt || rec.downloadedAt || new Date().toISOString()),
-            elementTypes: [...ext.elementTypes],
-          };
-        }
-      }
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      const normalized = normalizeInstalledMap(parsed);
+      memoryExtensionsCache = normalized;
       return normalized;
     }
   } catch {}
-  return {};
+  return memoryExtensionsCache ? { ...memoryExtensionsCache } : {};
 }
 
 function saveInstalledExtensionsMap(mapObj: Record<string, InstalledExtensionEntry>): void {
+  const normalized = normalizeInstalledMap(mapObj);
+  memoryExtensionsCache = normalized;
   try {
-    localStorage.setItem(INSTALLED_EXTENSIONS_STORAGE_KEY, JSON.stringify(mapObj));
+    localStorage.setItem(INSTALLED_EXTENSIONS_STORAGE_KEY, JSON.stringify(normalized));
   } catch {}
   if (typeof window !== 'undefined') {
     window.dispatchEvent(new CustomEvent('cag_extensions_changed'));
@@ -478,7 +489,13 @@ export async function fetchCloudExtensionsCatalog(): Promise<CloudExtensionRecor
   }
 
   try {
-    const snap = await getDocs(collection(db, 'extensions'));
+    const snap = await Promise.race([
+      getDocs(collection(db, 'extensions')),
+      new Promise<null>((resolve) => setTimeout(() => resolve(null), 2500)),
+    ]);
+    if (!snap) {
+      return OFFICIAL_EXTENSIONS.map((ext) => recordsById.get(ext.id)!);
+    }
     const existingIds = new Set<string>();
     snap.forEach((d) => {
       const data = d.data() as Record<string, any>;
@@ -495,7 +512,7 @@ export async function fetchCloudExtensionsCatalog(): Promise<CloudExtensionRecor
       }
     });
 
-    await Promise.all(
+    void Promise.all(
       OFFICIAL_EXTENSIONS.filter((ext) => !existingIds.has(ext.id)).map((ext) =>
         setDoc(
           doc(db, 'extensions', ext.id),
@@ -521,63 +538,63 @@ export async function fetchCloudExtensionsCatalog(): Promise<CloudExtensionRecor
   return OFFICIAL_EXTENSIONS.map((ext) => recordsById.get(ext.id)!);
 }
 
+function syncExtensionCountInBackground(def: OfficialExtensionDefinition): void {
+  void (async () => {
+    try {
+      const ref = doc(db, 'extensions', def.id);
+      const snap = await getDoc(ref);
+      if (snap.exists()) {
+        await setDoc(
+          ref,
+          {
+            installCount: increment(1),
+            cloudSyncedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+      } else {
+        await setDoc(
+          ref,
+          {
+            id: def.id,
+            title: def.title,
+            version: def.version,
+            aiModel: def.aiModel,
+            officialOnly: true,
+            description: def.description,
+            elementTypes: def.elementTypes,
+            installCount: 1,
+            cloudSyncedAt: new Date().toISOString(),
+          },
+          { merge: true }
+        );
+      }
+    } catch {
+      // Non-fatal: local official add-on state works offline too
+    }
+  })();
+}
+
 /**
- * Adds & enables an Official Extension right inside the app (just like Official Add-ons — no file downloads).
+ * Synchronously adds (and optionally enables) an Official Extension right inside the app,
+ * just like Official Add-ons — zero computer downloads and zero network blocking.
  */
-export async function enableOfficialExtension(
+export function addOfficialExtensionSync(
   id: OfficialExtensionId,
   options?: { enableImmediately?: boolean }
-): Promise<InstalledExtensionEntry> {
+): InstalledExtensionEntry {
   const def = getExtensionDefinition(id);
   if (!def) {
     throw new Error('Official extension not found.');
   }
 
   const shouldEnable = options?.enableImmediately !== false;
-  let version = def.version;
-
-  try {
-    const ref = doc(db, 'extensions', id);
-    const snap = await getDoc(ref);
-    if (snap.exists()) {
-      const data = snap.data() as Record<string, any>;
-      if (typeof data?.version === 'string' && data.version.trim()) {
-        version = data.version.trim();
-      }
-      await setDoc(
-        ref,
-        {
-          installCount: increment(1),
-          cloudSyncedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      ).catch(() => {});
-    } else {
-      await setDoc(
-        ref,
-        {
-          id: def.id,
-          title: def.title,
-          version: def.version,
-          aiModel: def.aiModel,
-          officialOnly: true,
-          description: def.description,
-          elementTypes: def.elementTypes,
-          installCount: 1,
-          cloudSyncedAt: new Date().toISOString(),
-        },
-        { merge: true }
-      ).catch(() => {});
-    }
-  } catch {
-    // Works seamlessly offline too
-  }
-
   const currentMap = getInstalledExtensionsMap();
+  const isNewAdd = !currentMap[id]?.added;
   const entry: InstalledExtensionEntry = {
     id: def.id,
     title: def.title,
-    version,
+    version: def.version,
     added: true,
     enabled: shouldEnable,
     installedAt: currentMap[id]?.installedAt || new Date().toISOString(),
@@ -586,7 +603,21 @@ export async function enableOfficialExtension(
 
   currentMap[id] = entry;
   saveInstalledExtensionsMap(currentMap);
+
+  if (isNewAdd) {
+    syncExtensionCountInBackground(def);
+  }
   return entry;
+}
+
+/**
+ * Adds & enables an Official Extension right inside the app (just like Official Add-ons — no file downloads).
+ */
+export async function enableOfficialExtension(
+  id: OfficialExtensionId,
+  options?: { enableImmediately?: boolean }
+): Promise<InstalledExtensionEntry> {
+  return addOfficialExtensionSync(id, options);
 }
 
 // Compatibility alias for existing callers

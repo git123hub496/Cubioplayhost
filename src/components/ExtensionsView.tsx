@@ -16,8 +16,8 @@ import {
   CloudExtensionRecord,
   OFFICIAL_EXTENSIONS,
   OfficialExtensionId,
+  addOfficialExtensionSync,
   disableOfficialExtension,
-  enableOfficialExtension,
   fetchCloudExtensionsCatalog,
   getInstalledExtensionsMap,
   removeOfficialExtension,
@@ -52,14 +52,17 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({ onBack, onOpenEd
     } finally {
       setLoadingCloud(false);
     }
-    setInstalledMap(getInstalledExtensionsMap());
   };
 
   useEffect(() => {
     void refreshAll();
     const onChanged = () => setInstalledMap(getInstalledExtensionsMap());
     window.addEventListener('cag_extensions_changed', onChanged);
-    return () => window.removeEventListener('cag_extensions_changed', onChanged);
+    window.addEventListener('storage', onChanged);
+    return () => {
+      window.removeEventListener('cag_extensions_changed', onChanged);
+      window.removeEventListener('storage', onChanged);
+    };
   }, []);
 
   const enabledCount = OFFICIAL_EXTENSIONS.filter(
@@ -67,15 +70,14 @@ export const ExtensionsView: React.FC<ExtensionsViewProps> = ({ onBack, onOpenEd
   ).length;
   const addedCount = OFFICIAL_EXTENSIONS.filter((ext) => Boolean(installedMap[ext.id]?.added)).length;
 
-  const handleAddAndEnable = async (id: OfficialExtensionId) => {
-    if (activatingId) return;
+  const handleAddAndEnable = (id: OfficialExtensionId) => {
     sounds.playClick();
     setActivatingId(id);
     try {
-      const entry = await enableOfficialExtension(id, { enableImmediately: true });
+      const entry = addOfficialExtensionSync(id, { enableImmediately: true });
       setInstalledMap(getInstalledExtensionsMap());
       setCloudRecords((prev) =>
-        prev.map((r) => (r.id === id ? { ...r, installCount: r.installCount + 1 } : r))
+        prev.map((r) => (r.id === id ? { ...r, installCount: Math.max(1, r.installCount + 1) } : r))
       );
       sounds.playVictory();
       setStatusNotice(`${entry.title} added and enabled across your editor and maps.`);

@@ -169,7 +169,7 @@ import {
 import {
   OFFICIAL_EXTENSIONS,
   OfficialExtensionId,
-  enableOfficialExtension,
+  addOfficialExtensionSync,
   getDownloadedExtensionsMap,
   getExtensionIdForElementType,
   getMapRequiredExtensionIds,
@@ -821,12 +821,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     };
   }, []);
 
-  const handleDownloadExtensionFromPalette = async (extId: OfficialExtensionId) => {
-    if (downloadingExtId) return;
+  const handleDownloadExtensionFromPalette = (extId: OfficialExtensionId) => {
     sounds.playClick();
     setDownloadingExtId(extId);
     try {
-      await enableOfficialExtension(extId, { enableImmediately: true });
+      addOfficialExtensionSync(extId, { enableImmediately: true });
       setDownloadedExtMap(getDownloadedExtensionsMap());
       sounds.playVictory();
     } catch {
