@@ -1295,8 +1295,10 @@ export async function planStitchWithGameAi(params: {
     playCount: m.playCount,
     clearCount: m.clearCount,
     likesCount: m.likesCount,
-    elementTypes: Array.from(new Set((m.elements || []).map((e) => e.type))).slice(0, 20),
-    hasGravityFlip: Boolean(m.elements?.some((e) => e.type === 'gravityflip')),
+    elementTypes: Array.from(
+      new Set((m.elements || []).map((e) => e?.type).filter(Boolean))
+    ).slice(0, 20),
+    hasGravityFlip: Boolean(m.elements?.some((e) => e && e.type === 'gravityflip')),
   }));
 
   const remote = await tryFetchAiBackend(

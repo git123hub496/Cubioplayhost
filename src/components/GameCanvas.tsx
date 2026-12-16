@@ -13081,20 +13081,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         let appendedAny = false;
         while (player.x > sess.currentContentMaxX - 1800 && safetyAppendCount < 2) {
           safetyAppendCount++;
-          const appended = appendNextEndlessChunk(sess);
-          for (const el of appended.addedElements) {
-            upsertRuntimeElement(el);
+          try {
+            const appended = appendNextEndlessChunk(sess);
+            for (const el of appended.addedElements) {
+              upsertRuntimeElement(el);
+            }
+            if (appended.addedThemeZones.length > 0) {
+              const mergedZones = [...(liveMap.themeZones || []), ...appended.addedThemeZones].sort(
+                (a, b) => a.x - b.x
+              );
+              liveMap = {
+                ...liveMap,
+                themeZones: mergedZones,
+              };
+            }
+            appendedAny = true;
+          } catch {
+            break;
           }
-          if (appended.addedThemeZones.length > 0) {
-            const mergedZones = [...(liveMap.themeZones || []), ...appended.addedThemeZones].sort(
-              (a, b) => a.x - b.x
-            );
-            liveMap = {
-              ...liveMap,
-              themeZones: mergedZones,
-            };
-          }
-          appendedAny = true;
         }
         if (appendedAny) {
           finalizeLiveMapSync();

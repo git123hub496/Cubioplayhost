@@ -218,32 +218,34 @@ function canCubioComfortablyReach(gapX: number, dy: number): boolean {
 function mapNeedsDisabledAddon(map: GameMap): boolean {
   const requiresHalloween =
     map.theme === 'Halloween' ||
-    Boolean(map.themeZones?.some((z) => z.theme === 'Halloween')) ||
-    Boolean(map.elements?.some((e) => e.type === 'pumpkin' || e.type === 'jackolantern'));
+    Boolean(map.themeZones?.some((z) => z && z.theme === 'Halloween')) ||
+    Boolean(map.elements?.some((e) => e && (e.type === 'pumpkin' || e.type === 'jackolantern')));
 
   const requiresChristmas =
     map.theme === 'Christmas' ||
-    Boolean(map.themeZones?.some((z) => z.theme === 'Christmas')) ||
+    Boolean(map.themeZones?.some((z) => z && z.theme === 'Christmas')) ||
     Boolean(
       map.elements?.some(
         (e) =>
-          e.type === 'snowman' ||
-          e.type === 'present' ||
-          e.type === 'christmastree' ||
-          e.type === 'candycane'
+          e &&
+          (e.type === 'snowman' ||
+            e.type === 'present' ||
+            e.type === 'christmastree' ||
+            e.type === 'candycane')
       )
     );
 
   const requiresThanksgiving =
     map.theme === 'Thanksgiving' ||
-    Boolean(map.themeZones?.some((z) => z.theme === 'Thanksgiving')) ||
+    Boolean(map.themeZones?.some((z) => z && z.theme === 'Thanksgiving')) ||
     Boolean(
       map.elements?.some(
         (e) =>
-          e.type === 'turkey' ||
-          e.type === 'cornucopia' ||
-          e.type === 'pumpkinpie' ||
-          e.type === 'haybale'
+          e &&
+          (e.type === 'turkey' ||
+            e.type === 'cornucopia' ||
+            e.type === 'pumpkinpie' ||
+            e.type === 'haybale')
       )
     );
 
@@ -255,12 +257,22 @@ function mapNeedsDisabledAddon(map: GameMap): boolean {
 }
 
 export function isValidEndlessSourceMap(map: GameMap | null | undefined): map is GameMap {
-  if (!map || !Array.isArray(map.elements) || map.elements.length === 0) return false;
+  if (!map || typeof map.id !== 'string' || !Array.isArray(map.elements) || map.elements.length === 0) {
+    return false;
+  }
   if (map.id.startsWith('endless_')) return false;
   if (mapNeedsDisabledAddon(map)) return false;
   let solidCount = 0;
   for (const el of map.elements) {
-    if (el && ALL_STANDABLE_TYPES.has(el.type) && Number(el.width) > 10 && Number(el.height) > 6) {
+    if (
+      el &&
+      typeof el.type === 'string' &&
+      ALL_STANDABLE_TYPES.has(el.type) &&
+      Number.isFinite(Number(el.x)) &&
+      Number.isFinite(Number(el.y)) &&
+      Number(el.width) > 10 &&
+      Number(el.height) > 6
+    ) {
       solidCount++;
     }
   }
@@ -279,8 +291,12 @@ function getAnalyzedCached(map: GameMap): AnalyzedMap {
 
 export function isSensicalEndlessSourceMap(map: GameMap | null | undefined): map is GameMap {
   if (!isValidEndlessSourceMap(map)) return false;
-  const analyzed = getAnalyzedCached(map);
-  return analyzed.isPlayable && analyzed.isSensical;
+  try {
+    const analyzed = getAnalyzedCached(map);
+    return analyzed.isPlayable && analyzed.isSensical;
+  } catch {
+    return false;
+  }
 }
 
 export function getOfflineCapableEndlessPool(preferredMaps?: GameMap[]): GameMap[] {
@@ -680,7 +696,7 @@ function buildReachNodes(elements: LevelElement[]): ReachNode[] {
       baseY: s.y,
       hasSpring,
       hasMobilityBoost,
-      isWaterDock: s.id.startsWith('endless_wdock_'),
+      isWaterDock: String(s.id || '').startsWith('endless_wdock_'),
     };
   });
 }
@@ -860,10 +876,46 @@ function canReachAnyTargetFromNode(
 }
 
 function analyzeAndNormalizeMap(sourceMap: GameMap): AnalyzedMap {
-  const cloned: LevelElement[] = JSON.parse(JSON.stringify(sourceMap.elements || []));
-  const zones: ThemeZone[] = Array.isArray(sourceMap.themeZones)
+  const rawElements: any[] = Array.isArray(sourceMap.elements)
+    ? JSON.parse(JSON.stringify(sourceMap.elements))
+    : [];
+  const usedElementIds = new Set<string>();
+  const cloned: LevelElement[] = [];
+  for (let idx = 0; idx < rawElements.length; idx++) {
+    const rawEl = rawElements[idx];
+    if (!rawEl || typeof rawEl !== 'object' || typeof rawEl.type !== 'string') continue;
+    const x = Number(rawEl.x);
+    const y = Number(rawEl.y);
+    const width = Number(rawEl.width);
+    const height = Number(rawEl.height);
+    if (!Number.isFinite(x) || !Number.isFinite(y) || !Number.isFinite(width) || !Number.isFinite(height)) {
+      continue;
+    }
+    let eid = typeof rawEl.id === 'string' && rawEl.id.trim() ? rawEl.id.trim() : `src_el_${idx}`;
+    while (usedElementIds.has(eid)) {
+      eid = `${eid}_${idx}`;
+    }
+    usedElementIds.add(eid);
+    cloned.push({
+      ...rawEl,
+      id: eid,
+      x,
+      y,
+      width: Math.max(1, width),
+      height: Math.max(1, height),
+    });
+  }
+
+  const rawZones: any[] = Array.isArray(sourceMap.themeZones)
     ? JSON.parse(JSON.stringify(sourceMap.themeZones))
     : [];
+  const zones: ThemeZone[] = rawZones
+    .filter((z) => z && typeof z === 'object' && typeof z.theme === 'string' && Number.isFinite(Number(z.x)))
+    .map((z, idx) => ({
+      ...z,
+      id: typeof z.id === 'string' && z.id.trim() ? z.id.trim() : `src_zone_${idx}`,
+      x: Number(z.x),
+    }));
 
   let bbox = computeBoundingBox(cloned);
   const spawnEl = cloned.find((e) => e.type === 'spawn');
@@ -1291,7 +1343,7 @@ function analyzeAndNormalizeMap(sourceMap: GameMap): AnalyzedMap {
   // Trim any disconnected clutter strictly left of entryLandingX so merged chunks butt cleanly
   for (let i = sanitized.length - 1; i >= 0; i--) {
     const el = sanitized[i];
-    if (el.id.startsWith('endless_')) continue;
+    if (String(el.id || '').startsWith('endless_')) continue;
     if (el.x + el.width < entryLandingX - 20) {
       sanitized.splice(i, 1);
     }
@@ -1333,7 +1385,9 @@ function analyzeAndNormalizeMap(sourceMap: GameMap): AnalyzedMap {
     if (isSensical && entryNodeId && exitNodeId) {
       // Evaluate original structure without synthetic endless_fix_ / endless_escape_ patches
       const origElements = sanitized.filter(
-        (e) => !e.id.startsWith('endless_escape_') && !e.id.startsWith('endless_fix_')
+        (e) =>
+          !String(e.id || '').startsWith('endless_escape_') &&
+          !String(e.id || '').startsWith('endless_fix_')
       );
       const origStandables = origElements.filter(isSolidStandable);
       const walls = origElements.filter((e) => FULL_BLOCKER_WALL_TYPES.has(e.type));
@@ -1834,8 +1888,10 @@ function buildAiOrderedQueueFromPool(
       playCount: m.playCount,
       clearCount: m.clearCount,
       likesCount: m.likesCount,
-      elementTypes: Array.from(new Set((m.elements || []).map((e) => e.type))).slice(0, 20),
-      hasGravityFlip: Boolean(m.elements?.some((e) => e.type === 'gravityflip')),
+      elementTypes: Array.from(
+        new Set((m.elements || []).map((e) => e?.type).filter((t): t is LevelElement['type'] => Boolean(t)))
+      ).slice(0, 20),
+      hasGravityFlip: Boolean(m.elements?.some((e) => e && e.type === 'gravityflip')),
     })),
     lastMapId: lastId,
     seed: `sync_${Date.now()}`,
@@ -1867,9 +1923,13 @@ function pickPlayableNextMap(session: EndlessRunSession): {
     const cand = session.pool.find((m) => m.id === nextId);
     if (!cand) continue;
 
-    const analyzed = getAnalyzedCached(cand);
-    if (analyzed.isPlayable && analyzed.isSensical) {
-      return { map: cand, analyzed };
+    try {
+      const analyzed = getAnalyzedCached(cand);
+      if (analyzed.isPlayable && analyzed.isSensical) {
+        return { map: cand, analyzed };
+      }
+    } catch {
+      continue;
     }
   }
 

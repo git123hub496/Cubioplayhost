@@ -635,8 +635,15 @@ export default function App() {
     setEndlessSummary(null);
     setVictoryData(null);
 
-    const immediatePool = getOfflineCapableEndlessPool(preferredMaps);
-    const immediateSession = createInitialEndlessSession(immediatePool);
+    let immediateSession: EndlessRunSession;
+    try {
+      const immediatePool = getOfflineCapableEndlessPool(preferredMaps);
+      immediateSession = createInitialEndlessSession(
+        immediatePool.length > 0 ? immediatePool : DEFAULT_MAPS
+      );
+    } catch {
+      immediateSession = createInitialEndlessSession(DEFAULT_MAPS);
+    }
     endlessPreparedRef.current = immediateSession;
     setEndlessCountdownTitle(immediateSession.chunks[0]?.sourceTitle || 'Random Course');
     setEndlessCountdown(3);
@@ -666,9 +673,17 @@ export default function App() {
     }
     const launchTimer = window.setTimeout(() => {
       if (endlessLaunchTokenRef.current !== token) return;
-      const prepared =
-        endlessPreparedRef.current ||
-        createInitialEndlessSession(getOfflineCapableEndlessPool(endlessPreferredPoolRef.current));
+      let prepared = endlessPreparedRef.current;
+      if (!prepared) {
+        try {
+          const fallbackPool = getOfflineCapableEndlessPool(endlessPreferredPoolRef.current);
+          prepared = createInitialEndlessSession(
+            fallbackPool.length > 0 ? fallbackPool : DEFAULT_MAPS
+          );
+        } catch {
+          prepared = createInitialEndlessSession(DEFAULT_MAPS);
+        }
+      }
       endlessPreparedRef.current = null;
       setEndlessCountdown(null);
       sounds.playVictory();
