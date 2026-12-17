@@ -1,3 +1,4 @@
+import { useEffect, useState } from 'react';
 import { doc, setDoc } from 'firebase/firestore';
 import { db } from '../firebase';
 import { GameMap, GameWorld } from '../types';
@@ -119,6 +120,43 @@ export interface FeedRankedItem {
 
 const FEED_STORAGE_PREFIX = 'cag_my_feed_state_v1_';
 export const FEED_UPDATED_EVENT = 'cag_my_feed_updated';
+const MY_FEED_HIDDEN_KEY = 'cag_hide_my_feed_v1';
+export const MY_FEED_VISIBILITY_EVENT = 'cag_my_feed_visibility_changed';
+
+export function isMyFeedHidden(): boolean {
+  try {
+    return localStorage.getItem(MY_FEED_HIDDEN_KEY) === '1';
+  } catch {
+    return false;
+  }
+}
+
+export function setMyFeedHidden(hidden: boolean): void {
+  try {
+    if (hidden) {
+      localStorage.setItem(MY_FEED_HIDDEN_KEY, '1');
+    } else {
+      localStorage.removeItem(MY_FEED_HIDDEN_KEY);
+    }
+  } catch {}
+  if (typeof window !== 'undefined') {
+    window.dispatchEvent(new CustomEvent(MY_FEED_VISIBILITY_EVENT, { detail: hidden }));
+  }
+}
+
+export function useMyFeedHidden(): boolean {
+  const [hidden, setHidden] = useState<boolean>(() => isMyFeedHidden());
+  useEffect(() => {
+    const sync = () => setHidden(isMyFeedHidden());
+    window.addEventListener(MY_FEED_VISIBILITY_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(MY_FEED_VISIBILITY_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+  return hidden;
+}
 
 function createDefaultFeedState(): FeedPreferencesState {
   return {

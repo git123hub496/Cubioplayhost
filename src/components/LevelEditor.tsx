@@ -308,6 +308,66 @@ interface LevelEditorProps {
   onTestPlay: (map: GameMap, isVerification: boolean) => void;
 }
 
+function parseThemeRgb(color: string | undefined): { r: number; g: number; b: number } {
+  if (!color) return { r: 15, g: 23, b: 42 };
+  const s = color.trim();
+  if (s.startsWith('#')) {
+    let hex = s.slice(1);
+    if (hex.length === 3) {
+      hex = hex
+        .split('')
+        .map((c) => c + c)
+        .join('');
+    }
+    if (hex.length >= 6) {
+      const r = parseInt(hex.slice(0, 2), 16);
+      const g = parseInt(hex.slice(2, 4), 16);
+      const b = parseInt(hex.slice(4, 6), 16);
+      if (!Number.isNaN(r) && !Number.isNaN(g) && !Number.isNaN(b)) {
+        return { r, g, b };
+      }
+    }
+  }
+  const m = s.match(/rgba?\(\s*([\d.]+)\s*,\s*([\d.]+)\s*,\s*([\d.]+)/i);
+  if (m) {
+    return {
+      r: Math.max(0, Math.min(255, Math.round(Number(m[1]) || 0))),
+      g: Math.max(0, Math.min(255, Math.round(Number(m[2]) || 0))),
+      b: Math.max(0, Math.min(255, Math.round(Number(m[3]) || 0))),
+    };
+  }
+  return { r: 15, g: 23, b: 42 };
+}
+
+function invertThemeColorRgb(color: string | undefined): {
+  r: number;
+  g: number;
+  b: number;
+  css: string;
+  rgba: (alpha: number) => string;
+} {
+  const { r, g, b } = parseThemeRgb(color);
+  let ir = 255 - r;
+  let ig = 255 - g;
+  let ib = 255 - b;
+  if (Math.abs(ir - r) < 28 && Math.abs(ig - g) < 28 && Math.abs(ib - b) < 28) {
+    const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+    ir = ig = ib = lum >= 128 ? 12 : 245;
+  }
+  return {
+    r: ir,
+    g: ig,
+    b: ib,
+    css: `rgb(${ir}, ${ig}, ${ib})`,
+    rgba: (alpha: number) => `rgba(${ir}, ${ig}, ${ib}, ${alpha})`,
+  };
+}
+
+function isLightRgb(rgb: { r: number; g: number; b: number }): boolean {
+  const lum = (0.2126 * rgb.r + 0.7152 * rgb.g + 0.0722 * rgb.b) / 255;
+  return lum > 0.58;
+}
+
 export interface PaletteItem {
   type: ElementType;
   label: string;
@@ -1310,6 +1370,131 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         : undefined;
     return resolveSingleThemePalette(themeName, activeCustom, addonThemes);
   }, [map.theme, map.customTheme, addonThemes]);
+
+  // Left Sidebar Theme-Matched Search & Ctrl+F Find-in-Map
+  const [sidebarSearchQuery, setSidebarSearchQuery] = useState('');
+  const [sidebarSearchMode, setSidebarSearchMode] = useState<'all' | 'add' | 'map'>('all');
+  const [mapSearchMatchIndex, setMapSearchMatchIndex] = useState(0);
+  const editorSearchInputRef = useRef<HTMLInputElement | null>(null);
+
+  const trimmedSidebarSearch = sidebarSearchQuery.trim().toLowerCase();
+
+  const paletteItemByType = useMemo(() => {
+    const out = new Map<string, PaletteItem>();
+    for (const item of combinedPalette) {
+      out.set(item.type, item);
+    }
+    return out;
+  }, [combinedPalette]);
+
+  const matchedAddItems = useMemo(() => {
+    if (!trimmedSidebarSearch || sidebarSearchMode === 'map') return [];
+    const seen = new Set<string>();
+    const results: Array<{
+      type: ElementType;
+      label: string;
+      desc: string;
+      customImg?: string;
+      lockedExtId?: OfficialExtensionId;
+      extTitle?: string;
+    }> = [];
+
+    for (const item of combinedPalette) {
+      const reqExtId = getExtensionIdForElementType(item.type);
+      const locked = Boolean(reqExtId && !downloadedExtMap[reqExtId]);
+      const haystack = `${item.label} ${item.type} ${item.desc || ''}`.toLowerCase();
+      if (haystack.includes(trimmedSidebarSearch)) {
+        seen.add(item.type);
+        results.push({
+          type: item.type,
+          label: item.label,
+          desc: item.desc,
+          customImg: item.customImg,
+          lockedExtId: locked && reqExtId ? reqExtId : undefined,
+        });
+      }
+    }
+
+    for (const ext of OFFICIAL_EXTENSIONS) {
+      const hasPack = Boolean(downloadedExtMap[ext.id]);
+      for (const meta of ext.items) {
+        if (seen.has(meta.type)) continue;
+        const haystack = `${meta.label} ${meta.type} ${ext.title}`.toLowerCase();
+        if (haystack.includes(trimmedSidebarSearch)) {
+          seen.add(meta.type);
+          results.push({
+            type: meta.type,
+            label: meta.label,
+            desc: ext.title,
+            lockedExtId: hasPack ? undefined : ext.id,
+            extTitle: ext.title,
+          });
+        }
+      }
+    }
+    return results.slice(0, 18);
+  }, [trimmedSidebarSearch, sidebarSearchMode, combinedPalette, downloadedExtMap]);
+
+  const matchedMapElements = useMemo(() => {
+    if (!trimmedSidebarSearch || sidebarSearchMode === 'add') return [];
+    return map.elements.filter((el) => {
+      const preset = paletteItemByType.get(el.type);
+      const fields = [
+        preset?.label || '',
+        el.type,
+        el.customName || '',
+        el.npcName || '',
+        el.text || '',
+        el.portalChannel || '',
+        el.keyColor || '',
+        el.switchColor || '',
+        el.beatColor || '',
+        el.behavior || '',
+      ];
+      return fields.some((f) => f.toLowerCase().includes(trimmedSidebarSearch));
+    });
+  }, [trimmedSidebarSearch, sidebarSearchMode, map.elements, paletteItemByType]);
+
+  useEffect(() => {
+    setMapSearchMatchIndex((prev) => {
+      if (matchedMapElements.length === 0) return 0;
+      return prev >= matchedMapElements.length ? 0 : prev;
+    });
+  }, [matchedMapElements.length]);
+
+  const focusMapElementMatch = useCallback(
+    (idx: number) => {
+      if (matchedMapElements.length === 0) return;
+      const wrapped =
+        ((idx % matchedMapElements.length) + matchedMapElements.length) %
+        matchedMapElements.length;
+      const target = matchedMapElements[wrapped];
+      if (!target) return;
+      setMapSearchMatchIndex(wrapped);
+      setSelectedElemId(target.id);
+      const rect = canvasRef.current?.getBoundingClientRect();
+      if (rect) {
+        const z = zoomRef.current;
+        const cx = target.x + target.width / 2;
+        const cy = target.y + target.height / 2;
+        const nextPan = {
+          x: Math.round(rect.width / 2 - cx * z),
+          y: Math.round(rect.height / 2 - cy * z),
+        };
+        panRef.current = nextPan;
+        setPan(nextPan);
+      }
+      sounds.playClick();
+    },
+    [matchedMapElements]
+  );
+
+  const matchedMapElementsRef = useRef(matchedMapElements);
+  matchedMapElementsRef.current = matchedMapElements;
+  const mapSearchMatchIndexRef = useRef(mapSearchMatchIndex);
+  mapSearchMatchIndexRef.current = mapSearchMatchIndex;
+  const focusMapElementMatchRef = useRef(focusMapElementMatch);
+  focusMapElementMatchRef.current = focusMapElementMatch;
 
   const [themeFlipOverlay, setThemeFlipOverlay] = useState<{
     id: number;
@@ -3262,6 +3447,24 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     animId = requestAnimationFrame(tickPan);
 
     const onKeyDown = (e: KeyboardEvent) => {
+      const key = e.key;
+      const lowerKey = key.toLowerCase();
+      const isMod = e.ctrlKey || e.metaKey;
+
+      // Ctrl+F / Cmd+F -> focus top-left theme-matched Find bar and highlight matches on canvas
+      if (isMod && lowerKey === 'f') {
+        e.preventDefault();
+        setSidebarSearchMode('map');
+        window.requestAnimationFrame(() => {
+          editorSearchInputRef.current?.focus();
+          editorSearchInputRef.current?.select();
+        });
+        if (matchedMapElementsRef.current.length > 0) {
+          focusMapElementMatchRef.current(mapSearchMatchIndexRef.current);
+        }
+        return;
+      }
+
       const targetEl = e.target as HTMLElement | null;
       if (
         targetEl instanceof HTMLInputElement ||
@@ -3273,9 +3476,6 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       }
 
       const code = e.code;
-      const key = e.key;
-      const lowerKey = key.toLowerCase();
-      const isMod = e.ctrlKey || e.metaKey;
 
       if (e.shiftKey) heldPanKeysRef.current['Shift'] = true;
       if (e.ctrlKey) heldPanKeysRef.current['Control'] = true;
@@ -5218,8 +5418,71 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       }
     }
 
+    // Highlight matched elements from Editor Search / Ctrl+F with exact opposite of local theme color
+    if (trimmedSidebarSearch.length > 0 && matchedMapElements.length > 0) {
+      const activeCustomThemeObj =
+        map.customTheme &&
+        (!(BUILTIN_THEME_NAMES as readonly string[]).includes(map.theme || 'Grassland') ||
+          map.theme === map.customTheme.name)
+          ? map.customTheme
+          : undefined;
+      const clampedActiveIdx =
+        ((mapSearchMatchIndex % matchedMapElements.length) + matchedMapElements.length) %
+        matchedMapElements.length;
+
+      for (let mi = 0; mi < matchedMapElements.length; mi++) {
+        const elem = matchedMapElements[mi];
+        const isActiveMatch = mi === clampedActiveIdx;
+        const localPal = getThemePaletteAtX(
+          map.theme || 'Grassland',
+          activeCustomThemeObj,
+          map.themeZones,
+          elem.x + elem.width * 0.5,
+          addonThemes
+        );
+        const oppColor = invertThemeColorRgb(
+          localPal.skyMid || localPal.skyTop || activeEditorThemePalette.skyMid
+        );
+        const pad = (isActiveMatch ? 8 : 5) / zoom;
+        const rx = elem.x - pad;
+        const ry = elem.y - pad;
+        const rw = elem.width + pad * 2;
+        const rh = elem.height + pad * 2;
+
+        ctx.save();
+        ctx.fillStyle = oppColor.rgba(isActiveMatch ? 0.28 : 0.14);
+        ctx.strokeStyle = oppColor.css;
+        ctx.lineWidth = (isActiveMatch ? 3.5 : 2) / zoom;
+        ctx.shadowColor = oppColor.rgba(0.85);
+        ctx.shadowBlur = isActiveMatch ? 14 : 6;
+        ctx.beginPath();
+        ctx.roundRect(rx, ry, rw, rh, 6 / zoom);
+        ctx.fill();
+        ctx.stroke();
+
+        if (isActiveMatch) {
+          const badgeText = `Match ${mi + 1}/${matchedMapElements.length}`;
+          ctx.shadowBlur = 0;
+          ctx.font = `bold ${Math.max(10, 11 / zoom)}px sans-serif`;
+          const bw = ctx.measureText(badgeText).width + 12 / zoom;
+          const bh = Math.max(18, 20 / zoom);
+          const bx = elem.x + elem.width / 2 - bw / 2;
+          const by = ry - bh - 4 / zoom;
+          ctx.fillStyle = oppColor.css;
+          ctx.beginPath();
+          ctx.roundRect(bx, by, bw, bh, 5 / zoom);
+          ctx.fill();
+          ctx.fillStyle = isLightRgb(oppColor) ? '#0f172a' : '#ffffff';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(badgeText, elem.x + elem.width / 2, by + bh / 2);
+        }
+        ctx.restore();
+      }
+    }
+
     ctx.restore();
-  }, [map, selectedElemId, selectedTool, pan, zoom, gridSnap, activeHandle, hoveredHandle, draggingZoneId, hoveredZoneId, addonThemes, controllerConnected, controllerEdge, cursorWorld, consoleMode, isFoldedLayout, foldable.topHeightPx, canvasViewportVersion]);
+  }, [map, selectedElemId, selectedTool, pan, zoom, gridSnap, activeHandle, hoveredHandle, draggingZoneId, hoveredZoneId, addonThemes, controllerConnected, controllerEdge, cursorWorld, consoleMode, isFoldedLayout, foldable.topHeightPx, canvasViewportVersion, trimmedSidebarSearch, matchedMapElements, mapSearchMatchIndex, activeEditorThemePalette]);
 
   useEffect(() => {
     if (!openMenu) return;
@@ -6443,6 +6706,255 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
               : `${editorLayout === 'squares' ? 'w-48 sm:w-60 md:w-64' : 'w-44 sm:w-56 md:w-64'} border-r border-white/15 backdrop-blur-xl bg-black/60 flex flex-col shrink-0`
           }
         >
+          {/* Top-Left Search Bar matching active map theme (Add items + Ctrl+F find in map) */}
+          {!isFoldedLayout && (() => {
+            const themeBgRgb = parseThemeRgb(
+              activeEditorThemePalette.skyMid || activeEditorThemePalette.skyTop
+            );
+            const themeAccRgb = parseThemeRgb(activeEditorThemePalette.accentColor);
+            const isLightSurface = isLightRgb(themeBgRgb);
+            const fgText = isLightSurface ? '#0f172a' : '#f8fafc';
+            const mutedText = isLightSurface ? 'rgba(15,23,42,0.7)' : 'rgba(248,250,252,0.72)';
+            const barBg = `rgba(${themeBgRgb.r}, ${themeBgRgb.g}, ${themeBgRgb.b}, ${
+              isLightSurface ? 0.56 : 0.48
+            })`;
+            const cardBg = isLightSurface ? 'rgba(255,255,255,0.42)' : 'rgba(255,255,255,0.10)';
+            const borderCol = `rgba(${themeAccRgb.r}, ${themeAccRgb.g}, ${themeAccRgb.b}, 0.55)`;
+            const oppBox = invertThemeColorRgb(
+              activeEditorThemePalette.skyMid || activeEditorThemePalette.skyTop
+            );
+            const clampedMatchIdx =
+              matchedMapElements.length > 0
+                ? ((mapSearchMatchIndex % matchedMapElements.length) +
+                    matchedMapElements.length) %
+                  matchedMapElements.length
+                : 0;
+
+            return (
+              <div
+                className="p-2 border-b backdrop-blur-2xl shrink-0 space-y-1.5 transition-colors"
+                style={{
+                  backgroundColor: barBg,
+                  borderColor: borderCol,
+                  color: fgText,
+                }}
+              >
+                <div
+                  className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl backdrop-blur-xl border"
+                  style={{
+                    backgroundColor: cardBg,
+                    borderColor: borderCol,
+                  }}
+                >
+                  <Search className="w-3.5 h-3.5 shrink-0" style={{ color: mutedText }} />
+                  <input
+                    ref={editorSearchInputRef}
+                    type="text"
+                    value={sidebarSearchQuery}
+                    onChange={(e) => {
+                      setSidebarSearchQuery(e.target.value);
+                      setMapSearchMatchIndex(0);
+                    }}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Escape') {
+                        e.stopPropagation();
+                        setSidebarSearchQuery('');
+                        (e.currentTarget as HTMLInputElement).blur();
+                      } else if (e.key === 'Enter' && matchedMapElements.length > 0) {
+                        e.preventDefault();
+                        focusMapElementMatch(e.shiftKey ? clampedMatchIdx - 1 : clampedMatchIdx + (trimmedSidebarSearch && selectedElemId === matchedMapElements[clampedMatchIdx]?.id ? 1 : 0));
+                      }
+                    }}
+                    placeholder="Search add / Ctrl+F..."
+                    className="flex-1 min-w-0 bg-transparent text-[11px] font-bold focus:outline-none"
+                    style={{ color: fgText }}
+                  />
+                  {sidebarSearchQuery ? (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setSidebarSearchQuery('');
+                      }}
+                      className="p-0.5 rounded-md opacity-75 hover:opacity-100 cursor-pointer shrink-0"
+                      aria-label="Clear editor search"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  ) : (
+                    <span
+                      className="text-[9px] font-black px-1 py-0.5 rounded border shrink-0 hidden sm:inline"
+                      style={{ borderColor: borderCol, color: mutedText }}
+                    >
+                      Ctrl+F
+                    </span>
+                  )}
+                </div>
+
+                {trimmedSidebarSearch.length > 0 && (
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-1">
+                        {(['all', 'add', 'map'] as const).map((modeKey) => {
+                          const active = sidebarSearchMode === modeKey;
+                          return (
+                            <button
+                              key={modeKey}
+                              type="button"
+                              onClick={() => setSidebarSearchMode(modeKey)}
+                              className="px-1.5 py-0.5 rounded-lg text-[9px] font-black border transition cursor-pointer"
+                              style={{
+                                backgroundColor: active
+                                  ? `rgba(${themeAccRgb.r}, ${themeAccRgb.g}, ${themeAccRgb.b}, 0.45)`
+                                  : cardBg,
+                                borderColor: active ? oppBox.css : borderCol,
+                                color: fgText,
+                              }}
+                            >
+                              {modeKey === 'all' ? 'All' : modeKey === 'add' ? 'Add' : 'In Map'}
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {matchedMapElements.length > 0 && (
+                        <div className="flex items-center gap-1">
+                          <span
+                            className="text-[9px] font-black px-1.5 py-0.5 rounded-md border tabular-nums"
+                            style={{
+                              backgroundColor: oppBox.rgba(0.22),
+                              borderColor: oppBox.css,
+                              color: fgText,
+                            }}
+                          >
+                            {clampedMatchIdx + 1}/{matchedMapElements.length}
+                          </span>
+                          <button
+                            type="button"
+                            onClick={() => focusMapElementMatch(clampedMatchIdx - 1)}
+                            className="p-0.5 rounded-md border cursor-pointer"
+                            style={{ backgroundColor: cardBg, borderColor: borderCol }}
+                            title="Previous map match"
+                          >
+                            <ChevronLeft className="w-3 h-3" />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => focusMapElementMatch(clampedMatchIdx + 1)}
+                            className="p-0.5 rounded-md border cursor-pointer"
+                            style={{ backgroundColor: cardBg, borderColor: borderCol }}
+                            title="Next map match"
+                          >
+                            <ChevronRight className="w-3 h-3" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+
+                    <div
+                      className="max-h-48 overflow-y-auto rounded-xl backdrop-blur-xl border p-1 space-y-1"
+                      style={{ backgroundColor: cardBg, borderColor: borderCol }}
+                    >
+                      {matchedAddItems.length === 0 && matchedMapElements.length === 0 ? (
+                        <div className="py-2 text-center text-[10px] font-semibold" style={{ color: mutedText }}>
+                          No matching items or placed elements.
+                        </div>
+                      ) : (
+                        <>
+                          {matchedAddItems.length > 0 && (
+                            <div className="space-y-0.5">
+                              <div className="px-1 text-[9px] font-black uppercase tracking-wider" style={{ color: mutedText }}>
+                                Add to Map ({matchedAddItems.length})
+                              </div>
+                              {matchedAddItems.map((res) => (
+                                <button
+                                  key={`search_add_${res.type}`}
+                                  type="button"
+                                  onClick={() => {
+                                    if (res.lockedExtId) {
+                                      addOfficialExtensionSync(res.lockedExtId);
+                                      setDownloadedExtMap(getDownloadedExtensionsMap());
+                                    }
+                                    selectPaletteTool(res.type);
+                                  }}
+                                  className="w-full px-1.5 py-1 rounded-lg flex items-center justify-between gap-1.5 text-left transition cursor-pointer hover:brightness-110"
+                                  style={{
+                                    backgroundColor:
+                                      selectedTool === res.type
+                                        ? `rgba(${themeAccRgb.r}, ${themeAccRgb.g}, ${themeAccRgb.b}, 0.35)`
+                                        : 'transparent',
+                                  }}
+                                >
+                                  <div className="flex items-center gap-1.5 min-w-0">
+                                    <ElementThumbnail
+                                      type={res.type}
+                                      customImg={res.customImg}
+                                      size={18}
+                                      themePalette={activeEditorThemePalette}
+                                    />
+                                    <span className="text-[10px] font-bold truncate">{res.label}</span>
+                                  </div>
+                                  <span
+                                    className="text-[8px] font-black px-1 py-0.5 rounded border shrink-0"
+                                    style={{ borderColor: borderCol }}
+                                  >
+                                    {res.lockedExtId ? 'Enable' : 'Use'}
+                                  </span>
+                                </button>
+                              ))}
+                            </div>
+                          )}
+
+                          {matchedMapElements.length > 0 && (
+                            <div className="space-y-0.5 pt-0.5">
+                              <div className="px-1 text-[9px] font-black uppercase tracking-wider" style={{ color: mutedText }}>
+                                On Map ({matchedMapElements.length})
+                              </div>
+                              {matchedMapElements.slice(0, 20).map((el, mIdx) => {
+                                const preset = paletteItemByType.get(el.type);
+                                const isCurrent = mIdx === clampedMatchIdx;
+                                const displayName =
+                                  el.customName ||
+                                  el.npcName ||
+                                  (el.text ? `"${el.text.slice(0, 14)}"` : '') ||
+                                  preset?.label ||
+                                  el.type;
+                                return (
+                                  <button
+                                    key={`search_map_${el.id}`}
+                                    type="button"
+                                    onClick={() => focusMapElementMatch(mIdx)}
+                                    className="w-full px-1.5 py-1 rounded-lg flex items-center justify-between gap-1.5 text-left transition cursor-pointer border"
+                                    style={{
+                                      backgroundColor: isCurrent ? oppBox.rgba(0.24) : 'transparent',
+                                      borderColor: isCurrent ? oppBox.css : 'transparent',
+                                    }}
+                                  >
+                                    <div className="flex items-center gap-1.5 min-w-0">
+                                      <ElementThumbnail
+                                        type={el.type}
+                                        size={16}
+                                        themePalette={activeEditorThemePalette}
+                                      />
+                                      <span className="text-[10px] font-bold truncate">{displayName}</span>
+                                    </div>
+                                    <span className="text-[9px] font-mono shrink-0" style={{ color: mutedText }}>
+                                      {Math.round(el.x)},{Math.round(el.y)}
+                                    </span>
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      )}
+                    </div>
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Standard Mode Tab buttons */}
           {!isFoldedLayout && (
             <div className="flex border-b border-white/10 backdrop-blur-md bg-white/5">

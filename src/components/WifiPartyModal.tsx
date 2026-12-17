@@ -73,6 +73,7 @@ import {
   Mic,
   MicOff,
   Link2,
+  Server,
 } from 'lucide-react';
 
 interface WifiPartyModalProps {
@@ -81,6 +82,7 @@ interface WifiPartyModalProps {
   initialScope?: PartyScope;
   initialRoomCode?: string | null;
   onEnterGame: () => void;
+  onOpenServers?: () => void;
   onClose: () => void;
 }
 
@@ -90,6 +92,7 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
   initialScope = 'wifi',
   initialRoomCode = null,
   onEnterGame,
+  onOpenServers,
   onClose,
 }) => {
   const myId = getPartyPlayerId();
@@ -542,19 +545,34 @@ export const WifiPartyModal: React.FC<WifiPartyModalProps> = ({
       backLabel="Back to Home"
       maxWidthClass="max-w-5xl"
       headerRight={
-        party ? (
-          <button
-            type="button"
-            onClick={() => {
-              sounds.playClick();
-              leaveParty(party.id);
-            }}
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-800 dark:text-rose-200 text-xs font-bold transition cursor-pointer"
-          >
-            <LogOut className="w-3.5 h-3.5" />
-            <span>{isOnline ? 'Leave Party' : 'Leave Room'}</span>
-          </button>
-        ) : undefined
+        <div className="flex items-center gap-2">
+          {!isOnline && onOpenServers && (
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                onOpenServers();
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/55 text-slate-900 dark:text-white text-xs font-black transition cursor-pointer"
+            >
+              <Server className="w-3.5 h-3.5 text-amber-700 dark:text-amber-300" />
+              <span>Servers</span>
+            </button>
+          )}
+          {party && (
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                leaveParty(party.id);
+              }}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/50 text-rose-800 dark:text-rose-200 text-xs font-bold transition cursor-pointer"
+            >
+              <LogOut className="w-3.5 h-3.5" />
+              <span>{isOnline ? 'Leave Party' : 'Leave Room'}</span>
+            </button>
+          )}
+        </div>
       }
     >
       {errorMsg && (

@@ -864,7 +864,9 @@ export function drawRetroCustomBlock(
     return true;
   }
   if (t === 'spawn') {
-    drawRetroAvatar(ctx, elem.x, elem.y, elem.width, elem.height, 'right', 1, 1, opts.avatar, 1);
+    if (opts.showEditorGuides) {
+      drawRetroAvatar(ctx, elem.x, elem.y, elem.width, elem.height, 'right', 1, 1, opts.avatar, 1);
+    }
     return true;
   }
 

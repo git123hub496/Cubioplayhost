@@ -55,6 +55,8 @@ import {
   ExternalLink,
   Globe,
   Puzzle,
+  Server,
+  EyeOff,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -148,7 +150,9 @@ import {
   FeedCategory,
   isFeedFavoriteMap,
   rankMapsByFeedCategory,
+  setMyFeedHidden,
   toggleFeedFavoriteMap,
+  useMyFeedHidden,
 } from '../services/myFeedService';
 import { isInputCaptureActive } from '../services/controlsService';
 
@@ -178,7 +182,7 @@ interface CubioHomeScreenProps {
   onOpenCubiomas?: () => void;
   onOpenFeedback?: () => void;
   onOpenForums?: () => void;
-  onOpenCubioShare?: () => void;
+  onOpenServers?: () => void;
   onOpenZubio?: () => void;
   onOpenPassport?: () => void;
   onOpenExtensions?: () => void;
@@ -215,7 +219,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenCubiomas,
   onOpenFeedback,
   onOpenForums,
-  onOpenCubioShare,
+  onOpenServers,
   onOpenZubio,
   onOpenPassport,
   onOpenExtensions,
@@ -228,7 +232,11 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const theme = useAppTheme();
   const advancedPluginsEnabled = useAdvancedPluginsEnabled();
   const pinnedHome = usePinnedHomescreen();
+  const hideMyFeed = useMyFeedHidden();
   const myMapsSectionRef = useRef<HTMLElement | null>(null);
+  const homeSearchContainerRef = useRef<HTMLDivElement | null>(null);
+  const [homeSearchQuery, setHomeSearchQuery] = useState('');
+  const [homeSearchFocused, setHomeSearchFocused] = useState(false);
 
   const [cubioAvatar, setCubioAvatar] = useState<AvatarConfig>(CUBIO_DEFAULT_AVATAR);
   const [zubioAvatar, setZubioAvatar] = useState<AvatarConfig>(ZUBIO_DEFAULT_AVATAR);
@@ -1138,15 +1146,15 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       },
     },
     {
-      id: 'cubioshare',
-      title: 'CubioShare',
-      subtitle: 'AirDrop maps over Wi-Fi',
-      icon: Wifi,
+      id: 'cubio-servers',
+      title: 'Cubio Servers',
+      subtitle: 'Host & join local Wi-Fi servers',
+      icon: Server,
       tint: softTileTint,
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
-        onOpenCubioShare?.();
+        onOpenServers?.();
       },
     },
     {
@@ -1174,6 +1182,147 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       },
     },
   ];
+
+  const trimmedHomeSearch = homeSearchQuery.trim().toLowerCase();
+  const homeSearchResults = useMemo(() => {
+    if (!trimmedHomeSearch) {
+      return {
+        apps: [] as typeof appGridItems,
+        campaigns: [] as Array<{ id: string; title: string; subtitle: string; onClick: () => void }>,
+        yourMaps: [] as GameMap[],
+        communityMaps: [] as GameMap[],
+      };
+    }
+
+    const apps = appGridItems
+      .filter(
+        (item) =>
+          item.title.toLowerCase().includes(trimmedHomeSearch) ||
+          item.subtitle.toLowerCase().includes(trimmedHomeSearch) ||
+          item.id.toLowerCase().includes(trimmedHomeSearch)
+      )
+      .slice(0, 6);
+
+    const campaignCatalog = [
+      {
+        id: 'paperwhite',
+        title: 'PaperWhite Campaign',
+        subtitle: `Minimal ink gauntlet · ${paperWhiteClearedCount}/${PAPERWHITE_TOTAL_LEVELS} cleared`,
+        keywords: 'paperwhite ink campaign',
+        onClick: () => {
+          sounds.playClick();
+          setLevelPickerView('paperwhite');
+          setShowLevelPicker(true);
+        },
+      },
+      {
+        id: 'newworld',
+        title: 'New World Campaign',
+        subtitle: `5 chapters · ${newWorldClearedCount}/${NEWWORLD_TOTAL_LEVELS} cleared`,
+        keywords: 'new world chapter campaign',
+        onClick: () => {
+          sounds.playClick();
+          setLevelPickerView('newworld');
+          setShowLevelPicker(true);
+        },
+      },
+      {
+        id: 'retro',
+        title: 'Retro Campaign',
+        subtitle: `Classic pixel worlds · ${retroClearedCount}/${RETRO_TOTAL_LEVELS} cleared`,
+        keywords: 'retro pixel worlds campaign',
+        onClick: () => {
+          sounds.playClick();
+          setLevelPickerView('retro');
+          setShowLevelPicker(true);
+        },
+      },
+      ...(onOpenZubio
+        ? [
+            {
+              id: 'zubio',
+              title: 'Zubio Campaign',
+              subtitle: `Co-op & solo story · ${zubioSoloClearedCount}/${ZUBIO_TOTAL_STAGES} cleared`,
+              keywords: 'zubio twin story campaign',
+              onClick: () => {
+                sounds.playClick();
+                onOpenZubio();
+              },
+            },
+          ]
+        : []),
+    ];
+
+    const campaigns = campaignCatalog.filter(
+      (c) =>
+        c.title.toLowerCase().includes(trimmedHomeSearch) ||
+        c.subtitle.toLowerCase().includes(trimmedHomeSearch) ||
+        c.keywords.includes(trimmedHomeSearch)
+    );
+
+    const yourMaps = userMaps
+      .filter(
+        (m) =>
+          (m.title || '').toLowerCase().includes(trimmedHomeSearch) ||
+          (m.theme || '').toLowerCase().includes(trimmedHomeSearch) ||
+          (m.difficulty || '').toLowerCase().includes(trimmedHomeSearch) ||
+          (m.id || '').toLowerCase().includes(trimmedHomeSearch)
+      )
+      .slice(0, 6);
+
+    const userIdSet = new Set(userMaps.map((m) => m.id));
+    const communityPool = Array.from(
+      new Map(
+        [
+          ...(todayDaily?.map ? [todayDaily.map] : []),
+          ...cubioMaps,
+          ...explorePool,
+        ].map((m) => [m.id, m])
+      ).values()
+    ).filter((m) => !userIdSet.has(m.id));
+
+    const communityMaps = communityPool
+      .filter(
+        (m) =>
+          (m.title || '').toLowerCase().includes(trimmedHomeSearch) ||
+          (m.theme || '').toLowerCase().includes(trimmedHomeSearch) ||
+          (m.difficulty || '').toLowerCase().includes(trimmedHomeSearch) ||
+          (m.authorName || '').toLowerCase().includes(trimmedHomeSearch)
+      )
+      .slice(0, 6);
+
+    return { apps, campaigns, yourMaps, communityMaps };
+  }, [
+    trimmedHomeSearch,
+    userMaps,
+    cubioMaps,
+    explorePool,
+    todayDaily?.map,
+    paperWhiteClearedCount,
+    newWorldClearedCount,
+    retroClearedCount,
+    zubioSoloClearedCount,
+    onOpenZubio,
+  ]);
+
+  const totalHomeSearchMatches =
+    homeSearchResults.apps.length +
+    homeSearchResults.campaigns.length +
+    homeSearchResults.yourMaps.length +
+    homeSearchResults.communityMaps.length;
+
+  useEffect(() => {
+    const handleOutsideClick = (event: MouseEvent) => {
+      if (
+        homeSearchContainerRef.current &&
+        !homeSearchContainerRef.current.contains(event.target as Node)
+      ) {
+        setHomeSearchFocused(false);
+      }
+    };
+    window.addEventListener('mousedown', handleOutsideClick);
+    return () => window.removeEventListener('mousedown', handleOutsideClick);
+  }, []);
 
   return (
     <div
@@ -1288,7 +1437,186 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       </header>
 
       <main className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-16">
-        {/* My Feed: Personalized Recommendations at the Very Top of Home */}
+        {/* Top Main Menu Search Bar above My Feed (matches warm orange glass theme) */}
+        <div ref={homeSearchContainerRef} className="relative z-20">
+          <div className="rounded-3xl backdrop-blur-2xl bg-[#ffd9b3]/45 dark:bg-[#3b1803]/55 border border-white/65 dark:border-[#9e4708]/55 px-4 py-3 shadow-xl flex items-center gap-3 focus-within:border-[#ff9429]/80 transition">
+            <Search className="w-4 h-4 text-[#b34d00] dark:text-[#ffae52] shrink-0" />
+            <input
+              type="text"
+              value={homeSearchQuery}
+              onFocus={() => setHomeSearchFocused(true)}
+              onChange={(e) => {
+                setHomeSearchQuery(e.target.value);
+                setHomeSearchFocused(true);
+              }}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape') {
+                  setHomeSearchQuery('');
+                  setHomeSearchFocused(false);
+                  (e.currentTarget as HTMLInputElement).blur();
+                }
+              }}
+              placeholder="Search apps, campaigns, your maps & community levels..."
+              className="flex-1 min-w-0 bg-transparent text-sm font-semibold text-[#291002] dark:text-[#fff4e6] placeholder:text-[#7c2d03]/65 dark:placeholder:text-[#ffcf99]/60 focus:outline-none"
+            />
+            {trimmedHomeSearch && (
+              <>
+                <span className="px-2.5 py-0.5 rounded-xl backdrop-blur-xl bg-[#ff9429]/25 border border-[#ff9429]/45 text-[11px] font-black text-[#291002] dark:text-[#fff4e6] tabular-nums shrink-0">
+                  {totalHomeSearchMatches}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setHomeSearchQuery('');
+                  }}
+                  className="p-1.5 rounded-xl backdrop-blur-xl bg-white/40 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/20 border border-white/55 dark:border-white/20 text-[#291002] dark:text-[#fff4e6] transition cursor-pointer shrink-0"
+                  aria-label="Clear search"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </>
+            )}
+          </div>
+
+          {homeSearchFocused && trimmedHomeSearch && (
+            <div className="mt-2 rounded-3xl backdrop-blur-3xl bg-[#ffd9b3]/80 dark:bg-[#3b1803]/85 border border-white/70 dark:border-[#9e4708]/65 shadow-2xl p-4 space-y-4 max-h-[65vh] overflow-y-auto">
+              {totalHomeSearchMatches === 0 ? (
+                <div className="py-5 text-center text-xs font-semibold opacity-75">
+                  No apps, campaigns, or maps matched &ldquo;{homeSearchQuery.trim()}&rdquo;.
+                </div>
+              ) : (
+                <>
+                  {homeSearchResults.apps.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[10px] font-black uppercase tracking-wider opacity-70 px-1">
+                        Apps &amp; Tools
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-2">
+                        {homeSearchResults.apps.map((item) => {
+                          const IconComp = item.icon;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setHomeSearchFocused(false);
+                                item.onClick();
+                              }}
+                              className="p-2.5 rounded-2xl backdrop-blur-xl bg-white/40 hover:bg-white/60 dark:bg-white/[0.08] dark:hover:bg-white/[0.16] border border-white/60 dark:border-white/20 flex items-center gap-2.5 text-left transition cursor-pointer"
+                            >
+                              <IconComp className={`w-4 h-4 shrink-0 ${item.iconColor}`} />
+                              <div className="min-w-0">
+                                <div className="text-xs font-black truncate">{item.title}</div>
+                                <div className="text-[10px] opacity-75 truncate">{item.subtitle}</div>
+                              </div>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+
+                  {homeSearchResults.campaigns.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[10px] font-black uppercase tracking-wider opacity-70 px-1">
+                        Campaigns
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {homeSearchResults.campaigns.map((camp) => (
+                          <button
+                            key={camp.id}
+                            type="button"
+                            onClick={() => {
+                              setHomeSearchFocused(false);
+                              camp.onClick();
+                            }}
+                            className="p-2.5 rounded-2xl backdrop-blur-xl bg-white/40 hover:bg-white/60 dark:bg-white/[0.08] dark:hover:bg-white/[0.16] border border-white/60 dark:border-white/20 flex items-center justify-between gap-2 text-left transition cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-black truncate">{camp.title}</div>
+                              <div className="text-[10px] opacity-75 truncate">{camp.subtitle}</div>
+                            </div>
+                            <ArrowRight className="w-3.5 h-3.5 opacity-70 shrink-0" />
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {homeSearchResults.yourMaps.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[10px] font-black uppercase tracking-wider opacity-70 px-1">
+                        Your Maps
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {homeSearchResults.yourMaps.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              setHomeSearchFocused(false);
+                              onPlayMap(m);
+                            }}
+                            className="p-2.5 rounded-2xl backdrop-blur-xl bg-white/40 hover:bg-white/60 dark:bg-white/[0.08] dark:hover:bg-white/[0.16] border border-white/60 dark:border-white/20 flex items-center justify-between gap-2.5 text-left transition cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-black truncate">{m.title}</div>
+                              <div className="text-[10px] opacity-75 truncate">
+                                {m.theme} · {m.difficulty}
+                              </div>
+                            </div>
+                            <span className={`px-2.5 py-1 rounded-xl ${primaryActionBtn} text-[10px] font-black inline-flex items-center gap-1 shrink-0`}>
+                              <Play className="w-3 h-3 fill-current" />
+                              <span>Play</span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {homeSearchResults.communityMaps.length > 0 && (
+                    <div className="space-y-2">
+                      <div className="text-[10px] font-black uppercase tracking-wider opacity-70 px-1">
+                        Community &amp; Official Maps
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {homeSearchResults.communityMaps.map((m) => (
+                          <button
+                            key={m.id}
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              setHomeSearchFocused(false);
+                              onPlayMap(m);
+                            }}
+                            className="p-2.5 rounded-2xl backdrop-blur-xl bg-white/40 hover:bg-white/60 dark:bg-white/[0.08] dark:hover:bg-white/[0.16] border border-white/60 dark:border-white/20 flex items-center justify-between gap-2.5 text-left transition cursor-pointer"
+                          >
+                            <div className="min-w-0">
+                              <div className="text-xs font-black truncate">{m.title}</div>
+                              <div className="text-[10px] opacity-75 truncate">
+                                By {formatMapAuthors(m)} · {m.theme}
+                              </div>
+                            </div>
+                            <span className={`px-2.5 py-1 rounded-xl ${primaryActionBtn} text-[10px] font-black inline-flex items-center gap-1 shrink-0`}>
+                              <Play className="w-3 h-3 fill-current" />
+                              <span>Play</span>
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </>
+              )}
+            </div>
+          )}
+        </div>
+
+        {/* My Feed: Personalized Recommendations at the Top of Home */}
+        {!hideMyFeed && (
         <section className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 p-5 sm:p-6 shadow-xl space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 min-w-0">
@@ -1303,17 +1631,31 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               </div>
             </div>
 
-            <button
-              type="button"
-              onClick={() => {
-                sounds.playClick();
-                onOpenExplore();
-              }}
-              className="px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/20 border border-white/55 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
-            >
-              <span>Open Full Feed</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setMyFeedHidden(true);
+                }}
+                className="px-3 py-2 rounded-2xl backdrop-blur-xl bg-white/30 hover:bg-white/50 dark:bg-white/10 dark:hover:bg-white/20 border border-white/55 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+                title="Hide My Feed from pages (re-enable in Settings)"
+              >
+                <EyeOff className="w-3.5 h-3.5" />
+                <span>Hide</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  onOpenExplore();
+                }}
+                className="px-3.5 py-2 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/10 dark:hover:bg-white/20 border border-white/55 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <span>Open Full Feed</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            </div>
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
@@ -1417,6 +1759,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             </div>
           )}
         </section>
+        )}
 
         <section className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 p-5 sm:p-7 shadow-xl space-y-6">
           {/* Primary Home Actions: Play, Create, Community Maps, Daily Generated Maps */}
@@ -3215,6 +3558,14 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             setShowPartyPicker(false);
             onOpenWifiParty?.('wifi');
           }}
+          onSelectServers={
+            onOpenServers
+              ? () => {
+                  setShowPartyPicker(false);
+                  onOpenServers();
+                }
+              : undefined
+          }
           onSelectSplitScreen={
             onOpenSplitScreen
               ? () => {

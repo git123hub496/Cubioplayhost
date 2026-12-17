@@ -187,8 +187,8 @@ export function resolvePageViewDescriptor(
       return { pageKey: 'feedback', pageLabel: 'Feedback', lastPath: '/feedback' };
     case 'forums':
       return { pageKey: 'forums', pageLabel: 'Forums', lastPath: '/forums' };
-    case 'cubioshare':
-      return { pageKey: 'cubioshare', pageLabel: 'CubioShare', lastPath: '/cubioshare' };
+    case 'servers':
+      return { pageKey: 'servers', pageLabel: 'Cubio Servers', lastPath: '/servers' };
     case 'retro':
       return { pageKey: 'retro', pageLabel: 'Cubio Retro', lastPath: '/retro' };
     case 'zubio':

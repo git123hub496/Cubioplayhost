@@ -1,5 +1,5 @@
 import React from 'react';
-import { Wifi, Globe, X, ArrowRight, Columns2 } from 'lucide-react';
+import { Wifi, Globe, X, ArrowRight, Columns2, Server } from 'lucide-react';
 import { sounds } from '../services/sound';
 import {
   getThemeModalOverlayClass,
@@ -9,6 +9,7 @@ import {
 
 interface PartyPickerModalProps {
   onSelectWifi: () => void;
+  onSelectServers?: () => void;
   onSelectOnline: () => void;
   onSelectSplitScreen?: () => void;
   onClose: () => void;
@@ -16,6 +17,7 @@ interface PartyPickerModalProps {
 
 export const PartyPickerModal: React.FC<PartyPickerModalProps> = ({
   onSelectWifi,
+  onSelectServers,
   onSelectOnline,
   onSelectSplitScreen,
   onClose,
@@ -47,7 +49,7 @@ export const PartyPickerModal: React.FC<PartyPickerModalProps> = ({
               sounds.playClick();
               onClose();
             }}
-            className="p-2 rounded-xl bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-slate-200 dark:border-white/20 text-slate-600 dark:text-slate-200 transition cursor-pointer"
+            className="p-2 rounded-xl backdrop-blur-xl bg-white/50 dark:bg-white/10 hover:bg-white/75 dark:hover:bg-white/20 border border-white/70 dark:border-white/20 text-slate-600 dark:text-slate-200 transition cursor-pointer"
             aria-label="Close"
           >
             <X className="w-4 h-4" />
@@ -62,7 +64,7 @@ export const PartyPickerModal: React.FC<PartyPickerModalProps> = ({
               onClose();
               onSelectOnline();
             }}
-            className="w-full p-4 rounded-2xl backdrop-blur-xl bg-gradient-to-r from-indigo-600 to-sky-600 hover:from-indigo-500 hover:to-sky-500 text-white flex items-center justify-between gap-3 shadow-md transition cursor-pointer text-left"
+            className="w-full p-4 rounded-2xl backdrop-blur-xl bg-gradient-to-r from-indigo-600/85 to-sky-600/85 hover:from-indigo-500/90 hover:to-sky-500/90 border border-white/30 text-white flex items-center justify-between gap-3 shadow-md transition cursor-pointer text-left"
           >
             <div className="flex items-center gap-3">
               <div className="p-2.5 rounded-xl bg-white/20">
@@ -85,7 +87,7 @@ export const PartyPickerModal: React.FC<PartyPickerModalProps> = ({
               onClose();
               onSelectWifi();
             }}
-            className="w-full p-4 rounded-2xl backdrop-blur-xl bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white dark:border-white/20 flex items-center justify-between gap-3 shadow-sm transition cursor-pointer text-left"
+            className="w-full p-4 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/70 dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 flex items-center justify-between gap-3 shadow-sm transition cursor-pointer text-left"
           >
             <div className="flex items-center gap-3">
               <div className="p-2.5 rounded-xl bg-sky-500/15 border border-sky-400/35 text-sky-600 dark:text-sky-300">
@@ -102,6 +104,33 @@ export const PartyPickerModal: React.FC<PartyPickerModalProps> = ({
             </div>
             <ArrowRight className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
           </button>
+
+          {onSelectServers && (
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                onClose();
+                onSelectServers();
+              }}
+              className="w-full p-4 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/70 dark:bg-white/10 dark:hover:bg-white/20 border border-white/75 dark:border-white/20 flex items-center justify-between gap-3 shadow-sm transition cursor-pointer text-left"
+            >
+              <div className="flex items-center gap-3">
+                <div className="p-2.5 rounded-xl bg-amber-500/15 border border-amber-400/35 text-amber-600 dark:text-amber-300">
+                  <Server className="w-5 h-5" />
+                </div>
+                <div>
+                  <div className="text-sm font-black text-slate-900 dark:text-white">
+                    Servers (Wi-Fi)
+                  </div>
+                  <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                    Host from this tab or join Wi-Fi maps, active users & server chat (/servers)
+                  </div>
+                </div>
+              </div>
+              <ArrowRight className="w-4 h-4 text-slate-500 dark:text-slate-300 shrink-0" />
+            </button>
+          )}
 
           {onSelectSplitScreen && (
             <button

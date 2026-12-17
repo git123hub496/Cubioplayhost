@@ -61,6 +61,7 @@ import {
   Bookmark,
   UserPlus,
   UserCheck,
+  EyeOff,
 } from 'lucide-react';
 import {
   fetchTodayDailyMap,
@@ -96,8 +97,10 @@ import {
   isFollowingCreator,
   rankMapsByFeedCategory,
   recordFeedMapLiked,
+  setMyFeedHidden,
   toggleFeedFavoriteMap,
   toggleFollowCreator,
+  useMyFeedHidden,
 } from '../services/myFeedService';
 
 interface ExploreViewProps {
@@ -164,6 +167,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [showDailyArchive, setShowDailyArchive] = useState(false);
   const [feedCategory, setFeedCategory] = useState<FeedCategory>('my_feed');
   const [feedTick, setFeedTick] = useState(0);
+  const hideMyFeed = useMyFeedHidden();
 
   const myCreatorId = getMyCreatorId();
 
@@ -945,7 +949,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
         ) : (
           <>
         {/* Dedicated My Feed Section at the Top of Explore (max 3 maps per category) */}
-        {(() => {
+        {!hideMyFeed && (() => {
           const displayedFeedItems = rankMapsByFeedCategory(visibleMaps, feedCategory).slice(0, 3);
           const renderCategoryIcon = (catId: FeedCategory) => {
             switch (catId) {
@@ -982,8 +986,22 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     </p>
                   </div>
                 </div>
-                <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
-                  {displayedFeedItems.length} {displayedFeedItems.length === 1 ? 'pick' : 'picks'}
+                <div className="flex items-center gap-2">
+                  <div className="text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                    {displayedFeedItems.length} {displayedFeedItems.length === 1 ? 'pick' : 'picks'}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setMyFeedHidden(true);
+                    }}
+                    title="Hide My Feed from pages (re-enable in Settings)"
+                    className="px-2.5 py-1.5 rounded-xl backdrop-blur-xl bg-white/40 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <EyeOff className="w-3.5 h-3.5" />
+                    <span>Hide</span>
+                  </button>
                 </div>
               </div>
 

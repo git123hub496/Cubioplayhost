@@ -7,6 +7,7 @@ import { AccountMergeModal } from './AccountMergeModal';
 import { TransferMapsModal } from './TransferMapsModal';
 import { AiProviderId } from '../services/gameAiService';
 import { setAdvancedPluginsEnabled, useAdvancedPluginsEnabled } from '../services/pluginService';
+import { setMyFeedHidden, useMyFeedHidden } from '../services/myFeedService';
 import {
   DEFAULT_GAMEPLAY_SCALE,
   FpsCapOption,
@@ -57,6 +58,8 @@ import {
   Smartphone,
   Maximize2,
   Gamepad2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 
 interface SettingsModalProps {
@@ -84,6 +87,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [showMergeAccounts, setShowMergeAccounts] = useState(false);
   const [showTransferMaps, setShowTransferMaps] = useState(false);
   const advancedPluginsEnabled = useAdvancedPluginsEnabled();
+  const hideMyFeed = useMyFeedHidden();
   const fpsCap = useFpsCap();
   const gameplayScale = useGameplayScale();
   const gameplayPrefs = useGameplayPreferences();
@@ -876,6 +880,39 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }`}
             >
               {advancedPluginsEnabled ? 'Enabled' : 'Hidden (Enable)'}
+            </button>
+          </div>
+
+          {/* Hide My Feed on Pages */}
+          <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-lg flex items-center justify-between gap-4">
+            <div className="flex items-center gap-3.5 min-w-0">
+              <div className="p-3 rounded-2xl bg-white/60 dark:bg-white/10 border border-white/80 dark:border-white/20 text-[#b34d00] dark:text-[#ffae52] shadow-sm">
+                {hideMyFeed ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-black text-slate-900 dark:text-white">
+                  Hide My Feed on Pages
+                </div>
+                <div className="text-xs text-slate-600 dark:text-slate-300">
+                  {hideMyFeed
+                    ? 'My Feed recommendations are hidden from Home, Community Maps, and completion screens.'
+                    : 'Show personalized My Feed sections on Home, Community Maps, and completion screens.'}
+                </div>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                setMyFeedHidden(!hideMyFeed);
+              }}
+              className={`px-4 py-2.5 rounded-2xl border text-xs font-bold whitespace-nowrap shrink-0 shadow-sm transition cursor-pointer ${
+                hideMyFeed
+                  ? 'bg-[#ff9429]/85 hover:bg-[#ffa64d]/95 border-[#ffaa55]/70 text-[#291002]'
+                  : 'bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/90 dark:border-white/20 text-slate-800 dark:text-white'
+              }`}
+            >
+              {hideMyFeed ? 'Hidden (Show)' : 'Visible (Hide)'}
             </button>
           </div>
 

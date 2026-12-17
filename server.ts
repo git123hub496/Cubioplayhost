@@ -4581,7 +4581,7 @@ async function startServer() {
   const collabWss = new WebSocketServer({ noServer: true });
   const survivalWss = new WebSocketServer({ noServer: true });
   const marketWss = new WebSocketServer({ noServer: true });
-  const shareWss = new WebSocketServer({ noServer: true });
+  const serversWss = new WebSocketServer({ noServer: true, maxPayload: 16 * 1024 * 1024 });
   const wsAliveMap = new WeakMap<WebSocket, boolean>();
 
   const wsHeartbeatInterval = setInterval(() => {
@@ -4633,7 +4633,7 @@ async function startServer() {
         client.ping();
       } catch {}
     }
-    for (const client of shareWss.clients) {
+    for (const client of serversWss.clients) {
       if (wsAliveMap.get(client) === false) {
         try {
           client.terminate();
@@ -4667,9 +4667,9 @@ async function startServer() {
         marketWss.handleUpgrade(request, socket, head, (ws) => {
           marketWss.emit('connection', ws, request);
         });
-      } else if (url.pathname === '/ws/cubioshare') {
-        shareWss.handleUpgrade(request, socket, head, (ws) => {
-          shareWss.emit('connection', ws, request);
+      } else if (url.pathname === '/ws/cubio-servers') {
+        serversWss.handleUpgrade(request, socket, head, (ws) => {
+          serversWss.emit('connection', ws, request);
         });
       }
     } catch {
@@ -6662,29 +6662,57 @@ async function startServer() {
     });
   });
 
-  // CubioShare Wi-Fi AirDrop Relay (100% in-memory, zero Firestore quota)
-  interface CubioSharePeerRecord {
+  // Cubio Servers Wi-Fi Relay (100% tab-hosted & in-memory; stops automatically if host tab/computer turns off)
+  interface WifiServerSharedMap {
+    ownerPeerId: string;
+    ownerName: string;
+    ownerAvatar: Record<string, any>;
+    map: Record<string, any>;
+  }
+
+  interface WifiServerPeerRecord {
     peerId: string;
     name: string;
     avatar: Record<string, any>;
-    receiveEnabled: boolean;
     networkKey: string;
+    activityLabel: string;
+    activeMapId: string | null;
+    activeMapTitle: string | null;
+    sharedMaps: Record<string, any>[];
+    joinedServerId: string | null;
     ws: WebSocket;
     joinedAt: number;
+    updatedAt: number;
   }
 
-  interface PendingShareTransfer {
-    transferId: string;
-    fromPeerId: string;
-    targetPeerId: string;
-    expiresAt: number;
+  interface WifiServerChatEntry {
+    id: string;
+    senderPeerId: string;
+    senderName: string;
+    senderAvatar: Record<string, any>;
+    text: string;
+    createdAt: number;
   }
 
-  const cubioSharePeers = new Map<string, CubioSharePeerRecord>();
-  const socketToSharePeerId = new Map<WebSocket, string>();
-  const pendingShareTransfers = new Map<string, PendingShareTransfer>();
+  interface HostedWifiServerRecord {
+    serverId: string;
+    hostPeerId: string;
+    hostName: string;
+    hostAvatar: Record<string, any>;
+    serverName: string;
+    motd: string;
+    networkKey: string;
+    hostWs: WebSocket;
+    startedAt: number;
+    memberPeerIds: Set<string>;
+    chatMessages: WifiServerChatEntry[];
+  }
 
-  function getShareNetworkKey(req: http.IncomingMessage): string {
+  const wifiServerPeers = new Map<string, WifiServerPeerRecord>();
+  const socketToServerPeerId = new Map<WebSocket, string>();
+  const hostedWifiServers = new Map<string, HostedWifiServerRecord>();
+
+  function getServerNetworkKey(req: http.IncomingMessage): string {
     const base = getWifiNetworkKey(req);
     if (base.startsWith('net:') && base.includes(':')) {
       const ip = base.slice(4).toLowerCase();
@@ -6694,56 +6722,207 @@ async function startServer() {
     return base;
   }
 
-  function isSameShareWifi(netA: string, netB: string): boolean {
+  function isSameServerWifi(netA: string, netB: string): boolean {
     return isSameWifiNetwork(netA, netB) || netA === netB;
   }
 
-  function serializeSharePeersFor(receiver: CubioSharePeerRecord) {
-    const list: Array<{
-      peerId: string;
-      name: string;
-      avatar: Record<string, any>;
-      joinedAt: number;
-    }> = [];
-    for (const peer of cubioSharePeers.values()) {
-      if (peer.peerId === receiver.peerId) continue;
-      if (!peer.receiveEnabled) continue;
-      if (!isSameShareWifi(peer.networkKey, receiver.networkKey)) continue;
-      list.push({
-        peerId: peer.peerId,
-        name: peer.name,
-        avatar: peer.avatar,
-        joinedAt: peer.joinedAt,
+  function sanitizeSharedMapsList(rawMaps: unknown): Record<string, any>[] {
+    if (!Array.isArray(rawMaps)) return [];
+    const cleaned: Record<string, any>[] = [];
+    const seen = new Set<string>();
+    for (const item of rawMaps) {
+      if (!item || typeof item !== 'object') continue;
+      const m = item as Record<string, any>;
+      const id = String(m.id || '').trim();
+      if (!id || seen.has(id) || !Array.isArray(m.elements)) continue;
+      seen.add(id);
+      cleaned.push({
+        ...m,
+        id,
+        title: censorMapTitleForDisplay(String(m.title || 'Untitled Map')).slice(0, 60) || 'Untitled Map',
+        description: stripEmojis(String(m.description || '')).slice(0, 180),
+        elements: m.elements.slice(0, 4000),
       });
+      if (cleaned.length >= 40) break;
     }
-    list.sort((a, b) => a.name.localeCompare(b.name) || b.joinedAt - a.joinedAt);
-    return list;
+    return cleaned;
   }
 
-  function broadcastSharePeersForNetwork(networkKey: string) {
-    for (const peer of cubioSharePeers.values()) {
-      if (!isSameShareWifi(peer.networkKey, networkKey)) continue;
+  function serializePeerPublic(p: WifiServerPeerRecord) {
+    return {
+      peerId: p.peerId,
+      name: p.name,
+      avatar: p.avatar,
+      activityLabel: p.activityLabel,
+      activeMapId: p.activeMapId,
+      activeMapTitle: p.activeMapTitle,
+      joinedServerId: p.joinedServerId,
+      mapsCount: p.sharedMaps.length,
+      joinedAt: p.joinedAt,
+      updatedAt: p.updatedAt,
+    };
+  }
+
+  function serializeServerSummary(srv: HostedWifiServerRecord) {
+    const activeMembers = Array.from(srv.memberPeerIds).filter((pid) => {
+      const p = wifiServerPeers.get(pid);
+      return p && p.ws.readyState === WebSocket.OPEN;
+    });
+    return {
+      serverId: srv.serverId,
+      hostPeerId: srv.hostPeerId,
+      hostName: srv.hostName,
+      hostAvatar: srv.hostAvatar,
+      serverName: srv.serverName,
+      motd: srv.motd,
+      startedAt: srv.startedAt,
+      memberCount: activeMembers.length,
+    };
+  }
+
+  function serializeServerState(srv: HostedWifiServerRecord) {
+    const members = Array.from(srv.memberPeerIds)
+      .map((pid) => wifiServerPeers.get(pid))
+      .filter((p): p is WifiServerPeerRecord => Boolean(p && p.ws.readyState === WebSocket.OPEN))
+      .map(serializePeerPublic)
+      .sort((a, b) => (a.peerId === srv.hostPeerId ? -1 : b.peerId === srv.hostPeerId ? 1 : a.name.localeCompare(b.name)));
+
+    const wifiMaps: WifiServerSharedMap[] = [];
+    const seenMapIds = new Set<string>();
+    const candidatePeers: WifiServerPeerRecord[] = [];
+    for (const pid of srv.memberPeerIds) {
+      const mp = wifiServerPeers.get(pid);
+      if (mp && mp.ws.readyState === WebSocket.OPEN) candidatePeers.push(mp);
+    }
+    for (const p of wifiServerPeers.values()) {
+      if (p.ws.readyState !== WebSocket.OPEN) continue;
+      if (!isSameServerWifi(p.networkKey, srv.networkKey)) continue;
+      if (!srv.memberPeerIds.has(p.peerId)) candidatePeers.push(p);
+    }
+    for (const p of candidatePeers) {
+      for (const m of p.sharedMaps) {
+        const mid = String(m.id || '').trim();
+        if (!mid || seenMapIds.has(mid)) continue;
+        seenMapIds.add(mid);
+        wifiMaps.push({
+          ownerPeerId: p.peerId,
+          ownerName: p.name,
+          ownerAvatar: p.avatar,
+          map: m,
+        });
+      }
+    }
+
+    return {
+      ...serializeServerSummary(srv),
+      members,
+      wifiMaps,
+      chatMessages: srv.chatMessages.slice(-100),
+    };
+  }
+
+  function broadcastWifiDirectory(networkKey: string) {
+    const visibleServers: ReturnType<typeof serializeServerSummary>[] = [];
+    for (const srv of hostedWifiServers.values()) {
+      if (srv.hostWs.readyState !== WebSocket.OPEN) continue;
+      if (!isSameServerWifi(srv.networkKey, networkKey)) continue;
+      visibleServers.push(serializeServerSummary(srv));
+    }
+    visibleServers.sort((a, b) => b.startedAt - a.startedAt);
+
+    const visiblePeers: ReturnType<typeof serializePeerPublic>[] = [];
+    for (const peer of wifiServerPeers.values()) {
       if (peer.ws.readyState !== WebSocket.OPEN) continue;
+      if (!isSameServerWifi(peer.networkKey, networkKey)) continue;
+      visiblePeers.push(serializePeerPublic(peer));
+    }
+    visiblePeers.sort((a, b) => a.name.localeCompare(b.name));
+
+    for (const peer of wifiServerPeers.values()) {
+      if (peer.ws.readyState !== WebSocket.OPEN) continue;
+      if (!isSameServerWifi(peer.networkKey, networkKey)) continue;
       sendWsJson(peer.ws, {
-        type: 'peers_update',
-        peers: serializeSharePeersFor(peer),
+        type: 'directory_update',
+        servers: visibleServers,
+        wifiPeers: visiblePeers,
       });
     }
   }
 
-  function removeShareSocket(ws: WebSocket) {
-    const peerId = socketToSharePeerId.get(ws);
-    if (!peerId) return;
-    socketToSharePeerId.delete(ws);
-    const current = cubioSharePeers.get(peerId);
-    if (current && current.ws === ws) {
-      cubioSharePeers.delete(peerId);
-      broadcastSharePeersForNetwork(current.networkKey);
+  function broadcastJoinedServerState(srv: HostedWifiServerRecord) {
+    const state = serializeServerState(srv);
+    for (const pid of srv.memberPeerIds) {
+      const mp = wifiServerPeers.get(pid);
+      if (!mp || mp.ws.readyState !== WebSocket.OPEN) continue;
+      sendWsJson(mp.ws, {
+        type: 'server_state',
+        server: state,
+      });
     }
   }
 
-  shareWss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
-    const clientNetKey = getShareNetworkKey(req);
+  function closeHostedServerByHostPeer(hostPeerId: string, reason = 'Host tab closed or went offline.') {
+    let closedSrv: HostedWifiServerRecord | null = null;
+    for (const srv of hostedWifiServers.values()) {
+      if (srv.hostPeerId === hostPeerId) {
+        closedSrv = srv;
+        break;
+      }
+    }
+    if (!closedSrv) return;
+    hostedWifiServers.delete(closedSrv.serverId);
+
+    for (const pid of closedSrv.memberPeerIds) {
+      const mp = wifiServerPeers.get(pid);
+      if (!mp) continue;
+      if (mp.joinedServerId === closedSrv.serverId) {
+        mp.joinedServerId = null;
+      }
+      if (mp.ws.readyState === WebSocket.OPEN) {
+        sendWsJson(mp.ws, {
+          type: 'server_closed',
+          serverId: closedSrv.serverId,
+          serverName: closedSrv.serverName,
+          reason,
+        });
+      }
+    }
+    broadcastWifiDirectory(closedSrv.networkKey);
+  }
+
+  function removeServerPeerSocket(ws: WebSocket) {
+    const peerId = socketToServerPeerId.get(ws);
+    if (!peerId) return;
+    socketToServerPeerId.delete(ws);
+
+    const peer = wifiServerPeers.get(peerId);
+    if (!peer || peer.ws !== ws) return;
+
+    wifiServerPeers.delete(peerId);
+    closeHostedServerByHostPeer(peerId, 'Server host turned off or closed their tab.');
+
+    if (peer.joinedServerId) {
+      const srv = hostedWifiServers.get(peer.joinedServerId);
+      if (srv) {
+        srv.memberPeerIds.delete(peerId);
+        broadcastJoinedServerState(srv);
+      }
+    }
+
+    for (const srv of hostedWifiServers.values()) {
+      if (srv.memberPeerIds.has(peerId)) {
+        srv.memberPeerIds.delete(peerId);
+        broadcastJoinedServerState(srv);
+      } else if (isSameServerWifi(srv.networkKey, peer.networkKey)) {
+        broadcastJoinedServerState(srv);
+      }
+    }
+
+    broadcastWifiDirectory(peer.networkKey);
+  }
+
+  serversWss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
+    const clientNetKey = getServerNetworkKey(req);
     wsAliveMap.set(ws, true);
     ws.on('pong', () => {
       wsAliveMap.set(ws, true);
@@ -6764,18 +6943,18 @@ async function startServer() {
         return;
       }
 
-      if (msg.type === 'register') {
+      if (msg.type === 'register_peer') {
         const peerId = String(msg.peerId || '').trim().slice(0, 128);
         if (!peerId) return;
 
-        const existingSocketId = socketToSharePeerId.get(ws);
-        if (existingSocketId && existingSocketId !== peerId) {
-          removeShareSocket(ws);
+        const existingSocketPeerId = socketToServerPeerId.get(ws);
+        if (existingSocketPeerId && existingSocketPeerId !== peerId) {
+          removeServerPeerSocket(ws);
         }
 
-        const prevPeer = cubioSharePeers.get(peerId);
+        const prevPeer = wifiServerPeers.get(peerId);
         if (prevPeer && prevPeer.ws !== ws) {
-          socketToSharePeerId.delete(prevPeer.ws);
+          socketToServerPeerId.delete(prevPeer.ws);
           try {
             prevPeer.ws.close();
           } catch {}
@@ -6785,123 +6964,258 @@ async function startServer() {
         const avatar =
           msg.avatar && typeof msg.avatar === 'object'
             ? msg.avatar
-            : { name, color: '#ffffff', eyeStyle: 'normal', hat: 'none', trail: 'none' };
-        const receiveEnabled = msg.receiveEnabled !== false;
+            : { name, color: '#ff9429', eyeStyle: 'normal', hat: 'none', trail: 'none' };
+        const activityLabel =
+          stripEmojis(String(msg.activityLabel || 'On Cubio')).slice(0, 72) || 'On Cubio';
+        const activeMapId = msg.activeMapId ? String(msg.activeMapId).slice(0, 80) : null;
+        const activeMapTitle = msg.activeMapTitle
+          ? stripEmojis(String(msg.activeMapTitle)).slice(0, 60)
+          : null;
+        const sharedMaps = Array.isArray(msg.maps)
+          ? sanitizeSharedMapsList(msg.maps)
+          : prevPeer?.sharedMaps || [];
 
-        const record: CubioSharePeerRecord = {
+        const record: WifiServerPeerRecord = {
           peerId,
           name,
           avatar,
-          receiveEnabled,
           networkKey: clientNetKey,
+          activityLabel,
+          activeMapId,
+          activeMapTitle,
+          sharedMaps,
+          joinedServerId:
+            prevPeer?.joinedServerId && hostedWifiServers.has(prevPeer.joinedServerId)
+              ? prevPeer.joinedServerId
+              : null,
           ws,
           joinedAt: prevPeer?.joinedAt || Date.now(),
+          updatedAt: Date.now(),
         };
 
-        cubioSharePeers.set(peerId, record);
-        socketToSharePeerId.set(ws, peerId);
-        broadcastSharePeersForNetwork(clientNetKey);
+        wifiServerPeers.set(peerId, record);
+        socketToServerPeerId.set(ws, peerId);
+        broadcastWifiDirectory(clientNetKey);
+        if (record.joinedServerId) {
+          const srv = hostedWifiServers.get(record.joinedServerId);
+          if (srv) broadcastJoinedServerState(srv);
+        }
         return;
       }
 
-      const peerId = socketToSharePeerId.get(ws);
+      const peerId = socketToServerPeerId.get(ws);
       if (!peerId) return;
-      const peer = cubioSharePeers.get(peerId);
+      const peer = wifiServerPeers.get(peerId);
       if (!peer) return;
 
-      if (msg.type === 'set_receive') {
-        peer.receiveEnabled = Boolean(msg.receiveEnabled);
-        broadcastSharePeersForNetwork(peer.networkKey);
+      if (msg.type === 'update_presence') {
+        if (msg.name) {
+          peer.name = stripEmojis(String(msg.name)).slice(0, 32) || peer.name;
+        }
+        if (msg.avatar && typeof msg.avatar === 'object') {
+          peer.avatar = msg.avatar;
+        }
+        if (typeof msg.activityLabel === 'string') {
+          peer.activityLabel =
+            stripEmojis(msg.activityLabel).slice(0, 72) || 'On Cubio';
+        }
+        peer.activeMapId = msg.activeMapId ? String(msg.activeMapId).slice(0, 80) : null;
+        peer.activeMapTitle = msg.activeMapTitle
+          ? stripEmojis(String(msg.activeMapTitle)).slice(0, 60)
+          : null;
+        peer.updatedAt = Date.now();
+
+        for (const srv of hostedWifiServers.values()) {
+          if (srv.hostPeerId === peer.peerId) {
+            srv.hostName = peer.name;
+            srv.hostAvatar = peer.avatar;
+          }
+          if (srv.memberPeerIds.has(peer.peerId)) {
+            broadcastJoinedServerState(srv);
+          }
+        }
+        broadcastWifiDirectory(peer.networkKey);
         return;
       }
 
-      if (msg.type === 'send_map') {
-        const transferId = String(msg.transferId || '').trim().slice(0, 128);
-        const targetPeerId = String(msg.targetPeerId || '').trim().slice(0, 128);
-        const mapObj = msg.map;
-        if (!transferId || !targetPeerId || !mapObj || typeof mapObj !== 'object') {
-          return;
+      if (msg.type === 'update_maps') {
+        peer.sharedMaps = sanitizeSharedMapsList(msg.maps);
+        peer.updatedAt = Date.now();
+        for (const srv of hostedWifiServers.values()) {
+          if (isSameServerWifi(srv.networkKey, peer.networkKey)) {
+            broadcastJoinedServerState(srv);
+          }
         }
-        if (!Array.isArray(mapObj.elements)) {
-          sendWsJson(ws, {
-            type: 'transfer_status',
-            transferId,
-            status: 'failed',
-            error: 'Invalid map data.',
-          });
-          return;
-        }
+        broadcastWifiDirectory(peer.networkKey);
+        return;
+      }
 
-        const targetPeer = cubioSharePeers.get(targetPeerId);
-        if (
-          !targetPeer ||
-          targetPeer.ws.readyState !== WebSocket.OPEN ||
-          !targetPeer.receiveEnabled ||
-          !isSameShareWifi(peer.networkKey, targetPeer.networkKey)
-        ) {
-          sendWsJson(ws, {
-            type: 'transfer_status',
-            transferId,
-            status: 'failed',
-            error: 'Player is no longer available on this Wi-Fi network.',
-          });
-          return;
-        }
+      if (msg.type === 'host_start') {
+        const cleanServerName =
+          censorMapTitleForDisplay(
+            stripEmojis(String(msg.serverName || `${peer.name}'s Server`))
+          ).slice(0, 48) || `${peer.name}'s Server`;
+        const cleanMotd =
+          stripEmojis(String(msg.motd || 'Play Wi-Fi maps together and chat live')).slice(
+            0,
+            100
+          ) || 'Play Wi-Fi maps together and chat live';
 
-        const now = Date.now();
-        for (const [tid, pending] of pendingShareTransfers.entries()) {
-          if (pending.expiresAt <= now) {
-            pendingShareTransfers.delete(tid);
+        let existingSrv: HostedWifiServerRecord | null = null;
+        for (const srv of hostedWifiServers.values()) {
+          if (srv.hostPeerId === peer.peerId) {
+            existingSrv = srv;
+            break;
           }
         }
 
-        pendingShareTransfers.set(transferId, {
-          transferId,
-          fromPeerId: peer.peerId,
-          targetPeerId: targetPeer.peerId,
-          expiresAt: now + 120_000,
-        });
+        if (existingSrv) {
+          existingSrv.serverName = cleanServerName;
+          existingSrv.motd = cleanMotd;
+          existingSrv.hostWs = ws;
+          existingSrv.hostName = peer.name;
+          existingSrv.hostAvatar = peer.avatar;
+          existingSrv.memberPeerIds.add(peer.peerId);
+          peer.joinedServerId = existingSrv.serverId;
+          broadcastWifiDirectory(peer.networkKey);
+          broadcastJoinedServerState(existingSrv);
+          return;
+        }
 
-        sendWsJson(targetPeer.ws, {
-          type: 'incoming_map',
-          transferId,
-          fromPeerId: peer.peerId,
-          fromName: peer.name,
-          fromAvatar: peer.avatar,
-          map: mapObj,
-          sentAt: now,
-        });
+        const serverId = `srv_${crypto.randomBytes(4).toString('hex')}`;
+        const created: HostedWifiServerRecord = {
+          serverId,
+          hostPeerId: peer.peerId,
+          hostName: peer.name,
+          hostAvatar: peer.avatar,
+          serverName: cleanServerName,
+          motd: cleanMotd,
+          networkKey: peer.networkKey,
+          hostWs: ws,
+          startedAt: Date.now(),
+          memberPeerIds: new Set([peer.peerId]),
+          chatMessages: [
+            {
+              id: `sys_${Date.now()}`,
+              senderPeerId: 'system',
+              senderName: 'Server',
+              senderAvatar: peer.avatar,
+              text: `${cleanServerName} is now online from ${peer.name}'s tab.`,
+              createdAt: Date.now(),
+            },
+          ],
+        };
+        hostedWifiServers.set(serverId, created);
 
-        sendWsJson(ws, {
-          type: 'transfer_status',
-          transferId,
-          status: 'ringing',
-        });
+        if (peer.joinedServerId && peer.joinedServerId !== serverId) {
+          const oldSrv = hostedWifiServers.get(peer.joinedServerId);
+          if (oldSrv) {
+            oldSrv.memberPeerIds.delete(peer.peerId);
+            broadcastJoinedServerState(oldSrv);
+          }
+        }
+        peer.joinedServerId = serverId;
+        broadcastWifiDirectory(peer.networkKey);
+        broadcastJoinedServerState(created);
         return;
       }
 
-      if (msg.type === 'respond_transfer') {
-        const transferId = String(msg.transferId || '').trim().slice(0, 128);
-        const accepted = Boolean(msg.accepted);
-        const pending = pendingShareTransfers.get(transferId);
-        if (!pending || pending.targetPeerId !== peer.peerId) {
+      if (msg.type === 'host_update') {
+        for (const srv of hostedWifiServers.values()) {
+          if (srv.hostPeerId === peer.peerId) {
+            if (typeof msg.serverName === 'string' && msg.serverName.trim()) {
+              srv.serverName =
+                censorMapTitleForDisplay(stripEmojis(msg.serverName)).slice(0, 48) ||
+                srv.serverName;
+            }
+            if (typeof msg.motd === 'string') {
+              srv.motd = stripEmojis(msg.motd).slice(0, 100);
+            }
+            broadcastWifiDirectory(srv.networkKey);
+            broadcastJoinedServerState(srv);
+            break;
+          }
+        }
+        return;
+      }
+
+      if (msg.type === 'host_stop') {
+        closeHostedServerByHostPeer(peer.peerId, `${peer.name} turned off their tab server.`);
+        return;
+      }
+
+      if (msg.type === 'join_server') {
+        const targetServerId = String(msg.serverId || '').trim();
+        const srv = hostedWifiServers.get(targetServerId);
+        if (!srv || srv.hostWs.readyState !== WebSocket.OPEN) {
+          sendWsJson(ws, {
+            type: 'server_error',
+            message: 'That Cubio Server is offline.',
+          });
           return;
         }
-        pendingShareTransfers.delete(transferId);
-
-        const sender = cubioSharePeers.get(pending.fromPeerId);
-        if (sender && sender.ws.readyState === WebSocket.OPEN) {
-          sendWsJson(sender.ws, {
-            type: 'transfer_status',
-            transferId,
-            status: accepted ? 'accepted' : 'declined',
+        if (!isSameServerWifi(srv.networkKey, peer.networkKey)) {
+          sendWsJson(ws, {
+            type: 'server_error',
+            message: 'You must be on the same Wi-Fi network to join that server.',
           });
+          return;
         }
+
+        if (peer.joinedServerId && peer.joinedServerId !== targetServerId) {
+          const prevSrv = hostedWifiServers.get(peer.joinedServerId);
+          if (prevSrv) {
+            prevSrv.memberPeerIds.delete(peer.peerId);
+            broadcastJoinedServerState(prevSrv);
+          }
+        }
+
+        peer.joinedServerId = targetServerId;
+        srv.memberPeerIds.add(peer.peerId);
+        broadcastWifiDirectory(peer.networkKey);
+        broadcastJoinedServerState(srv);
+        return;
+      }
+
+      if (msg.type === 'leave_server') {
+        if (peer.joinedServerId) {
+          const prevSrv = hostedWifiServers.get(peer.joinedServerId);
+          peer.joinedServerId = null;
+          if (prevSrv) {
+            prevSrv.memberPeerIds.delete(peer.peerId);
+            broadcastJoinedServerState(prevSrv);
+          }
+          broadcastWifiDirectory(peer.networkKey);
+        }
+        return;
+      }
+
+      if (msg.type === 'chat_send') {
+        const rawText = stripEmojis(String(msg.text || '')).trim().slice(0, 280);
+        if (!rawText) return;
+        const targetId = peer.joinedServerId;
+        if (!targetId) return;
+        const srv = hostedWifiServers.get(targetId);
+        if (!srv) return;
+        const cleanText = censorMapTitleForDisplay(rawText) || rawText;
+        const entry: WifiServerChatEntry = {
+          id: `msg_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+          senderPeerId: peer.peerId,
+          senderName: peer.name,
+          senderAvatar: peer.avatar,
+          text: cleanText,
+          createdAt: Date.now(),
+        };
+        srv.chatMessages.push(entry);
+        if (srv.chatMessages.length > 100) {
+          srv.chatMessages = srv.chatMessages.slice(-100);
+        }
+        broadcastJoinedServerState(srv);
       }
     });
 
     ws.on('close', () => {
-      removeShareSocket(ws);
+      removeServerPeerSocket(ws);
     });
   });
 

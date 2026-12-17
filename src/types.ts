@@ -527,7 +527,7 @@ export type AppView =
   | 'cubiomas'
   | 'feedback'
   | 'forums'
-  | 'cubioshare'
+  | 'servers'
   | 'retro'
   | 'zubio'
   | 'passport'

@@ -40,9 +40,11 @@ import { MonitorView } from './components/MonitorView';
 import { PageViewsView } from './components/PageViewsPanel';
 import { FeedbackView } from './components/FeedbackView';
 import { ForumsView } from './components/ForumsView';
-import { CubioShareView } from './components/CubioShareView';
-import { CubioShareDropModal } from './components/CubioShareDropModal';
-import { startCubioShareClient, updateCubioShareAvatar } from './services/cubioShareService';
+import { CubioServersView } from './components/CubioServersView';
+import {
+  startCubioServersClient,
+  updateCubioServerPresence,
+} from './services/cubioServersService';
 import { MashupsView, MashupResultsModal, useMashupState } from './components/MashupsView';
 import { findNewOpponent, isMashupActive, leaveMashup, requestRematch } from './services/mashupService';
 import { EmbedPortalView } from './components/EmbedView';
@@ -403,14 +405,36 @@ export default function App() {
     return startFoldableLayoutSync();
   }, []);
 
-  // Keep CubioShare Wi-Fi AirDrop receiver connected across screens (zero Firestore quota)
+  // Keep Cubio Servers Wi-Fi presence & optional tab host connected across screens
   useEffect(() => {
-    startCubioShareClient(avatar);
+    startCubioServersClient(avatar);
   }, []);
 
   useEffect(() => {
-    updateCubioShareAvatar(avatar);
-  }, [avatar]);
+    let activity = 'On Home Screen';
+    let mapInfo: { id?: string | null; title?: string | null } | null = null;
+    if (currentView === 'play') {
+      activity = `Playing ${activeMap.title || 'a map'}`;
+      mapInfo = { id: activeMap.id, title: activeMap.title };
+    } else if (currentView === 'editor') {
+      activity = `Editing ${editorMap?.title || 'a level'}`;
+    } else if (currentView === 'servers') {
+      activity = 'Browsing Cubio Servers';
+    } else if (currentView === 'wifi-party') {
+      activity = 'In a Party Room';
+    } else if (currentView === 'explore') {
+      activity = 'Exploring Maps';
+    } else if (currentView === 'survive') {
+      activity = 'Playing Survival';
+    } else if (currentView === 'zubio') {
+      activity = 'Playing Zubio Campaign';
+    } else if (currentView === 'retro') {
+      activity = 'Playing Retro Campaign';
+    } else if (currentView === 'split-screen') {
+      activity = 'Playing Split Screen';
+    }
+    updateCubioServerPresence(avatar, activity, mapInfo);
+  }, [avatar, currentView, activeMap.id, activeMap.title, editorMap?.id, editorMap?.title]);
 
   // Complete email verification / sign-in / recovery links returned from Firebase
   useEffect(() => {
@@ -993,11 +1017,11 @@ export default function App() {
     }
 
     if (
-      cleanLowerPath === '/cubioshare' ||
-      cleanLowerHash === '#cubioshare' ||
-      cleanLowerHash === '#/cubioshare'
+      cleanLowerPath === '/servers' ||
+      cleanLowerHash === '#servers' ||
+      cleanLowerHash === '#/servers'
     ) {
-      setCurrentView('cubioshare');
+      setCurrentView('servers');
       return;
     }
 
@@ -1961,7 +1985,7 @@ export default function App() {
     currentView === 'embed' ||
     currentView === 'feedback' ||
     currentView === 'forums' ||
-    currentView === 'cubioshare' ||
+    currentView === 'servers' ||
     currentView === 'zubio' ||
     currentView === 'passport' ||
     currentView === 'extensions' ||
@@ -2065,8 +2089,8 @@ export default function App() {
           onOpenForums={() => {
             navigateTo('forums', '/forums');
           }}
-          onOpenCubioShare={() => {
-            navigateTo('cubioshare', '/cubioshare');
+          onOpenServers={() => {
+            navigateTo('servers', '/servers');
           }}
           onOpenZubio={() => {
             setZubioSplitConfig(null);
@@ -2178,14 +2202,10 @@ export default function App() {
 
       {currentView === 'forums' && <ForumsView onBack={goHomeScreen} />}
 
-      {currentView === 'cubioshare' && (
-        <CubioShareView
+      {currentView === 'servers' && (
+        <CubioServersView
           avatar={avatar}
           onPlayMap={handlePlayMap}
-          onEditMap={(mapToEdit) => {
-            setEditorMap(mapToEdit);
-            navigateTo('editor', mapToEdit.id ? getMapEditPath(mapToEdit.id) : '/edit');
-          }}
           onBack={goHomeScreen}
         />
       )}
@@ -2415,6 +2435,7 @@ export default function App() {
               setCurrentView('play');
             }
           }}
+          onOpenServers={() => navigateTo('servers', '/servers')}
           onClose={() => {
             setPendingRoomCode(null);
             navigateTo('title', '/');
@@ -3023,6 +3044,10 @@ export default function App() {
             setPartyScope('wifi');
             setCurrentView('wifi-party');
           }}
+          onSelectServers={() => {
+            setShowConsolePartyPicker(false);
+            navigateTo('servers', '/servers');
+          }}
           onSelectSplitScreen={() => {
             setShowConsolePartyPicker(false);
             setCurrentView('split-screen');
@@ -3305,11 +3330,6 @@ export default function App() {
         </div>
       )}
 
-      {/* CubioShare Global Incoming Wi-Fi Map Drop Modal */}
-      <CubioShareDropModal
-        suppressOverlay={currentView === 'play' || currentView === 'split-screen'}
-        onPlayMap={handlePlayMap}
-      />
 
       {/* Adaptable Update Notice Modal */}
       {pendingUpdates.length > 0 &&

@@ -34,6 +34,7 @@ import {
   isFeedFavoriteMap,
   recordFeedMapLiked,
   toggleFeedFavoriteMap,
+  useMyFeedHidden,
 } from '../services/myFeedService';
 import { isInputCaptureActive } from '../services/controlsService';
 
@@ -135,6 +136,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   const [liked, setLiked] = useState(() => hasLikedMap(map.id));
   const [favorited, setFavorited] = useState(() => isFeedFavoriteMap(map.id));
   const [, setFeedVersion] = useState(0);
+  const hideMyFeed = useMyFeedHidden();
   const [copied, setCopied] = useState(false);
   const myPartyPlayerId = getPartyPlayerId();
   const isPartyHost = Boolean(party && party.hostId === myPartyPlayerId);
@@ -1081,7 +1083,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               </button>
             )}
 
-            {recommendedMaps.length > 0 && onPlayRecommendedMap && (
+            {!hideMyFeed && recommendedMaps.length > 0 && onPlayRecommendedMap && (
               <div className="pt-3 mt-1 border-t border-slate-300/40 dark:border-white/15 space-y-2.5 text-left">
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-1.5">
