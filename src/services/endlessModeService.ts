@@ -1862,6 +1862,19 @@ function indexDirectives(plan?: StitchSequencePlanResult) {
   return map;
 }
 
+let lastStitchRunStartMapId: string | undefined;
+
+function shuffleMapsCopy(maps: GameMap[]): GameMap[] {
+  const copy = [...maps];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = copy[i];
+    copy[i] = copy[j];
+    copy[j] = tmp;
+  }
+  return copy;
+}
+
 function buildAiOrderedQueueFromPool(
   pool: GameMap[],
   lastId?: string,
@@ -1870,17 +1883,24 @@ function buildAiOrderedQueueFromPool(
   if (plan && Array.isArray(plan.orderedMapIds) && plan.orderedMapIds.length > 0) {
     const validSet = new Set(pool.map((m) => m.id));
     const ordered = plan.orderedMapIds.filter((id) => validSet.has(id));
-    const missing = pool.map((m) => m.id).filter((id) => !ordered.includes(id));
+    const orderedSet = new Set(ordered);
+    const missing = buildShuffledQueue(
+      pool.filter((m) => !orderedSet.has(m.id)),
+      ordered[ordered.length - 1] || lastId
+    );
     const combined = [...ordered, ...missing];
     if (lastId && combined.length > 1 && combined[0] === lastId) {
-      const first = combined.shift()!;
-      combined.push(first);
+      const swapIdx = 1 + Math.floor(Math.random() * (combined.length - 1));
+      const tmp = combined[0];
+      combined[0] = combined[swapIdx];
+      combined[swapIdx] = tmp;
     }
     return combined;
   }
 
+  const shuffledPool = shuffleMapsCopy(pool);
   const syncPlan = planProjectStitchWithCubioAi({
-    candidates: pool.slice(0, 80).map((m) => ({
+    candidates: shuffledPool.slice(0, 80).map((m) => ({
       id: m.id,
       title: m.title,
       theme: m.theme,
@@ -1894,13 +1914,14 @@ function buildAiOrderedQueueFromPool(
       hasGravityFlip: Boolean(m.elements?.some((e) => e && e.type === 'gravityflip')),
     })),
     lastMapId: lastId,
-    seed: `sync_${Date.now()}`,
+    seed: `sync_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
   });
   const validSet = new Set(pool.map((m) => m.id));
   const ordered = syncPlan.orderedMapIds.filter((id) => validSet.has(id));
+  const orderedSet = new Set(ordered);
   const missing = buildShuffledQueue(
-    pool.filter((m) => !ordered.includes(m.id)),
-    lastId
+    pool.filter((m) => !orderedSet.has(m.id)),
+    ordered[ordered.length - 1] || lastId
   );
   return [...ordered, ...missing];
 }
@@ -1946,7 +1967,7 @@ function createEndlessSessionWithPlan(
 ): EndlessRunSession {
   const pool = getOfflineCapableEndlessPool(sourcePool);
   const runId = `endless_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
-  const queueIds = buildAiOrderedQueueFromPool(pool, undefined, aiPlan);
+  const queueIds = buildAiOrderedQueueFromPool(pool, lastStitchRunStartMapId, aiPlan);
   const directivesMap = indexDirectives(aiPlan);
 
   const session: EndlessRunSession = {
@@ -1979,6 +2000,7 @@ function createEndlessSessionWithPlan(
   sessionStitchDirectivesMap.set(session, directivesMap);
 
   const firstPick = pickPlayableNextMap(session);
+  lastStitchRunStartMapId = firstPick.map.id;
   const r0 = stitchSourceMapChunk(
     firstPick.map,
     0,
@@ -2058,7 +2080,8 @@ export async function createAiAssistedEndlessSession(
   try {
     const aiPlan = await planStitchWithGameAi({
       maps: pool,
-      seed: `stitch_${Date.now().toString(36)}`,
+      lastMapId: lastStitchRunStartMapId,
+      seed: `stitch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
     });
     return createEndlessSessionWithPlan(pool, aiPlan);
   } catch {

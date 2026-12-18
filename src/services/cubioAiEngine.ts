@@ -3688,62 +3688,25 @@ export function planProjectStitchWithCubioAi(params: {
     };
   }
 
-  const rng = createRng(seed || `stitch:${Date.now()}:${activePool.length}`);
-  const preferredThemes = new Set((model?.storage.preferredThemes || []).map((t) => t.toLowerCase()));
-  const prefDiffRank =
-    DIFFICULTY_RANK[model?.storage.preferredDifficulty || 'Normal'] || 2;
+  const rng = createRng(
+    seed || `stitch:${Date.now()}:${Math.random().toString(36).slice(2, 10)}:${activePool.length}`
+  );
 
-  const remaining = [...activePool];
-  const ordered: StitchMapCandidateMeta[] = [];
+  // Truly randomize map selection and order on every run via Fisher-Yates shuffle
+  const ordered: StitchMapCandidateMeta[] = [...activePool];
+  for (let i = ordered.length - 1; i > 0; i--) {
+    const j = Math.floor(rng() * (i + 1));
+    const tmp = ordered[i];
+    ordered[i] = ordered[j];
+    ordered[j] = tmp;
+  }
 
-  // Score first map: avoid extreme difficulty shock right at start, favor verified/popular & user storage preferences
-  remaining.sort((a, b) => {
-    const scoreOf = (m: StitchMapCandidateMeta) => {
-      const rank = DIFFICULTY_RANK[m.difficulty || 'Normal'] || 2;
-      const diffFit = 5 - Math.abs(rank - Math.min(2, prefDiffRank)) * 2;
-      const prefBoost = m.theme && preferredThemes.has(m.theme.toLowerCase()) ? 4 : 0;
-      const pop = Math.min(6, (m.likesCount || 0) * 1.5 + (m.clearCount || 0) * 0.15);
-      const avoidLast = lastMapId && m.id === lastMapId ? -20 : 0;
-      return diffFit + prefBoost + pop + avoidLast + rng() * 2.5;
-    };
-    return scoreOf(b) - scoreOf(a);
-  });
-
-  const first = remaining.shift()!;
-  ordered.push(first);
-
-  while (remaining.length > 0) {
-    const prev = ordered[ordered.length - 1];
-    const prevRank = DIFFICULTY_RANK[prev.difficulty || 'Normal'] || 2;
-    let bestIdx = 0;
-    let bestScore = -Infinity;
-
-    for (let i = 0; i < remaining.length; i++) {
-      const cand = remaining[i];
-      const candRank = DIFFICULTY_RANK[cand.difficulty || 'Normal'] || 2;
-      let score = 0;
-      // Prefer gentle progression (+/- 1 difficulty step)
-      const rankDiff = Math.abs(candRank - prevRank);
-      score += rankDiff <= 1 ? 6 : -3;
-      // Encourage theme variety across transitions while avoiding jarring repeats
-      if (cand.theme !== prev.theme) score += 4;
-      if (cand.theme && preferredThemes.has(cand.theme.toLowerCase())) score += 2;
-      // Mechanic transition affinity from trained corpus
-      const affinityMap = model?.themeMechanicAffinity[cand.theme || 'Grassland'];
-      if (affinityMap && Array.isArray(cand.elementTypes)) {
-        let affSum = 0;
-        for (const t of cand.elementTypes.slice(0, 6)) {
-          affSum += Math.min(3, (affinityMap[t] || 0) * 0.05);
-        }
-        score += affSum;
-      }
-      score += rng() * 3.2;
-      if (score > bestScore) {
-        bestScore = score;
-        bestIdx = i;
-      }
-    }
-    ordered.push(remaining.splice(bestIdx, 1)[0]);
+  // Avoid immediately repeating lastMapId as the first map when alternatives exist
+  if (lastMapId && ordered.length > 1 && ordered[0].id === lastMapId) {
+    const swapIdx = 1 + Math.floor(rng() * (ordered.length - 1));
+    const tmp = ordered[0];
+    ordered[0] = ordered[swapIdx];
+    ordered[swapIdx] = tmp;
   }
 
   const seamDirectives: StitchSequencePlanResult['seamDirectives'] = [];

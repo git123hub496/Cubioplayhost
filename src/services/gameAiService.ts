@@ -1287,7 +1287,18 @@ export async function planStitchWithGameAi(params: {
   lastMapId?: string;
   seed?: string;
 }): Promise<StitchSequencePlanResult> {
-  const candidates: StitchMapCandidateMeta[] = (params.maps || []).slice(0, 80).map((m) => ({
+  const shuffledMaps = [...(params.maps || [])];
+  for (let i = shuffledMaps.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    const tmp = shuffledMaps[i];
+    shuffledMaps[i] = shuffledMaps[j];
+    shuffledMaps[j] = tmp;
+  }
+
+  const stitchSeed =
+    params.seed || `stitch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`;
+
+  const candidates: StitchMapCandidateMeta[] = shuffledMaps.slice(0, 80).map((m) => ({
     id: m.id,
     title: m.title,
     theme: m.theme,
@@ -1309,7 +1320,7 @@ export async function planStitchWithGameAi(params: {
       body: JSON.stringify({
         candidates,
         lastMapId: params.lastMapId,
-        seed: params.seed,
+        seed: stitchSeed,
         storageContext: collectStorageTrainingContext(),
       }),
     },
@@ -1325,7 +1336,7 @@ export async function planStitchWithGameAi(params: {
     candidates,
     model: corpus,
     lastMapId: params.lastMapId,
-    seed: params.seed,
+    seed: stitchSeed,
   });
 }
 
