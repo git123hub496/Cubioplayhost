@@ -21,7 +21,15 @@ import { VictoryModal } from './components/VictoryModal';
 import { AddonRequirementModal } from './components/AddonRequirementModal';
 import { ExtensionRequirementModal } from './components/ExtensionRequirementModal';
 import { ExtensionsView } from './components/ExtensionsView';
+import { CubioParentalOverlay } from './components/CubioParentalOverlay';
 import { mapNeedsExtension } from './services/extensionService';
+import {
+  computeParentalLiveStatus,
+  getLocalParentalConfig,
+  isMapKidSafe,
+  useParentalControl,
+  useParentalScreenTimeTicker,
+} from './services/parentalService';
 import { AuthModal } from './components/AuthModal';
 import { TutorialModal } from './components/TutorialModal';
 import { WifiPartyModal } from './components/WifiPartyModal';
@@ -260,6 +268,22 @@ export default function App() {
   const [targetChatRoomId, setTargetChatRoomId] = useState<string | null>(null);
   const [globalChatToast, setGlobalChatToast] = useState<IncomingChatAlert | null>(null);
   const [publishSyncToast, setPublishSyncToast] = useState<string | null>(null);
+  const [parentalNotice, setParentalNotice] = useState<string | null>(null);
+  const parentalNoticeTimerRef = useRef<number | null>(null);
+
+  useParentalScreenTimeTicker();
+  const parentalStatus = useParentalControl();
+
+  const showParentalNotice = useCallback((msg: string) => {
+    setParentalNotice(msg);
+    if (parentalNoticeTimerRef.current !== null) {
+      window.clearTimeout(parentalNoticeTimerRef.current);
+    }
+    parentalNoticeTimerRef.current = window.setTimeout(() => {
+      parentalNoticeTimerRef.current = null;
+      setParentalNotice(null);
+    }, 4500);
+  }, []);
 
   // Worlds state
   const [activeWorld, setActiveWorld] = useState<GameWorld | null>(null);
@@ -561,26 +585,97 @@ export default function App() {
     }, 400);
   };
 
-  // Navigate helper that updates view and browser URL history
-  const navigateTo = useCallback((view: AppView, path?: string) => {
-    setEditAccessDenied(null);
-    setCurrentView(view);
-    if (path) {
-      const currentFull = `${window.location.pathname}${window.location.hash}`;
-      if (currentFull !== path) {
-        try {
-          window.history.pushState(null, '', path);
-        } catch {
-          window.location.hash = path;
+  // Navigate helper that updates view and browser URL history with CubioParental guard
+  const navigateTo = useCallback(
+    (view: AppView, path?: string) => {
+      const liveParental = computeParentalLiveStatus(getLocalParentalConfig());
+      if (
+        liveParental.isPartiesBlocked &&
+        (view === 'wifi-party' ||
+          view === 'servers' ||
+          view === 'split-screen' ||
+          view === 'mashups')
+      ) {
+        showParentalNotice('Parties, Servers, and Multiplayer Rooms are disabled by CubioParental Service.');
+        return;
+      }
+      if (liveParental.isChatBlocked && (view === 'chat' || view === 'forums')) {
+        showParentalNotice('Chat and Forums are disabled by CubioParental Service.');
+        return;
+      }
+      if (
+        liveParental.isAddonsPluginsBlocked &&
+        (view === 'addon' ||
+          view === 'addon-studio' ||
+          view === 'plugins' ||
+          view === 'plugin-studio' ||
+          view === 'extensions')
+      ) {
+        showParentalNotice('Add-ons, Plugins, and Extensions are disabled by CubioParental Service.');
+        return;
+      }
+
+      setEditAccessDenied(null);
+      setCurrentView(view);
+      if (path) {
+        const currentFull = `${window.location.pathname}${window.location.hash}`;
+        if (currentFull !== path) {
+          try {
+            window.history.pushState(null, '', path);
+          } catch {
+            window.location.hash = path;
+          }
         }
       }
-    }
-  }, []);
+    },
+    [showParentalNotice]
+  );
 
   const goHomeScreen = useCallback(() => {
     const pinned = getPinnedHomescreen();
     navigateTo('title', pinned === 'title' ? '/' : '/home');
   }, [navigateTo]);
+
+  useEffect(() => {
+    if (!parentalStatus.isActive) return;
+    if (
+      parentalStatus.isPartiesBlocked &&
+      (currentView === 'wifi-party' ||
+        currentView === 'servers' ||
+        currentView === 'split-screen' ||
+        currentView === 'mashups')
+    ) {
+      showParentalNotice('Parties, Servers, and Multiplayer Rooms are disabled by CubioParental Service.');
+      setCurrentView('title');
+      return;
+    }
+    if (parentalStatus.isChatBlocked && (currentView === 'chat' || currentView === 'forums')) {
+      showParentalNotice('Chat and Forums are disabled by CubioParental Service.');
+      setCurrentView('title');
+      return;
+    }
+    if (
+      parentalStatus.isAddonsPluginsBlocked &&
+      (currentView === 'addon' ||
+        currentView === 'addon-studio' ||
+        currentView === 'plugins' ||
+        currentView === 'plugin-studio' ||
+        currentView === 'extensions')
+    ) {
+      showParentalNotice('Add-ons, Plugins, and Extensions are disabled by CubioParental Service.');
+      setCurrentView('title');
+      return;
+    }
+    if (
+      parentalStatus.isKidSafeMapsActive &&
+      (currentView === 'play' || currentView === 'editor') &&
+      activeMap &&
+      !isMapKidSafe(activeMap).safe
+    ) {
+      showParentalNotice('This map contains add-ons, plugins, or content blocked by Kid-Safe Mode.');
+      setCurrentView('title');
+    }
+  }, [parentalStatus, currentView, activeMap, showParentalNotice]);
 
   const mapNeedsAddon = useCallback((map: GameMap): boolean => {
     const requiresHalloween =
@@ -652,37 +747,56 @@ export default function App() {
   }, []);
 
   // Launch Endless Mode with 3, 2, 1 blurred glass countdown & offline math stitching
-  const handleStartEndless = useCallback((preferredMaps?: GameMap[]) => {
-    const token = endlessLaunchTokenRef.current + 1;
-    endlessLaunchTokenRef.current = token;
-    endlessPreferredPoolRef.current = preferredMaps;
-    setEndlessSummary(null);
-    setVictoryData(null);
+  const handleStartEndless = useCallback(
+    (preferredMaps?: GameMap[]) => {
+      const liveParental = computeParentalLiveStatus(getLocalParentalConfig());
+      const filterKidSafe = (list?: GameMap[]) => {
+        if (!list) return undefined;
+        if (!liveParental.isKidSafeMapsActive) return list;
+        return list.filter((m) => isMapKidSafe(m).safe);
+      };
+      const safePreferred = filterKidSafe(preferredMaps);
+      const safeDefaultFallback = liveParental.isKidSafeMapsActive
+        ? DEFAULT_MAPS.filter((m) => isMapKidSafe(m).safe)
+        : DEFAULT_MAPS;
 
-    let immediateSession: EndlessRunSession;
-    try {
-      const immediatePool = getOfflineCapableEndlessPool(preferredMaps);
-      immediateSession = createInitialEndlessSession(
-        immediatePool.length > 0 ? immediatePool : DEFAULT_MAPS
-      );
-    } catch {
-      immediateSession = createInitialEndlessSession(DEFAULT_MAPS);
-    }
-    endlessPreparedRef.current = immediateSession;
-    setEndlessCountdownTitle(immediateSession.chunks[0]?.sourceTitle || 'Random Course');
-    setEndlessCountdown(3);
-    sounds.playJump();
+      const token = endlessLaunchTokenRef.current + 1;
+      endlessLaunchTokenRef.current = token;
+      endlessPreferredPoolRef.current = safePreferred;
+      setEndlessSummary(null);
+      setVictoryData(null);
 
-    // Enrich with cloud community maps & Cubio.ai Project Stitch backend while countdown animates
-    loadEndlessMapPool(preferredMaps, 1600)
-      .then((fullPool) => createAiAssistedEndlessSession(fullPool))
-      .then((upgraded) => {
-        if (endlessLaunchTokenRef.current !== token) return;
-        endlessPreparedRef.current = upgraded;
-        setEndlessCountdownTitle(upgraded.chunks[0]?.sourceTitle || 'Random Course');
-      })
-      .catch(() => {});
-  }, []);
+      let immediateSession: EndlessRunSession;
+      try {
+        const immediatePool = filterKidSafe(getOfflineCapableEndlessPool(safePreferred)) || [];
+        immediateSession = createInitialEndlessSession(
+          immediatePool.length > 0 ? immediatePool : safeDefaultFallback
+        );
+      } catch {
+        immediateSession = createInitialEndlessSession(safeDefaultFallback);
+      }
+      endlessPreparedRef.current = immediateSession;
+      setEndlessCountdownTitle(immediateSession.chunks[0]?.sourceTitle || 'Random Course');
+      setEndlessCountdown(3);
+      sounds.playJump();
+
+      // Enrich with cloud community maps & Cubio.ai Project Stitch backend while countdown animates
+      loadEndlessMapPool(safePreferred, 1600)
+        .then((fullPool) => {
+          const safePool = filterKidSafe(fullPool) || fullPool;
+          return createAiAssistedEndlessSession(
+            safePool.length > 0 ? safePool : safeDefaultFallback
+          );
+        })
+        .then((upgraded) => {
+          if (endlessLaunchTokenRef.current !== token) return;
+          endlessPreparedRef.current = upgraded;
+          setEndlessCountdownTitle(upgraded.chunks[0]?.sourceTitle || 'Random Course');
+        })
+        .catch(() => {});
+    },
+    []
+  );
 
   useEffect(() => {
     if (endlessCountdown === null) return;
@@ -724,9 +838,19 @@ export default function App() {
     return () => window.clearTimeout(launchTimer);
   }, [endlessCountdown]);
 
-  // Launch Map in Play mode with Addon & Official Extension requirement verification
+  // Launch Map in Play mode with CubioParental, Addon & Official Extension verification
   const handlePlayMap = useCallback(
     (map: GameMap) => {
+      const liveParental = computeParentalLiveStatus(getLocalParentalConfig());
+      if (liveParental.isKidSafeMapsActive) {
+        const safety = isMapKidSafe(map);
+        if (!safety.safe) {
+          showParentalNotice(
+            `Blocked by CubioParental Service: ${safety.reason || 'Kid-Safe Maps Only is enabled.'}`
+          );
+          return;
+        }
+      }
       if (mapNeedsExtension(map)) {
         setWorldStageIndex(null);
         setActiveWorld(null);
@@ -741,7 +865,7 @@ export default function App() {
       }
       startPlaying(map, false);
     },
-    [mapNeedsAddon, startPlaying]
+    [mapNeedsAddon, startPlaying, showParentalNotice]
   );
 
   // Open a World timeline
@@ -764,6 +888,17 @@ export default function App() {
       const stageMap = await resolveWorldStageMap(entry);
       if (!stageMap) return;
 
+      const liveParental = computeParentalLiveStatus(getLocalParentalConfig());
+      if (liveParental.isKidSafeMapsActive) {
+        const safety = isMapKidSafe(stageMap);
+        if (!safety.safe) {
+          showParentalNotice(
+            `Blocked by CubioParental Service: ${safety.reason || 'Kid-Safe Maps Only is enabled.'}`
+          );
+          return;
+        }
+      }
+
       setActiveWorld(world);
       setWorldStageIndex(stageIdx);
       if (stageIdx === 0) {
@@ -780,7 +915,7 @@ export default function App() {
       }
       startPlaying(stageMap, true);
     },
-    [activeWorld, mapNeedsAddon, startPlaying]
+    [activeWorld, mapNeedsAddon, startPlaying, showParentalNotice]
   );
 
   // Handle URL navigation: /explore, /explore/worlds, /Addon, /Addon/studio, /play/:id, /world/:id
@@ -1519,8 +1654,17 @@ export default function App() {
       } catch {
         allMaps = [...DEFAULT_MAPS, ...getLocalMaps()];
       }
+      const liveParental = computeParentalLiveStatus(getLocalParentalConfig());
+      const candidateMaps = liveParental.isKidSafeMapsActive
+        ? allMaps.filter((m) => isMapKidSafe(m).safe)
+        : allMaps;
+      const fallbackSafe =
+        candidateMaps.length > 0
+          ? candidateMaps
+          : DEFAULT_MAPS.filter((m) => !liveParental.isKidSafeMapsActive || isMapKidSafe(m).safe);
       const picked =
-        pickNextRandomMapFromFeed(allMaps, recentRandomIdsRef.current) ||
+        pickNextRandomMapFromFeed(fallbackSafe, recentRandomIdsRef.current) ||
+        fallbackSafe[0] ||
         (await getRandomMap(excludeId));
       recentRandomIdsRef.current = [
         picked.id,
@@ -2063,11 +2207,19 @@ export default function App() {
             navigateTo(studio ? 'plugin-studio' : 'plugins', studio ? '/Plugins/studio' : '/Plugins');
           }}
           onOpenWifiParty={(scope) => {
+            if (parentalStatus.isPartiesBlocked) {
+              showParentalNotice('Parties and Multiplayer Rooms are disabled by CubioParental Service.');
+              return;
+            }
             if (scope) setPartyScope(scope);
-            setCurrentView('wifi-party');
+            navigateTo('wifi-party');
           }}
           onOpenSplitScreen={() => {
-            setCurrentView('split-screen');
+            if (parentalStatus.isPartiesBlocked) {
+              showParentalNotice('Multiplayer Split-Screen is disabled by CubioParental Service.');
+              return;
+            }
+            navigateTo('split-screen');
           }}
           onOpenSoundEditor={() => {
             setSoundEditorReturnMap(null);
@@ -3369,6 +3521,12 @@ export default function App() {
           </div>
         </div>
       )}
+      <CubioParentalOverlay
+        status={parentalStatus}
+        notice={parentalNotice}
+        onDismissNotice={() => setParentalNotice(null)}
+        hideLiveBadge={currentView === 'embed'}
+      />
       </div>
     </div>
   );

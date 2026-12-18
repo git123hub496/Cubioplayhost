@@ -102,6 +102,8 @@ import {
   toggleFollowCreator,
   useMyFeedHidden,
 } from '../services/myFeedService';
+import { isMapKidSafe, useParentalControl } from '../services/parentalService';
+import { Shield } from 'lucide-react';
 
 interface ExploreViewProps {
   avatar: AvatarConfig;
@@ -168,6 +170,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [feedCategory, setFeedCategory] = useState<FeedCategory>('my_feed');
   const [feedTick, setFeedTick] = useState(0);
   const hideMyFeed = useMyFeedHidden();
+  const parental = useParentalControl();
 
   const myCreatorId = getMyCreatorId();
 
@@ -409,7 +412,9 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
     return localWorldIds.has(worldItem.id);
   };
 
-  const visibleMaps = maps.filter((m) => m.verified || isUserMap(m));
+  const visibleMaps = maps.filter(
+    (m) => (m.verified || isUserMap(m)) && (!parental.isKidSafeMapsActive || isMapKidSafe(m).safe)
+  );
 
   const descendantCountByMapId = React.useMemo(() => {
     const counts = new Map<string, Set<string>>();
@@ -708,6 +713,14 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
 
       {/* Main Content Area */}
       <div className="relative z-10 max-w-7xl mx-auto w-full px-4 sm:px-6 py-6 flex flex-col gap-4">
+        {parental.isKidSafeMapsActive && (
+          <div className="px-4 py-3 rounded-2xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/65 dark:border-white/20 shadow-sm flex items-center gap-2.5 text-xs font-bold text-slate-900 dark:text-white">
+            <Shield className="w-4 h-4 text-emerald-600 dark:text-emerald-300 shrink-0" />
+            <span>
+              CubioParental Kid-Safe Maps is active: showing only safe maps with no add-ons, no plugins, and no extensions.
+            </span>
+          </div>
+        )}
         {exploreSection === 'worlds' ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/70 dark:border-white/15">

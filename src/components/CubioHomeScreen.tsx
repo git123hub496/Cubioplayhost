@@ -57,6 +57,8 @@ import {
   Puzzle,
   Server,
   EyeOff,
+  Shield,
+  Lock,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -86,6 +88,11 @@ import {
 } from '../services/dailyMapService';
 import { PartyScope } from '../services/partyService';
 import { useAdvancedPluginsEnabled } from '../services/pluginService';
+import {
+  formatDurationCompact,
+  isMapKidSafe,
+  useParentalControl,
+} from '../services/parentalService';
 import {
   CUBIO_DEFAULT_AVATAR,
   CUBIO_DESCRIPTION,
@@ -277,7 +284,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const [showEditorChoice, setShowEditorChoice] = useState(false);
   const [editorInitialView, setEditorInitialView] = useState<'choice' | 'open' | 'gameai' | 'ai-options'>('choice');
   const [showSettingsModal, setShowSettingsModal] = useState(false);
-  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'gameai'>('general');
+  const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'gameai' | 'parental'>('general');
+  const parental = useParentalControl();
   const [showCustomizer, setShowCustomizer] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -419,9 +427,25 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     onExitRetroRoute,
   ]);
 
+  const safeExplorePool = useMemo(
+    () =>
+      parental.isKidSafeMapsActive
+        ? explorePool.filter((m) => isMapKidSafe(m).safe)
+        : explorePool,
+    [explorePool, parental.isKidSafeMapsActive]
+  );
+
+  const visibleRandomFiveMaps = useMemo(
+    () =>
+      parental.isKidSafeMapsActive
+        ? randomFiveMaps.filter((m) => isMapKidSafe(m).safe)
+        : randomFiveMaps,
+    [randomFiveMaps, parental.isKidSafeMapsActive]
+  );
+
   const myFeedRecommendations = useMemo(
-    () => rankMapsByFeedCategory(explorePool, feedCategory).slice(0, 3),
-    [explorePool, feedCategory, feedTick]
+    () => rankMapsByFeedCategory(safeExplorePool, feedCategory).slice(0, 3),
+    [safeExplorePool, feedCategory, feedTick]
   );
 
   const renderFeedCategoryIcon = (id: FeedCategory) => {
@@ -604,8 +628,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
   const handleShuffleFive = () => {
     sounds.playClick();
-    if (explorePool.length > 0) {
-      setRandomFiveMaps(pickFiveRandomMaps(explorePool));
+    if (safeExplorePool.length > 0) {
+      setRandomFiveMaps(pickFiveRandomMaps(safeExplorePool));
     } else {
       loadCubioAndExploreMaps();
     }
@@ -619,16 +643,19 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   };
 
   const filteredUserMaps = useMemo(() => {
+    const base = parental.isKidSafeMapsActive
+      ? userMaps.filter((m) => isMapKidSafe(m).safe)
+      : userMaps;
     const q = mapQuery.trim().toLowerCase();
-    if (!q) return userMaps;
-    return userMaps.filter(
+    if (!q) return base;
+    return base.filter(
       (m) =>
         (m.title || '').toLowerCase().includes(q) ||
         (m.theme || '').toLowerCase().includes(q) ||
         (m.difficulty || '').toLowerCase().includes(q) ||
         (m.id || '').toLowerCase().includes(q)
     );
-  }, [userMaps, mapQuery]);
+  }, [userMaps, mapQuery, parental.isKidSafeMapsActive]);
 
   const paperWhiteLevels = useMemo(() => getPaperWhiteLevels(), []);
   const paperWhiteClearedCount = useMemo(
@@ -875,20 +902,23 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       onClick: () => {
         sounds.playClick();
         if (onPlayRandom) onPlayRandom();
-        else if (randomFiveMaps[0]) onPlayMap(randomFiveMaps[0]);
+        else if (visibleRandomFiveMaps[0]) onPlayMap(visibleRandomFiveMaps[0]);
+        else if (safeExplorePool[0]) onPlayMap(safeExplorePool[0]);
       },
     },
     {
       id: 'addon',
       title: 'Add-on',
-      subtitle: 'Blocks, hats & custom themes',
-      icon: Package,
+      subtitle: parental.isAddonsPluginsBlocked
+        ? 'Blocked by CubioParental'
+        : 'Blocks, hats & custom themes',
+      icon: parental.isAddonsPluginsBlocked ? Lock : Package,
       tint: softTileTint,
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
         if (onOpenAddon) onOpenAddon(false);
-        else setShowAddonHub(true);
+        else if (!parental.isAddonsPluginsBlocked) setShowAddonHub(true);
       },
     },
     ...(onOpenExtensions
@@ -896,8 +926,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           {
             id: 'extensions',
             title: 'Extensions',
-            subtitle: 'Official NPC, Car & Expansion packs',
-            icon: Puzzle,
+            subtitle: parental.isAddonsPluginsBlocked
+              ? 'Blocked by CubioParental'
+              : 'Official NPC, Car & Expansion packs',
+            icon: parental.isAddonsPluginsBlocked ? Lock : Puzzle,
             tint: softTileTint,
             iconColor: softIconTone,
             onClick: () => {
@@ -912,8 +944,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           {
             id: 'plugins',
             title: 'Plugins',
-            subtitle: 'Coded custom block scripts',
-            icon: Blocks,
+            subtitle: parental.isAddonsPluginsBlocked
+              ? 'Blocked by CubioParental'
+              : 'Coded custom block scripts',
+            icon: parental.isAddonsPluginsBlocked ? Lock : Blocks,
             tint: softTileTint,
             iconColor: softIconTone,
             onClick: () => {
@@ -938,12 +972,13 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     {
       id: 'chat',
       title: 'Chat',
-      subtitle:
-        chatUnreadCount > 0
-          ? `${chatUnreadCount} unread ${chatUnreadCount === 1 ? 'message' : 'messages'}`
-          : '0 messages · Groups',
-      badgeCount: chatUnreadCount,
-      icon: MessageSquare,
+      subtitle: parental.isChatBlocked
+        ? 'Blocked by CubioParental'
+        : chatUnreadCount > 0
+        ? `${chatUnreadCount} unread ${chatUnreadCount === 1 ? 'message' : 'messages'}`
+        : '0 messages · Groups',
+      badgeCount: parental.isChatBlocked ? 0 : chatUnreadCount,
+      icon: parental.isChatBlocked ? Lock : MessageSquare,
       tint: softTileTint,
       iconColor: softIconTone,
       onClick: () => {
@@ -1002,21 +1037,30 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     {
       id: 'friends',
       title: 'Friends & Rooms',
-      subtitle: activePartyCode ? `Room ${activePartyCode}` : 'Wi-Fi TV rooms & co-op',
-      icon: Users,
+      subtitle: parental.isPartiesBlocked
+        ? 'Blocked by CubioParental'
+        : activePartyCode
+        ? `Room ${activePartyCode}`
+        : 'Wi-Fi TV rooms & co-op',
+      icon: parental.isPartiesBlocked ? Lock : Users,
       tint: softTileTint,
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
-        if (activePartyCode) onOpenWifiParty?.();
-        else setShowPartyPicker(true);
+        if (parental.isPartiesBlocked) {
+          onOpenWifiParty?.();
+        } else if (activePartyCode) {
+          onOpenWifiParty?.();
+        } else {
+          setShowPartyPicker(true);
+        }
       },
     },
     {
       id: 'mashups',
       title: 'Mini Mashups',
-      subtitle: 'Random 1v1 race',
-      icon: Swords,
+      subtitle: parental.isPartiesBlocked ? 'Blocked by CubioParental' : 'Random 1v1 race',
+      icon: parental.isPartiesBlocked ? Lock : Swords,
       tint: softTileTint,
       iconColor: softIconTone,
       onClick: () => {
@@ -1136,8 +1180,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     {
       id: 'forums',
       title: 'Forums',
-      subtitle: 'Ask & answer questions',
-      icon: HelpCircle,
+      subtitle: parental.isChatBlocked ? 'Blocked by CubioParental' : 'Ask & answer questions',
+      icon: parental.isChatBlocked ? Lock : HelpCircle,
       tint: softTileTint,
       iconColor: softIconTone,
       onClick: () => {
@@ -1148,8 +1192,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     {
       id: 'cubio-servers',
       title: 'Cubio Servers',
-      subtitle: 'Host & join local Wi-Fi servers',
-      icon: Server,
+      subtitle: parental.isPartiesBlocked
+        ? 'Blocked by CubioParental'
+        : 'Host & join local Wi-Fi servers',
+      icon: parental.isPartiesBlocked ? Lock : Server,
       tint: softTileTint,
       iconColor: softIconTone,
       onClick: () => {
@@ -1260,7 +1306,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         c.keywords.includes(trimmedHomeSearch)
     );
 
-    const yourMaps = userMaps
+    const yourMaps = (parental.isKidSafeMapsActive
+      ? userMaps.filter((m) => isMapKidSafe(m).safe)
+      : userMaps
+    )
       .filter(
         (m) =>
           (m.title || '').toLowerCase().includes(trimmedHomeSearch) ||
@@ -1276,10 +1325,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         [
           ...(todayDaily?.map ? [todayDaily.map] : []),
           ...cubioMaps,
-          ...explorePool,
+          ...safeExplorePool,
         ].map((m) => [m.id, m])
       ).values()
-    ).filter((m) => !userIdSet.has(m.id));
+    ).filter((m) => !userIdSet.has(m.id) && (!parental.isKidSafeMapsActive || isMapKidSafe(m).safe));
 
     const communityMaps = communityPool
       .filter(
@@ -1296,8 +1345,9 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     trimmedHomeSearch,
     userMaps,
     cubioMaps,
-    explorePool,
+    safeExplorePool,
     todayDaily?.map,
+    parental.isKidSafeMapsActive,
     paperWhiteClearedCount,
     newWorldClearedCount,
     retroClearedCount,
@@ -1369,6 +1419,25 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               <WifiOff className="w-3.5 h-3.5" />
               <span>Offline</span>
             </span>
+          )}
+          {parental.isActive && (
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                setSettingsInitialTab('parental');
+                setShowSettingsModal(true);
+              }}
+              className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-sky-500/25 hover:bg-sky-500/40 border border-sky-300/60 text-xs font-bold text-slate-900 dark:text-white flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+              title="Open CubioParental Service in Settings (4-digit parent PIN required)"
+            >
+              <Shield className="w-3.5 h-3.5 text-sky-700 dark:text-sky-200" />
+              <span className="tabular-nums">
+                {parental.limitSecondsToday > 0
+                  ? `${formatDurationCompact(parental.remainingSecondsToday)} left`
+                  : `${formatDurationCompact(parental.usedSecondsToday)} today`}
+              </span>
+            </button>
           )}
           <button
             type="button"
@@ -2055,7 +2124,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             </div>
 
             <div className="flex-1 overflow-y-auto p-3 space-y-2">
-              {randomFiveMaps.map((m) => (
+              {visibleRandomFiveMaps.map((m) => (
                 <div
                   key={m.id}
                   onClick={() => {

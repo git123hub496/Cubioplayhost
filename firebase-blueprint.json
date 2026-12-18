@@ -1105,6 +1105,30 @@
         "lastPlayedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["id", "userId", "userKey", "mapId", "playsCount", "clearsCount", "lastPlayedAt"]
+    },
+    "ParentalControl": {
+      "title": "ParentalControl",
+      "description": "CubioParental Service configuration, 4-digit PIN hash, screen-time tracking, and linked parent account controls",
+      "type": "object",
+      "properties": {
+        "childProfileId": { "type": "string", "maxLength": 128 },
+        "childUsername": { "type": "string", "maxLength": 64 },
+        "parentProfileId": { "type": "string", "maxLength": 128 },
+        "parentUsername": { "type": "string", "maxLength": 64 },
+        "enabled": { "type": "boolean" },
+        "pinHash": { "type": "string", "maxLength": 128 },
+        "pinSalt": { "type": "string", "maxLength": 64 },
+        "dailyLimitMinutes": { "type": "number" },
+        "extraMinutesToday": { "type": "number" },
+        "screenTimeDateKey": { "type": "string", "maxLength": 20 },
+        "screenTimeSeconds": { "type": "number" },
+        "kidSafeMapsOnly": { "type": "boolean" },
+        "allowParties": { "type": "boolean" },
+        "allowChat": { "type": "boolean" },
+        "allowAddonsAndPlugins": { "type": "boolean" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["childProfileId", "enabled", "dailyLimitMinutes", "screenTimeDateKey", "screenTimeSeconds"]
     }
   },
   "firestore": {
@@ -1263,6 +1287,12 @@
         "$ref": "#/entities/UserMapPlay"
       },
       "description": "Per-user map play count, clears, and best time records for My Cubio Passport"
+    },
+    "/parental_controls/{profileId}": {
+      "schema": {
+        "$ref": "#/entities/ParentalControl"
+      },
+      "description": "CubioParental Service screen-time limits, live daily usage, PIN hash, and kid-safety rules"
     }
   }
 }

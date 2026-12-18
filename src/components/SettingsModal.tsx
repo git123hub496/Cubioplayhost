@@ -6,6 +6,14 @@ import { PWAInstallButton } from './PWAInstallButton';
 import { AccountMergeModal } from './AccountMergeModal';
 import { TransferMapsModal } from './TransferMapsModal';
 import { AiProviderId } from '../services/gameAiService';
+import { CubioParentalPanel } from './CubioParentalPanel';
+import {
+  formatDurationCompact,
+  formatMinutesLabel,
+  isValidParentalPinFormat,
+  useParentalControl,
+  verifyParentalPin,
+} from '../services/parentalService';
 import { setAdvancedPluginsEnabled, useAdvancedPluginsEnabled } from '../services/pluginService';
 import { setMyFeedHidden, useMyFeedHidden } from '../services/myFeedService';
 import {
@@ -60,10 +68,13 @@ import {
   Gamepad2,
   Eye,
   EyeOff,
+  Shield,
+  KeyRound,
+  AlertCircle,
 } from 'lucide-react';
 
 interface SettingsModalProps {
-  initialTab?: 'general' | 'gameai';
+  initialTab?: 'general' | 'controls' | 'gameai' | 'parental';
   isMuted: boolean;
   onToggleMute: () => void;
   onOpenAccount: () => void;
@@ -83,7 +94,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onProviderChange,
   onClose,
 }) => {
-  const [activeTab, setActiveTab] = useState<'general' | 'controls' | 'gameai'>(initialTab);
+  const parental = useParentalControl();
+  const [settingsPinUnlocked, setSettingsPinUnlocked] = useState<boolean>(false);
+  const [unlockPinInput, setUnlockPinInput] = useState('');
+  const [unlockPinError, setUnlockPinError] = useState<string | null>(null);
+  const [unlockBusy, setUnlockBusy] = useState(false);
+
+  const [activeTab, setActiveTab] = useState<'general' | 'controls' | 'gameai' | 'parental'>(
+    initialTab
+  );
   const [showMergeAccounts, setShowMergeAccounts] = useState(false);
   const [showTransferMaps, setShowTransferMaps] = useState(false);
   const advancedPluginsEnabled = useAdvancedPluginsEnabled();
@@ -177,74 +196,216 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     );
   }
 
+  const handleUnlockSettings = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setUnlockPinError(null);
+    if (!isValidParentalPinFormat(unlockPinInput)) {
+      setUnlockPinError('Enter the 4-digit parent code.');
+      return;
+    }
+    setUnlockBusy(true);
+    sounds.playClick();
+    const ok = await verifyParentalPin(unlockPinInput, parental.config);
+    setUnlockBusy(false);
+    if (!ok) {
+      setUnlockPinError('Incorrect 4-digit parent code.');
+      setUnlockPinInput('');
+      return;
+    }
+    setUnlockPinInput('');
+    setSettingsPinUnlocked(true);
+  };
+
+  const isSettingsLocked = parental.isActive && parental.hasPin && !settingsPinUnlocked;
+
   return (
     <FullScreenGlassShell
       title="Settings"
-      subtitle="Manage Cubio.ai engine, audio, account, and application options."
+      subtitle="Manage CubioParental Service, Cubio.ai engine, audio, account, and application options."
       icon={<SlidersHorizontal className="w-5 h-5 text-sky-600" />}
       onBack={onClose}
       backLabel="Back to Home"
       maxWidthClass="max-w-4xl"
     >
-      {/* Segmented Tab Bar */}
-      <div className="flex items-center gap-1.5 p-1.5 rounded-2xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-md overflow-x-auto">
-        <button
-          type="button"
-          onClick={() => {
-            sounds.playClick();
-            setActiveTab('general');
-          }}
-          className={`flex-1 py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
-            activeTab === 'general'
-              ? 'bg-white dark:bg-white/20 text-slate-900 dark:text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
-          }`}
-        >
-          <SlidersHorizontal className="w-4 h-4 text-sky-600 dark:text-sky-300" />
-          <span>General &amp; More</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            sounds.playClick();
-            setActiveTab('controls');
-          }}
-          className={`flex-1 py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
-            activeTab === 'controls'
-              ? 'bg-indigo-600 text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
-          }`}
-        >
-          <Gamepad2 className="w-4 h-4" />
-          <span>Controls &amp; Remap</span>
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            sounds.playClick();
-            setActiveTab('gameai');
-          }}
-          className={`flex-1 py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
-            activeTab === 'gameai'
-              ? 'bg-violet-600 text-white shadow-sm'
-              : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
-          }`}
-        >
-          <Bot className="w-4 h-4" />
-          <span>Cubio.ai</span>
-        </button>
-      </div>
+      {isSettingsLocked ? (
+        <div className="max-w-md mx-auto my-8 p-6 rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/75 dark:border-white/20 shadow-2xl space-y-5 text-center">
+          <div className="w-14 h-14 mx-auto rounded-2xl backdrop-blur-xl bg-sky-500/20 border border-sky-400/45 text-sky-700 dark:text-sky-200 flex items-center justify-center">
+            <Lock className="w-7 h-7" />
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-black text-slate-900 dark:text-white">
+              CubioParental Service Lock
+            </h2>
+            <p className="text-xs text-slate-700 dark:text-slate-300">
+              Enter the 4-digit Parent PIN to unlock Settings and manage screen time, maps, or party permissions.
+            </p>
+          </div>
 
-      {activeTab === 'gameai' ? (
-        <div className="mt-5">
-          <GameAiSettingsPanel onProviderChange={onProviderChange} />
-        </div>
-      ) : activeTab === 'controls' ? (
-        <div className="mt-5">
-          <ControlsRemapPanel variant="shell" />
+          <form onSubmit={handleUnlockSettings} className="space-y-3">
+            <div className="flex items-center justify-center">
+              <input
+                type="password"
+                inputMode="numeric"
+                pattern="\d{4}"
+                maxLength={4}
+                autoFocus
+                value={unlockPinInput}
+                onChange={(e) => {
+                  setUnlockPinError(null);
+                  setUnlockPinInput(e.target.value.replace(/\D/g, '').slice(0, 4));
+                }}
+                placeholder="4-digit PIN"
+                className="w-48 px-4 py-3 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-slate-900/55 border border-white/80 dark:border-white/25 text-lg font-mono font-black tracking-[0.45em] text-center text-slate-900 dark:text-white placeholder:tracking-normal placeholder:font-sans placeholder:text-xs outline-none focus:border-sky-500"
+              />
+            </div>
+
+            {unlockPinError && (
+              <div className="p-2.5 rounded-2xl backdrop-blur-xl bg-rose-500/20 border border-rose-400/45 text-rose-900 dark:text-rose-200 text-xs font-bold flex items-center justify-center gap-1.5">
+                <AlertCircle className="w-4 h-4 shrink-0" />
+                <span>{unlockPinError}</span>
+              </div>
+            )}
+
+            <div className="flex items-center justify-center gap-2.5 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  onClose();
+                }}
+                className="px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-white/40 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/20 text-xs font-bold text-slate-800 dark:text-white transition cursor-pointer"
+              >
+                Go Back
+              </button>
+              <button
+                type="submit"
+                disabled={unlockBusy || !isValidParentalPinFormat(unlockPinInput)}
+                className="px-5 py-2.5 rounded-2xl backdrop-blur-xl bg-sky-600/85 hover:bg-sky-500 disabled:opacity-50 border border-sky-300/50 text-white text-xs font-black flex items-center gap-1.5 transition cursor-pointer"
+              >
+                <KeyRound className="w-3.5 h-3.5" />
+                <span>{unlockBusy ? 'Checking...' : 'Unlock Settings'}</span>
+              </button>
+            </div>
+          </form>
         </div>
       ) : (
-        <div className="mt-5 space-y-5">
+        <>
+          {/* Segmented Tab Bar */}
+          <div className="flex items-center gap-1.5 p-1.5 rounded-2xl backdrop-blur-2xl bg-white/55 dark:bg-white/[0.08] border border-white/80 dark:border-white/20 shadow-md overflow-x-auto">
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                setActiveTab('general');
+              }}
+              className={`flex-1 py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                activeTab === 'general'
+                  ? 'bg-white dark:bg-white/20 text-slate-900 dark:text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
+              }`}
+            >
+              <SlidersHorizontal className="w-4 h-4 text-sky-600 dark:text-sky-300" />
+              <span>General &amp; More</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                setActiveTab('controls');
+              }}
+              className={`flex-1 py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                activeTab === 'controls'
+                  ? 'bg-indigo-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
+              }`}
+            >
+              <Gamepad2 className="w-4 h-4" />
+              <span>Controls &amp; Remap</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                setActiveTab('parental');
+              }}
+              className={`flex-1 py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                activeTab === 'parental'
+                  ? 'bg-sky-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
+              }`}
+            >
+              <Shield className="w-4 h-4" />
+              <span>CubioParental</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                setActiveTab('gameai');
+              }}
+              className={`flex-1 py-2.5 px-3 sm:px-4 rounded-xl text-xs sm:text-sm font-bold flex items-center justify-center gap-2 whitespace-nowrap transition cursor-pointer ${
+                activeTab === 'gameai'
+                  ? 'bg-violet-600 text-white shadow-sm'
+                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-900 dark:hover:text-white hover:bg-white/40 dark:hover:bg-white/10'
+              }`}
+            >
+              <Bot className="w-4 h-4" />
+              <span>Cubio.ai</span>
+            </button>
+          </div>
+
+          {activeTab === 'gameai' ? (
+            <div className="mt-5">
+              <GameAiSettingsPanel onProviderChange={onProviderChange} />
+            </div>
+          ) : activeTab === 'controls' ? (
+            <div className="mt-5">
+              <ControlsRemapPanel variant="shell" />
+            </div>
+          ) : activeTab === 'parental' ? (
+            <div className="mt-5">
+              <CubioParentalPanel
+                onPinConfigured={() => setSettingsPinUnlocked(true)}
+                onLockSettingsNow={() => setSettingsPinUnlocked(false)}
+              />
+            </div>
+          ) : (
+            <div className="mt-5 space-y-5">
+              {/* CubioParental Quick Card */}
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setActiveTab('parental');
+                }}
+                className="w-full p-5 rounded-3xl backdrop-blur-2xl bg-white/45 hover:bg-white/65 dark:bg-white/[0.08] dark:hover:bg-white/[0.14] border border-white/80 dark:border-white/20 shadow-lg flex items-center justify-between gap-3 text-left transition cursor-pointer group"
+              >
+                <div className="flex items-center gap-3.5 min-w-0">
+                  <div className="p-3 rounded-2xl backdrop-blur-xl bg-sky-500/20 border border-sky-400/40 text-sky-600 dark:text-sky-300 shrink-0">
+                    <Shield className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                      <span>CubioParental Service</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-lg text-[10px] font-black border ${
+                          parental.isActive
+                            ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-900 dark:text-emerald-200'
+                            : 'bg-white/40 dark:bg-white/10 border-white/70 dark:border-white/20 text-slate-700 dark:text-slate-300'
+                        }`}
+                      >
+                        {parental.isActive ? 'Active' : 'Setup'}
+                      </span>
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      {parental.isActive
+                        ? `Used today: ${formatDurationCompact(parental.usedSecondsToday)} | Limit: ${formatMinutesLabel(parental.config.dailyLimitMinutes)} | ${parental.isKidSafeMapsActive ? 'Kid-Safe Maps' : 'All Maps'}`
+                        : 'Set a 4-digit parent lock, daily screen-time limits, kid-safe maps, party locks, or link a Parent Cubio account'}
+                    </div>
+                  </div>
+                </div>
+                <ChevronRight className="w-5 h-5 text-slate-400 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-0.5 transition shrink-0" />
+              </button>
           {/* Make Local Account Public Card */}
           {(isLocalAcc || publicUpgradeSuccess) && (
             <form
@@ -1110,6 +1271,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             </div>
           </div>
         </div>
+      )}
+        </>
       )}
     </FullScreenGlassShell>
   );
