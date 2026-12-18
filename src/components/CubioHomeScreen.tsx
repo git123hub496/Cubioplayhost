@@ -2576,8 +2576,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               { label: 'cubioplay.vercel.app', href: 'https://cubioplay.vercel.app' },
               { label: 'levelcraft.ai.studio', href: 'https://levelcraft.ai.studio' },
               { label: 'cubioplay.com', href: 'https://cubioplay.com' },
-              { label: 'createagame.netlify.app', href: 'https://createagame.netlify.app/#' },
-              { label: 'createagame-alternate.vercel.app', href: 'https://createagame-alternate.vercel.app/#' },
+              { label: 'cubioplay.onrender.com', href: 'https://cubioplay.onrender.com/' },
+              { label: 'cubioplay.netlify.app', href: 'https://cubioplay.netlify.app/' },
             ].map((link) => (
               <a
                 key={link.href}

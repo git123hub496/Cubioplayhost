@@ -1243,29 +1243,35 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 <ExternalLink className="w-4 h-4 text-indigo-600 dark:text-sky-300 shrink-0 ml-2" />
               </a>
               <a
-                href="https://createagame.netlify.app/#"
+                href="https://cubioplay.onrender.com/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center justify-between p-3.5 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/70 dark:border-white/20 text-xs shadow-sm transition"
               >
                 <div className="min-w-0">
-                  <div className="font-bold text-slate-900 dark:text-white">Netlify Mirror</div>
+                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 shrink-0" />
+                    <span>CubioPlay Render</span>
+                  </div>
                   <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono truncate">
-                    https://createagame.netlify.app/#
+                    https://cubioplay.onrender.com/
                   </div>
                 </div>
                 <ExternalLink className="w-4 h-4 text-indigo-600 dark:text-sky-300 shrink-0 ml-2" />
               </a>
               <a
-                href="https://createagame-alternate.vercel.app/#"
+                href="https://cubioplay.netlify.app/"
                 target="_blank"
                 rel="noopener noreferrer"
                 className="flex items-center justify-between p-3.5 rounded-2xl backdrop-blur-xl bg-white/35 hover:bg-white/55 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/70 dark:border-white/20 text-xs shadow-sm transition"
               >
                 <div className="min-w-0">
-                  <div className="font-bold text-slate-900 dark:text-white">Vercel Mirror</div>
+                  <div className="font-bold text-slate-900 dark:text-white flex items-center gap-1.5">
+                    <Globe className="w-3.5 h-3.5 shrink-0" />
+                    <span>CubioPlay Netlify</span>
+                  </div>
                   <div className="text-[11px] text-slate-600 dark:text-slate-300 font-mono truncate">
-                    https://createagame-alternate.vercel.app/#
+                    https://cubioplay.netlify.app/
                   </div>
                 </div>
                 <ExternalLink className="w-4 h-4 text-indigo-600 dark:text-sky-300 shrink-0 ml-2" />
