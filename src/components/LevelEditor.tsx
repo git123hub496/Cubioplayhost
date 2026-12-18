@@ -725,8 +725,24 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   }, [map.id]);
 
   // Editor interaction states
+  const restoredViewport = useMemo(() => {
+    try {
+      const raw = sessionStorage.getItem(`cag_editor_viewport_v1_${map.id}`);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as {
+        pan?: { x?: number; y?: number };
+        zoom?: number;
+        selectedTool?: ElementType;
+      };
+      return parsed;
+    } catch {
+      return null;
+    }
+  }, [map.id]);
   const [selectedElemId, setSelectedElemId] = useState<string | null>(null);
-  const [selectedTool, setSelectedTool] = useState<ElementType>('grass');
+  const [selectedTool, setSelectedTool] = useState<ElementType>(() =>
+    restoredViewport?.selectedTool || 'grass'
+  );
   const [activeTab, setActiveTab] = useState<'palette' | 'properties' | 'settings'>('palette');
   const [soundEditorTracks, setSoundEditorTracks] = useState<SoundEditorTrack[]>([]);
   const [loadingSoundTracks, setLoadingSoundTracks] = useState(false);
@@ -761,10 +777,25 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
   const [gridSnap, setGridSnap] = useState(true);
   const gridSize = 16;
-  const [zoom, setZoom] = useState(() =>
-    typeof window !== 'undefined' && window.innerWidth < 768 ? 0.65 : 1
-  );
-  const [pan, setPan] = useState({ x: 60, y: 40 });
+  const [zoom, setZoom] = useState(() => {
+    if (
+      typeof restoredViewport?.zoom === 'number' &&
+      Number.isFinite(restoredViewport.zoom)
+    ) {
+      return Math.min(2.5, Math.max(0.4, restoredViewport.zoom));
+    }
+    return typeof window !== 'undefined' && window.innerWidth < 768 ? 0.65 : 1;
+  });
+  const [pan, setPan] = useState(() => {
+    if (
+      restoredViewport?.pan &&
+      typeof restoredViewport.pan.x === 'number' &&
+      typeof restoredViewport.pan.y === 'number'
+    ) {
+      return { x: restoredViewport.pan.x, y: restoredViewport.pan.y };
+    }
+    return { x: 60, y: 40 };
+  });
   const [isPanning, setIsPanning] = useState(false);
   const panStartRef = useRef({ x: 0, y: 0 });
 
@@ -3481,8 +3512,26 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       if (e.ctrlKey) heldPanKeysRef.current['Control'] = true;
       if (e.metaKey) heldPanKeysRef.current['Meta'] = true;
 
-      // Standard Keyboard Shortcuts (Undo, Redo, Copy, Cut, Paste, Duplicate, Save)
+      // Instant Practice Playtest (F5 or Ctrl+Enter / Cmd+Enter) & Verify (Shift+Enter)
+      if (key === 'F5' && !e.repeat) {
+        e.preventDefault();
+        launchPracticeRef.current?.();
+        return;
+      }
+
+      if (key === 'Enter' && e.shiftKey && !isMod && !e.repeat) {
+        e.preventDefault();
+        launchVerifyRef.current?.();
+        return;
+      }
+
+      // Standard Keyboard Shortcuts (Undo, Redo, Copy, Cut, Paste, Duplicate, Save, Playtest)
       if (isMod) {
+        if (key === 'Enter' && !e.repeat) {
+          e.preventDefault();
+          launchPracticeRef.current?.();
+          return;
+        }
         if (lowerKey === 'z' && !e.shiftKey) {
           e.preventDefault();
           undoRef.current();
@@ -3648,6 +3697,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   saveQuickRef.current = saveQuickAction;
   const updateSelectedRef = useRef(updateSelected);
   updateSelectedRef.current = updateSelected;
+  const launchPracticeRef = useRef<(() => void) | null>(null);
+  const launchVerifyRef = useRef<(() => void) | null>(null);
 
   // Gamepad / Controller Map Maker loop:
   // - Canvas Mode (!hasControllerFocus && no open overlay):
@@ -6229,9 +6280,23 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           <div className="h-4 w-px bg-white/15 shrink-0" />
 
           {/* Practice Play */}
-          <button
-            onClick={() => {
+          {(() => {
+            const persistViewport = () => {
+              try {
+                sessionStorage.setItem(
+                  `cag_editor_viewport_v1_${map.id}`,
+                  JSON.stringify({
+                    pan: panRef.current,
+                    zoom: zoomRef.current,
+                    selectedTool: selectedToolRef.current,
+                  })
+                );
+              } catch {}
+            };
+
+            const launchPractice = () => {
               sounds.playClick();
+              persistViewport();
               const prepared = prepareMapWithCollaborators(map);
               if (isSharedActive) {
                 saveCollabDraftToCloud(prepared, {
@@ -6243,69 +6308,87 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
               musicPlayer.stop();
               setMusicPreviewPlaying(false);
               onTestPlay(prepared, false);
-            }}
-            title="Quick Practice Test"
-            className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 text-neutral-100 text-xs font-bold border border-white/15 transition cursor-pointer"
-          >
-            <Eye className="w-3.5 h-3.5 text-sky-300" />
-            <span>Practice</span>
-          </button>
+            };
 
-          {/* Verify button ONLY shown when unverified (never Re-Verify Run) */}
-          {!map.verified && (
-            <button
-              onClick={() => {
-                if (isPlaceholderOrMissingTitle(map.title, 'map')) {
-                  sounds.playClick();
-                  setPublishNotice(null);
-                  setPendingActionAfterName('verify');
-                  setNameModalInput('');
-                  setNameModalError('');
-                  setShowNameModal(true);
-                  return;
-                }
-                const cleanTitle = map.title.trim();
-                const censorCheck = checkMapTitleCensor(cleanTitle);
-                if (!censorCheck.allowed) {
-                  sounds.playSpikeDeath();
-                  setPublishNotice('Please rename your map! That map name contains inappropriate language.');
-                  setActiveTab('settings');
-                  return;
-                }
-                const starCoinCount = map.elements.filter((e) => e.type === 'starcoin').length;
-                if (starCoinCount > 0 && starCoinCount !== 3) {
-                  sounds.playSpikeDeath();
-                  setPublishNotice(
-                    `Maps with Star Coins must have exactly 3 Star Coins (currently ${starCoinCount}/3).`
-                  );
-                  return;
-                }
-                const spawnTrapMsg = findSpawnTrapIssue(map.elements);
-                if (spawnTrapMsg) {
-                  sounds.playSpikeDeath();
-                  setPublishNotice(spawnTrapMsg);
-                  return;
-                }
+            const launchVerify = () => {
+              if (map.verified) {
+                launchPractice();
+                return;
+              }
+              if (isPlaceholderOrMissingTitle(map.title, 'map')) {
                 sounds.playClick();
-                const prepared = prepareMapWithCollaborators({ ...map, title: cleanTitle });
-                if (isSharedActive) {
-                  saveCollabDraftToCloud(prepared, {
-                    revision: localRevisionRef.current || 1,
-                    updatedById: myCreatorId,
-                    updatedByName: avatarRef.current.name || 'Creator',
-                  }).catch(() => {});
-                }
-                musicPlayer.stop();
-                setMusicPreviewPlaying(false);
-                onTestPlay(prepared, true);
-              }}
-              title="Beat the map once to verify for publishing"
-              className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/90 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer shadow"
-            >
-              <Play className="w-3 h-3 fill-current" />
-              <span>Verify</span>
-            </button>
-          )}
+                setPublishNotice(null);
+                setPendingActionAfterName('verify');
+                setNameModalInput('');
+                setNameModalError('');
+                setShowNameModal(true);
+                return;
+              }
+              const cleanTitle = map.title.trim();
+              const censorCheck = checkMapTitleCensor(cleanTitle);
+              if (!censorCheck.allowed) {
+                sounds.playSpikeDeath();
+                setPublishNotice('Please rename your map! That map name contains inappropriate language.');
+                setActiveTab('settings');
+                return;
+              }
+              const starCoinCount = map.elements.filter((e) => e.type === 'starcoin').length;
+              if (starCoinCount > 0 && starCoinCount !== 3) {
+                sounds.playSpikeDeath();
+                setPublishNotice(
+                  `Maps with Star Coins must have exactly 3 Star Coins (currently ${starCoinCount}/3).`
+                );
+                return;
+              }
+              const spawnTrapMsg = findSpawnTrapIssue(map.elements);
+              if (spawnTrapMsg) {
+                sounds.playSpikeDeath();
+                setPublishNotice(spawnTrapMsg);
+                return;
+              }
+              sounds.playClick();
+              persistViewport();
+              const prepared = prepareMapWithCollaborators({ ...map, title: cleanTitle });
+              if (isSharedActive) {
+                saveCollabDraftToCloud(prepared, {
+                  revision: localRevisionRef.current || 1,
+                  updatedById: myCreatorId,
+                  updatedByName: avatarRef.current.name || 'Creator',
+                }).catch(() => {});
+              }
+              musicPlayer.stop();
+              setMusicPreviewPlaying(false);
+              onTestPlay(prepared, true);
+            };
+
+            launchPracticeRef.current = launchPractice;
+            launchVerifyRef.current = launchVerify;
+
+            return (
+              <>
+                <button
+                  onClick={launchPractice}
+                  title="Quick Practice Test (F5 or Ctrl+Enter)"
+                  className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 text-neutral-100 text-xs font-bold border border-white/15 transition cursor-pointer"
+                >
+                  <Eye className="w-3.5 h-3.5 text-sky-300" />
+                  <span>Practice</span>
+                </button>
+
+                {/* Verify button ONLY shown when unverified (never Re-Verify Run) */}
+                {!map.verified && (
+                  <button
+                    onClick={launchVerify}
+                    title="Beat the map once to verify for publishing (Shift+Enter)"
+                    className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/90 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer shadow"
+                  >
+                    <Play className="w-3 h-3 fill-current" />
+                    <span>Verify</span>
+                  </button>
+                )}
+              </>
+            );
+          })()}
 
           {/* Publish to Cloud (queues offline until internet returns; blocked on local accounts) */}
           {(() => {

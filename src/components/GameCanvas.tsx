@@ -4739,6 +4739,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           return;
         }
 
+        if (code === 'KeyB' && !e.repeat && isEditorPlaytest && !showConsolePauseMenuRef.current) {
+          e.preventDefault();
+          sounds.playClick();
+          onExitRef.current();
+          return;
+        }
+
         if (showConsolePauseMenuRef.current) {
           return;
         }
@@ -17245,6 +17252,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           >
             <Flag className="w-3.5 h-3.5 text-rose-200" />
             <span>End Stitch</span>
+          </button>
+        )}
+
+        {/* Back to Editor (Instant Playtest Return) */}
+        {!compactSplitHud && (isEditorPlaytest || isVerificationMode) && (
+          <button
+            type="button"
+            onClick={() => {
+              sounds.playClick();
+              onExit();
+            }}
+            title="Return to Level Editor (Esc or B)"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-2xl backdrop-blur-2xl bg-white/15 hover:bg-white/25 text-white font-bold text-xs sm:text-sm border border-white/35 shadow-2xl transition cursor-pointer [text-shadow:0_1px_2px_rgba(0,0,0,0.4)]"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Editor</span>
           </button>
         )}
 

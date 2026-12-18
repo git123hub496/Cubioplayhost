@@ -3,6 +3,11 @@ import {
   Shield,
   Lock,
   Clock,
+  Moon,
+  History,
+  Trash2,
+  Gamepad2,
+  Ban,
   Users,
   MessageSquare,
   Blocks,
@@ -15,16 +20,26 @@ import {
   AlertCircle,
   UserPlus,
   Sparkles,
+  ChevronDown,
+  ChevronUp,
 } from 'lucide-react';
 import {
+  ParentalActivityLogEntry,
+  ParentalActivityLogType,
   ParentalControlConfig,
+  appendParentalLog,
+  clearParentalLogs,
+  clearRemoteChildParentalLogs,
   computeParentalLiveStatus,
+  formatBedtimeTimeLabel,
   formatDurationCompact,
   formatMinutesLabel,
+  getEndOfCurrentBedtimeWindowIso,
   hashParentalPin,
   isValidParentalPinFormat,
   linkChildFromParentDevice,
   linkParentAccountByUsername,
+  normalizeTimeHHMM,
   unlinkParentAccountOnCurrentDevice,
   updateCurrentDeviceParentalConfig,
   updateRemoteChildParentalConfig,
@@ -36,6 +51,78 @@ import { getMyProfile } from '../services/profileService';
 import { sounds } from '../services/sound';
 
 const LIMIT_PRESETS = [0, 15, 30, 45, 60, 90, 120];
+const BEDTIME_PRESETS: Array<{ label: string; start: string; end: string }> = [
+  { label: '8 PM - 7 AM', start: '20:00', end: '07:00' },
+  { label: '9 PM - 7 AM', start: '21:00', end: '07:00' },
+  { label: '10 PM - 7 AM', start: '22:00', end: '07:00' },
+  { label: '9 PM - 8 AM', start: '21:00', end: '08:00' },
+];
+
+function formatLogTimestamp(iso: string): string {
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' }) +
+    ' · ' +
+    d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+}
+
+function getLogMeta(type: ParentalActivityLogType): {
+  label: string;
+  badgeCls: string;
+  icon: React.FC<{ className?: string }>;
+} {
+  switch (type) {
+    case 'map_play':
+      return {
+        label: 'Played',
+        badgeCls: 'bg-sky-500/20 border-sky-400/45 text-sky-900 dark:text-sky-200',
+        icon: Gamepad2,
+      };
+    case 'map_clear':
+      return {
+        label: 'Cleared',
+        badgeCls: 'bg-emerald-500/20 border-emerald-400/45 text-emerald-900 dark:text-emerald-200',
+        icon: Check,
+      };
+    case 'blocked':
+      return {
+        label: 'Blocked',
+        badgeCls: 'bg-rose-500/20 border-rose-400/45 text-rose-900 dark:text-rose-200',
+        icon: Ban,
+      };
+    case 'limit_reached':
+      return {
+        label: 'Limit',
+        badgeCls: 'bg-amber-500/20 border-amber-400/45 text-amber-900 dark:text-amber-200',
+        icon: Clock,
+      };
+    case 'bedtime_locked':
+      return {
+        label: 'Bedtime',
+        badgeCls: 'bg-indigo-500/20 border-indigo-400/45 text-indigo-900 dark:text-indigo-200',
+        icon: Moon,
+      };
+    case 'pin_unlock':
+      return {
+        label: 'PIN',
+        badgeCls: 'bg-violet-500/20 border-violet-400/45 text-violet-900 dark:text-violet-200',
+        icon: KeyRound,
+      };
+    case 'parent_update':
+      return {
+        label: 'Parent',
+        badgeCls: 'bg-sky-500/20 border-sky-400/45 text-sky-900 dark:text-sky-200',
+        icon: Shield,
+      };
+    case 'settings_change':
+    default:
+      return {
+        label: 'Update',
+        badgeCls: 'bg-white/35 dark:bg-white/10 border-white/60 dark:border-white/20 text-slate-800 dark:text-slate-200',
+        icon: Shield,
+      };
+  }
+}
 
 interface CubioParentalPanelProps {
   onPinConfigured?: () => void;
@@ -104,6 +191,10 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
         pinHash,
         pinSalt,
       });
+      appendParentalLog(
+        'settings_change',
+        status.hasPin ? 'Updated 4-digit Parent PIN' : 'Enabled CubioParental Service'
+      );
       onPinConfigured?.();
       setSetupPin('');
       setSetupPinConfirm('');
@@ -123,9 +214,15 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
   const handleToggleEnabled = async () => {
     sounds.playClick();
     if (!status.hasPin) return;
+    const nextEnabled = !config.enabled;
     await updateCurrentDeviceParentalConfig({
-      enabled: !config.enabled,
+      enabled: nextEnabled,
     });
+    appendParentalLog(
+      'settings_change',
+      nextEnabled ? 'Enabled CubioParental Service' : 'Paused CubioParental Service',
+      { force: true }
+    );
   };
 
   const handleSetDailyLimit = async (minutes: number) => {
@@ -135,6 +232,10 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
     await updateCurrentDeviceParentalConfig({
       dailyLimitMinutes: clamped,
     });
+    appendParentalLog(
+      'settings_change',
+      clamped === 0 ? 'Set daily limit to Unlimited' : `Set daily limit to ${formatMinutesLabel(clamped)}`
+    );
   };
 
   const handleAddBonusMinutes = async (bonusMins: number) => {
@@ -143,6 +244,7 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
       ...prev,
       extraMinutesToday: Math.max(0, (prev.extraMinutesToday || 0) + bonusMins),
     }));
+    appendParentalLog('settings_change', `Added +${bonusMins}m bonus screen time today`);
   };
 
   const handleResetTodayTimer = async () => {
@@ -151,6 +253,7 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
       screenTimeSeconds: 0,
       extraMinutesToday: 0,
     });
+    appendParentalLog('settings_change', 'Reset daily screen-time counter');
   };
 
   const handleLinkParent = async (e: React.FormEvent) => {
@@ -203,6 +306,10 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
       ? Math.min(100, Math.round((status.usedSecondsToday / status.limitSecondsToday) * 100))
       : 0;
 
+  const hasBedtimeOverride =
+    Boolean(config.bedtimeOverrideUntil) &&
+    new Date(config.bedtimeOverrideUntil || 0).getTime() > Date.now();
+
   return (
     <div className="space-y-5">
       {/* Header Summary Card */}
@@ -226,7 +333,7 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
                 </span>
               </div>
               <p className="text-xs text-slate-700 dark:text-slate-300 mt-0.5">
-                Protect this account ({myProfile.name || 'Player'}) with a 4-digit parent code, live daily screen-time limits, kid-safe maps, and party locks.
+                Protect this account ({myProfile.name || 'Player'}) with a 4-digit parent code, live daily screen-time limits, bedtime hours, kid-safe maps, and activity logs.
               </p>
             </div>
           </div>
@@ -506,6 +613,167 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
         </div>
       </div>
 
+      {/* Bedtime Schedule Card */}
+      <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/75 dark:border-white/20 shadow-lg space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <div className="p-2.5 rounded-2xl backdrop-blur-xl bg-indigo-500/20 border border-indigo-400/45 text-indigo-700 dark:text-indigo-200 shrink-0">
+              <Moon className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                <span>Bedtime Schedule</span>
+                <span
+                  className={`px-2 py-0.5 rounded-lg text-[10px] font-black border ${
+                    config.bedtimeEnabled
+                      ? status.isBedtimeLocked
+                        ? 'bg-indigo-500/30 border-indigo-400/50 text-indigo-950 dark:text-indigo-100'
+                        : 'bg-emerald-500/20 border-emerald-400/45 text-emerald-900 dark:text-emerald-200'
+                      : 'bg-white/35 dark:bg-white/10 border-white/60 dark:border-white/20 text-slate-700 dark:text-slate-300'
+                  }`}
+                >
+                  {config.bedtimeEnabled
+                    ? status.isBedtimeLocked
+                      ? 'Quiet Hours Active'
+                      : `${formatBedtimeTimeLabel(config.bedtimeStart)} - ${formatBedtimeTimeLabel(config.bedtimeEnd)}`
+                    : 'Off'}
+                </span>
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300">
+                Automatically pauses Cubio during quiet sleeping hours until morning wake-up time.
+              </div>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              sounds.playClick();
+              const nextBedtime = !config.bedtimeEnabled;
+              void updateCurrentDeviceParentalConfig({
+                bedtimeEnabled: nextBedtime,
+                bedtimeOverrideUntil: null,
+              });
+              appendParentalLog(
+                'settings_change',
+                nextBedtime
+                  ? `Enabled bedtime (${formatBedtimeTimeLabel(config.bedtimeStart)} - ${formatBedtimeTimeLabel(config.bedtimeEnd)})`
+                  : 'Disabled bedtime schedule'
+              );
+            }}
+            className={`px-4 py-2 rounded-xl backdrop-blur-xl border text-xs font-black whitespace-nowrap shrink-0 transition cursor-pointer ${
+              config.bedtimeEnabled
+                ? 'bg-indigo-600/85 hover:bg-indigo-500 border-indigo-300/60 text-white'
+                : 'bg-white/45 hover:bg-white/70 dark:bg-white/10 dark:hover:bg-white/20 border-white/75 dark:border-white/20 text-slate-800 dark:text-white'
+            }`}
+          >
+            {config.bedtimeEnabled ? 'Bedtime On' : 'Bedtime Off'}
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <label className="p-3 rounded-2xl backdrop-blur-xl bg-white/30 dark:bg-white/[0.06] border border-white/65 dark:border-white/15 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                Bedtime Starts
+              </div>
+              <div className="text-xs font-bold text-slate-900 dark:text-white">
+                {formatBedtimeTimeLabel(config.bedtimeStart)}
+              </div>
+            </div>
+            <input
+              type="time"
+              value={config.bedtimeStart}
+              onChange={(e) => {
+                const start = normalizeTimeHHMM(e.target.value, config.bedtimeStart);
+                void updateCurrentDeviceParentalConfig({
+                  bedtimeStart: start,
+                  bedtimeOverrideUntil: null,
+                });
+                appendParentalLog(
+                  'settings_change',
+                  `Set bedtime start to ${formatBedtimeTimeLabel(start)}`
+                );
+              }}
+              className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-slate-900/55 border border-white/75 dark:border-white/20 text-xs font-bold text-slate-900 dark:text-white outline-none"
+            />
+          </label>
+
+          <label className="p-3 rounded-2xl backdrop-blur-xl bg-white/30 dark:bg-white/[0.06] border border-white/65 dark:border-white/15 flex items-center justify-between gap-3">
+            <div>
+              <div className="text-[11px] font-bold uppercase tracking-wider text-slate-600 dark:text-slate-300">
+                Wake-Up Time
+              </div>
+              <div className="text-xs font-bold text-slate-900 dark:text-white">
+                {formatBedtimeTimeLabel(config.bedtimeEnd)}
+              </div>
+            </div>
+            <input
+              type="time"
+              value={config.bedtimeEnd}
+              onChange={(e) => {
+                const end = normalizeTimeHHMM(e.target.value, config.bedtimeEnd);
+                void updateCurrentDeviceParentalConfig({
+                  bedtimeEnd: end,
+                  bedtimeOverrideUntil: null,
+                });
+                appendParentalLog(
+                  'settings_change',
+                  `Set bedtime wake-up to ${formatBedtimeTimeLabel(end)}`
+                );
+              }}
+              className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-slate-900/55 border border-white/75 dark:border-white/20 text-xs font-bold text-slate-900 dark:text-white outline-none"
+            />
+          </label>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-1.5">
+          {BEDTIME_PRESETS.map((preset) => {
+            const active =
+              config.bedtimeEnabled &&
+              config.bedtimeStart === preset.start &&
+              config.bedtimeEnd === preset.end;
+            return (
+              <button
+                key={preset.label}
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  void updateCurrentDeviceParentalConfig({
+                    bedtimeEnabled: true,
+                    bedtimeStart: preset.start,
+                    bedtimeEnd: preset.end,
+                    bedtimeOverrideUntil: null,
+                  });
+                  appendParentalLog('settings_change', `Applied bedtime preset ${preset.label}`);
+                }}
+                className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
+                  active
+                    ? 'bg-indigo-600/90 border-indigo-400 text-white shadow-sm'
+                    : 'backdrop-blur-xl bg-white/40 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/20 border-white/70 dark:border-white/20 text-slate-800 dark:text-white'
+                }`}
+              >
+                {preset.label}
+              </button>
+            );
+          })}
+
+          {hasBedtimeOverride && (
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                void updateCurrentDeviceParentalConfig({ bedtimeOverrideUntil: null });
+                appendParentalLog('settings_change', 'Ended temporary bedtime override');
+              }}
+              className="ml-auto px-3 py-1.5 rounded-xl backdrop-blur-xl bg-amber-500/25 hover:bg-amber-500/40 border border-amber-400/45 text-amber-950 dark:text-amber-100 text-xs font-black transition cursor-pointer"
+            >
+              Restore Bedtime Now
+            </button>
+          )}
+        </div>
+      </div>
+
       {/* Content & Social Restrictions */}
       <div className="rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/75 dark:border-white/20 shadow-lg overflow-hidden">
         <div className="px-5 py-3.5 border-b border-white/55 dark:border-white/15 bg-white/20 dark:bg-white/[0.03]">
@@ -542,6 +810,10 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
                   kidSafeMapsOnly: nextSafe,
                   allowAddonsAndPlugins: nextSafe ? false : config.allowAddonsAndPlugins,
                 });
+                appendParentalLog(
+                  'settings_change',
+                  nextSafe ? 'Turned Kid-Safe Maps Only On' : 'Turned Kid-Safe Maps Only Off'
+                );
               }}
               className={`px-4 py-2 rounded-xl backdrop-blur-xl border text-xs font-black whitespace-nowrap shrink-0 transition cursor-pointer ${
                 config.kidSafeMapsOnly
@@ -572,9 +844,14 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
               type="button"
               onClick={() => {
                 sounds.playClick();
+                const nextAllow = !config.allowParties;
                 void updateCurrentDeviceParentalConfig({
-                  allowParties: !config.allowParties,
+                  allowParties: nextAllow,
                 });
+                appendParentalLog(
+                  'settings_change',
+                  nextAllow ? 'Allowed Parties and Servers' : 'Blocked Parties and Servers'
+                );
               }}
               className={`px-4 py-2 rounded-xl backdrop-blur-xl border text-xs font-black whitespace-nowrap shrink-0 transition cursor-pointer ${
                 config.allowParties
@@ -605,9 +882,14 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
               type="button"
               onClick={() => {
                 sounds.playClick();
+                const nextChat = !config.allowChat;
                 void updateCurrentDeviceParentalConfig({
-                  allowChat: !config.allowChat,
+                  allowChat: nextChat,
                 });
+                appendParentalLog(
+                  'settings_change',
+                  nextChat ? 'Allowed Chat and Forums' : 'Blocked Chat and Forums'
+                );
               }}
               className={`px-4 py-2 rounded-xl backdrop-blur-xl border text-xs font-black whitespace-nowrap shrink-0 transition cursor-pointer ${
                 config.allowChat
@@ -641,9 +923,16 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
               disabled={config.kidSafeMapsOnly}
               onClick={() => {
                 sounds.playClick();
+                const nextAddons = !config.allowAddonsAndPlugins;
                 void updateCurrentDeviceParentalConfig({
-                  allowAddonsAndPlugins: !config.allowAddonsAndPlugins,
+                  allowAddonsAndPlugins: nextAddons,
                 });
+                appendParentalLog(
+                  'settings_change',
+                  nextAddons
+                    ? 'Allowed Add-ons, Plugins & Extensions'
+                    : 'Blocked Add-ons, Plugins & Extensions'
+                );
               }}
               className={`px-4 py-2 rounded-xl backdrop-blur-xl border text-xs font-black whitespace-nowrap shrink-0 transition cursor-pointer disabled:opacity-60 disabled:cursor-not-allowed ${
                 !config.kidSafeMapsOnly && config.allowAddonsAndPlugins
@@ -657,6 +946,41 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
         </div>
       </div>
 
+      {/* Activity & Safety Logs Card */}
+      <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/75 dark:border-white/20 shadow-lg space-y-3.5">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="p-2.5 rounded-2xl backdrop-blur-xl bg-sky-500/20 border border-sky-400/45 text-sky-700 dark:text-sky-200">
+              <History className="w-5 h-5" />
+            </div>
+            <div>
+              <div className="text-sm font-black text-slate-900 dark:text-white">
+                Activity &amp; Safety Logs
+              </div>
+              <div className="text-xs text-slate-600 dark:text-slate-300">
+                Recent played maps, blocked attempts, screen-time milestones, and parent unlocks ({config.logs.length}/25)
+              </div>
+            </div>
+          </div>
+
+          {config.logs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                void clearParentalLogs();
+              }}
+              className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/40 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/20 border border-white/65 dark:border-white/20 text-xs font-bold text-slate-800 dark:text-white flex items-center gap-1.5 transition cursor-pointer"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span>Clear Logs</span>
+            </button>
+          )}
+        </div>
+
+        <ParentalLogsList logs={config.logs} />
+      </div>
+
       {/* Link Parent Account (Kid Device -> Parent Account) */}
       <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/75 dark:border-white/20 shadow-lg space-y-3.5">
         <div className="flex items-center gap-3">
@@ -668,7 +992,7 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
               Link Parent Cubio Account
             </div>
             <div className="text-xs text-slate-600 dark:text-slate-300">
-              Let a parent sign into their own Cubio account on another device to see live screen time and update limits remotely.
+              Let a parent sign into their own Cubio account on another device to see live screen time, schedules, and logs remotely.
             </div>
           </div>
         </div>
@@ -735,7 +1059,7 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
               Parent Dashboard (Manage Linked Kids)
             </div>
             <div className="text-xs text-slate-600 dark:text-slate-300">
-              Monitor live screen time and adjust limits or safety toggles for linked child Cubio accounts.
+              Monitor live screen time, bedtime hours, safety toggles, and recent logs for linked child Cubio accounts.
             </div>
           </div>
         </div>
@@ -811,7 +1135,47 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
   );
 };
 
+const ParentalLogsList: React.FC<{ logs: ParentalActivityLogEntry[] }> = ({ logs }) => {
+  if (!logs || logs.length === 0) {
+    return (
+      <div className="p-4 rounded-2xl backdrop-blur-xl bg-white/25 dark:bg-white/[0.04] border border-white/55 dark:border-white/15 text-xs text-slate-600 dark:text-slate-300">
+        No activity logs recorded yet. Played maps, blocked actions, screen-time limits, and bedtime events will appear here.
+      </div>
+    );
+  }
+  return (
+    <div className="max-h-64 overflow-y-auto space-y-1.5 pr-1">
+      {logs.map((entry) => {
+        const meta = getLogMeta(entry.type);
+        const IconComp = meta.icon;
+        return (
+          <div
+            key={entry.id}
+            className="px-3 py-2 rounded-2xl backdrop-blur-xl bg-white/30 dark:bg-white/[0.05] border border-white/55 dark:border-white/15 flex items-center justify-between gap-2.5"
+          >
+            <div className="flex items-center gap-2 min-w-0">
+              <span
+                className={`px-2 py-0.5 rounded-lg border text-[10px] font-black inline-flex items-center gap-1 shrink-0 ${meta.badgeCls}`}
+              >
+                <IconComp className="w-3 h-3" />
+                <span>{meta.label}</span>
+              </span>
+              <span className="text-xs font-semibold text-slate-900 dark:text-white truncate">
+                {entry.summary}
+              </span>
+            </div>
+            <span className="text-[10px] font-mono text-slate-600 dark:text-slate-300 whitespace-nowrap shrink-0 tabular-nums">
+              {formatLogTimestamp(entry.createdAt)}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+};
+
 const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) => {
+  const [showLogs, setShowLogs] = useState(false);
   const childStatus = computeParentalLiveStatus(child);
   const pct =
     childStatus.limitSecondsToday > 0
@@ -829,14 +1193,18 @@ const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) 
             <span>{child.childUsername || child.childProfileId}</span>
             <span
               className={`px-2 py-0.5 rounded-lg text-[10px] font-black border ${
-                childStatus.isTimeLimitReached
+                childStatus.isBedtimeLocked
+                  ? 'bg-indigo-500/25 border-indigo-400/50 text-indigo-950 dark:text-indigo-200'
+                  : childStatus.isTimeLimitReached
                   ? 'bg-rose-500/25 border-rose-400/50 text-rose-900 dark:text-rose-200'
                   : childStatus.isActive
                   ? 'bg-emerald-500/25 border-emerald-400/50 text-emerald-900 dark:text-emerald-200'
                   : 'bg-white/35 border-white/60 text-slate-700 dark:text-slate-300'
               }`}
             >
-              {childStatus.isTimeLimitReached
+              {childStatus.isBedtimeLocked
+                ? 'Bedtime Locked'
+                : childStatus.isTimeLimitReached
                 ? 'Limit Reached'
                 : childStatus.isActive
                 ? 'Active'
@@ -853,6 +1221,11 @@ const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) 
               ? ` | Left: ${formatDurationCompact(childStatus.remainingSecondsToday)}`
               : ''}
           </div>
+          {child.bedtimeEnabled && (
+            <div className="text-[11px] font-semibold text-indigo-900 dark:text-indigo-200 mt-0.5">
+              Bedtime: {formatBedtimeTimeLabel(child.bedtimeStart)} - {formatBedtimeTimeLabel(child.bedtimeEnd)}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1.5">
@@ -860,9 +1233,13 @@ const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) 
             type="button"
             onClick={() => {
               sounds.playCoin();
-              void updateRemoteChildParentalConfig(child.childProfileId, {
-                extraMinutesToday: (child.extraMinutesToday || 0) + 15,
-              });
+              void updateRemoteChildParentalConfig(
+                child.childProfileId,
+                {
+                  extraMinutesToday: (child.extraMinutesToday || 0) + 15,
+                },
+                'Parent added +15m bonus screen time'
+              );
             }}
             className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-emerald-500/25 hover:bg-emerald-500/40 border border-emerald-400/45 text-emerald-950 dark:text-emerald-100 text-[11px] font-black transition cursor-pointer"
           >
@@ -872,10 +1249,14 @@ const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) 
             type="button"
             onClick={() => {
               sounds.playClick();
-              void updateRemoteChildParentalConfig(child.childProfileId, {
-                screenTimeSeconds: 0,
-                extraMinutesToday: 0,
-              });
+              void updateRemoteChildParentalConfig(
+                child.childProfileId,
+                {
+                  screenTimeSeconds: 0,
+                  extraMinutesToday: 0,
+                },
+                'Parent reset daily timer'
+              );
             }}
             className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/40 hover:bg-white/65 dark:bg-white/10 dark:hover:bg-white/20 border border-white/65 dark:border-white/20 text-slate-900 dark:text-white text-[11px] font-bold transition cursor-pointer"
           >
@@ -885,9 +1266,14 @@ const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) 
             type="button"
             onClick={() => {
               sounds.playClick();
-              void updateRemoteChildParentalConfig(child.childProfileId, {
-                enabled: !child.enabled,
-              });
+              const nextEnabled = !child.enabled;
+              void updateRemoteChildParentalConfig(
+                child.childProfileId,
+                {
+                  enabled: nextEnabled,
+                },
+                nextEnabled ? 'Parent enabled controls' : 'Parent paused controls'
+              );
             }}
             className={`px-2.5 py-1 rounded-xl backdrop-blur-xl border text-[11px] font-black transition cursor-pointer ${
               child.enabled
@@ -901,10 +1287,14 @@ const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) 
             type="button"
             onClick={() => {
               sounds.playClick();
-              void updateRemoteChildParentalConfig(child.childProfileId, {
-                parentProfileId: null,
-                parentUsername: null,
-              });
+              void updateRemoteChildParentalConfig(
+                child.childProfileId,
+                {
+                  parentProfileId: null,
+                  parentUsername: null,
+                },
+                'Parent unlinked account'
+              );
             }}
             className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/45 text-rose-900 dark:text-rose-200 text-[11px] font-bold transition cursor-pointer"
           >
@@ -931,9 +1321,11 @@ const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) 
             type="button"
             onClick={() => {
               sounds.playClick();
-              void updateRemoteChildParentalConfig(child.childProfileId, {
-                dailyLimitMinutes: mins,
-              });
+              void updateRemoteChildParentalConfig(
+                child.childProfileId,
+                { dailyLimitMinutes: mins },
+                mins === 0 ? 'Parent removed daily limit' : `Parent set daily limit to ${formatMinutesLabel(mins)}`
+              );
             }}
             className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
               child.dailyLimitMinutes === mins
@@ -950,10 +1342,14 @@ const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) 
           onClick={() => {
             sounds.playClick();
             const nextSafe = !child.kidSafeMapsOnly;
-            void updateRemoteChildParentalConfig(child.childProfileId, {
-              kidSafeMapsOnly: nextSafe,
-              allowAddonsAndPlugins: nextSafe ? false : child.allowAddonsAndPlugins,
-            });
+            void updateRemoteChildParentalConfig(
+              child.childProfileId,
+              {
+                kidSafeMapsOnly: nextSafe,
+                allowAddonsAndPlugins: nextSafe ? false : child.allowAddonsAndPlugins,
+              },
+              nextSafe ? 'Parent turned Kid-Safe Maps On' : 'Parent turned Kid-Safe Maps Off'
+            );
           }}
           className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
             child.kidSafeMapsOnly
@@ -968,9 +1364,12 @@ const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) 
           type="button"
           onClick={() => {
             sounds.playClick();
-            void updateRemoteChildParentalConfig(child.childProfileId, {
-              allowParties: !child.allowParties,
-            });
+            const nextParties = !child.allowParties;
+            void updateRemoteChildParentalConfig(
+              child.childProfileId,
+              { allowParties: nextParties },
+              nextParties ? 'Parent allowed Parties' : 'Parent disabled Parties'
+            );
           }}
           className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
             child.allowParties
@@ -985,9 +1384,12 @@ const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) 
           type="button"
           onClick={() => {
             sounds.playClick();
-            void updateRemoteChildParentalConfig(child.childProfileId, {
-              allowChat: !child.allowChat,
-            });
+            const nextChat = !child.allowChat;
+            void updateRemoteChildParentalConfig(
+              child.childProfileId,
+              { allowChat: nextChat },
+              nextChat ? 'Parent allowed Chat' : 'Parent disabled Chat'
+            );
           }}
           className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
             child.allowChat
@@ -997,6 +1399,82 @@ const LinkedChildCard: React.FC<{ child: ParentalControlConfig }> = ({ child }) 
         >
           Chat: {child.allowChat ? 'On' : 'Off'}
         </button>
+
+        <button
+          type="button"
+          onClick={() => {
+            sounds.playClick();
+            const nextBedtime = !child.bedtimeEnabled;
+            void updateRemoteChildParentalConfig(
+              child.childProfileId,
+              {
+                bedtimeEnabled: nextBedtime,
+                bedtimeOverrideUntil: null,
+              },
+              nextBedtime ? 'Parent turned Bedtime Schedule On' : 'Parent turned Bedtime Schedule Off'
+            );
+          }}
+          className={`px-2.5 py-1 rounded-xl text-[11px] font-bold border transition cursor-pointer ${
+            child.bedtimeEnabled
+              ? 'bg-indigo-600/85 border-indigo-400/60 text-white'
+              : 'backdrop-blur-xl bg-white/35 dark:bg-white/10 border-white/60 dark:border-white/20 text-slate-800 dark:text-white'
+          }`}
+        >
+          Bedtime: {child.bedtimeEnabled ? 'On' : 'Off'}
+        </button>
+
+        {childStatus.isBedtimeLocked && (
+          <button
+            type="button"
+            onClick={() => {
+              sounds.playCoin();
+              void updateRemoteChildParentalConfig(
+                child.childProfileId,
+                {
+                  bedtimeOverrideUntil: getEndOfCurrentBedtimeWindowIso(
+                    child.bedtimeStart,
+                    child.bedtimeEnd
+                  ),
+                },
+                'Parent allowed rest of tonight past bedtime'
+              );
+            }}
+            className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-indigo-500/35 hover:bg-indigo-500/50 border border-indigo-300/55 text-white text-[11px] font-black transition cursor-pointer"
+          >
+            Allow Tonight
+          </button>
+        )}
+      </div>
+
+      {/* Expandable Remote Logs for Parent */}
+      <div className="pt-1 border-t border-white/35 dark:border-white/10 space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              sounds.playClick();
+              setShowLogs((v) => !v);
+            }}
+            className="text-[11px] font-black text-slate-800 dark:text-slate-200 flex items-center gap-1.5 hover:underline cursor-pointer"
+          >
+            <History className="w-3.5 h-3.5" />
+            <span>Recent Activity Logs ({child.logs.length})</span>
+            {showLogs ? <ChevronUp className="w-3.5 h-3.5" /> : <ChevronDown className="w-3.5 h-3.5" />}
+          </button>
+          {showLogs && child.logs.length > 0 && (
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                void clearRemoteChildParentalLogs(child.childProfileId);
+              }}
+              className="text-[11px] font-bold text-rose-700 dark:text-rose-300 hover:underline cursor-pointer"
+            >
+              Clear Logs
+            </button>
+          )}
+        </div>
+        {showLogs && <ParentalLogsList logs={child.logs} />}
       </div>
     </div>
   );

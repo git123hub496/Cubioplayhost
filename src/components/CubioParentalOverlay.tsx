@@ -1,9 +1,13 @@
 import React, { useState } from 'react';
-import { Clock, Lock, Shield, KeyRound, AlertCircle, X, Plus } from 'lucide-react';
+import { Clock, Lock, Moon, Shield, KeyRound, AlertCircle, X, Plus } from 'lucide-react';
 import {
   ParentalLiveStatus,
+  appendParentalLog,
+  formatBedtimeTimeLabel,
   formatDurationCompact,
   formatMinutesLabel,
+  getEndOfCurrentBedtimeWindowIso,
+  getTemporaryBedtimeOverrideIso,
   isValidParentalPinFormat,
   updateCurrentDeviceParentalConfig,
   verifyParentalPin,
@@ -46,6 +50,12 @@ export const CubioParentalOverlay: React.FC<CubioParentalOverlayProps> = ({
     }
     setPinInput('');
     setPinVerifiedUnlock(true);
+    appendParentalLog(
+      'pin_unlock',
+      status.isBedtimeLocked && !status.isTimeLimitReached
+        ? 'Parent PIN verified to manage Bedtime override'
+        : 'Parent PIN verified on time-limit screen'
+    );
   };
 
   const handleGrantMinutes = async (mins: number) => {
@@ -54,6 +64,7 @@ export const CubioParentalOverlay: React.FC<CubioParentalOverlayProps> = ({
       ...prev,
       extraMinutesToday: (prev.extraMinutesToday || 0) + mins,
     }));
+    appendParentalLog('pin_unlock', `Granted +${mins} bonus minutes today`);
     setPinVerifiedUnlock(false);
   };
 
@@ -63,16 +74,51 @@ export const CubioParentalOverlay: React.FC<CubioParentalOverlayProps> = ({
       dailyLimitMinutes: 0,
       extraMinutesToday: 0,
     });
+    appendParentalLog('settings_change', 'Removed daily screen-time limit');
+    setPinVerifiedUnlock(false);
+  };
+
+  const handleGrantBedtimeMinutes = async (mins: number) => {
+    sounds.playCoin();
+    const untilIso = getTemporaryBedtimeOverrideIso(mins);
+    await updateCurrentDeviceParentalConfig({
+      bedtimeOverrideUntil: untilIso,
+    });
+    appendParentalLog('pin_unlock', `Overrode bedtime for +${mins} minutes`);
+    setPinVerifiedUnlock(false);
+  };
+
+  const handleAllowRestOfTonight = async () => {
+    sounds.playCoin();
+    const untilIso = getEndOfCurrentBedtimeWindowIso(
+      status.config.bedtimeStart,
+      status.config.bedtimeEnd
+    );
+    await updateCurrentDeviceParentalConfig({
+      bedtimeOverrideUntil: untilIso,
+    });
+    appendParentalLog('pin_unlock', 'Allowed play for rest of current bedtime window');
+    setPinVerifiedUnlock(false);
+  };
+
+  const handleTurnOffBedtime = async () => {
+    sounds.playClick();
+    await updateCurrentDeviceParentalConfig({
+      bedtimeEnabled: false,
+      bedtimeOverrideUntil: null,
+    });
+    appendParentalLog('settings_change', 'Disabled bedtime schedule');
     setPinVerifiedUnlock(false);
   };
 
   const showLowWarning =
-    status.limitSecondsToday > 0 && status.remainingSecondsToday <= 180 && !status.isTimeLimitReached;
+    status.limitSecondsToday > 0 && status.remainingSecondsToday <= 180 && !status.isLocked;
+  const showingBedtimeLock = status.isBedtimeLocked && !status.isTimeLimitReached;
 
   return (
     <>
       {/* Live Screen-Time Indicator (blurred transparent glass) */}
-      {status.isActive && !hideLiveBadge && !status.isTimeLimitReached && (
+      {status.isActive && !hideLiveBadge && !status.isLocked && (
         <div className="fixed bottom-3 left-3 z-[85] pointer-events-none select-none">
           <div
             className={`px-3.5 py-2 rounded-2xl backdrop-blur-2xl border shadow-lg flex items-center gap-2 text-xs font-black tabular-nums ${
@@ -92,7 +138,7 @@ export const CubioParentalOverlay: React.FC<CubioParentalOverlayProps> = ({
       )}
 
       {/* Parental Restriction Notice Toast */}
-      {notice && !status.isTimeLimitReached && (
+      {notice && !status.isLocked && (
         <div
           role="alert"
           className="fixed top-4 left-1/2 -translate-x-1/2 z-[115] max-w-md w-[calc(100vw-2rem)]"
@@ -114,26 +160,42 @@ export const CubioParentalOverlay: React.FC<CubioParentalOverlayProps> = ({
         </div>
       )}
 
-      {/* Fullscreen Screen-Time Limit Reached Lock Overlay */}
-      {status.isTimeLimitReached && (
+      {/* Fullscreen Screen-Time or Bedtime Lock Overlay (blurred transparent glass) */}
+      {status.isLocked && (
         <div className="fixed inset-0 z-[110] flex items-center justify-center p-4 backdrop-blur-3xl bg-slate-950/60">
-          <div className="w-full max-w-md rounded-3xl backdrop-blur-3xl bg-white/25 dark:bg-slate-900/60 border border-white/40 dark:border-white/25 shadow-2xl p-6 space-y-5 text-white text-center">
-            <div className="w-14 h-14 mx-auto rounded-2xl backdrop-blur-xl bg-rose-500/30 border border-rose-300/50 text-rose-100 flex items-center justify-center">
-              <Lock className="w-7 h-7" />
+          <div className="w-full max-w-md rounded-3xl backdrop-blur-3xl bg-white/20 dark:bg-slate-900/55 border border-white/40 dark:border-white/25 shadow-2xl p-6 space-y-5 text-white text-center">
+            <div
+              className={`w-14 h-14 mx-auto rounded-2xl backdrop-blur-xl border flex items-center justify-center ${
+                showingBedtimeLock
+                  ? 'bg-indigo-500/30 border-indigo-300/50 text-indigo-100'
+                  : 'bg-rose-500/30 border-rose-300/50 text-rose-100'
+              }`}
+            >
+              {showingBedtimeLock ? <Moon className="w-7 h-7" /> : <Lock className="w-7 h-7" />}
             </div>
 
             <div className="space-y-1.5">
-              <h2 className="text-xl font-black tracking-tight">Screen Time Limit Reached</h2>
-              <p className="text-xs text-white/80 leading-relaxed">
-                CubioParental Service paused play after {formatDurationCompact(status.usedSecondsToday)} today (Daily limit: {formatMinutesLabel(status.config.dailyLimitMinutes)}
-                {status.config.extraMinutesToday > 0
-                  ? ` + ${status.config.extraMinutesToday}m bonus`
-                  : ''}
-                ).
-              </p>
+              <h2 className="text-xl font-black tracking-tight">
+                {showingBedtimeLock ? 'Bedtime Schedule Active' : 'Screen Time Limit Reached'}
+              </h2>
+              {showingBedtimeLock ? (
+                <p className="text-xs text-white/80 leading-relaxed">
+                  CubioParental Service quiet hours run from{' '}
+                  {formatBedtimeTimeLabel(status.config.bedtimeStart)} to{' '}
+                  {formatBedtimeTimeLabel(status.config.bedtimeEnd)}.
+                </p>
+              ) : (
+                <p className="text-xs text-white/80 leading-relaxed">
+                  CubioParental Service paused play after {formatDurationCompact(status.usedSecondsToday)} today (Daily limit: {formatMinutesLabel(status.config.dailyLimitMinutes)}
+                  {status.config.extraMinutesToday > 0
+                    ? ` + ${status.config.extraMinutesToday}m bonus`
+                    : ''}
+                  ).
+                </p>
+              )}
               {status.config.parentUsername && (
                 <p className="text-[11px] text-sky-200 font-semibold">
-                  Parent ({status.config.parentUsername}) can also add time remotely from their Cubio account.
+                  Parent ({status.config.parentUsername}) can also manage limits remotely from their Cubio account.
                 </p>
               )}
             </div>
@@ -172,6 +234,15 @@ export const CubioParentalOverlay: React.FC<CubioParentalOverlayProps> = ({
                       <span>{busy ? 'Checking...' : 'Parent Unlock'}</span>
                     </button>
                   </>
+                ) : showingBedtimeLock ? (
+                  <button
+                    type="button"
+                    onClick={() => void handleGrantBedtimeMinutes(15)}
+                    className="w-full py-2.5 px-4 rounded-2xl backdrop-blur-xl bg-indigo-500/75 hover:bg-indigo-500 border border-indigo-300/50 text-white text-xs font-black flex items-center justify-center gap-1.5 transition cursor-pointer"
+                  >
+                    <Plus className="w-4 h-4" />
+                    <span>Override Bedtime (+15 Minutes)</span>
+                  </button>
                 ) : (
                   <button
                     type="button"
@@ -183,6 +254,35 @@ export const CubioParentalOverlay: React.FC<CubioParentalOverlayProps> = ({
                   </button>
                 )}
               </form>
+            ) : showingBedtimeLock ? (
+              <div className="space-y-2.5">
+                <div className="text-xs font-bold text-indigo-200">
+                  Parent verified. Choose how to override Bedtime:
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => void handleGrantBedtimeMinutes(15)}
+                    className="py-2.5 px-3 rounded-2xl backdrop-blur-xl bg-indigo-500/75 hover:bg-indigo-500 border border-indigo-300/50 text-white text-xs font-black transition cursor-pointer"
+                  >
+                    +15 Minutes
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleAllowRestOfTonight()}
+                    className="py-2.5 px-3 rounded-2xl backdrop-blur-xl bg-sky-500/75 hover:bg-sky-500 border border-sky-300/50 text-white text-xs font-black transition cursor-pointer"
+                  >
+                    Allow Tonight
+                  </button>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => void handleTurnOffBedtime()}
+                  className="w-full py-2.5 px-3 rounded-2xl backdrop-blur-xl bg-white/15 hover:bg-white/25 border border-white/30 text-white text-xs font-bold transition cursor-pointer"
+                >
+                  Turn Off Bedtime Schedule
+                </button>
+              </div>
             ) : (
               <div className="space-y-2.5">
                 <div className="text-xs font-bold text-emerald-200">

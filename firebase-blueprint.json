@@ -1126,6 +1126,11 @@
         "allowParties": { "type": "boolean" },
         "allowChat": { "type": "boolean" },
         "allowAddonsAndPlugins": { "type": "boolean" },
+        "bedtimeEnabled": { "type": "boolean" },
+        "bedtimeStart": { "type": "string", "maxLength": 8 },
+        "bedtimeEnd": { "type": "string", "maxLength": 8 },
+        "bedtimeOverrideUntil": { "type": "string", "maxLength": 40 },
+        "logsJson": { "type": "string", "maxLength": 8000 },
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["childProfileId", "enabled", "dailyLimitMinutes", "screenTimeDateKey", "screenTimeSeconds"]

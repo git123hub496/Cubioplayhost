@@ -19,6 +19,26 @@ import { mapNeedsExtension } from './extensionService';
 
 export const PARENTAL_STORAGE_KEY_PREFIX = 'cag_parental_control_v1_';
 export const PARENTAL_UPDATED_EVENT = 'cag_parental_control_updated';
+export const MAX_PARENTAL_LOGS = 25;
+const MAX_LOGS_JSON_LENGTH = 7600;
+const LOG_DEDUP_WINDOW_MS = 12000;
+
+export type ParentalActivityLogType =
+  | 'map_play'
+  | 'map_clear'
+  | 'blocked'
+  | 'limit_reached'
+  | 'bedtime_locked'
+  | 'pin_unlock'
+  | 'settings_change'
+  | 'parent_update';
+
+export interface ParentalActivityLogEntry {
+  id: string;
+  type: ParentalActivityLogType;
+  summary: string;
+  createdAt: string;
+}
 
 export interface ParentalControlConfig {
   childProfileId: string;
@@ -36,6 +56,11 @@ export interface ParentalControlConfig {
   allowParties: boolean;
   allowChat: boolean;
   allowAddonsAndPlugins: boolean;
+  bedtimeEnabled: boolean;
+  bedtimeStart: string; // HH:MM 24h local time
+  bedtimeEnd: string; // HH:MM 24h local time
+  bedtimeOverrideUntil: string | null; // ISO timestamp when temporary override expires
+  logs: ParentalActivityLogEntry[];
   updatedAt: string;
 }
 
@@ -47,6 +72,9 @@ export interface ParentalLiveStatus {
   limitSecondsToday: number; // 0 = unlimited
   remainingSecondsToday: number; // Infinity when unlimited
   isTimeLimitReached: boolean;
+  isBedtimeActiveNow: boolean;
+  isBedtimeLocked: boolean;
+  isLocked: boolean;
   isPartiesBlocked: boolean;
   isChatBlocked: boolean;
   isAddonsPluginsBlocked: boolean;
@@ -153,11 +181,94 @@ const UNSAFE_KID_KEYWORDS = [
   'nsfw',
 ];
 
+const VALID_LOG_TYPES = new Set<ParentalActivityLogType>([
+  'map_play',
+  'map_clear',
+  'blocked',
+  'limit_reached',
+  'bedtime_locked',
+  'pin_unlock',
+  'settings_change',
+  'parent_update',
+]);
+
 export function getTodayDateKey(date = new Date()): string {
   const y = date.getFullYear();
   const m = String(date.getMonth() + 1).padStart(2, '0');
   const d = String(date.getDate()).padStart(2, '0');
   return `${y}-${m}-${d}`;
+}
+
+export function normalizeTimeHHMM(value: string | undefined | null, fallback = '21:00'): string {
+  const match = String(value || '').trim().match(/^(\d{1,2}):(\d{2})$/);
+  if (!match) return fallback;
+  const h = Number(match[1]);
+  const m = Number(match[2]);
+  if (!Number.isInteger(h) || !Number.isInteger(m) || h < 0 || h > 23 || m < 0 || m > 59) {
+    return fallback;
+  }
+  return `${String(h).padStart(2, '0')}:${String(m).padStart(2, '0')}`;
+}
+
+export function parseTimeToMinutes(hhmm: string): number {
+  const normalized = normalizeTimeHHMM(hhmm, '00:00');
+  const [h, m] = normalized.split(':').map(Number);
+  return h * 60 + m;
+}
+
+export function formatBedtimeTimeLabel(hhmm: string): string {
+  const normalized = normalizeTimeHHMM(hhmm, '21:00');
+  const [h, m] = normalized.split(':').map(Number);
+  const period = h >= 12 ? 'PM' : 'AM';
+  const hour12 = h % 12 === 0 ? 12 : h % 12;
+  return `${hour12}:${String(m).padStart(2, '0')} ${period}`;
+}
+
+/**
+ * Checks if `now` falls within [startHHMM, endHHMM).
+ * Supports both overnight schedules (e.g. 21:00 -> 07:00) and same-day quiet windows (e.g. 13:00 -> 15:00).
+ */
+export function isNowInBedtimeWindow(
+  startHHMM: string,
+  endHHMM: string,
+  now: Date = new Date()
+): boolean {
+  const startMins = parseTimeToMinutes(startHHMM);
+  const endMins = parseTimeToMinutes(endHHMM);
+  if (startMins === endMins) return false;
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+  if (startMins < endMins) {
+    return nowMins >= startMins && nowMins < endMins;
+  }
+  return nowMins >= startMins || nowMins < endMins;
+}
+
+export function getTemporaryBedtimeOverrideIso(minutes: number, now: Date = new Date()): string {
+  const ms = Math.max(1, Math.floor(minutes)) * 60 * 1000;
+  return new Date(now.getTime() + ms).toISOString();
+}
+
+export function getEndOfCurrentBedtimeWindowIso(
+  startHHMM: string,
+  endHHMM: string,
+  now: Date = new Date()
+): string {
+  const endNormalized = normalizeTimeHHMM(endHHMM, '07:00');
+  const [endH, endM] = endNormalized.split(':').map(Number);
+  const startMins = parseTimeToMinutes(startHHMM);
+  const endMins = endH * 60 + endM;
+  const nowMins = now.getHours() * 60 + now.getMinutes();
+
+  const target = new Date(now.getTime());
+  target.setHours(endH, endM, 0, 0);
+
+  if (startMins > endMins && nowMins >= startMins) {
+    // Overnight bedtime started tonight; end time is tomorrow morning
+    target.setDate(target.getDate() + 1);
+  } else if (target.getTime() <= now.getTime()) {
+    target.setDate(target.getDate() + 1);
+  }
+  return target.toISOString();
 }
 
 export function formatDurationCompact(totalSeconds: number): string {
@@ -246,6 +357,71 @@ export async function verifyParentalPin(
   return pinHash === config.pinHash;
 }
 
+function sanitizeLogEntries(rawLogs: unknown): ParentalActivityLogEntry[] {
+  let arr: unknown[] = [];
+  if (Array.isArray(rawLogs)) {
+    arr = rawLogs;
+  } else if (typeof rawLogs === 'string' && rawLogs.trim()) {
+    try {
+      const parsed = JSON.parse(rawLogs);
+      if (Array.isArray(parsed)) arr = parsed;
+    } catch {}
+  }
+  const cleaned: ParentalActivityLogEntry[] = [];
+  for (const item of arr) {
+    if (!item || typeof item !== 'object') continue;
+    const obj = item as Record<string, unknown>;
+    const rawType = String(obj.type || 'settings_change') as ParentalActivityLogType;
+    const type: ParentalActivityLogType = VALID_LOG_TYPES.has(rawType) ? rawType : 'settings_change';
+    const summary = String(obj.summary || '').trim().slice(0, 140);
+    if (!summary) continue;
+    const createdAt = String(obj.createdAt || new Date().toISOString()).slice(0, 40);
+    const id = String(obj.id || `${createdAt}_${cleaned.length}`).slice(0, 48);
+    cleaned.push({ id, type, summary, createdAt });
+    if (cleaned.length >= MAX_PARENTAL_LOGS) break;
+  }
+  return cleaned;
+}
+
+function serializeLogsBounded(logs: ParentalActivityLogEntry[]): string {
+  const capped = logs.slice(0, MAX_PARENTAL_LOGS);
+  while (capped.length > 0) {
+    const json = JSON.stringify(capped);
+    if (json.length <= MAX_LOGS_JSON_LENGTH) return json;
+    capped.pop();
+  }
+  return '[]';
+}
+
+export function buildParentalLogEntry(
+  type: ParentalActivityLogType,
+  summary: string,
+  now: Date = new Date()
+): ParentalActivityLogEntry {
+  return {
+    id: `plog_${now.getTime().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+    type,
+    summary: summary.trim().slice(0, 140),
+    createdAt: now.toISOString(),
+  };
+}
+
+export function appendLogToList(
+  existing: ParentalActivityLogEntry[],
+  entry: ParentalActivityLogEntry
+): ParentalActivityLogEntry[] {
+  if (!entry.summary) return existing.slice(0, MAX_PARENTAL_LOGS);
+  const newest = existing[0];
+  if (newest && newest.type === entry.type && newest.summary === entry.summary) {
+    const prevMs = new Date(newest.createdAt).getTime();
+    const curMs = new Date(entry.createdAt).getTime();
+    if (Number.isFinite(prevMs) && Number.isFinite(curMs) && curMs - prevMs < LOG_DEDUP_WINDOW_MS) {
+      return existing.slice(0, MAX_PARENTAL_LOGS);
+    }
+  }
+  return [entry, ...existing].slice(0, MAX_PARENTAL_LOGS);
+}
+
 export function createDefaultParentalConfig(
   childProfileId?: string,
   childUsername?: string
@@ -267,6 +443,11 @@ export function createDefaultParentalConfig(
     allowParties: false,
     allowChat: false,
     allowAddonsAndPlugins: false,
+    bedtimeEnabled: false,
+    bedtimeStart: '21:00',
+    bedtimeEnd: '07:00',
+    bedtimeOverrideUntil: null,
+    logs: [],
     updatedAt: new Date(0).toISOString(),
   };
 }
@@ -288,12 +469,16 @@ export function normalizeParentalForToday(config: ParentalControlConfig): Parent
   };
 }
 
+type RawParentalInput = Partial<ParentalControlConfig> & { logsJson?: string };
+
 function sanitizeParentalRecord(
-  raw: Partial<ParentalControlConfig> | null | undefined,
+  raw: RawParentalInput | null | undefined,
   fallbackProfileId?: string,
   fallbackUsername?: string
 ): ParentalControlConfig {
   const base = createDefaultParentalConfig(fallbackProfileId, fallbackUsername);
+  const logsSource = raw?.logs !== undefined ? raw.logs : raw?.logsJson;
+  const rawOverride = raw?.bedtimeOverrideUntil ? String(raw.bedtimeOverrideUntil).trim() : '';
   const merged: ParentalControlConfig = {
     ...base,
     ...(raw && typeof raw === 'object' ? raw : {}),
@@ -313,6 +498,11 @@ function sanitizeParentalRecord(
     allowChat: raw?.allowChat !== undefined ? Boolean(raw.allowChat) : false,
     allowAddonsAndPlugins:
       raw?.allowAddonsAndPlugins !== undefined ? Boolean(raw.allowAddonsAndPlugins) : false,
+    bedtimeEnabled: Boolean(raw?.bedtimeEnabled),
+    bedtimeStart: normalizeTimeHHMM(raw?.bedtimeStart, '21:00'),
+    bedtimeEnd: normalizeTimeHHMM(raw?.bedtimeEnd, '07:00'),
+    bedtimeOverrideUntil: rawOverride || null,
+    logs: sanitizeLogEntries(logsSource),
     updatedAt: String(raw?.updatedAt || base.updatedAt),
   };
   return normalizeParentalForToday(merged);
@@ -324,7 +514,7 @@ export function getLocalParentalConfig(profileId?: string): ParentalControlConfi
   try {
     const raw = localStorage.getItem(getStorageKey(targetId));
     if (raw) {
-      const parsed = JSON.parse(raw) as Partial<ParentalControlConfig>;
+      const parsed = JSON.parse(raw) as RawParentalInput;
       return sanitizeParentalRecord(parsed, targetId, profile.name);
     }
   } catch {}
@@ -345,7 +535,7 @@ export function saveLocalParentalConfig(
   return normalized;
 }
 
-function buildFirestorePayload(config: ParentalControlConfig): Record<string, any> {
+function buildFirestorePayload(config: ParentalControlConfig): Record<string, unknown> {
   return {
     childProfileId: config.childProfileId,
     childUsername: config.childUsername,
@@ -362,6 +552,11 @@ function buildFirestorePayload(config: ParentalControlConfig): Record<string, an
     allowParties: Boolean(config.allowParties),
     allowChat: Boolean(config.allowChat),
     allowAddonsAndPlugins: Boolean(config.allowAddonsAndPlugins),
+    bedtimeEnabled: Boolean(config.bedtimeEnabled),
+    bedtimeStart: normalizeTimeHHMM(config.bedtimeStart, '21:00'),
+    bedtimeEnd: normalizeTimeHHMM(config.bedtimeEnd, '07:00'),
+    bedtimeOverrideUntil: config.bedtimeOverrideUntil || '',
+    logsJson: serializeLogsBounded(config.logs || []),
     updatedAt: config.updatedAt || new Date().toISOString(),
   };
 }
@@ -409,6 +604,42 @@ export async function updateCurrentDeviceParentalConfig(
   return next;
 }
 
+export function appendParentalLog(
+  type: ParentalActivityLogType,
+  summary: string,
+  options?: { syncCloud?: boolean; force?: boolean }
+): ParentalControlConfig {
+  const current = getLocalParentalConfig();
+  if (!current.enabled && !options?.force && type !== 'settings_change' && type !== 'parent_update') {
+    return current;
+  }
+  const entry = buildParentalLogEntry(type, summary);
+  const nextLogs = appendLogToList(current.logs || [], entry);
+  if (nextLogs.length === current.logs.length && nextLogs[0]?.id === current.logs[0]?.id) {
+    return current;
+  }
+  const next: ParentalControlConfig = {
+    ...current,
+    logs: nextLogs,
+    updatedAt: new Date().toISOString(),
+  };
+  saveLocalParentalConfig(next, true);
+  if (options?.syncCloud !== false) {
+    void syncParentalConfigToCloud(next).catch(() => {});
+  }
+  return next;
+}
+
+export async function clearParentalLogs(): Promise<ParentalControlConfig> {
+  return updateCurrentDeviceParentalConfig({ logs: [] });
+}
+
+export async function clearRemoteChildParentalLogs(
+  childProfileId: string
+): Promise<ParentalControlConfig | null> {
+  return updateRemoteChildParentalConfig(childProfileId, { logs: [] });
+}
+
 export async function fetchParentalConfigFromCloud(
   childProfileId: string
 ): Promise<ParentalControlConfig | null> {
@@ -417,14 +648,17 @@ export async function fetchParentalConfigFromCloud(
   try {
     const snap = await getDoc(doc(db, 'parental_controls', childProfileId));
     if (!snap.exists()) return null;
-    return sanitizeParentalRecord(snap.data() as Partial<ParentalControlConfig>, childProfileId);
+    return sanitizeParentalRecord(snap.data() as RawParentalInput, childProfileId);
   } catch (err) {
     handleFirestoreError(err, OperationType.GET, path);
     return null;
   }
 }
 
-export function computeParentalLiveStatus(config: ParentalControlConfig): ParentalLiveStatus {
+export function computeParentalLiveStatus(
+  config: ParentalControlConfig,
+  now: Date = new Date()
+): ParentalLiveStatus {
   const normalized = normalizeParentalForToday(config);
   const isActive = Boolean(normalized.enabled);
   const hasPin = Boolean(normalized.pinHash && normalized.pinSalt);
@@ -439,6 +673,16 @@ export function computeParentalLiveStatus(config: ParentalControlConfig): Parent
   const isTimeLimitReached =
     isActive && limitSecondsToday > 0 && remainingSecondsToday <= 0;
 
+  const isBedtimeActiveNow =
+    isActive &&
+    Boolean(normalized.bedtimeEnabled) &&
+    isNowInBedtimeWindow(normalized.bedtimeStart, normalized.bedtimeEnd, now);
+  const overrideMs = normalized.bedtimeOverrideUntil
+    ? new Date(normalized.bedtimeOverrideUntil).getTime()
+    : 0;
+  const hasActiveBedtimeOverride = Number.isFinite(overrideMs) && overrideMs > now.getTime();
+  const isBedtimeLocked = isBedtimeActiveNow && !hasActiveBedtimeOverride;
+
   return {
     config: normalized,
     isActive,
@@ -447,6 +691,9 @@ export function computeParentalLiveStatus(config: ParentalControlConfig): Parent
     limitSecondsToday,
     remainingSecondsToday,
     isTimeLimitReached,
+    isBedtimeActiveNow,
+    isBedtimeLocked,
+    isLocked: isTimeLimitReached || isBedtimeLocked,
     isPartiesBlocked: isActive && !normalized.allowParties,
     isChatBlocked: isActive && !normalized.allowChat,
     isAddonsPluginsBlocked:
@@ -595,19 +842,29 @@ export async function linkParentAccountByUsername(parentUsername: string): Promi
     };
   }
 
-  await updateCurrentDeviceParentalConfig({
+  await updateCurrentDeviceParentalConfig((prev) => ({
+    ...prev,
     parentProfileId: found.profileId,
     parentUsername: found.username,
-  });
+    logs: appendLogToList(
+      prev.logs || [],
+      buildParentalLogEntry('settings_change', `Linked Parent account (${found.username})`)
+    ),
+  }));
 
   return { success: true, account: found };
 }
 
 export async function unlinkParentAccountOnCurrentDevice(): Promise<void> {
-  await updateCurrentDeviceParentalConfig({
+  await updateCurrentDeviceParentalConfig((prev) => ({
+    ...prev,
     parentProfileId: null,
     parentUsername: null,
-  });
+    logs: appendLogToList(
+      prev.logs || [],
+      buildParentalLogEntry('settings_change', 'Unlinked Parent account')
+    ),
+  }));
 }
 
 /**
@@ -655,6 +912,10 @@ export async function linkChildFromParentDevice(
         childUsername: child.username,
         parentProfileId: parentProfile.id,
         parentUsername: parentProfile.name,
+        logs: appendLogToList(
+          existing.logs || [],
+          buildParentalLogEntry('parent_update', `Parent ${parentProfile.name} linked this account`)
+        ),
         updatedAt: nowIso,
       },
       child.profileId,
@@ -678,6 +939,12 @@ export async function linkChildFromParentDevice(
       allowParties: false,
       allowChat: false,
       allowAddonsAndPlugins: false,
+      logs: [
+        buildParentalLogEntry(
+          'parent_update',
+          `Parent ${parentProfile.name} enabled CubioParental Service`
+        ),
+      ],
       updatedAt: nowIso,
     },
     child.profileId,
@@ -689,14 +956,21 @@ export async function linkChildFromParentDevice(
 
 export async function updateRemoteChildParentalConfig(
   childProfileId: string,
-  patch: Partial<ParentalControlConfig>
+  patch: Partial<ParentalControlConfig>,
+  logSummary?: string
 ): Promise<ParentalControlConfig | null> {
   const existing = await fetchParentalConfigFromCloud(childProfileId);
   if (!existing) return null;
+  const nextLogs = logSummary
+    ? appendLogToList(existing.logs || [], buildParentalLogEntry('parent_update', logSummary))
+    : patch.logs !== undefined
+    ? patch.logs
+    : existing.logs || [];
   const next = sanitizeParentalRecord(
     {
       ...existing,
       ...patch,
+      logs: nextLogs,
       childProfileId,
       updatedAt: new Date().toISOString(),
     },
@@ -716,6 +990,7 @@ export function useParentalControl(): ParentalLiveStatus {
   const [config, setConfig] = useState<ParentalControlConfig>(() =>
     getLocalParentalConfig(getMyProfile().id || 'local_player')
   );
+  const [, setClockTick] = useState<number>(0);
 
   useEffect(() => {
     const refreshIdentity = () => {
@@ -744,6 +1019,15 @@ export function useParentalControl(): ParentalLiveStatus {
     };
   }, []);
 
+  // Re-evaluate bedtime schedule every 15 seconds while active
+  useEffect(() => {
+    if (!config.enabled || !config.bedtimeEnabled) return;
+    const id = window.setInterval(() => {
+      setClockTick((t) => (t + 1) % 10000);
+    }, 15000);
+    return () => window.clearInterval(id);
+  }, [config.enabled, config.bedtimeEnabled]);
+
   useEffect(() => {
     if (!profileId || profileId === 'local_player') return;
     const ref = doc(db, 'parental_controls', profileId);
@@ -752,15 +1036,13 @@ export function useParentalControl(): ParentalLiveStatus {
       (snap) => {
         if (!snap.exists()) return;
         const remote = sanitizeParentalRecord(
-          snap.data() as Partial<ParentalControlConfig>,
+          snap.data() as RawParentalInput,
           profileId
         );
         const local = getLocalParentalConfig(profileId);
         const remoteTs = new Date(remote.updatedAt || 0).getTime() || 0;
         const localTs = new Date(local.updatedAt || 0).getTime() || 0;
 
-        // If remote was updated more recently (e.g. by Parent device) or remote holds an initial config,
-        // apply remote controls while preserving higher local screen-time if on the same day.
         if (remoteTs >= localTs || (!local.enabled && remote.enabled)) {
           const sameDay = remote.screenTimeDateKey === local.screenTimeDateKey;
           const mergedSeconds =
@@ -824,7 +1106,7 @@ export function useLinkedChildrenParental(): {
       q,
       (snap) => {
         const list = snap.docs
-          .map((d) => sanitizeParentalRecord(d.data() as Partial<ParentalControlConfig>, d.id))
+          .map((d) => sanitizeParentalRecord(d.data() as RawParentalInput, d.id))
           .sort((a, b) => a.childUsername.localeCompare(b.childUsername));
         setChildren(list);
         setLoading(false);
@@ -842,17 +1124,18 @@ export function useLinkedChildrenParental(): {
 
 /**
  * Foreground active screen-time ticker. Increments used screenTimeSeconds every 1s while visible
- * and syncs to Firestore periodically (every 15s) or on page hide so linked Parent accounts see live usage.
+ * and unlocked, logs limit/bedtime lock events once per day/transition, and syncs to Firestore every 15s.
  */
 export function useParentalScreenTimeTicker(): void {
   useEffect(() => {
     let unsyncedSeconds = 0;
+    let lastBedtimeLoggedMinute = '';
 
     const flushToCloud = () => {
       const cfg = getLocalParentalConfig();
       if (!cfg.enabled) return;
       unsyncedSeconds = 0;
-      void syncParentalConfigToCloud(cfg);
+      void syncParentalConfigToCloud(cfg).catch(() => {});
     };
 
     const interval = window.setInterval(() => {
@@ -861,23 +1144,59 @@ export function useParentalScreenTimeTicker(): void {
       }
       const current = getLocalParentalConfig();
       if (!current.enabled) return;
-      const status = computeParentalLiveStatus(current);
+      const now = new Date();
+      const status = computeParentalLiveStatus(current, now);
+
+      if (status.isBedtimeLocked) {
+        const dayHourKey = `${getTodayDateKey(now)}_${current.bedtimeStart}`;
+        if (lastBedtimeLoggedMinute !== dayHourKey) {
+          lastBedtimeLoggedMinute = dayHourKey;
+          const alreadyLoggedToday = (status.config.logs || []).some(
+            (l) =>
+              l.type === 'bedtime_locked' &&
+              l.createdAt.slice(0, 10) === getTodayDateKey(now)
+          );
+          if (!alreadyLoggedToday) {
+            appendParentalLog(
+              'bedtime_locked',
+              `Bedtime quiet hours active (${formatBedtimeTimeLabel(current.bedtimeStart)} - ${formatBedtimeTimeLabel(current.bedtimeEnd)})`
+            );
+          }
+        }
+        return;
+      }
+
       if (status.isTimeLimitReached) {
         return;
       }
 
-      const next: ParentalControlConfig = {
+      const nextSeconds = status.usedSecondsToday + 1;
+      let nextLogs = status.config.logs || [];
+      const candidate: ParentalControlConfig = {
         ...status.config,
-        screenTimeSeconds: status.usedSecondsToday + 1,
-        updatedAt: new Date().toISOString(),
+        screenTimeSeconds: nextSeconds,
+        logs: nextLogs,
+        updatedAt: now.toISOString(),
       };
-      saveLocalParentalConfig(next, true);
+      const updatedStatus = computeParentalLiveStatus(candidate, now);
+      if (updatedStatus.isTimeLimitReached) {
+        nextLogs = appendLogToList(
+          nextLogs,
+          buildParentalLogEntry(
+            'limit_reached',
+            `Reached daily screen-time limit (${formatDurationCompact(nextSeconds)})`,
+            now
+          )
+        );
+        candidate.logs = nextLogs;
+      }
+
+      saveLocalParentalConfig(candidate, true);
       unsyncedSeconds += 1;
 
-      const updatedStatus = computeParentalLiveStatus(next);
       if (unsyncedSeconds >= 15 || updatedStatus.isTimeLimitReached) {
         unsyncedSeconds = 0;
-        void syncParentalConfigToCloud(next);
+        void syncParentalConfigToCloud(candidate).catch(() => {});
       }
     }, 1000);
 

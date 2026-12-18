@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useRef } from 'react';
+import React, { useState, useEffect, useCallback, useRef, lazy, Suspense } from 'react';
 import {
   GameMap,
   GameWorld,
@@ -9,21 +9,13 @@ import {
 import { LevelEditor } from './components/LevelEditor';
 import { GameCanvas } from './components/GameCanvas';
 import { ExploreView } from './components/ExploreView';
-import { AddonView } from './components/AddonView';
-import { PluginsView } from './components/PluginsView';
-import { WorldEditor } from './components/WorldEditor';
-import { WorldPlayView } from './components/WorldPlayView';
-import { LeaderboardsView } from './components/LeaderboardsView';
-import { CubioView } from './components/CubioView';
-import { PetsView } from './components/PetsView';
-import { ShacksView } from './components/ShacksView';
 import { VictoryModal } from './components/VictoryModal';
 import { AddonRequirementModal } from './components/AddonRequirementModal';
 import { ExtensionRequirementModal } from './components/ExtensionRequirementModal';
-import { ExtensionsView } from './components/ExtensionsView';
 import { CubioParentalOverlay } from './components/CubioParentalOverlay';
 import { mapNeedsExtension } from './services/extensionService';
 import {
+  appendParentalLog,
   computeParentalLiveStatus,
   getLocalParentalConfig,
   isMapKidSafe,
@@ -32,32 +24,105 @@ import {
 } from './services/parentalService';
 import { AuthModal } from './components/AuthModal';
 import { TutorialModal } from './components/TutorialModal';
-import { WifiPartyModal } from './components/WifiPartyModal';
-import { RoomPhoneControllerView } from './components/RoomPhoneControllerView';
 import { ConsoleSidebar } from './components/ConsoleSidebar';
 import { ConsoleKeyboardOverlay } from './components/ConsoleKeyboardOverlay';
 import { PartyPickerModal } from './components/PartyPickerModal';
-import { SplitScreenView } from './components/SplitScreenView';
 import { CubioHomeScreen } from './components/CubioHomeScreen';
-import { CubiomasEventView } from './components/CubiomasEventView';
-import { SurvivalView } from './components/SurvivalView';
-import { SoundEditorView } from './components/SoundEditorView';
-import { ChatView } from './components/ChatView';
-import { FetcherView } from './components/FetcherView';
-import { MonitorView } from './components/MonitorView';
-import { PageViewsView } from './components/PageViewsPanel';
-import { FeedbackView } from './components/FeedbackView';
-import { ForumsView } from './components/ForumsView';
-import { CubioServersView } from './components/CubioServersView';
 import {
   startCubioServersClient,
   updateCubioServerPresence,
 } from './services/cubioServersService';
-import { MashupsView, MashupResultsModal, useMashupState } from './components/MashupsView';
-import { findNewOpponent, isMashupActive, leaveMashup, requestRematch } from './services/mashupService';
-import { EmbedPortalView } from './components/EmbedView';
-import { PetMarketView } from './components/PetMarketView';
+import {
+  MashupState,
+  findNewOpponent,
+  getMashupState,
+  isMashupActive,
+  leaveMashup,
+  requestRematch,
+  subscribeMashup,
+} from './services/mashupService';
 import { WhatsNewModal } from './components/WhatsNewModal';
+
+const AddonView = lazy(() =>
+  import('./components/AddonView').then((m) => ({ default: m.AddonView }))
+);
+const PluginsView = lazy(() =>
+  import('./components/PluginsView').then((m) => ({ default: m.PluginsView }))
+);
+const ExtensionsView = lazy(() =>
+  import('./components/ExtensionsView').then((m) => ({ default: m.ExtensionsView }))
+);
+const WorldEditor = lazy(() =>
+  import('./components/WorldEditor').then((m) => ({ default: m.WorldEditor }))
+);
+const WorldPlayView = lazy(() =>
+  import('./components/WorldPlayView').then((m) => ({ default: m.WorldPlayView }))
+);
+const LeaderboardsView = lazy(() =>
+  import('./components/LeaderboardsView').then((m) => ({ default: m.LeaderboardsView }))
+);
+const CubioView = lazy(() =>
+  import('./components/CubioView').then((m) => ({ default: m.CubioView }))
+);
+const PetsView = lazy(() =>
+  import('./components/PetsView').then((m) => ({ default: m.PetsView }))
+);
+const PetMarketView = lazy(() =>
+  import('./components/PetMarketView').then((m) => ({ default: m.PetMarketView }))
+);
+const ShacksView = lazy(() =>
+  import('./components/ShacksView').then((m) => ({ default: m.ShacksView }))
+);
+const WifiPartyModal = lazy(() =>
+  import('./components/WifiPartyModal').then((m) => ({ default: m.WifiPartyModal }))
+);
+const RoomPhoneControllerView = lazy(() =>
+  import('./components/RoomPhoneControllerView').then((m) => ({
+    default: m.RoomPhoneControllerView,
+  }))
+);
+const SplitScreenView = lazy(() =>
+  import('./components/SplitScreenView').then((m) => ({ default: m.SplitScreenView }))
+);
+const CubiomasEventView = lazy(() =>
+  import('./components/CubiomasEventView').then((m) => ({ default: m.CubiomasEventView }))
+);
+const SurvivalView = lazy(() =>
+  import('./components/SurvivalView').then((m) => ({ default: m.SurvivalView }))
+);
+const SoundEditorView = lazy(() =>
+  import('./components/SoundEditorView').then((m) => ({ default: m.SoundEditorView }))
+);
+const ChatView = lazy(() =>
+  import('./components/ChatView').then((m) => ({ default: m.ChatView }))
+);
+const FetcherView = lazy(() =>
+  import('./components/FetcherView').then((m) => ({ default: m.FetcherView }))
+);
+const MonitorView = lazy(() =>
+  import('./components/MonitorView').then((m) => ({ default: m.MonitorView }))
+);
+const PageViewsView = lazy(() =>
+  import('./components/PageViewsPanel').then((m) => ({ default: m.PageViewsView }))
+);
+const FeedbackView = lazy(() =>
+  import('./components/FeedbackView').then((m) => ({ default: m.FeedbackView }))
+);
+const ForumsView = lazy(() =>
+  import('./components/ForumsView').then((m) => ({ default: m.ForumsView }))
+);
+const CubioServersView = lazy(() =>
+  import('./components/CubioServersView').then((m) => ({ default: m.CubioServersView }))
+);
+const MashupsView = lazy(() =>
+  import('./components/MashupsView').then((m) => ({ default: m.MashupsView }))
+);
+const MashupResultsModal = lazy(() =>
+  import('./components/MashupsView').then((m) => ({ default: m.MashupResultsModal }))
+);
+const EmbedPortalView = lazy(() =>
+  import('./components/EmbedView').then((m) => ({ default: m.EmbedPortalView }))
+);
 import {
   UpdateCatalogItem,
   acknowledgeCubioUpdates,
@@ -123,8 +188,12 @@ import {
   ZUBIO_DEFAULT_AVATAR,
   ensureOfficialZubioAccount,
 } from './services/cubioService';
-import { ZubioWorldView } from './components/ZubioWorldView';
-import { PassportView } from './components/PassportView';
+const ZubioWorldView = lazy(() =>
+  import('./components/ZubioWorldView').then((m) => ({ default: m.ZubioWorldView }))
+);
+const PassportView = lazy(() =>
+  import('./components/PassportView').then((m) => ({ default: m.PassportView }))
+);
 import { recordPassportMapPlay, recordPassportMapClear } from './services/passportService';
 import { CampaignCutsceneModal, CampaignCutsceneMode } from './components/CampaignCutsceneModal';
 import {
@@ -338,7 +407,8 @@ export default function App() {
   const [gameRunId, setGameRunId] = useState(0);
 
   // Victory modal state
-  const mashup = useMashupState();
+  const [mashup, setMashup] = useState<MashupState>(() => getMashupState());
+  useEffect(() => subscribeMashup(setMashup), []);
   const [victoryData, setVictoryData] = useState<{
     show: boolean;
     clearTimeMs: number;
@@ -596,10 +666,12 @@ export default function App() {
           view === 'split-screen' ||
           view === 'mashups')
       ) {
+        appendParentalLog('blocked', `Blocked opening ${view} (Parties disabled)`);
         showParentalNotice('Parties, Servers, and Multiplayer Rooms are disabled by CubioParental Service.');
         return;
       }
       if (liveParental.isChatBlocked && (view === 'chat' || view === 'forums')) {
+        appendParentalLog('blocked', `Blocked opening ${view} (Chat disabled)`);
         showParentalNotice('Chat and Forums are disabled by CubioParental Service.');
         return;
       }
@@ -611,6 +683,7 @@ export default function App() {
           view === 'plugin-studio' ||
           view === 'extensions')
       ) {
+        appendParentalLog('blocked', `Blocked opening ${view} (Add-ons & Plugins disabled)`);
         showParentalNotice('Add-ons, Plugins, and Extensions are disabled by CubioParental Service.');
         return;
       }
@@ -744,6 +817,7 @@ export default function App() {
     incrementMapPlays(map.id);
     recordFeedMapPlayed(map);
     void recordPassportMapPlay(map);
+    appendParentalLog('map_play', `Played "${map.title || 'Untitled Map'}"`);
   }, []);
 
   // Launch Endless Mode with 3, 2, 1 blurred glass countdown & offline math stitching
@@ -845,6 +919,10 @@ export default function App() {
       if (liveParental.isKidSafeMapsActive) {
         const safety = isMapKidSafe(map);
         if (!safety.safe) {
+          appendParentalLog(
+            'blocked',
+            `Blocked map "${map.title || 'Untitled Map'}": ${safety.reason || 'Kid-Safe filter'}`
+          );
           showParentalNotice(
             `Blocked by CubioParental Service: ${safety.reason || 'Kid-Safe Maps Only is enabled.'}`
           );
@@ -892,6 +970,10 @@ export default function App() {
       if (liveParental.isKidSafeMapsActive) {
         const safety = isMapKidSafe(stageMap);
         if (!safety.safe) {
+          appendParentalLog(
+            'blocked',
+            `Blocked world stage "${stageMap.title || 'Untitled'}": ${safety.reason || 'Kid-Safe filter'}`
+          );
           showParentalNotice(
             `Blocked by CubioParental Service: ${safety.reason || 'Kid-Safe Maps Only is enabled.'}`
           );
@@ -2001,6 +2083,7 @@ export default function App() {
         incrementMapClears(targetMap.id);
         void recordPassportMapClear(targetMap, clearTimeMs);
         incrementProfileStat('mapsCleared');
+        appendParentalLog('map_clear', `Cleared "${targetMap.title || 'Untitled Map'}"`);
         const pwLevel = getPaperWhiteLevelNumber(targetMap.id);
         if (pwLevel !== null) {
           markPaperWhiteLevelCleared(pwLevel, clearTimeMs);
@@ -2154,6 +2237,15 @@ export default function App() {
         className={`flex-1 min-w-0 h-full relative ${
           isScrollableView ? 'overflow-y-auto' : 'overflow-hidden'
         }`}
+      >
+      <Suspense
+        fallback={
+          <div className="w-full h-full flex items-center justify-center p-6">
+            <div className="px-6 py-4 rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-slate-900/50 border border-white/60 dark:border-white/20 shadow-xl text-xs font-black tracking-wide text-slate-900 dark:text-white">
+              Loading view...
+            </div>
+          </div>
+        }
       >
       {/* 1. Cubio Home Screen (/ or /home or /retro) */}
       {(currentView === 'title' || currentView === 'retro') && (
@@ -2858,6 +2950,7 @@ export default function App() {
           starCoinsCollected={victoryData.starCoinsCollected}
           starCoinsTotal={victoryData.starCoinsTotal}
           isVerificationMode={isVerificationMode}
+          isEditorPlaytest={isEditorPlaytest}
           checkingWorldRecord={victoryData.checkingWorldRecord}
           worldRecordResult={victoryData.worldRecordResult}
           petsEquippedBlockedWr={Boolean(victoryData.petsEquippedBlockedWr)}
@@ -3030,7 +3123,11 @@ export default function App() {
           }
           onBackToMenu={() => {
             setVictoryData(null);
-            if (activeParty) {
+            if (isEditorPlaytest) {
+              setIsEditorPlaytest(false);
+              const editId = editorMap?.id || activeMap.id;
+              navigateTo('editor', editId ? getMapEditPath(editId) : '/edit');
+            } else if (activeParty) {
               if (activeParty.hostId === getPartyPlayerId()) {
                 returnPartyToLobby(activeParty.id);
               }
@@ -3050,6 +3147,8 @@ export default function App() {
           }}
           onContinueToPublish={() => {
             setVictoryData(null);
+            setIsVerificationMode(false);
+            setIsEditorPlaytest(false);
             const editId = editorMap?.id || activeMap.id;
             navigateTo('editor', editId ? getMapEditPath(editId) : '/edit');
           }}
@@ -3527,6 +3626,7 @@ export default function App() {
         onDismissNotice={() => setParentalNotice(null)}
         hideLiveBadge={currentView === 'embed'}
       />
+      </Suspense>
       </div>
     </div>
   );

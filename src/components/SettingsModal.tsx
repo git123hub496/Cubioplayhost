@@ -8,6 +8,7 @@ import { TransferMapsModal } from './TransferMapsModal';
 import { AiProviderId } from '../services/gameAiService';
 import { CubioParentalPanel } from './CubioParentalPanel';
 import {
+  appendParentalLog,
   formatDurationCompact,
   formatMinutesLabel,
   isValidParentalPinFormat,
@@ -214,6 +215,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     }
     setUnlockPinInput('');
     setSettingsPinUnlocked(true);
+    appendParentalLog('pin_unlock', 'Unlocked Settings with Parent PIN');
   };
 
   const isSettingsLocked = parental.isActive && parental.hasPin && !settingsPinUnlocked;

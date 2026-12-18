@@ -56,9 +56,13 @@ import {
   Globe,
   Puzzle,
   Server,
+  Eye,
   EyeOff,
   Shield,
   Lock,
+  ChevronLeft,
+  ChevronRight,
+  RotateCcw,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
 import {
@@ -93,6 +97,14 @@ import {
   isMapKidSafe,
   useParentalControl,
 } from '../services/parentalService';
+import {
+  applyHomeShortcutPreferences,
+  moveHomeShortcutInOrder,
+  resetHomeShortcutsPreferences,
+  saveHomeShortcutsPreferences,
+  toggleHomeShortcutVisibility,
+  useHomeShortcutsPreferences,
+} from '../services/homeShortcutsService';
 import {
   CUBIO_DEFAULT_AVATAR,
   CUBIO_DESCRIPTION,
@@ -286,6 +298,10 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'gameai' | 'parental'>('general');
   const parental = useParentalControl();
+  const shortcutPrefs = useHomeShortcutsPreferences();
+  const [customizingShortcuts, setCustomizingShortcuts] = useState(false);
+  const [draggingShortcutId, setDraggingShortcutId] = useState<string | null>(null);
+  const [dragOverShortcutId, setDragOverShortcutId] = useState<string | null>(null);
   const [showCustomizer, setShowCustomizer] = useState(false);
   const [showProfileModal, setShowProfileModal] = useState(false);
   const [showAuthModal, setShowAuthModal] = useState(false);
@@ -1229,6 +1245,27 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     },
   ];
 
+  const {
+    orderedItems: orderedAppGridItems,
+    visibleItems: visibleAppGridItems,
+    hiddenItems: hiddenAppGridItems,
+  } = applyHomeShortcutPreferences(appGridItems, shortcutPrefs);
+  const currentOrderedShortcutIds = orderedAppGridItems.map((it) => it.id);
+
+  const commitShortcutOrder = (nextOrderIds: string[]) => {
+    saveHomeShortcutsPreferences({
+      order: nextOrderIds,
+      hiddenIds: shortcutPrefs.hiddenIds,
+    });
+  };
+
+  const commitToggleShortcutHidden = (id: string) => {
+    saveHomeShortcutsPreferences({
+      order: currentOrderedShortcutIds,
+      hiddenIds: toggleHomeShortcutVisibility(shortcutPrefs.hiddenIds, id),
+    });
+  };
+
   const trimmedHomeSearch = homeSearchQuery.trim().toLowerCase();
   const homeSearchResults = useMemo(() => {
     if (!trimmedHomeSearch) {
@@ -2045,26 +2082,170 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         </section>
 
         <section className="space-y-3">
-          <div className="flex items-center justify-between px-1">
-            <h2 className="text-xs font-bold uppercase tracking-wider opacity-65">
-              Apps &amp; Tools
-            </h2>
-            <button
-              type="button"
-              onClick={() => {
-                sounds.playClick();
-                myMapsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
-              }}
-              className="text-xs font-semibold opacity-70 hover:opacity-100 underline-offset-2 hover:underline cursor-pointer"
-            >
-              Jump to Your Maps ({userMaps.length})
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 px-1">
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="text-xs font-bold uppercase tracking-wider opacity-65">
+                Apps &amp; Tools
+              </h2>
+              {customizingShortcuts && (
+                <span className="text-[11px] font-semibold opacity-75">
+                  Drag tiles or use arrows to reorder
+                </span>
+              )}
+            </div>
+            <div className="flex flex-wrap items-center gap-2">
+              {customizingShortcuts && (shortcutPrefs.order.length > 0 || shortcutPrefs.hiddenIds.length > 0) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    resetHomeShortcutsPreferences();
+                  }}
+                  className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/30 hover:bg-white/50 dark:bg-white/10 dark:hover:bg-white/20 border border-white/55 dark:border-white/20 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                >
+                  <RotateCcw className="w-3 h-3" />
+                  <span>Reset Default</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  setCustomizingShortcuts((prev) => !prev);
+                  setDraggingShortcutId(null);
+                  setDragOverShortcutId(null);
+                }}
+                className={`px-2.5 py-1 rounded-xl backdrop-blur-xl border text-[11px] font-bold flex items-center gap-1 transition cursor-pointer ${
+                  customizingShortcuts
+                    ? `${primaryActionBtn}`
+                    : 'bg-white/30 hover:bg-white/50 dark:bg-white/10 dark:hover:bg-white/20 border-white/55 dark:border-white/20'
+                }`}
+              >
+                {customizingShortcuts ? <Check className="w-3 h-3" /> : <Sliders className="w-3 h-3" />}
+                <span>{customizingShortcuts ? 'Done Customizing' : 'Customize Shortcuts'}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  sounds.playClick();
+                  myMapsSectionRef.current?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+                }}
+                className="text-xs font-semibold opacity-70 hover:opacity-100 underline-offset-2 hover:underline cursor-pointer"
+              >
+                Jump to Your Maps ({userMaps.length})
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-8 xl:grid-cols-9 gap-1.5">
-            {appGridItems.map((item) => {
+            {visibleAppGridItems.map((item, idx) => {
               const IconComp = item.icon;
               const badgeCount = 'badgeCount' in item ? (item.badgeCount || 0) : 0;
+              const canHide = item.id !== 'settings';
+              if (customizingShortcuts) {
+                const isDragging = draggingShortcutId === item.id;
+                const isDropTarget = dragOverShortcutId === item.id && draggingShortcutId !== item.id;
+                return (
+                  <div
+                    key={item.id}
+                    draggable
+                    onDragStart={(e) => {
+                      setDraggingShortcutId(item.id);
+                      try {
+                        e.dataTransfer.effectAllowed = 'move';
+                        e.dataTransfer.setData('text/plain', item.id);
+                      } catch {}
+                    }}
+                    onDragOver={(e) => {
+                      e.preventDefault();
+                      if (dragOverShortcutId !== item.id) setDragOverShortcutId(item.id);
+                    }}
+                    onDragLeave={() => {
+                      if (dragOverShortcutId === item.id) setDragOverShortcutId(null);
+                    }}
+                    onDrop={(e) => {
+                      e.preventDefault();
+                      const srcId = draggingShortcutId || e.dataTransfer?.getData('text/plain') || '';
+                      setDraggingShortcutId(null);
+                      setDragOverShortcutId(null);
+                      if (srcId && srcId !== item.id) {
+                        sounds.playClick();
+                        commitShortcutOrder(
+                          moveHomeShortcutInOrder(currentOrderedShortcutIds, srcId, item.id)
+                        );
+                      }
+                    }}
+                    onDragEnd={() => {
+                      setDraggingShortcutId(null);
+                      setDragOverShortcutId(null);
+                    }}
+                    className={`rounded-xl backdrop-blur-xl bg-white/30 dark:bg-white/[0.09] border px-2 py-2 shadow-sm transition flex flex-col justify-between gap-1.5 min-w-0 cursor-grab active:cursor-grabbing ${
+                      isDragging
+                        ? 'opacity-50 border-[#ff9429]'
+                        : isDropTarget
+                        ? 'border-[#ff9429] ring-2 ring-[#ff9429]/50 bg-white/50 dark:bg-white/15'
+                        : 'border-white/60 dark:border-white/20'
+                    }`}
+                  >
+                    <div className="flex items-center gap-1.5 min-w-0">
+                      <IconComp className={`w-3.5 h-3.5 shrink-0 ${item.iconColor}`} />
+                      <span className="text-[11px] font-bold tracking-tight truncate">
+                        {item.title}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1">
+                      <div className="flex items-center gap-0.5">
+                        <button
+                          type="button"
+                          disabled={idx === 0}
+                          onClick={() => {
+                            sounds.playClick();
+                            commitShortcutOrder(
+                              moveHomeShortcutInOrder(currentOrderedShortcutIds, item.id, 'prev')
+                            );
+                          }}
+                          aria-label={`Move ${item.title} earlier`}
+                          title="Move earlier"
+                          className="p-1 rounded-lg backdrop-blur-xl bg-white/35 hover:bg-white/60 dark:bg-white/10 dark:hover:bg-white/20 border border-white/50 dark:border-white/15 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ChevronLeft className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          disabled={idx === visibleAppGridItems.length - 1}
+                          onClick={() => {
+                            sounds.playClick();
+                            commitShortcutOrder(
+                              moveHomeShortcutInOrder(currentOrderedShortcutIds, item.id, 'next')
+                            );
+                          }}
+                          aria-label={`Move ${item.title} later`}
+                          title="Move later"
+                          className="p-1 rounded-lg backdrop-blur-xl bg-white/35 hover:bg-white/60 dark:bg-white/10 dark:hover:bg-white/20 border border-white/50 dark:border-white/15 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                        >
+                          <ChevronRight className="w-3 h-3" />
+                        </button>
+                      </div>
+                      {canHide ? (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            commitToggleShortcutHidden(item.id);
+                          }}
+                          aria-label={`Hide ${item.title}`}
+                          title="Hide shortcut"
+                          className="p-1 rounded-lg backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/45 text-rose-900 dark:text-rose-200 cursor-pointer"
+                        >
+                          <EyeOff className="w-3 h-3" />
+                        </button>
+                      ) : (
+                        <span className="text-[9px] font-bold opacity-60 pr-0.5">Pinned</span>
+                      )}
+                    </div>
+                  </div>
+                );
+              }
               return (
                 <button
                   key={item.id}
@@ -2088,6 +2269,34 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               );
             })}
           </div>
+
+          {customizingShortcuts && hiddenAppGridItems.length > 0 && (
+            <div className="p-3 rounded-2xl backdrop-blur-2xl bg-white/25 dark:bg-white/[0.06] border border-white/55 dark:border-white/20 space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider opacity-70">
+                Hidden Shortcuts ({hiddenAppGridItems.length}) — Click to Restore
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {hiddenAppGridItems.map((item) => {
+                  const IconComp = item.icon;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        commitToggleShortcutHidden(item.id);
+                      }}
+                      className="px-2.5 py-1.5 rounded-xl backdrop-blur-xl bg-white/35 hover:bg-white/60 dark:bg-white/10 dark:hover:bg-white/20 border border-white/55 dark:border-white/20 text-[11px] font-bold inline-flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <IconComp className={`w-3.5 h-3.5 ${item.iconColor}`} />
+                      <span>{item.title}</span>
+                      <Eye className="w-3 h-3 opacity-75 ml-0.5" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+          )}
         </section>
 
         <section

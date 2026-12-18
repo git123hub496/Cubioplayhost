@@ -45,6 +45,7 @@ interface VictoryModalProps {
   starCoinsCollected?: number;
   starCoinsTotal?: number;
   isVerificationMode?: boolean;
+  isEditorPlaytest?: boolean;
   checkingWorldRecord?: boolean;
   worldRecordResult?: WorldRecordClaimResult | null;
   petsEquippedBlockedWr?: boolean;
@@ -108,6 +109,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
   starCoinsCollected = 0,
   starCoinsTotal,
   isVerificationMode = false,
+  isEditorPlaytest = false,
   checkingWorldRecord = false,
   worldRecordResult = null,
   petsEquippedBlockedWr = false,
@@ -328,7 +330,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
           : onBackToMenu
       }
       backLabel={
-        isVerificationMode
+        isVerificationMode || isEditorPlaytest
           ? 'Back to Editor'
           : party
           ? 'Party Lobby'
@@ -784,6 +786,27 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
             >
               <RotateCcw className="w-3.5 h-3.5" />
               <span>Practice Again</span>
+            </button>
+          </div>
+        ) : isEditorPlaytest ? (
+          <div className="flex flex-col gap-3">
+            <button
+              onClick={() => {
+                sounds.playClick();
+                onBackToMenu();
+              }}
+              className="w-full py-3.5 rounded-2xl backdrop-blur-xl bg-sky-600/85 hover:bg-sky-500 border border-sky-300/60 text-white font-black text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+            >
+              <ArrowRight className="w-4 h-4 rotate-180" />
+              <span>Back to Editor</span>
+            </button>
+
+            <button
+              onClick={onReplay}
+              className="w-full py-3 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 border border-white/85 dark:border-white/20 text-slate-700 dark:text-slate-200 hover:text-slate-950 dark:hover:text-white font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Practice Again (R)</span>
             </button>
           </div>
         ) : worldProgress ? (
