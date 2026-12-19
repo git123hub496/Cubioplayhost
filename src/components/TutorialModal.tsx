@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { sounds } from '../services/sound';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
+import { CubioTrailerCard } from './CubioTrailerCard';
 
 interface TutorialModalProps {
   onClose: () => void;
@@ -151,6 +152,8 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose }) => {
         <p className="text-base text-slate-800 dark:text-slate-100 leading-relaxed font-semibold">
           {step.description}
         </p>
+
+        {currentStepIndex === 0 && <CubioTrailerCard variant="settings" />}
 
         <div className="p-5 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-white/10 border border-white/85 dark:border-white/15 space-y-3">
           {step.details.map((item, idx) => (

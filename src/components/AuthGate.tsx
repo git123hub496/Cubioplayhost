@@ -3,6 +3,7 @@ import { Gamepad2, LogIn, UserPlus, ShieldCheck, FileText } from 'lucide-react';
 import { AuthModal } from './AuthModal';
 import { GameCanvas } from './GameCanvas';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
+import { CubioTrailerCard } from './CubioTrailerCard';
 import { TermsText } from './TermsView';
 import { DEFAULT_MAPS } from '../services/defaultMaps';
 import { completePendingNovaIdCallback, getStoredAuthSession } from '../services/authService';
@@ -54,6 +55,8 @@ const LanderView: React.FC<{ onOpenAuth: (mode: 'login' | 'register' | 'local') 
       maxWidthClass="max-w-4xl"
     >
       <div className="space-y-4">
+        <CubioTrailerCard variant="settings" />
+
         <div className="rounded-3xl backdrop-blur-2xl bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/15 p-4 shadow-lg">
           <p className="text-sm font-bold">
             Try the tutorial map right now. Move with A / D or the arrow keys, jump with W, Up or Space,

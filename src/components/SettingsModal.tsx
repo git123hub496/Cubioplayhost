@@ -7,6 +7,7 @@ import { AccountMergeModal } from './AccountMergeModal';
 import { TransferMapsModal } from './TransferMapsModal';
 import { AiProviderId } from '../services/gameAiService';
 import { CubioParentalPanel } from './CubioParentalPanel';
+import { CubioTrailerCard } from './CubioTrailerCard';
 import {
   appendParentalLog,
   formatDurationCompact,
@@ -1184,6 +1185,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               </div>
             </button>
           </div>
+
+          {/* Cubio Trailer */}
+          <CubioTrailerCard variant="settings" />
 
           {/* Other Links */}
           <div className="p-5 rounded-3xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.08] border border-white/70 dark:border-white/20 shadow-lg space-y-3">
