@@ -226,6 +226,7 @@ import {
 import {
   drawUndergroundTerrainCrystals,
   drawUndergroundCrumbleTile,
+  makeCrystalPaletteFromHue,
 } from '../services/undergroundCrystalRenderer';
 import {
   drawIceBlock,
@@ -6940,15 +6941,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             dp.stateTimerMs -= dtMsPlat;
             dp.shakeOffsetX = (Math.random() - 0.5) * 5;
             dp.shakeOffsetY = (Math.random() - 0.5) * 4;
-            if (Math.random() < 0.35) {
+            if (Math.random() < (isUndergroundCrumble ? 0.16 : 0.35)) {
+              const ugCol = isUndergroundCrumble
+                ? makeCrystalPaletteFromHue(Math.random() * 360).light
+                : '';
               particles.push({
                 x: dp.elem.x + Math.random() * dp.elem.width,
                 y: dp.elem.y + dp.elem.height,
                 vx: (Math.random() - 0.5) * 1.2,
                 vy: 1 + Math.random() * 1.5,
-                color: isBrittleIce ? '#7dd3fc' : isUndergroundCrumble ? '#22d3ee' : '#a8a29e',
-                size: isBrittleIce || isUndergroundCrumble ? 3 : 2.5,
-                alpha: 0.9,
+                color: isBrittleIce ? '#7dd3fc' : isUndergroundCrumble ? ugCol : '#a8a29e',
+                size: isBrittleIce || isUndergroundCrumble ? 2.8 : 2.5,
+                alpha: 0.85,
                 life: 0,
                 maxLife: 16,
                 shape: isUndergroundCrumble ? 'crystal' : undefined,
@@ -6962,18 +6966,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 dp.stateTimerMs = 0;
                 dp.vy = 1.2;
                 dp.opacity = 1;
-                const crystalColors = ['#22d3ee', '#67e8f9', '#c084fc', '#38bdf8', '#ecfeff'];
-                for (let i = 0; i < 18; i++) {
+                for (let i = 0; i < 6; i++) {
+                  const crystalPal = makeCrystalPaletteFromHue(Math.random() * 360);
                   particles.push({
                     x: dp.elem.x + Math.random() * dp.elem.width,
                     y: dp.elem.y + Math.random() * dp.elem.height,
-                    vx: (Math.random() - 0.5) * 4.5,
-                    vy: -1.5 + Math.random() * 4.0,
-                    color: crystalColors[i % crystalColors.length],
-                    size: 3.2 + Math.random() * 3.5,
-                    alpha: 1,
+                    vx: (Math.random() - 0.5) * 4.2,
+                    vy: -1.5 + Math.random() * 3.8,
+                    color: crystalPal.light,
+                    size: 3 + Math.random() * 2.5,
+                    alpha: 0.95,
                     life: 0,
-                    maxLife: 28,
+                    maxLife: 24,
                     shape: 'crystal',
                     glow: true,
                   });
@@ -7005,18 +7009,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             dp.elem.y += dp.vy * (dt * 60);
             dp.stateTimerMs += dtMsPlat;
             dp.opacity = Math.max(0.15, 1 - dp.stateTimerMs / 900);
-            if (isUndergroundCrumble && Math.random() < 0.45) {
-              const crystalColors = ['#22d3ee', '#67e8f9', '#c084fc', '#38bdf8'];
+            if (isUndergroundCrumble && Math.random() < 0.14) {
+              const crystalPal = makeCrystalPaletteFromHue(Math.random() * 360);
               particles.push({
                 x: dp.elem.x + Math.random() * dp.elem.width,
                 y: dp.elem.y + Math.random() * dp.elem.height * 0.6,
-                vx: (Math.random() - 0.5) * 2.2,
-                vy: 0.5 + Math.random() * 1.8,
-                color: crystalColors[Math.floor(Math.random() * crystalColors.length)],
-                size: 2.8 + Math.random() * 2.4,
-                alpha: 0.95,
+                vx: (Math.random() - 0.5) * 2.0,
+                vy: 0.5 + Math.random() * 1.6,
+                color: crystalPal.light,
+                size: 2.5 + Math.random() * 2.0,
+                alpha: 0.9,
                 life: 0,
-                maxLife: 20,
+                maxLife: 18,
                 shape: 'crystal',
                 glow: true,
               });
@@ -9032,18 +9036,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                         dpState.vy = 2.2;
                         dpState.stateTimerMs = 0;
                         dpState.opacity = 1;
-                        const crystalColors = ['#22d3ee', '#67e8f9', '#c084fc', '#38bdf8', '#ecfeff'];
-                        for (let ci = 0; ci < 16; ci++) {
+                        for (let ci = 0; ci < 6; ci++) {
+                          const crystalPal = makeCrystalPaletteFromHue(Math.random() * 360);
                           particles.push({
                             x: elem.x + Math.random() * elem.width,
                             y: elem.y + Math.random() * elem.height,
-                            vx: (Math.random() - 0.5) * 5,
-                            vy: -2 + Math.random() * 4,
-                            color: crystalColors[ci % crystalColors.length],
-                            size: 3.2 + Math.random() * 3.2,
-                            alpha: 1,
+                            vx: (Math.random() - 0.5) * 4.5,
+                            vy: -1.8 + Math.random() * 3.6,
+                            color: crystalPal.light,
+                            size: 3 + Math.random() * 2.5,
+                            alpha: 0.95,
                             life: 0,
-                            maxLife: 26,
+                            maxLife: 24,
                             shape: 'crystal',
                             glow: true,
                           });
@@ -16028,7 +16032,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.rotate((p.life + p.x) * 0.12);
           if (p.glow) {
             ctx.shadowColor = p.color;
-            ctx.shadowBlur = 10;
+            ctx.shadowBlur = 5;
           }
           ctx.beginPath();
           ctx.moveTo(0, -p.size * 1.45);
