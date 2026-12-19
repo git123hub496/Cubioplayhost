@@ -200,6 +200,10 @@ import {
 } from '../services/themeRenderer';
 import { drawAdaptiveProp, isAdaptivePropType } from '../services/propRenderer';
 import {
+  drawUndergroundTerrainCrystals,
+  drawUndergroundCrumbleTile,
+} from '../services/undergroundCrystalRenderer';
+import {
   drawPaperAvatar,
   drawPaperBrickBlock,
   drawPaperCheckpoint,
@@ -4307,6 +4311,16 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           );
           ctx.fillRect(elem.x, elem.y, elem.width, 5);
         }
+        const terrainPal = getThemePaletteAtX(
+          theme,
+          activeCustomTheme,
+          map.themeZones,
+          elem.x + elem.width * 0.5,
+          addonThemes
+        );
+        if (terrainPal.name === 'Underground') {
+          drawUndergroundTerrainCrystals(ctx, elem, 0, false);
+        }
         }
       } else if (elem.type === 'platform' || elem.type === 'movingplatform') {
         const isMovingPlat = elem.type === 'movingplatform' || Boolean(elem.moving);
@@ -4447,24 +4461,48 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         } else if (elem.crumbleSkin === 'brittle_ice') {
           drawBrittleIceCrumble(ctx, elem.x, elem.y, elem.width, elem.height, 0, 0, false, false, 0, false);
         } else {
-          ctx.fillStyle = '#78716c';
-          ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
-          ctx.fillStyle = '#a8a29e';
-          ctx.fillRect(elem.x, elem.y, elem.width, 5);
-          ctx.strokeStyle = '#1c1917';
-          ctx.lineWidth = 1.6;
-          ctx.beginPath();
-          const cx = elem.x + elem.width * 0.45;
-          const cy = elem.y + elem.height * 0.5;
-          ctx.moveTo(cx, elem.y + 2);
-          ctx.lineTo(cx - 5, cy - 2);
-          ctx.lineTo(cx + 4, cy + 4);
-          ctx.lineTo(cx - 2, elem.y + elem.height - 2);
-          ctx.moveTo(cx - 5, cy - 2);
-          ctx.lineTo(elem.x + 8, cy + 3);
-          ctx.moveTo(cx + 4, cy + 4);
-          ctx.lineTo(elem.x + elem.width - 10, cy - 3);
-          ctx.stroke();
+          const crumblePal = getThemePaletteAtX(
+            theme,
+            activeCustomTheme,
+            map.themeZones,
+            elem.x + elem.width * 0.5,
+            addonThemes
+          );
+          if (crumblePal.name === 'Underground') {
+            drawUndergroundCrumbleTile(ctx, {
+              elemId: elem.id,
+              x: elem.x,
+              y: elem.y,
+              width: elem.width,
+              height: elem.height,
+              initialX: elem.x,
+              initialY: elem.y,
+              shakeOffsetX: 0,
+              shakeOffsetY: 0,
+              collapseState: 'idle',
+              opacity: 1,
+              animSec: 0,
+            });
+          } else {
+            ctx.fillStyle = '#78716c';
+            ctx.fillRect(elem.x, elem.y, elem.width, elem.height);
+            ctx.fillStyle = '#a8a29e';
+            ctx.fillRect(elem.x, elem.y, elem.width, 5);
+            ctx.strokeStyle = '#1c1917';
+            ctx.lineWidth = 1.6;
+            ctx.beginPath();
+            const cx = elem.x + elem.width * 0.45;
+            const cy = elem.y + elem.height * 0.5;
+            ctx.moveTo(cx, elem.y + 2);
+            ctx.lineTo(cx - 5, cy - 2);
+            ctx.lineTo(cx + 4, cy + 4);
+            ctx.lineTo(cx - 2, elem.y + elem.height - 2);
+            ctx.moveTo(cx - 5, cy - 2);
+            ctx.lineTo(elem.x + 8, cy + 3);
+            ctx.moveTo(cx + 4, cy + 4);
+            ctx.lineTo(elem.x + elem.width - 10, cy - 3);
+            ctx.stroke();
+          }
         }
       } else if (elem.type === 'gravitypipe') {
         const collarW = Math.min(12, elem.width * 0.14);

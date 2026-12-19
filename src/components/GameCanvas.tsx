@@ -224,6 +224,10 @@ import {
   PORTAL_CHANNEL_COLORS,
 } from '../services/themeRenderer';
 import {
+  drawUndergroundTerrainCrystals,
+  drawUndergroundCrumbleTile,
+} from '../services/undergroundCrystalRenderer';
+import {
   drawIceBlock,
   drawKeyElement,
   drawLockedDoorElement,
@@ -351,9 +355,10 @@ interface Particle {
   alpha: number;
   life: number;
   maxLife: number;
-  shape?: 'square' | 'circle' | 'heart' | 'spark' | 'bubble';
+  shape?: 'square' | 'circle' | 'heart' | 'spark' | 'bubble' | 'crystal';
   gravity?: number;
   vxDrift?: number;
+  glow?: boolean;
 }
 
 interface LavaBubble {
@@ -3862,7 +3867,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const elem of elements) {
         if (hiddenElementIds.has(elem.id)) continue;
         const dpState = elem.type === 'crumble' ? dynamicPlatformById.get(elem.id) : undefined;
-        const isActiveCrumble = elem.type === 'crumble' && dpState?.collapseState !== 'broken';
+        const isActiveCrumble =
+          elem.type === 'crumble' &&
+          dpState?.collapseState !== 'broken' &&
+          dpState?.collapseState !== 'falling';
         const gpState = elem.type === 'gravitypipe' ? gravityPipeById.get(elem.id) : undefined;
         const isActivePipe = elem.type === 'gravitypipe' && !gpState?.collapsed;
         const tdState = elem.type === 'trapdoor' ? trapdoorById.get(elem.id) : undefined;
@@ -6915,6 +6923,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         if (dp.elem.type === 'crumble') {
           const isBrittleIce = dp.elem.crumbleSkin === 'brittle_ice';
+          const hasZonesPlat = Boolean(liveMap.themeZones && liveMap.themeZones.length > 0);
+          const platPal = !hasZonesPlat
+            ? resolveSingleThemePalette(theme, activeCustomTheme, addonThemes)
+            : getThemePaletteAtX(
+                theme,
+                activeCustomTheme,
+                liveMap.themeZones,
+                dp.initialX + dp.elem.width * 0.5,
+                addonThemes
+              );
+          const isUndergroundCrumble =
+            !isBrittleIce && !dp.elem.christmasVariant && platPal?.name === 'Underground';
+
           if (dp.collapseState === 'shaking') {
             dp.stateTimerMs -= dtMsPlat;
             dp.shakeOffsetX = (Math.random() - 0.5) * 5;
@@ -6925,39 +6946,98 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 y: dp.elem.y + dp.elem.height,
                 vx: (Math.random() - 0.5) * 1.2,
                 vy: 1 + Math.random() * 1.5,
-                color: isBrittleIce ? '#7dd3fc' : '#a8a29e',
-                size: isBrittleIce ? 3 : 2.5,
-                alpha: 0.85,
+                color: isBrittleIce ? '#7dd3fc' : isUndergroundCrumble ? '#22d3ee' : '#a8a29e',
+                size: isBrittleIce || isUndergroundCrumble ? 3 : 2.5,
+                alpha: 0.9,
                 life: 0,
                 maxLife: 16,
+                shape: isUndergroundCrumble ? 'crystal' : undefined,
+                glow: isUndergroundCrumble,
               });
             }
             if (dp.stateTimerMs <= 0) {
+              sounds.playCrumble();
+              if (isUndergroundCrumble) {
+                dp.collapseState = 'falling';
+                dp.stateTimerMs = 0;
+                dp.vy = 1.2;
+                dp.opacity = 1;
+                const crystalColors = ['#22d3ee', '#67e8f9', '#c084fc', '#38bdf8', '#ecfeff'];
+                for (let i = 0; i < 18; i++) {
+                  particles.push({
+                    x: dp.elem.x + Math.random() * dp.elem.width,
+                    y: dp.elem.y + Math.random() * dp.elem.height,
+                    vx: (Math.random() - 0.5) * 4.5,
+                    vy: -1.5 + Math.random() * 4.0,
+                    color: crystalColors[i % crystalColors.length],
+                    size: 3.2 + Math.random() * 3.5,
+                    alpha: 1,
+                    life: 0,
+                    maxLife: 28,
+                    shape: 'crystal',
+                    glow: true,
+                  });
+                }
+              } else {
+                dp.collapseState = 'broken';
+                dp.opacity = 0;
+                dp.stateTimerMs = dp.elem.respawnDelayMs ?? 3000;
+                const dustColors = isBrittleIce
+                  ? ['#e0f2fe', '#7dd3fc', '#38bdf8', '#ffffff']
+                  : ['#a8a29e', '#78716c', '#d6d3d1', '#57534e'];
+                for (let i = 0; i < (isBrittleIce ? 20 : 16); i++) {
+                  particles.push({
+                    x: dp.elem.x + Math.random() * dp.elem.width,
+                    y: dp.elem.y + Math.random() * dp.elem.height,
+                    vx: (Math.random() - 0.5) * 5,
+                    vy: -2 + Math.random() * 4.5,
+                    color: dustColors[i % dustColors.length],
+                    size: 3 + Math.random() * 3.5,
+                    alpha: 1,
+                    life: 0,
+                    maxLife: 24,
+                  });
+                }
+              }
+            }
+          } else if (dp.collapseState === 'falling') {
+            dp.vy = Math.min(dp.vy + 0.44 * (dt * 60), 13.5);
+            dp.elem.y += dp.vy * (dt * 60);
+            dp.stateTimerMs += dtMsPlat;
+            dp.opacity = Math.max(0.15, 1 - dp.stateTimerMs / 900);
+            if (isUndergroundCrumble && Math.random() < 0.45) {
+              const crystalColors = ['#22d3ee', '#67e8f9', '#c084fc', '#38bdf8'];
+              particles.push({
+                x: dp.elem.x + Math.random() * dp.elem.width,
+                y: dp.elem.y + Math.random() * dp.elem.height * 0.6,
+                vx: (Math.random() - 0.5) * 2.2,
+                vy: 0.5 + Math.random() * 1.8,
+                color: crystalColors[Math.floor(Math.random() * crystalColors.length)],
+                size: 2.8 + Math.random() * 2.4,
+                alpha: 0.95,
+                life: 0,
+                maxLife: 20,
+                shape: 'crystal',
+                glow: true,
+              });
+            }
+            if (dp.stateTimerMs >= 900) {
               dp.collapseState = 'broken';
               dp.opacity = 0;
+              dp.elem.x = dp.initialX;
+              dp.elem.y = dp.initialY;
+              dp.vy = 0;
               dp.stateTimerMs = dp.elem.respawnDelayMs ?? 3000;
-              sounds.playCrumble();
-              const dustColors = isBrittleIce
-                ? ['#e0f2fe', '#7dd3fc', '#38bdf8', '#ffffff']
-                : ['#a8a29e', '#78716c', '#d6d3d1', '#57534e'];
-              for (let i = 0; i < (isBrittleIce ? 20 : 16); i++) {
-                particles.push({
-                  x: dp.elem.x + Math.random() * dp.elem.width,
-                  y: dp.elem.y + Math.random() * dp.elem.height,
-                  vx: (Math.random() - 0.5) * 5,
-                  vy: -2 + Math.random() * 4.5,
-                  color: dustColors[i % dustColors.length],
-                  size: 3 + Math.random() * 3.5,
-                  alpha: 1,
-                  life: 0,
-                  maxLife: 24,
-                });
-              }
             }
           } else if (dp.collapseState === 'broken') {
             dp.stateTimerMs -= dtMsPlat;
             if (dp.stateTimerMs <= 0) {
               dp.collapseState = 'idle';
+              dp.elem.x = dp.initialX;
+              dp.elem.y = dp.initialY;
+              dp.prevX = dp.initialX;
+              dp.prevY = dp.initialY;
+              dp.vy = 0;
               dp.opacity = 1;
               spawnLandDust(dp.elem.x + dp.elem.width / 2 - 12, dp.elem.y + 8);
             }
@@ -7163,7 +7243,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const isCrateSolidObstacle = (e: LevelElement): boolean => {
           if (hiddenElementIds.has(e.id)) return false;
           if (e.type === 'crumble') {
-            return dynamicPlatformById.get(e.id)?.collapseState !== 'broken';
+            const st = dynamicPlatformById.get(e.id)?.collapseState;
+            return st !== 'broken' && st !== 'falling';
           }
           if (e.type === 'gravitypipe') {
             return !gravityPipeById.get(e.id)?.collapsed;
@@ -8420,7 +8501,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const elem of elements) {
         if (hiddenElementIds.has(elem.id)) continue;
         const dpState = elem.type === 'crumble' ? dynamicPlatformById.get(elem.id) : undefined;
-        const isActiveCrumble = elem.type === 'crumble' && dpState?.collapseState !== 'broken';
+        const isActiveCrumble =
+          elem.type === 'crumble' &&
+          dpState?.collapseState !== 'broken' &&
+          dpState?.collapseState !== 'falling';
         const gpState = elem.type === 'gravitypipe' ? gravityPipeById.get(elem.id) : undefined;
         const isActivePipe = elem.type === 'gravitypipe' && !gpState?.collapsed;
         const tdState = elem.type === 'trapdoor' ? trapdoorById.get(elem.id) : undefined;
@@ -8589,7 +8673,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 elem.type === 'wood' ||
                 elem.type === 'stone' ||
                 elem.type === 'girder' ||
-                (elem.type === 'crumble' && dynamicPlatformById.get(elem.id)?.collapseState !== 'broken') ||
+                (elem.type === 'crumble' &&
+                  dynamicPlatformById.get(elem.id)?.collapseState !== 'broken' &&
+                  dynamicPlatformById.get(elem.id)?.collapseState !== 'falling') ||
                 (elem.type === 'gravitypipe' && !gravityPipeById.get(elem.id)?.collapsed) ||
                 (elem.type === 'trapdoor' && trapdoorById.get(elem.id)?.state !== 'open') ||
                 (elem.type === 'lockeddoor' && !unlockedDoorIds.has(elem.id)) ||
@@ -8668,7 +8754,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const elem of elements) {
         if (hiddenElementIds.has(elem.id)) continue;
         const dpState = dynamicPlatformById.get(elem.id);
-        const isActiveCrumble = elem.type === 'crumble' && dpState?.collapseState !== 'broken';
+        const isActiveCrumble =
+          elem.type === 'crumble' &&
+          dpState?.collapseState !== 'broken' &&
+          dpState?.collapseState !== 'falling';
         const gpState = elem.type === 'gravitypipe' ? gravityPipeById.get(elem.id) : undefined;
         const isActivePipe = elem.type === 'gravitypipe' && !gpState?.collapsed;
         const tdState = elem.type === 'trapdoor' ? trapdoorById.get(elem.id) : undefined;
@@ -8924,9 +9013,46 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   }
                   if (elem.type === 'crumble' && dpState) {
                     if (playerScale >= 2.5 && player.vy > 1.5) {
-                      dpState.collapseState = 'broken';
-                      dpState.opacity = 0;
-                      dpState.stateTimerMs = elem.respawnDelayMs ?? 3000;
+                      const hasZonesCrush = Boolean(liveMap.themeZones && liveMap.themeZones.length > 0);
+                      const crushPal = !hasZonesCrush
+                        ? resolveSingleThemePalette(theme, activeCustomTheme, addonThemes)
+                        : getThemePaletteAtX(
+                            theme,
+                            activeCustomTheme,
+                            liveMap.themeZones,
+                            dpState.initialX + elem.width * 0.5,
+                            addonThemes
+                          );
+                      const isUgCrush =
+                        !elem.christmasVariant &&
+                        elem.crumbleSkin !== 'brittle_ice' &&
+                        crushPal?.name === 'Underground';
+                      if (isUgCrush) {
+                        dpState.collapseState = 'falling';
+                        dpState.vy = 2.2;
+                        dpState.stateTimerMs = 0;
+                        dpState.opacity = 1;
+                        const crystalColors = ['#22d3ee', '#67e8f9', '#c084fc', '#38bdf8', '#ecfeff'];
+                        for (let ci = 0; ci < 16; ci++) {
+                          particles.push({
+                            x: elem.x + Math.random() * elem.width,
+                            y: elem.y + Math.random() * elem.height,
+                            vx: (Math.random() - 0.5) * 5,
+                            vy: -2 + Math.random() * 4,
+                            color: crystalColors[ci % crystalColors.length],
+                            size: 3.2 + Math.random() * 3.2,
+                            alpha: 1,
+                            life: 0,
+                            maxLife: 26,
+                            shape: 'crystal',
+                            glow: true,
+                          });
+                        }
+                      } else {
+                        dpState.collapseState = 'broken';
+                        dpState.opacity = 0;
+                        dpState.stateTimerMs = elem.respawnDelayMs ?? 3000;
+                      }
                       sounds.playCrumble();
                       screenShake = Math.max(screenShake, 4.5);
                       if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
@@ -10093,7 +10219,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 (e.type === 'bridgeblock' && isBridgeBlockSolid(e)) ||
                 (e.type === 'lockeddoor' && !unlockedDoorIds.has(e.id)) ||
                 (e.type === 'door' && (e.doorMode || 'toggle') === 'toggle' && !openedDoorIds.has(e.id)) ||
-                (e.type === 'crumble' && dynamicPlatformById.get(e.id)?.collapseState !== 'broken') ||
+                (e.type === 'crumble' &&
+                  dynamicPlatformById.get(e.id)?.collapseState !== 'broken' &&
+                  dynamicPlatformById.get(e.id)?.collapseState !== 'falling') ||
                 (e.type === 'gravitypipe' && !gravityPipeById.get(e.id)?.collapsed) ||
                 (e.type === 'trapdoor' && trapdoorById.get(e.id)?.state !== 'open') ||
                 (e.customImg && e.behavior === 'solid'))
@@ -13474,6 +13602,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.fillRect(elem.x, elem.y, elem.width, 4);
           }
 
+          // Underground glowing crystals embedded in grass and dirt
+          const terrainPal =
+            singleThemePal ||
+            getThemePaletteAtX(
+              theme,
+              activeCustomTheme,
+              liveMap.themeZones,
+              elem.x + elem.width * 0.5,
+              addonThemes
+            );
+          if (terrainPal.name === 'Underground') {
+            drawUndergroundTerrainCrystals(ctx, elem, animSec, simplifyDetail);
+          }
+
           // Block outline
           ctx.strokeStyle = 'rgba(0,0,0,0.3)';
           ctx.lineWidth = 2;
@@ -13690,6 +13832,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             });
             continue;
           }
+          const crumblePal =
+            singleThemePal ||
+            getThemePaletteAtX(
+              theme,
+              activeCustomTheme,
+              liveMap.themeZones,
+              (dpState ? dpState.initialX : elem.x) + elem.width * 0.5,
+              addonThemes
+            );
           if (elem.crumbleSkin === 'brittle_ice') {
             drawBrittleIceCrumble(
               ctx,
@@ -13704,6 +13855,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               animSec,
               Boolean(elem.christmasVariant)
             );
+          } else if (crumblePal.name === 'Underground') {
+            drawUndergroundCrumbleTile(ctx, {
+              elemId: elem.id,
+              x: elem.x,
+              y: elem.y,
+              width: elem.width,
+              height: elem.height,
+              initialX: dpState?.initialX ?? elem.x,
+              initialY: dpState?.initialY ?? elem.y,
+              shakeOffsetX: dpState?.shakeOffsetX || 0,
+              shakeOffsetY: dpState?.shakeOffsetY || 0,
+              collapseState: dpState?.collapseState || 'idle',
+              opacity: dpState?.opacity ?? 1,
+              animSec,
+            });
           } else if (dpState && dpState.collapseState === 'broken') {
             ctx.save();
             ctx.strokeStyle = 'rgba(214, 211, 209, 0.25)';
@@ -15856,6 +16022,29 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.rotate(ang);
           ctx.beginPath();
           ctx.roundRect(-p.size * 1.4, -p.size * 0.42, p.size * 2.8, p.size * 0.84, p.size * 0.4);
+          ctx.fill();
+        } else if (p.shape === 'crystal') {
+          ctx.translate(p.x, p.y);
+          ctx.rotate((p.life + p.x) * 0.12);
+          if (p.glow) {
+            ctx.shadowColor = p.color;
+            ctx.shadowBlur = 10;
+          }
+          ctx.beginPath();
+          ctx.moveTo(0, -p.size * 1.45);
+          ctx.lineTo(p.size * 0.72, 0);
+          ctx.lineTo(0, p.size * 1.45);
+          ctx.lineTo(-p.size * 0.72, 0);
+          ctx.closePath();
+          ctx.fill();
+          ctx.fillStyle = '#ffffff';
+          ctx.globalAlpha = p.alpha * 0.75;
+          ctx.beginPath();
+          ctx.moveTo(0, -p.size * 0.9);
+          ctx.lineTo(p.size * 0.28, 0);
+          ctx.lineTo(0, p.size * 0.7);
+          ctx.lineTo(-p.size * 0.28, 0);
+          ctx.closePath();
           ctx.fill();
         } else if (p.shape === 'square') {
           ctx.translate(p.x, p.y);

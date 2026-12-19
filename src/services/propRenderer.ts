@@ -1,6 +1,7 @@
 import { LevelElement } from '../types';
 import { ResolvedThemePalette, lerpColor } from './themeRenderer';
 import { getOrBakePaperStamp } from './paperStyleRenderer';
+import { drawUndergroundCrystalTree } from './undergroundCrystalRenderer';
 
 export const ADAPTIVE_PROP_TYPES = new Set([
   'tree',
@@ -68,6 +69,12 @@ function drawAdaptivePropRaw(
   const accent = isPaper ? '#334155' : (pal.accentColor || '#facc15');
 
   ctx.save();
+
+  if (!isPaper && pal.name === 'Underground' && (type === 'tree' || type === 'pinetree')) {
+    drawUndergroundCrystalTree(ctx, elem, animSec, type === 'pinetree');
+    ctx.restore();
+    return true;
+  }
 
   if (type === 'tree') {
     const trunkW = Math.max(10, w * 0.22);
