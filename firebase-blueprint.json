@@ -360,6 +360,10 @@
           "type": "boolean",
           "description": "Whether the profile is publicly viewable"
         },
+        "deleted": {
+          "type": "boolean",
+          "description": "Whether the account was deleted and renamed to {Deleted Account}"
+        },
         "mapsCleared": {
           "type": "number",
           "description": "Total maps cleared"
@@ -903,7 +907,7 @@
         "senderName": { "type": "string", "maxLength": 32 },
         "senderAvatarJson": { "type": "string", "maxLength": 4000 },
         "text": { "type": "string", "maxLength": 600 },
-        "type": { "type": "string", "enum": ["text", "party_invite", "map_share"] },
+        "type": { "type": "string", "enum": ["text", "party_invite", "map_share", "system"] },
         "partyCode": { "type": "string", "maxLength": 12 },
         "partyScope": { "type": "string", "enum": ["wifi", "online"] },
         "partyMapTitle": { "type": "string", "maxLength": 60 },

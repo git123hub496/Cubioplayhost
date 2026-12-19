@@ -46,7 +46,8 @@ function isSystemCreatorName(name?: string): boolean {
     clean === 'creator' ||
     clean === 'community creator' ||
     clean === 'CubioWorkshop dev' ||
-    clean === 'platformer studio'
+    clean === 'platformer studio' ||
+    clean === '{deleted account}'
   );
 }
 
@@ -99,10 +100,11 @@ export async function fetchLeaderboardEntries(
             const list: PlayerProfile[] = [];
             snap.forEach((docSnap) => {
               const data = docSnap.data();
-              if (data.isPublic === false && docSnap.id !== myProfile.id) {
+              if (data.deleted === true || (data.isPublic === false && docSnap.id !== myProfile.id)) {
                 return;
               }
               const name = String(data.name || 'Player').trim() || 'Player';
+              if (name.toLowerCase() === '{deleted account}') return;
               list.push({
                 id: String(data.id || docSnap.id),
                 name,

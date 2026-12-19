@@ -972,6 +972,21 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       isMine || selectedRoom.createdById === myId || selectedRoom.isGroup;
                     const msgTime = formatChatTime(msg.createdAt);
 
+                    if (msg.type === 'system') {
+                      return (
+                        <div key={msg.id} className="flex justify-center py-1">
+                          <div className="max-w-[90%] px-3.5 py-1.5 rounded-2xl backdrop-blur-2xl bg-white/40 dark:bg-white/[0.08] border border-white/65 dark:border-white/20 shadow-sm text-[11px] font-bold text-slate-800 dark:text-slate-100 text-center">
+                            <span>{msg.text}</span>
+                            {msgTime && (
+                              <span className="ml-2 text-[10px] font-semibold opacity-60 tabular-nums">
+                                {msgTime}
+                              </span>
+                            )}
+                          </div>
+                        </div>
+                      );
+                    }
+
                     if (msg.type === 'party_invite' && msg.partyCode) {
                       const senderAv = resolveUserAvatar(msg.senderName, msg.senderAvatarJson, msg.senderId);
                       return (

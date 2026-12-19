@@ -80,6 +80,7 @@ import {
   stripLocalSkinFromAvatar,
 } from '../services/avatarStyle';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
+import { DeleteAccountCard } from './DeleteAccountCard';
 import { sounds } from '../services/sound';
 import {
   FEED_UPDATED_EVENT,
@@ -1260,6 +1261,8 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                     )}
                   </div>
                 )}
+
+                {isSelf && <DeleteAccountCard onDeleted={onClose} />}
 
                 {/* Owned Shop Cosmetics Card — Only shown for items the player owns */}
                 {(() => {

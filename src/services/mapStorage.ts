@@ -7,6 +7,7 @@ import {
   collection,
   getDocs,
   deleteDoc,
+  deleteField,
   arrayUnion,
   arrayRemove,
   query,
@@ -1928,6 +1929,183 @@ export async function updateAllMapsAuthor(
     handleFirestoreError(err, OperationType.UPDATE, 'maps');
   }
 
+  window.dispatchEvent(new CustomEvent('cag_maps_updated'));
+  return updatedCount;
+}
+
+export async function reattributeMapsAndClearWorldRecordsForDeletedAccount(
+  oldUsername: string,
+  profileId: string,
+  includeCloud = true
+): Promise<number> {
+  const DELETED_NAME = '{Deleted Account}';
+  let updatedCount = 0;
+  const normalizedOld = (oldUsername || '').trim().toLowerCase();
+  const effectiveProfileId = (profileId || '').trim();
+
+  const matchesUser = (idVal?: string, nameVal?: string): boolean => {
+    if (effectiveProfileId && idVal && idVal.trim() === effectiveProfileId) return true;
+    if (normalizedOld && (nameVal || '').trim().toLowerCase() === normalizedOld) return true;
+    return false;
+  };
+
+  const applyDeletedScrub = (m: GameMap): { changed: boolean; next: GameMap } => {
+    let changed = false;
+    const next: GameMap = { ...m };
+
+    if (matchesUser(m.authorId, m.authorName)) {
+      if (next.authorName !== DELETED_NAME) {
+        next.authorName = DELETED_NAME;
+        changed = true;
+      }
+    }
+
+    if (matchesUser(m.worldRecordHolderId, m.worldRecordHolderName)) {
+      delete next.worldRecordTimeMs;
+      delete next.worldRecordHolderId;
+      delete next.worldRecordHolderName;
+      delete next.worldRecordSetAt;
+      changed = true;
+    }
+
+    if (matchesUser(m.petWorldRecordHolderId, m.petWorldRecordHolderName)) {
+      delete next.petWorldRecordTimeMs;
+      delete next.petWorldRecordHolderId;
+      delete next.petWorldRecordHolderName;
+      delete next.petWorldRecordPetsLabel;
+      delete next.petWorldRecordSetAt;
+      changed = true;
+    }
+
+    if (Array.isArray(m.collaborators) && m.collaborators.length > 0) {
+      let collabChanged = false;
+      const nextCollabs = m.collaborators.map((c) => {
+        if (matchesUser(c?.id, c?.name)) {
+          collabChanged = true;
+          return {
+            ...c,
+            name: DELETED_NAME,
+            ...(c.avatar ? { avatar: { ...c.avatar, name: DELETED_NAME, customHatImg: undefined, customSkinImg: undefined } } : {}),
+          };
+        }
+        return c;
+      });
+      if (collabChanged) {
+        next.collaborators = nextCollabs;
+        changed = true;
+      }
+    }
+
+    return { changed, next };
+  };
+
+  // 1. Update local storage maps & cached explore maps
+  try {
+    const local = getLocalMaps();
+    let localChanged = false;
+    const nextLocal = local.map((m) => {
+      const res = applyDeletedScrub(m);
+      if (res.changed) {
+        localChanged = true;
+        updatedCount += 1;
+      }
+      return res.next;
+    });
+    if (localChanged) {
+      localStorage.setItem(LOCAL_MAPS_KEY, JSON.stringify(nextLocal));
+    }
+  } catch {}
+
+  try {
+    const cached = getCachedExploreMaps();
+    if (cached.length > 0) {
+      let cachedChanged = false;
+      const nextCached = cached.map((m) => {
+        const res = applyDeletedScrub(m);
+        if (res.changed) cachedChanged = true;
+        return res.next;
+      });
+      if (cachedChanged) {
+        saveCachedExploreMaps(nextCached);
+      }
+    }
+    if (exploreCacheMaps) {
+      exploreCacheMaps = exploreCacheMaps.map((m) => applyDeletedScrub(m).next);
+    }
+  } catch {}
+
+  // 2. Update Firestore documents: keep maps under {Deleted Account}, DELETE all WRs
+  if (includeCloud) {
+    try {
+      const snap = await getDocs(collection(db, 'maps'));
+      const updatePromises: Promise<unknown>[] = [];
+
+      snap.forEach((docSnap) => {
+        const data = docSnap.data();
+        const authorMatch = matchesUser(data.authorId, data.authorName);
+        const wrHolderMatch = matchesUser(data.worldRecordHolderId, data.worldRecordHolderName);
+        const petWrHolderMatch = matchesUser(
+          data.petWorldRecordHolderId,
+          data.petWorldRecordHolderName
+        );
+
+        let nextCollaboratorsJson: string | undefined;
+        if (typeof data.collaboratorsJson === 'string' && data.collaboratorsJson.trim()) {
+          const parsedCollabs = parseCollaboratorsJson(data.collaboratorsJson);
+          if (parsedCollabs && parsedCollabs.length > 0) {
+            let collabChanged = false;
+            const updatedCollabs = parsedCollabs.map((c) => {
+              if (matchesUser(c?.id, c?.name)) {
+                collabChanged = true;
+                return {
+                  ...c,
+                  name: DELETED_NAME,
+                  ...(c.avatar ? { avatar: { ...c.avatar, name: DELETED_NAME } } : {}),
+                };
+              }
+              return c;
+            });
+            if (collabChanged) {
+              nextCollaboratorsJson = JSON.stringify(updatedCollabs).slice(0, 16000);
+            }
+          }
+        }
+
+        if (authorMatch || wrHolderMatch || petWrHolderMatch || nextCollaboratorsJson !== undefined) {
+          const patch: Record<string, any> = {};
+          if (authorMatch) {
+            patch.authorName = DELETED_NAME;
+          }
+          if (wrHolderMatch) {
+            patch.worldRecordTimeMs = deleteField();
+            patch.worldRecordHolderId = deleteField();
+            patch.worldRecordHolderName = deleteField();
+            patch.worldRecordSetAt = deleteField();
+          }
+          if (petWrHolderMatch) {
+            patch.petWorldRecordTimeMs = deleteField();
+            patch.petWorldRecordHolderId = deleteField();
+            patch.petWorldRecordHolderName = deleteField();
+            patch.petWorldRecordPetsLabel = deleteField();
+            patch.petWorldRecordSetAt = deleteField();
+          }
+          if (nextCollaboratorsJson !== undefined) {
+            patch.collaboratorsJson = nextCollaboratorsJson;
+          }
+          updatePromises.push(updateDoc(doc(db, 'maps', docSnap.id), patch).catch(() => {}));
+        }
+      });
+
+      await Promise.allSettled(updatePromises);
+      if (updatePromises.length > updatedCount) {
+        updatedCount = updatePromises.length;
+      }
+    } catch (err) {
+      handleFirestoreError(err, OperationType.UPDATE, 'maps');
+    }
+  }
+
+  invalidateMapsCloudCache();
   window.dispatchEvent(new CustomEvent('cag_maps_updated'));
   return updatedCount;
 }

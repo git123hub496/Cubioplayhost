@@ -914,7 +914,7 @@ export interface ChatMessage {
   senderName: string;
   senderAvatarJson?: string;
   text: string;
-  type: 'text' | 'party_invite' | 'map_share';
+  type: 'text' | 'party_invite' | 'map_share' | 'system';
   partyCode?: string;
   partyScope?: 'wifi' | 'online';
   partyMapTitle?: string;

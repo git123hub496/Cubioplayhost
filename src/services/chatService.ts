@@ -426,7 +426,13 @@ function hydrateMessage(id: string, roomId: string, data: Record<string, any>): 
       : {}),
     text: String(data.text || ''),
     type:
-      data.type === 'party_invite' ? 'party_invite' : data.type === 'map_share' ? 'map_share' : 'text',
+      data.type === 'party_invite'
+        ? 'party_invite'
+        : data.type === 'map_share'
+        ? 'map_share'
+        : data.type === 'system'
+        ? 'system'
+        : 'text',
     ...(data.partyCode ? { partyCode: String(data.partyCode) } : {}),
     ...(data.partyScope === 'wifi' || data.partyScope === 'online'
       ? { partyScope: data.partyScope }
@@ -491,11 +497,13 @@ export async function fetchDiscoverablePlayers(): Promise<
     profilesSnap.forEach((d) => {
       const data = d.data();
       const nm = String(data.name || '');
+      if (data.deleted === true || nm.trim().toLowerCase() === '{deleted account}') return;
       addCandidate(d.id, nm, parseAvatarJsonSafe(data.avatarJson, nm));
     });
     accountsSnap.forEach((d) => {
       const data = d.data();
       const nm = String(data.username || data.name || '');
+      if (data.deleted === true || nm.trim().toLowerCase() === '{deleted account}') return;
       addCandidate(String(data.profileId || data.creatorId || d.id), nm, parseAvatarJsonSafe(data.avatarJson, nm));
     });
   } catch (err) {
@@ -1199,3 +1207,112 @@ export async function deleteChatMessage(roomId: string, messageId: string): Prom
   }
 }
 
+export async function postUsernameRenameNoticesInChatRooms(
+  oldUsername: string,
+  newUsername: string,
+  profileId?: string,
+  includeCloud = true
+): Promise<number> {
+  const cleanOld = (oldUsername || '').trim();
+  const cleanNew = (newUsername || '').trim();
+  if (!cleanOld || !cleanNew || cleanOld === cleanNew) return 0;
+
+  const oldLower = cleanOld.toLowerCase();
+  const cleanPid = (profileId || '').trim();
+  const noticeText = `"${cleanOld}" is now "${cleanNew}"`.slice(0, 500);
+  const nowIso = new Date().toISOString();
+
+  const newLower = cleanNew.toLowerCase();
+  const matchesRoomData = (dt: Record<string, any>): boolean => {
+    if (cleanPid && String(dt.createdById || '').trim() === cleanPid) return true;
+    const creatorLower = String(dt.createdByName || '').trim().toLowerCase();
+    if (oldLower && creatorLower === oldLower) return true;
+    if (newLower && creatorLower === newLower) return true;
+    const memberIds: string[] = Array.isArray(dt.memberIds) ? dt.memberIds.map(String) : [];
+    if (cleanPid && memberIds.includes(cleanPid)) return true;
+    const memberNames: string[] = Array.isArray(dt.memberNames) ? dt.memberNames.map(String) : [];
+    if (oldLower && memberNames.some((n) => n.trim().toLowerCase() === oldLower)) return true;
+    if (newLower && memberNames.some((n) => n.trim().toLowerCase() === newLower)) return true;
+    return false;
+  };
+
+  const targetRoomIds = new Set<string>();
+  const localRooms = readLocalRooms();
+  localRooms.forEach((r) => {
+    if (r?.id && matchesRoomData(r as unknown as Record<string, any>)) {
+      targetRoomIds.add(r.id);
+    }
+  });
+
+  if (includeCloud) {
+    try {
+      const snap = await getDocs(collection(db, 'chat_rooms'));
+      snap.forEach((d) => {
+        if (matchesRoomData(d.data() || {})) {
+          targetRoomIds.add(d.id);
+        }
+      });
+    } catch {}
+  }
+
+  if (targetRoomIds.size === 0) return 0;
+
+  const updatedRooms = localRooms.map((r) =>
+    targetRoomIds.has(r.id)
+      ? {
+          ...r,
+          lastMessageText: noticeText.slice(0, 90),
+          lastMessageAt: nowIso,
+          lastMessageSenderId: cleanPid || r.lastMessageSenderId || 'system',
+          lastMessageSenderName: cleanNew.slice(0, 32),
+          updatedAt: nowIso,
+        }
+      : r
+  );
+  writeLocalRooms(updatedRooms);
+
+  const cloudWrites: Promise<unknown>[] = [];
+  let postedCount = 0;
+
+  for (const roomId of targetRoomIds) {
+    const msgId = `msg_${Date.now().toString(36)}_ren_${Math.random().toString(36).slice(2, 6)}`;
+    const msg: ChatMessage = {
+      id: msgId,
+      roomId,
+      senderId: cleanPid || 'system',
+      senderName: cleanNew.slice(0, 32),
+      text: noticeText,
+      type: 'system',
+      createdAt: nowIso,
+    };
+
+    const prevMsgs = readLocalMessages(roomId);
+    writeLocalMessages(roomId, [...prevMsgs, msg]);
+    postedCount += 1;
+
+    if (includeCloud) {
+      cloudWrites.push(
+        setDoc(doc(db, 'chat_rooms', roomId, 'messages', msgId), msg).catch(() => {})
+      );
+      cloudWrites.push(
+        setDoc(
+          doc(db, 'chat_rooms', roomId),
+          {
+            lastMessageText: noticeText.slice(0, 90),
+            lastMessageAt: nowIso,
+            lastMessageSenderId: cleanPid || 'system',
+            lastMessageSenderName: cleanNew.slice(0, 32),
+            updatedAt: nowIso,
+          },
+          { merge: true }
+        ).catch(() => {})
+      );
+    }
+  }
+
+  if (cloudWrites.length > 0) {
+    await Promise.allSettled(cloudWrites);
+  }
+
+  return postedCount;
+}

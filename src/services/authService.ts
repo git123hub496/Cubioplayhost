@@ -1048,8 +1048,12 @@ export async function changeUsernameAndSyncAllMaps(
       localStorage.setItem('cag_player_profile', JSON.stringify(updatedProfile));
       localStorage.setItem('cag_player_avatar', JSON.stringify(updatedProfile.avatar));
       const { updateAllMapsAuthor } = await import('./mapStorage');
+      const { postUsernameRenameNoticesInChatRooms } = await import('./chatService');
       updatedCount = await updateAllMapsAuthor(oldUsername, trimmedNew, profileId);
       syncLocalCachesForUsernameChange(oldUsername, trimmedNew, profileId);
+      if (oldLower && oldLower !== newLower) {
+        await postUsernameRenameNoticesInChatRooms(oldUsername, trimmedNew, profileId, false);
+      }
     } catch {}
     const existingAuth = getStoredAuthSession();
     if (existingAuth) {
@@ -1473,6 +1477,13 @@ export async function changeUsernameAndSyncAllMaps(
     await Promise.allSettled([...forumAnswerSyncs, ...chatMessageSyncs]);
     await Promise.allSettled(syncWrites);
 
+    if (oldLower && oldLower !== newLower) {
+      try {
+        const { postUsernameRenameNoticesInChatRooms } = await import('./chatService');
+        await postUsernameRenameNoticesInChatRooms(oldUsername, trimmedNew, profileId, true);
+      } catch {}
+    }
+
     invalidateWorldsCache();
     invalidatePluginsCloudCache();
 
@@ -1488,6 +1499,497 @@ export async function changeUsernameAndSyncAllMaps(
       success: false,
       updatedMaps: 0,
       error: err instanceof Error ? err.message : 'Failed to update username and sync maps.',
+    };
+  }
+}
+
+export const DELETED_ACCOUNT_NAME = '{Deleted Account}';
+
+export async function deleteMyAccount(
+  onProgress?: AuthProgressCallback
+): Promise<{ success: boolean; error?: string }> {
+  const session = getStoredAuthSession();
+  const profile = getMyProfile();
+  const profileId = (session?.profileId || profile.id || '').trim();
+  const oldUsername = (session?.username || profile.name || 'Player').trim() || 'Player';
+  const oldLower = oldUsername.toLowerCase();
+  const isLocal = isCurrentAccountLocal();
+  const now = new Date().toISOString();
+
+  if (!profileId) {
+    return { success: false, error: 'No active account found.' };
+  }
+
+  try {
+    onProgress?.(12, 'Removing World Records and keeping creations...');
+
+    const { reattributeMapsAndClearWorldRecordsForDeletedAccount } = await import('./mapStorage');
+    const { updateAllAddonsAuthor } = await import('./addonService');
+    const { invalidateWorldsCache } = await import('./worldStorage');
+    const { invalidatePluginsCloudCache } = await import('./pluginService');
+    const { invalidateLeaderboardCache } = await import('./leaderboardService');
+    const { postUsernameRenameNoticesInChatRooms } = await import('./chatService');
+
+    await reattributeMapsAndClearWorldRecordsForDeletedAccount(
+      oldUsername,
+      profileId,
+      !isLocal
+    );
+
+    if (!isLocal) {
+      await updateAllAddonsAuthor(oldUsername, DELETED_ACCOUNT_NAME, profileId).catch(() => 0);
+    }
+
+    // Update local add-ons, worlds, plugins, sound tracks, and chat caches to {Deleted Account}
+    try {
+      for (const addonKey of ['cag_installed_addons_data', 'cag_cached_community_addons']) {
+        const raw = localStorage.getItem(addonKey);
+        if (!raw) continue;
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) {
+          const next = parsed.map((ad: any) =>
+            ad &&
+            ((profileId && ad.authorId === profileId) ||
+              (oldLower && String(ad.authorName || '').trim().toLowerCase() === oldLower))
+              ? { ...ad, authorName: DELETED_ACCOUNT_NAME }
+              : ad
+          );
+          localStorage.setItem(addonKey, JSON.stringify(next));
+        }
+      }
+    } catch {}
+
+    syncLocalCachesForUsernameChange(oldUsername, DELETED_ACCOUNT_NAME, profileId);
+
+    const scrubbedAvatar: AvatarConfig = {
+      name: DELETED_ACCOUNT_NAME,
+      color: '#94a3b8',
+      eyeStyle: 'normal',
+      hat: 'none',
+      trail: 'none',
+    };
+    const scrubbedAvatarJson = JSON.stringify(scrubbedAvatar);
+
+    if (!isLocal) {
+      onProgress?.(35, 'Keeping creations under {Deleted Account} and notifying chats...');
+
+      const matchesUser = (idVal?: unknown, nameVal?: unknown): boolean => {
+        const cid = String(idVal || '').trim();
+        const cname = String(nameVal || '').trim().toLowerCase();
+        return (Boolean(profileId) && cid === profileId) || (Boolean(oldLower) && cname === oldLower);
+      };
+      const updateNameList = (arr: unknown): { changed: boolean; next: string[] } => {
+        if (!Array.isArray(arr)) return { changed: false, next: [] };
+        let changed = false;
+        const next: string[] = [];
+        const seen = new Set<string>();
+        for (const raw of arr) {
+          const s = String(raw || '').trim();
+          if (!s) continue;
+          const mapped = oldLower && s.toLowerCase() === oldLower ? DELETED_ACCOUNT_NAME : s;
+          if (mapped !== s) changed = true;
+          const k = mapped.toLowerCase();
+          if (!seen.has(k) || k === '{deleted account}') {
+            seen.add(k);
+            next.push(mapped);
+          }
+        }
+        return { changed, next };
+      };
+
+      const syncWrites: Promise<unknown>[] = [];
+      const [
+        collabSnap,
+        worldsSnap,
+        pluginsSnap,
+        soundsSnap,
+        survivalSnap,
+        modsSnap,
+        standsSnap,
+        giftsSnap,
+        forumsSnap,
+        chatSnap,
+        devicesSnap,
+        feedbackSnap,
+        accountsSnapByPid,
+        accountsSnapByName,
+        playsByPid,
+        playsByKey,
+        playsByNameKey,
+      ] = await Promise.all([
+        getDocs(collection(db, 'map_collab')).catch(() => null),
+        getDocs(collection(db, 'worlds')).catch(() => null),
+        getDocs(collection(db, 'plugins')).catch(() => null),
+        getDocs(collection(db, 'sound_tracks')).catch(() => null),
+        getDocs(collection(db, 'survival_servers')).catch(() => null),
+        getDocs(collection(db, 'survival_mods')).catch(() => null),
+        getDocs(collection(db, 'market_stands')).catch(() => null),
+        getDocs(collection(db, 'gifts')).catch(() => null),
+        getDocs(collection(db, 'forums')).catch(() => null),
+        getDocs(collection(db, 'chat_rooms')).catch(() => null),
+        getDocs(collection(db, 'devices')).catch(() => null),
+        getDocs(collection(db, 'feedback')).catch(() => null),
+        getDocs(query(collection(db, 'accounts'), where('profileId', '==', profileId))).catch(() => null),
+        getDocs(query(collection(db, 'accounts'), where('usernameLower', '==', oldLower))).catch(() => null),
+        getDocs(query(collection(db, 'user_map_plays'), where('userId', '==', profileId))).catch(() => null),
+        getDocs(query(collection(db, 'user_map_plays'), where('userKey', '==', profileId))).catch(() => null),
+        getDocs(query(collection(db, 'user_map_plays'), where('userKey', '==', `name:${oldLower}`))).catch(() => null),
+      ]);
+
+      // Keep map_collab, worlds, plugins, sound_tracks, survival_servers, survival_mods, forums, feedback
+      collabSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (matchesUser(dt.ownerId, dt.ownerName) && dt.ownerName !== DELETED_ACCOUNT_NAME) {
+          syncWrites.push(
+            setDoc(doc(db, 'map_collab', d.id), { ownerName: DELETED_ACCOUNT_NAME }, { merge: true }).catch(() => {})
+          );
+        }
+      });
+
+      worldsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (matchesUser(dt.authorId, dt.authorName) && dt.authorName !== DELETED_ACCOUNT_NAME) {
+          syncWrites.push(
+            setDoc(doc(db, 'worlds', d.id), { authorName: DELETED_ACCOUNT_NAME }, { merge: true }).catch(() => {})
+          );
+        }
+      });
+
+      pluginsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (matchesUser(dt.authorId, dt.authorName) && dt.authorName !== DELETED_ACCOUNT_NAME) {
+          syncWrites.push(
+            setDoc(doc(db, 'plugins', d.id), { authorName: DELETED_ACCOUNT_NAME }, { merge: true }).catch(() => {})
+          );
+        }
+      });
+
+      soundsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (matchesUser(dt.authorId, dt.authorName)) {
+          let nextTrackJson = typeof dt.trackJson === 'string' ? dt.trackJson : undefined;
+          if (nextTrackJson) {
+            try {
+              const parsed = JSON.parse(nextTrackJson);
+              parsed.authorName = DELETED_ACCOUNT_NAME;
+              nextTrackJson = JSON.stringify(parsed);
+            } catch {}
+          }
+          syncWrites.push(
+            setDoc(
+              doc(db, 'sound_tracks', d.id),
+              {
+                authorName: DELETED_ACCOUNT_NAME,
+                ...(nextTrackJson ? { trackJson: nextTrackJson } : {}),
+              },
+              { merge: true }
+            ).catch(() => {})
+          );
+        }
+      });
+
+      survivalSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (matchesUser(dt.ownerId, dt.ownerName) && dt.ownerName !== DELETED_ACCOUNT_NAME) {
+          syncWrites.push(
+            setDoc(doc(db, 'survival_servers', d.id), { ownerName: DELETED_ACCOUNT_NAME }, { merge: true }).catch(() => {})
+          );
+        }
+      });
+
+      modsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (matchesUser(dt.authorId, dt.authorName) && dt.authorName !== DELETED_ACCOUNT_NAME) {
+          syncWrites.push(
+            setDoc(doc(db, 'survival_mods', d.id), { authorName: DELETED_ACCOUNT_NAME }, { merge: true }).catch(() => {})
+          );
+        }
+      });
+
+      const forumAnswerSyncs: Promise<void>[] = [];
+      forumsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (matchesUser(dt.authorId, dt.authorName)) {
+          syncWrites.push(
+            setDoc(
+              doc(db, 'forums', d.id),
+              { authorName: DELETED_ACCOUNT_NAME, authorAvatarJson: scrubbedAvatarJson },
+              { merge: true }
+            ).catch(() => {})
+          );
+        }
+        forumAnswerSyncs.push(
+          getDocs(collection(db, 'forums', d.id, 'answers'))
+            .then((ansSnap) => {
+              ansSnap.forEach((ansDoc) => {
+                const ans = ansDoc.data() || {};
+                if (matchesUser(ans.authorId, ans.authorName)) {
+                  syncWrites.push(
+                    setDoc(
+                      doc(db, 'forums', d.id, 'answers', ansDoc.id),
+                      { authorName: DELETED_ACCOUNT_NAME, authorAvatarJson: scrubbedAvatarJson },
+                      { merge: true }
+                    ).catch(() => {})
+                  );
+                }
+              });
+            })
+            .catch(() => {})
+        );
+      });
+
+      feedbackSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (matchesUser(dt.senderId, dt.senderName) && dt.senderName !== DELETED_ACCOUNT_NAME) {
+          syncWrites.push(
+            setDoc(doc(db, 'feedback', d.id), { senderName: DELETED_ACCOUNT_NAME }, { merge: true }).catch(() => {})
+          );
+        }
+      });
+
+      // Rename inside chat_rooms & existing messages before posting the rename notice
+      const chatMessageSyncs: Promise<void>[] = [];
+      chatSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        const roomPatch: Record<string, any> = {};
+        if (matchesUser(dt.createdById, dt.createdByName) && dt.createdByName !== DELETED_ACCOUNT_NAME) {
+          roomPatch.createdByName = DELETED_ACCOUNT_NAME;
+        }
+        if (
+          matchesUser(dt.lastMessageSenderId, dt.lastMessageSenderName) &&
+          dt.lastMessageSenderName !== DELETED_ACCOUNT_NAME
+        ) {
+          roomPatch.lastMessageSenderName = DELETED_ACCOUNT_NAME;
+        }
+        const mRes = updateNameList(dt.memberNames);
+        if (mRes.changed) roomPatch.memberNames = mRes.next;
+        const aRes = updateNameList(dt.acceptedMemberNames);
+        if (aRes.changed) roomPatch.acceptedMemberNames = aRes.next;
+        const dRes = updateNameList(dt.deniedMemberNames);
+        if (dRes.changed) roomPatch.deniedMemberNames = dRes.next;
+        const bRes = updateNameList(dt.blockedByNames);
+        if (bRes.changed) roomPatch.blockedByNames = bRes.next;
+        if (!dt.isGroup && oldLower && String(dt.name || '').trim().toLowerCase() === oldLower) {
+          roomPatch.name = DELETED_ACCOUNT_NAME;
+        }
+
+        if (Object.keys(roomPatch).length > 0) {
+          syncWrites.push(setDoc(doc(db, 'chat_rooms', d.id), roomPatch, { merge: true }).catch(() => {}));
+        }
+
+        const memberIds: string[] = Array.isArray(dt.memberIds) ? dt.memberIds.map(String) : [];
+        const memberNames: string[] = Array.isArray(dt.memberNames) ? dt.memberNames.map(String) : [];
+        const userLikelyInRoom =
+          matchesUser(dt.createdById, dt.createdByName) ||
+          (Boolean(profileId) && memberIds.includes(profileId)) ||
+          (Boolean(oldLower) && memberNames.some((n) => n.trim().toLowerCase() === oldLower));
+
+        if (userLikelyInRoom) {
+          chatMessageSyncs.push(
+            getDocs(collection(db, 'chat_rooms', d.id, 'messages'))
+              .then((msgsSnap) => {
+                msgsSnap.forEach((msgDoc) => {
+                  const msg = msgDoc.data() || {};
+                  const msgPatch: Record<string, any> = {};
+                  if (matchesUser(msg.senderId, msg.senderName)) {
+                    msgPatch.senderName = DELETED_ACCOUNT_NAME;
+                    msgPatch.senderAvatarJson = scrubbedAvatarJson;
+                  }
+                  if (oldLower && String(msg.mapAuthor || '').trim().toLowerCase() === oldLower) {
+                    msgPatch.mapAuthor = DELETED_ACCOUNT_NAME;
+                  }
+                  if (Object.keys(msgPatch).length > 0) {
+                    syncWrites.push(
+                      setDoc(
+                        doc(db, 'chat_rooms', d.id, 'messages', msgDoc.id),
+                        msgPatch,
+                        { merge: true }
+                      ).catch(() => {})
+                    );
+                  }
+                });
+              })
+              .catch(() => {})
+          );
+        }
+      });
+
+      onProgress?.(60, 'Deleting pets, coins, shop stands and personal records...');
+
+      // Delete market stand(s), parental controls, user_map_plays, gifts, devices
+      const standIdsToDelete = new Set<string>([profileId]);
+      standsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (d.id === profileId || matchesUser(dt.ownerId, dt.ownerName)) {
+          standIdsToDelete.add(d.id);
+        }
+      });
+      standIdsToDelete.forEach((sid) => {
+        syncWrites.push(deleteDoc(doc(db, 'market_stands', sid)).catch(() => {}));
+      });
+
+      syncWrites.push(deleteDoc(doc(db, 'parental_controls', profileId)).catch(() => {}));
+
+      const playIdsToDelete = new Set<string>();
+      playsByPid?.forEach((d) => playIdsToDelete.add(d.id));
+      playsByKey?.forEach((d) => playIdsToDelete.add(d.id));
+      playsByNameKey?.forEach((d) => playIdsToDelete.add(d.id));
+      playIdsToDelete.forEach((playId) => {
+        syncWrites.push(deleteDoc(doc(db, 'user_map_plays', playId)).catch(() => {}));
+      });
+
+      giftsSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        const isRecipient =
+          matchesUser(dt.toUserId, dt.toUsername || dt.toUsernameLower);
+        const isSenderUnclaimed =
+          matchesUser(dt.fromUserId, dt.fromUsername) && dt.claimed !== true;
+        if (isRecipient || isSenderUnclaimed) {
+          syncWrites.push(deleteDoc(doc(db, 'gifts', d.id)).catch(() => {}));
+        }
+      });
+
+      devicesSnap?.forEach((d) => {
+        const dt = d.data() || {};
+        if (
+          d.id === profileId ||
+          (oldLower && String(dt.usernameLower || dt.username || '').trim().toLowerCase() === oldLower)
+        ) {
+          syncWrites.push(deleteDoc(doc(db, 'devices', d.id)).catch(() => {}));
+        }
+      });
+
+      await Promise.allSettled([...forumAnswerSyncs, ...chatMessageSyncs]);
+      await Promise.allSettled(syncWrites);
+
+      // Post "<old name>" is now "{Deleted Account}" into every chat room the user is part of
+      await postUsernameRenameNoticesInChatRooms(
+        oldUsername,
+        DELETED_ACCOUNT_NAME,
+        profileId,
+        true
+      ).catch(() => 0);
+
+      onProgress?.(82, 'Scrubbing profile and removing login access...');
+
+      // Scrub profile document so it shows {Deleted Account} with zero pets/coins/cosmetics/stats
+      await setDoc(doc(db, 'profiles', profileId), {
+        id: profileId,
+        name: DELETED_ACCOUNT_NAME,
+        nameLower: '{deleted account}',
+        avatarJson: scrubbedAvatarJson,
+        isPublic: false,
+        deleted: true,
+        coins: 0,
+        petsJson: '[]',
+        equippedPetIdsJson: '[]',
+        unlockedCosmeticsJson: '[]',
+        starterClaimedIdsJson: '[]',
+        starterChoiceCompleted: false,
+        lastDailyRewardDay: '',
+        lastDailyRewardAt: '',
+        dailyStreak: 0,
+        mapsCleared: 0,
+        mapsCreated: 0,
+        partiesPlayed: 0,
+        partiesWon: 0,
+        addonsCreated: 0,
+        cubiomas2026Completed: false,
+        feedPrefsJson: '{}',
+        blockedChatUsersJson: '[]',
+        seenUpdateIdsJson: '[]',
+        avatarUpdatedAt: now,
+        walletUpdatedAt: now,
+        updatedAt: now,
+      });
+
+      // Delete all auth account docs so credentials/email/NovaID can no longer log in
+      const accountIdsToDelete = new Set<string>([
+        profileId,
+        normalizeAccountId(oldUsername),
+        ...(oldUsername ? [oldUsername] : []),
+      ]);
+      accountsSnapByPid?.forEach((d) => accountIdsToDelete.add(d.id));
+      accountsSnapByName?.forEach((d) => {
+        const dt = d.data() || {};
+        if (!dt.profileId || dt.profileId === profileId) {
+          accountIdsToDelete.add(d.id);
+        }
+      });
+      await Promise.allSettled(
+        Array.from(accountIdsToDelete)
+          .filter(Boolean)
+          .map((aid) => deleteDoc(doc(db, 'accounts', aid)).catch(() => {}))
+      );
+    } else {
+      // Local account: still post rename notice in any local chats
+      await postUsernameRenameNoticesInChatRooms(
+        oldUsername,
+        DELETED_ACCOUNT_NAME,
+        profileId,
+        false
+      ).catch(() => 0);
+    }
+
+    onProgress?.(95, 'Clearing device session...');
+
+    clearAvatarLocalDirty(profileId);
+    clearWalletLocalDirty(profileId);
+
+    const keysToRemove = [
+      `cag_pet_wallet_v1_${profileId}`,
+      `cag_user_map_plays_v1_${profileId}`,
+      `cag_user_map_plays_v1_name:${oldLower}`,
+      `cag_parental_control_v1_${profileId}`,
+      `cag_my_feed_prefs_v1_${profileId}`,
+      `cag_seen_updates_v1_${profileId}`,
+      `cag_zubio_campaign_progress_${profileId}`,
+      'cag_player_profile',
+      'cag_player_avatar',
+      'cag_party_player_id',
+      'cag_my_creator_id',
+      'cag_local_password_hash',
+      'cag_account_email',
+      'cag_pending_email_link',
+      'cag_verified_email_reset',
+      'cag_pending_email_link_error',
+      'cag_pending_email_link_notice',
+      'cag_local_cube_skin',
+      'cag_owned_map_ids',
+      'cag_blocked_chat_users_v1',
+      'cag_liked_maps',
+      'cag_liked_worlds',
+      'cag_liked_addons',
+      'cag_liked_plugins',
+      'cag_world_progress',
+      'cag_retro_campaign_progress',
+    ];
+    try {
+      for (const k of keysToRemove) {
+        localStorage.removeItem(k);
+      }
+    } catch {}
+
+    await auth.signOut().catch(() => {});
+    clearStoredAuthSession();
+
+    invalidateWorldsCache();
+    invalidatePluginsCloudCache();
+    invalidateLeaderboardCache();
+
+    window.dispatchEvent(new CustomEvent('cag_maps_updated'));
+    window.dispatchEvent(new CustomEvent('cag_worlds_updated'));
+    window.dispatchEvent(new CustomEvent('cag_plugin_update'));
+    window.dispatchEvent(new CustomEvent('cag_wallet_update'));
+    window.dispatchEvent(new CustomEvent('cag_profile_update'));
+    window.dispatchEvent(new CustomEvent('cag_auth_changed'));
+
+    onProgress?.(100, 'Account deleted.');
+    return { success: true };
+  } catch (err) {
+    return {
+      success: false,
+      error: err instanceof Error ? err.message : 'Failed to delete account.',
     };
   }
 }

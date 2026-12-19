@@ -396,6 +396,17 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
             const senderAv = resolveUserAvatar(msg.senderName, msg.senderAvatarJson, msg.senderId);
             const timeLabel = formatTimestamp(msg.createdAt);
 
+            if (msg.type === 'system') {
+              return (
+                <div key={msg.id} className="flex justify-center py-0.5">
+                  <div className="max-w-[92%] px-3 py-1 rounded-2xl backdrop-blur-xl bg-white/10 border border-white/20 text-[11px] font-bold text-slate-100 text-center shadow-sm">
+                    <span>{msg.text}</span>
+                    {timeLabel && <span className="ml-1.5 text-[9px] opacity-65 tabular-nums">{timeLabel}</span>}
+                  </div>
+                </div>
+              );
+            }
+
             return (
               <div
                 key={msg.id}

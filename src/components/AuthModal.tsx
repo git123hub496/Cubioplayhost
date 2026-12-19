@@ -65,6 +65,7 @@ import {
 import { sounds } from '../services/sound';
 import { AvatarConfig } from '../types';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
+import { DeleteAccountCard } from './DeleteAccountCard';
 
 interface AuthModalProps {
   initialMode?: 'secure' | 'login' | 'register' | 'local';
@@ -1801,6 +1802,8 @@ export const AuthModal: React.FC<AuthModalProps> = ({
                 </div>
               )}
             </div>
+
+            {isSignedInActive && <DeleteAccountCard onDeleted={onClose} />}
           </div>
         )}
 
