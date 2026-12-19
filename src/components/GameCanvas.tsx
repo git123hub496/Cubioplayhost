@@ -3727,7 +3727,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     // Timing & Anti-Spawn-Trap State
-    let startTime = performance.now();
+    let simElapsedMs = 0;
     let pauseStartedAt: number | null = null;
     let lastTime: number | null = null;
     let currentDeaths = 0;
@@ -3752,11 +3752,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (!cfg) return;
       endlessEnded = true;
       musicPlayer.stop();
-      const nowPerf = performance.now();
-      const elapsedMs = Math.max(
-        0,
-        Math.floor((pauseStartedAt !== null ? pauseStartedAt : nowPerf) - startTime)
-      );
+      const elapsedMs = Math.max(0, Math.floor(simElapsedMs));
       const chunks = cfg.session.chunks || [];
       const activeIdx = Math.min(Math.max(0, lastEndlessChunkIdx), Math.max(0, chunks.length - 1));
       const mapsSeen = chunks
@@ -4521,7 +4517,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               )
           )
         );
-        const runElapsedSec = Math.max(0, Math.round((performance.now() - startTime) * 0.001));
+        const runElapsedSec = Math.max(0, Math.round(simElapsedMs * 0.001));
         sounds.playClick();
         setActiveNpcChat({
           elem,
@@ -4667,7 +4663,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       resetV5ElementsState();
       resetPluginsState();
       resetPetsState();
-      startTime = performance.now();
+      simElapsedMs = 0;
       pauseStartedAt = null;
       currentDeaths = 0;
       setDeaths(0);
@@ -5189,7 +5185,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           player.squashY = 1.35;
         },
         coins: () => coinsEarned,
-        timer: () => Math.max(0, (performance.now() - startTime) / 1000),
+        timer: () => Math.max(0, simElapsedMs / 1000),
         isVisible: () => inst.visible,
         getVar: () => inst.varValue,
         setVar: (val: number) => {
@@ -5702,7 +5698,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           : ['#38bdf8', '#4ade80', '#facc15', '#fb923c', '#f43f5e', '#a855f7'],
       });
 
-      const clearTime = Math.floor(performance.now() - startTime);
+      const clearTime = Math.floor(simElapsedMs);
       if (isVerificationMode && isCollabPlaytestRef.current && liveMap.id) {
         sendCollabOp(liveMap.id, getMyCreatorId(), avatarRef.current.name || 'Creator', {
           kind: 'update_meta',
@@ -5739,7 +5735,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         origin: { y: 0.6 },
         colors: ['#facc15', '#fbbf24', '#f59e0b', '#38bdf8', '#a855f7'],
       });
-      const clearTime = Math.floor(performance.now() - startTime);
+      const clearTime = Math.floor(simElapsedMs);
       flagFinishTimeMs = clearTime;
       const currentParty = partyRef.current;
       if (currentParty) {
@@ -5771,7 +5767,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         origin: { y: 0.6 },
         colors: ['#38bdf8', '#4ade80', '#facc15'],
       });
-      const clearTime = Math.floor(performance.now() - startTime);
+      const clearTime = Math.floor(simElapsedMs);
       flagFinishTimeMs = clearTime;
       const currentParty = partyRef.current;
       if (currentParty) {
@@ -5805,7 +5801,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         origin: { y: 0.6 },
         colors: ['#38bdf8', '#4ade80', '#facc15', '#a855f7'],
       });
-      const clearTime = Math.floor(performance.now() - startTime);
+      const clearTime = Math.floor(simElapsedMs);
       flagFinishTimeMs = clearTime;
       const currentParty = partyRef.current;
       if (currentParty) {
@@ -6276,7 +6272,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const update = (dt: number) => {
       if (gameCleared || showConsolePauseMenuRef.current || activeNpcChatRef.current) return;
 
-      const beatSec = Math.max(0, (performance.now() - startTime) * 0.001);
+      let beatSec = Math.max(0, simElapsedMs * 0.001);
 
       if (shieldTimer > 0) {
         shieldTimer = Math.max(0, shieldTimer - dt);
@@ -6607,7 +6603,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       // Freeze movements during race 3..2..1 countdown
       if (countdownRef.current !== null && countdownRef.current > 0) {
-        startTime = performance.now();
+        simElapsedMs = 0;
         pauseStartedAt = null;
         if (timerDisplayRef.current) {
           timerDisplayRef.current.textContent = '0.00s';
@@ -6616,8 +6612,17 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         return;
       }
 
-      // Update timer display at 60fps directly on DOM without causing component re-render loops
-      const elapsed = Math.floor(performance.now() - startTime);
+      if (paperVictorySketch.active) {
+        stepVisualEffects();
+        return;
+      }
+
+      // Advance simulation clock strictly with fixed physics steps so old/slow and fast PCs stay 100% fair
+      simElapsedMs += dt * 1000;
+      beatSec = Math.max(0, simElapsedMs * 0.001);
+
+      // Update timer display directly on DOM without causing component re-render loops
+      const elapsed = Math.floor(simElapsedMs);
       if (activeGameMode === 'speed_trial') {
         const remaining = Math.max(0, speedLimitMs - elapsed);
         if (timerDisplayRef.current) {
@@ -6790,7 +6795,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             resetEnemiesState();
             resetTriggersAndSpawnersState();
             resetPluginsState();
-            startTime = performance.now();
+            simElapsedMs = 0;
             pauseStartedAt = null;
           }
           player.x = respawnX;
@@ -13360,7 +13365,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       const animSec = performance.now() * 0.001;
-      const beatSec = Math.max(0, (performance.now() - startTime) * 0.001);
+      const beatSec = Math.max(0, simElapsedMs * 0.001);
       const currentPartyForScale = partyRef.current;
       const isTvRender = Boolean(
         currentPartyForScale &&
@@ -16822,10 +16827,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const nowPerf = performance.now();
         if (nowPerf - lastDevReportMs >= 180) {
           lastDevReportMs = nowPerf;
-          const curElapsedMs = Math.max(
-            0,
-            Math.floor((pauseStartedAt !== null ? pauseStartedAt : nowPerf) - startTime)
-          );
+          const curElapsedMs = Math.max(0, Math.floor(simElapsedMs));
           reportDevGameplayTelemetry({
             mapId: liveMap.id,
             mapTitle: liveMap.title || 'Untitled Map',
@@ -16859,10 +16861,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     let lastDevReportMs = 0;
 
-    // Fixed 60Hz max simulation step so high-Hz monitors stay normal speed,
-    // and below 60 FPS never bursts catch-up ticks to force 60Hz (prevents speedups)
+    // Fixed 60Hz simulation step with multi-tick catch-up (up to 5 ticks/frame)
+    // and simulation-locked timer so speed & time remain identical on fast and slow computers
     const FIXED_STEP = 1 / 60;
-    let accumulator = 0;
+    const MAX_FRAME_DT = FIXED_STEP * 5;
+    let accumulator = FIXED_STEP * 0.5;
 
     // Frame Loop
     const loop = (time: number) => {
@@ -16873,7 +16876,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
       const fpsCap = fpsCapRef.current;
       if (fpsCap !== 'auto') {
-        const minFrameMs = 1000 / fpsCap - 1.5;
+        const minFrameMs = 1000 / fpsCap - 0.3;
         if (time - lastTime < minFrameMs) {
           animationFrameId = requestAnimationFrame(loop);
           return;
@@ -16899,24 +16902,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           resetMobileJoystick();
           resetTouchJump();
         }
-      } else if (pauseStartedAt !== null) {
-        startTime += performance.now() - pauseStartedAt;
-        pauseStartedAt = null;
-      }
-
-      const isBelow60 =
-        rawDt > FIXED_STEP * 1.15 || (fpsCap !== 'auto' && fpsCap < 60);
-
-      if (isBelow60) {
-        accumulator = 0;
-        update(FIXED_STEP);
+        accumulator = FIXED_STEP * 0.5;
       } else {
-        const clampedDt =
-          Math.abs(rawDt - FIXED_STEP) < 0.0018 ? FIXED_STEP : Math.min(rawDt, FIXED_STEP);
-        accumulator = Math.min(accumulator + clampedDt, FIXED_STEP * 2);
-        if (accumulator >= FIXED_STEP) {
+        if (pauseStartedAt !== null) {
+          pauseStartedAt = null;
+        }
+        const clampedDt = Math.min(rawDt, MAX_FRAME_DT);
+        accumulator = Math.min(accumulator + clampedDt, FIXED_STEP * 6);
+        let steps = 0;
+        while (accumulator >= FIXED_STEP && steps < 5) {
           update(FIXED_STEP);
           accumulator -= FIXED_STEP;
+          steps += 1;
         }
       }
       render();
