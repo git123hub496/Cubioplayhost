@@ -208,16 +208,15 @@ export function drawUndergroundTerrainCrystals(
     ctx.rect(x + 1, bodyTop, Math.max(1, w - 2), Math.max(1, bodyH - 1));
     ctx.clip();
 
-    const cols = Math.max(1, Math.floor(w / 128));
-    const rows = Math.max(1, Math.floor(bodyH / 104));
+    const cols = Math.max(1, Math.floor(w / 105));
+    const rows = Math.max(1, Math.floor(bodyH / 88));
     const cellW = w / cols;
     const cellH = bodyH / rows;
 
     for (let r = 0; r < rows; r++) {
       for (let c = 0; c < cols; c++) {
         const roll = nextRand(rng);
-        // Low probability so crystals are rare (~10x fewer overall)
-        const spawnChance = cols * rows === 1 ? 0.14 : 0.28;
+        const spawnChance = cols * rows === 1 ? 0.28 : 0.42;
         if (roll >= spawnChance) continue;
 
         const cx = x + cellW * (c + 0.22 + nextRand(rng) * 0.56);
@@ -226,8 +225,9 @@ export function drawUndergroundTerrainCrystals(
         const pal = makeCrystalPaletteFromHue(hue);
         const pulse = 0.72 + 0.2 * Math.sin(animSec * 2.2 + cx * 0.03 + cy * 0.02);
 
-        const baseScale = Math.min(1.05, Math.max(0.6, Math.min(cellW, cellH) / 56));
-        const glowR = (simplifyDetail ? 9 : 13) * baseScale;
+        const sizeRand = 0.85 + nextRand(rng) * 0.8;
+        const baseScale = Math.min(1.2, Math.max(0.65, Math.min(cellW, cellH) / 52)) * sizeRand;
+        const glowR = (simplifyDetail ? 10 : 15) * baseScale;
 
         if (!simplifyDetail) {
           const rad = ctx.createRadialGradient(cx, cy, 1, cx, cy, glowR);
@@ -245,15 +245,15 @@ export function drawUndergroundTerrainCrystals(
         // Small mineral pocket
         ctx.fillStyle = 'rgba(15, 23, 42, 0.5)';
         ctx.beginPath();
-        ctx.ellipse(cx, cy + 2, 5.5 * baseScale, 3.2 * baseScale, 0, 0, Math.PI * 2);
+        ctx.ellipse(cx, cy + 2, 6 * baseScale, 3.5 * baseScale, 0, 0, Math.PI * 2);
         ctx.fill();
 
         const shardCount = nextRand(rng) < 0.35 ? 2 : 1;
         const baseAngle = -Math.PI * 0.5 + (nextRand(rng) - 0.5) * 0.85;
         for (let si = 0; si < shardCount; si++) {
           const spread = shardCount === 1 ? 0 : (si - 0.5) * 0.48;
-          const len = (9 + nextRand(rng) * 6) * baseScale;
-          const halfW = (2.4 + nextRand(rng) * 1.1) * baseScale;
+          const len = (10.5 + nextRand(rng) * 7.5) * baseScale;
+          const halfW = (2.7 + nextRand(rng) * 1.4) * baseScale;
           drawCrystalShard(
             ctx,
             cx + spread * 3.5,
@@ -274,33 +274,36 @@ export function drawUndergroundTerrainCrystals(
 
   // 2. Sparse crystals peeking along the Grass strip
   if (isGrass) {
-    const tuftCount = Math.max(1, Math.floor(w / 115));
+    const tuftCount = Math.max(1, Math.floor(w / 95));
     const step = w / tuftCount;
     for (let i = 0; i < tuftCount; i++) {
       const roll = nextRand(rng);
-      const grassChance = tuftCount === 1 ? 0.14 : 0.24;
+      const grassChance = tuftCount === 1 ? 0.28 : 0.40;
       if (roll >= grassChance) continue;
 
       const gx = x + step * (i + 0.2 + nextRand(rng) * 0.6);
       const pal = makeCrystalPaletteFromHue(nextRand(rng) * 360);
       const pulse = 0.72 + 0.2 * Math.sin(animSec * 2.6 + gx * 0.05);
+      const grassSize = 0.85 + nextRand(rng) * 0.8;
 
       if (!simplifyDetail) {
-        const rad = ctx.createRadialGradient(gx, y + 4, 1, gx, y + 4, 11);
+        const glowR = 13 * grassSize;
+        const rad = ctx.createRadialGradient(gx, y + 4, 1, gx, y + 4, glowR);
         rad.addColorStop(0, pal.halo);
         rad.addColorStop(1, 'rgba(0,0,0,0)');
         ctx.save();
         ctx.globalAlpha = pulse;
         ctx.fillStyle = rad;
         ctx.beginPath();
-        ctx.arc(gx, y + 4, 11, 0, Math.PI * 2);
+        ctx.arc(gx, y + 4, glowR, 0, Math.PI * 2);
         ctx.fill();
         ctx.restore();
       }
 
-      const mainH = 8 + nextRand(rng) * 5;
+      const mainH = (9 + nextRand(rng) * 7) * grassSize;
+      const halfW = (2.7 + nextRand(rng) * 1.2) * grassSize;
       const lean = (nextRand(rng) - 0.5) * 0.35;
-      drawCrystalShard(ctx, gx, y + 8, mainH, 2.8, -Math.PI * 0.5 + lean, pal, pulse, simplifyDetail);
+      drawCrystalShard(ctx, gx, y + 8, mainH, halfW, -Math.PI * 0.5 + lean, pal, pulse, simplifyDetail);
     }
   }
 }
