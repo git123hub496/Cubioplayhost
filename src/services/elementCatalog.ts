@@ -40,6 +40,8 @@ export const ELEMENT_PALETTE: PaletteItem[] = [
   { type: 'turret', label: 'Plasma Turret', defaultW: 32, defaultH: 34, color: '#ea580c', desc: 'Aims & shoots plasma bolts; stomp to disable' },
   { type: 'boss', label: 'Boss Enemy', defaultW: 64, defaultH: 64, color: '#991b1b', desc: 'Armored boss (1 per map max); leaps, fires plasma & takes multiple stomps' },
   { type: 'spikeball', label: 'Saw Spikeball', defaultW: 32, defaultH: 32, color: '#f43f5e', desc: 'Fast rolling saw hazard (do not stomp!)' },
+  { type: 'shieldguard', label: 'Shield Guard', defaultW: 34, defaultH: 34, color: '#64748b', desc: 'Armored knight with a heavy front shield; jump behind it or hit with a crate to defeat' },
+  { type: 'spider', label: 'Spider', defaultW: 32, defaultH: 26, color: '#581c87', desc: 'Hides on the ceiling until you walk underneath, then drops on your head — spam E 5x in 2s to kill it!' },
   { type: 'dragonegg', label: 'Dragon Egg', defaultW: 38, defaultH: 44, color: '#f97316', desc: 'Hatches after a countdown into a flying dragon that breathes Ice, Fire, or Rock' },
   { type: 'flag', label: 'Checkered Flag', defaultW: 40, defaultH: 80, color: '#facc15', desc: 'The goal finish line' },
   { type: 'coinvault', label: 'Coin Vault', defaultW: 48, defaultH: 64, color: '#facc15', desc: 'Unlocks only once all coins are collected' },
@@ -126,7 +128,7 @@ export const CORE_PALETTE_CATEGORIES: Array<{
   {
     id: 'cat_enemies',
     label: 'Enemies',
-    types: ['chaser', 'hopper', 'flyer', 'turret', 'boss', 'dragonegg'],
+    types: ['chaser', 'hopper', 'flyer', 'turret', 'shieldguard', 'spider', 'boss', 'dragonegg'],
   },
   {
     id: 'cat_interactive',

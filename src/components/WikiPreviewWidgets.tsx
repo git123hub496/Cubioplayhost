@@ -34,6 +34,7 @@ import {
   Search,
   Server,
   Shield,
+  Skull,
   Sparkles,
   Store,
   Terminal,
@@ -291,6 +292,7 @@ function getSpecialIcon(page: WikiPageEntry): React.ReactNode {
   if (slug === 'cubio-search') return <Search className={iconCls} />;
   if (slug === 'coins') return <Coins className={iconCls} />;
   if (slug === 'world-records' || slug === 'pet-world-records') return <Trophy className={iconCls} />;
+  if (slug === 'death-animation') return <Skull className={iconCls} />;
   if (slug === 'the-forums') return <Globe className={iconCls} />;
 
   const catMeta = WIKI_CATEGORIES.find((c) => c.id === page.category);

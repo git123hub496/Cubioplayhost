@@ -40,6 +40,7 @@ import {
   ParticleEmitterKind,
   ParticleEmitterDir,
 } from '../services/extraElementsRenderer';
+import { drawShieldGuardEnemy, drawSpiderEnemy } from '../services/guardAndSpiderRenderer';
 import { sounds } from '../services/sound';
 import {
   BUILTIN_MUSIC_TRACKS,
@@ -414,7 +415,7 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
     id: 'sq_enemies',
     label: 'Enemies',
     shortLabel: 'Enemies',
-    types: ['chaser', 'hopper', 'flyer', 'turret', 'boss', 'dragonegg'],
+    types: ['chaser', 'hopper', 'flyer', 'turret', 'shieldguard', 'spider', 'boss', 'dragonegg'],
   },
   {
     id: 'sq_motion',
@@ -4073,6 +4074,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         elem.type === 'hopper' ||
         elem.type === 'flyer' ||
         elem.type === 'turret' ||
+        elem.type === 'shieldguard' ||
+        elem.type === 'spider' ||
         elem.type === 'spikeball' ||
         elem.type === 'boss';
       const hasDedicatedEditorRetro = !isEditorEnemy && !elem.customImg;
@@ -4923,6 +4926,23 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
       } else if (elem.type === 'turret') {
         drawTurretEnemy(ctx, elem.x, elem.y, elem.width, elem.height, -0.35, false, false, 1);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+        if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
+      } else if (elem.type === 'shieldguard') {
+        drawShieldGuardEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 'right', false, false, 1, 0, 0);
+        if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+        if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
+      } else if (elem.type === 'spider') {
+        ctx.save();
+        ctx.strokeStyle = 'rgba(226, 232, 240, 0.55)';
+        ctx.lineWidth = 1.4;
+        ctx.setLineDash([4, 3]);
+        ctx.beginPath();
+        ctx.moveTo(elem.x + elem.width / 2, elem.y - 36);
+        ctx.lineTo(elem.x + elem.width / 2, elem.y + 4);
+        ctx.stroke();
+        ctx.restore();
+        drawSpiderEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 'dropping', elem.y - 36, 0, false, 1, false);
         if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
         if (elem.hasKey) drawPirateTreasureKey(ctx, elem.x + elem.width / 2, elem.y - 12, 0.72, 0);
       } else if (elem.type === 'spikeball') {
@@ -8500,23 +8520,34 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     </div>
                   )}
 
-                  {/* Enemy AI Properties (Chaser, Hopper, Flyer, Turret, Spikeball, Boss) */}
+                  {/* Enemy AI Properties (Chaser, Hopper, Flyer, Turret, Shield Guard, Spider, Spikeball, Boss) */}
                   {(selectedElement.type === 'chaser' ||
                     selectedElement.type === 'hopper' ||
                     selectedElement.type === 'flyer' ||
                     selectedElement.type === 'turret' ||
+                    selectedElement.type === 'shieldguard' ||
+                    selectedElement.type === 'spider' ||
                     selectedElement.type === 'spikeball' ||
                     selectedElement.type === 'boss') && (
                     <div className="backdrop-blur-md bg-white/5 border border-red-500/30 rounded-xl p-3 flex flex-col gap-3">
                       <div className="flex items-center justify-between">
                         <span className="text-xs text-red-300 font-bold uppercase tracking-wide">
-                          {selectedElement.type} AI
+                          {selectedElement.type === 'shieldguard'
+                            ? 'Shield Guard'
+                            : selectedElement.type === 'spider'
+                            ? 'Ceiling Spider'
+                            : selectedElement.type}{' '}
+                          AI
                         </span>
                         <span className="text-[10px] text-neutral-400">
                           {selectedElement.type === 'spikeball'
                             ? 'Invincible Hazard'
                             : selectedElement.type === 'boss'
                             ? 'Multi-Stomp Boss (1 Max)'
+                            : selectedElement.type === 'shieldguard'
+                            ? 'Front Shield - Hit Back'
+                            : selectedElement.type === 'spider'
+                            ? 'Ceiling Ambush'
                             : 'Stomp to Defeat'}
                         </span>
                       </div>
@@ -8560,7 +8591,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                         </div>
                       )}
 
-                      {selectedElement.type !== 'turret' && (
+                      {selectedElement.type !== 'turret' && selectedElement.type !== 'spider' && (
                         <div>
                           <div className="flex items-center justify-between text-xs mb-1">
                             <span className="text-neutral-300">Move Speed</span>
@@ -8580,7 +8611,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                         </div>
                       )}
 
-                      {selectedElement.type !== 'turret' && (
+                      {selectedElement.type !== 'turret' && selectedElement.type !== 'spider' && (
                         <div>
                           <div className="flex items-center justify-between text-xs mb-1">
                             <span className="text-neutral-300">Patrol Range</span>
@@ -8604,12 +8635,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                         selectedElement.type === 'hopper' ||
                         selectedElement.type === 'flyer' ||
                         selectedElement.type === 'turret' ||
+                        selectedElement.type === 'shieldguard' ||
+                        selectedElement.type === 'spider' ||
                         selectedElement.type === 'boss') && (
                         <div>
                           <div className="flex items-center justify-between text-xs mb-1">
                             <span className="text-neutral-300">Detection Range</span>
                             <span className="font-mono text-red-400 font-bold">
-                              {selectedElement.detectionRange || 360}px
+                              {selectedElement.detectionRange || (selectedElement.type === 'spider' ? 320 : 360)}px
                             </span>
                           </div>
                           <input
@@ -8617,7 +8650,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                             min={120}
                             max={600}
                             step={20}
-                            value={selectedElement.detectionRange || 360}
+                            value={selectedElement.detectionRange || (selectedElement.type === 'spider' ? 320 : 360)}
                             onChange={(e) => updateSelected({ detectionRange: Number(e.target.value) })}
                             className="w-full accent-red-500 cursor-pointer"
                           />
@@ -8653,6 +8686,10 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                           ? 'Hovers & swoops through the air. Stomp on top to defeat!'
                           : selectedElement.type === 'turret'
                           ? 'Locks onto the player and fires plasma bolts. Stomp top to disable!'
+                          : selectedElement.type === 'shieldguard'
+                          ? 'Blocks frontal attacks and head-on stomps with its steel shield. Jump over and strike from behind!'
+                          : selectedElement.type === 'spider'
+                          ? 'Snaps up to the ceiling and hides until a player walks underneath, then drops onto their head. Spam E 5 times in 2s to shake it off!'
                           : selectedElement.type === 'spikeball'
                           ? 'Fast rolling saw blade. Lethal on all sides — jump over it!'
                           : 'Chases when player is in sight. Stomp on top to defeat it!'}
@@ -9874,6 +9911,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                       { id: 'hopper', label: 'Hopper' },
                       { id: 'flyer', label: 'Flyer Drone' },
                       { id: 'turret', label: 'Plasma Turret' },
+                      { id: 'shieldguard', label: 'Shield Guard' },
+                      { id: 'spider', label: 'Spider' },
                       { id: 'spikeball', label: 'Saw Spikeball' },
                       { id: 'boss', label: 'Boss Enemy' },
                       { id: 'dragon', label: 'Dragon (Hatched)' },
@@ -10543,6 +10582,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                       { id: 'hopper', label: 'Hopper' },
                       { id: 'flyer', label: 'Flyer Drone' },
                       { id: 'turret', label: 'Plasma Turret' },
+                      { id: 'shieldguard', label: 'Shield Guard' },
+                      { id: 'spider', label: 'Spider' },
                       { id: 'spikeball', label: 'Saw Spikeball' },
                       { id: 'boss', label: 'Boss Enemy' },
                       { id: 'dragon', label: 'Dragon (Hatched)' },

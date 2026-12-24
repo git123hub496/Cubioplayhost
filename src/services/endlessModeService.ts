@@ -92,6 +92,8 @@ const HAZARD_TYPES = new Set<string>([
   'flyer',
   'turret',
   'spikeball',
+  'shieldguard',
+  'spider',
   'boss',
   'dragonegg',
   'dragon',

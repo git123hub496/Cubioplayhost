@@ -22,6 +22,7 @@ export const VERSION_HISTORY: VersionEntry[] = [
     current: true,
     items: [
       'Added Moon Light Hills as an exclusive Developer Theme for the devs of the game (Adrian_ and Cubio) featuring a continuous moving parallax starry sky, crescent moon, snow mountains, flower hills, wavy earth strata, riveted steel platforms, bold black outlines, and physics grass reacting to wind and footsteps',
+      'Added two new enemies—Shield Guard (front shield blocks head-on hits; defeat from behind or with a crate) and Ceiling Spider (hides on the ceiling until you walk underneath, drops onto your head, and must be shaken off by spamming E 5 times in 2 seconds)—plus a new Mario-style Death Animation with spinning fall off the edge and closing black borders',
       'Added Cubio Wikipedia (/wiki & /wiki/<item>) with categorized sidebar navigation, visual item grid, live block, theme, egg, and World Record previews, automatic bright-orange cross-links, and downloadable release versions',
       'Added the official Cubio Trailer on the /trailer screen and inside Settings',
       'Overhauled the Underground theme with sparse random-colored glowing crystals in grass and dirt, crystal spike trees, and crumble tiles shattering into crystal shards on fall',

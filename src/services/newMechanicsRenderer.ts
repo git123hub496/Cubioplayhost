@@ -986,6 +986,8 @@ const SPAWNER_ENEMY_COLORS: Record<string, string> = {
   flyer: '#a855f7',
   turret: '#f97316',
   spikeball: '#f43f5e',
+  shieldguard: '#64748b',
+  spider: '#7e22ce',
   boss: '#facc15',
 };
 

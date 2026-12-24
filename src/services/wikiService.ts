@@ -765,6 +765,53 @@ const RAW_WIKI_PAGES: Omit<WikiPageEntry, 'slug'>[] = [
     aliases: ['Plasma Turrets', 'Turret', 'turret'],
   },
   {
+    title: 'Shield Guard',
+    category: 'hazards-enemies',
+    summary: 'Armored knight patrol carrying a front steel shield that blocks frontal hits.',
+    description:
+      'Shield Guard patrols ground lanes and advances alertly with a heavy steel shield raised in front. Any frontal attack or head-on stomp clangs harmlessly off the shield in sparks and locks its facing briefly—forcing you to vault over its head and strike or stomp its unshielded back, or smash it with a Pushable Crate.',
+    elementType: 'shieldguard',
+    specialKind: 'element',
+    facts: [
+      'Default size: 34 x 34 px',
+      'Front steel shield deflects frontal stomps and pet strikes with metallic sparks',
+      'Briefly locks facing direction after a shield block so players can jump behind it',
+      'Defeated by attacking or stomping from behind, or slamming with a Pushable Crate',
+    ],
+    aliases: ['Guard', 'Shield Guards', 'Guards', 'shieldguard'],
+  },
+  {
+    title: 'Spider',
+    category: 'hazards-enemies',
+    summary: 'Ceiling ambush predator that drops onto your head unless you spam E 5 times in 2 seconds.',
+    description:
+      'Spider anchors automatically to the ceiling directly above its placement and tucks out of sight until a player walks underneath. The moment you pass beneath, it drops down fast on a silk web onto your head—if you do not spam E 5 times within 2 seconds to shake it off and kill it, you suffer a defeat and trigger the Death Animation.',
+    elementType: 'spider',
+    specialKind: 'element',
+    facts: [
+      'Default size: 30 x 30 px; snaps automatically onto overhead ceilings',
+      'Stays hidden tucked on the ceiling until a player walks underneath its lane',
+      'Latches onto the player head for 2.0 seconds—spam E 5 times (or tap the struggle prompt) to kill the Spider',
+      'Failing to escape in 2 seconds kills the player; Shield Orbs block and defeat it on contact',
+    ],
+    aliases: ['Ceiling Spider', 'Spiders', 'Ceiling Spiders', 'spider'],
+  },
+  {
+    title: 'Death Animation',
+    category: 'systems-modes',
+    summary: 'Classic Mario-style defeat sequence with spinning knockoff off the screen edge and closing black borders.',
+    description:
+      'Introduced in Version 7.0, every defeat against Spikes, Lava Pool, Spider, or enemy hazards triggers a dramatic Mario-style Death Animation: after a quick shock freeze-frame, Cubio pops upward, spins through the air off the bottom edge of the viewport, and thick black borders close inward from all four edges before respawning at Spawn Point or Checkpoint.',
+    specialKind: 'standard',
+    facts: [
+      'Works consistently at 60Hz fixed physics across all Themes including Paper and Retro',
+      'Triggered by Spikes, Lava Pool, Laser Emitter, Black Hole, Shield Guard, or Spider',
+      'Closes black viewport borders inward around the spinning falling player',
+      'Respawns cleanly at Spawn Point or your latest activated Checkpoint',
+    ],
+    aliases: ['Mario Death Animation', 'Dying Animation', 'Dieing Animation'],
+  },
+  {
     title: 'Boss Enemy',
     category: 'hazards-enemies',
     summary: 'Crowned multi-HP arena boss with multiple visual variants and plasma attacks.',

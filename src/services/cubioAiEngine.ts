@@ -148,6 +148,8 @@ export const ALL_STANDARD_ELEMENTS = [
   'hopper',
   'flyer',
   'turret',
+  'shieldguard',
+  'spider',
   'spikeball',
   'boss',
   'spring',
@@ -399,6 +401,8 @@ const ENEMY_TYPES_SET = new Set([
   'hopper',
   'flyer',
   'turret',
+  'shieldguard',
+  'spider',
   'spikeball',
   'boss',
   'dragonegg',
@@ -830,6 +834,8 @@ const ELEMENT_PHRASE_MATCHERS: Array<{ pattern: RegExp; element: string; mech?: 
   { pattern: /\b(coins?|gold\s*coins?)\b/gi, element: 'coin', mech: 'coin' },
   { pattern: /\b(bosses?|boss\s*fights?|boss\s*battles?|boss)\b/gi, element: 'boss', mech: 'boss' },
   { pattern: /\b(dragon\s*eggs?|dragons?)\b/gi, element: 'dragonegg', mech: 'dragonegg' },
+  { pattern: /\b(shield\s*guards?|guards?|knights?)\b/gi, element: 'shieldguard', mech: 'shieldguard' },
+  { pattern: /\b(spiders?|ceiling\s*spiders?|arachnids?)\b/gi, element: 'spider', mech: 'spider' },
   { pattern: /\b(turrets?|cannons?|blasters?)\b/gi, element: 'turret', mech: 'turret' },
   { pattern: /\b(flyers?|flying\s*enemies?|bats?|drones?)\b/gi, element: 'flyer', mech: 'flyer' },
   { pattern: /\b(hoppers?|frogs?|jumpers?)\b/gi, element: 'hopper', mech: 'hopper' },
@@ -1547,9 +1553,12 @@ function defaultDimsForType(elType: string): { width: number; height: number } {
       return { width: 36, height: 36 };
     case 'chaser':
     case 'hopper':
+    case 'spider':
       return { width: 30, height: 30 };
     case 'flyer':
       return { width: 34, height: 26 };
+    case 'shieldguard':
+      return { width: 34, height: 34 };
     case 'turret':
       return { width: 32, height: 34 };
     case 'boss':
@@ -1695,8 +1704,11 @@ function buildElementPropsForType(
     case 'chaser':
     case 'hopper':
     case 'flyer':
+    case 'shieldguard':
     case 'spikeball':
       return { chaseSpeed: intent.difficulty === 'Insane' ? 3.1 : 2.3, patrolRange: 120 };
+    case 'spider':
+      return { detectionRange: 320 };
     case 'spawner':
       return { spawnEnemyType: 'chaser', spawnerMode: 'max_duration', spawnerIntervalSec: 4, spawnerMaxCount: 3, spawnerDurationSec: 18 };
     case 'trigger':
@@ -2403,6 +2415,8 @@ export function generateInHouseMap(params: {
     'blackhole',
     'fogzone',
     'turret',
+    'shieldguard',
+    'spider',
     'flyer',
     'hopper',
     'spikeball',
@@ -3104,11 +3118,11 @@ export function generateInHouseMap(params: {
         });
       } else if (
         scheduledMech &&
-        ['turret', 'flyer', 'hopper', 'spikeball', 'chaser', 'spawner', 'dragonegg'].includes(scheduledMech) &&
+        ['turret', 'shieldguard', 'spider', 'flyer', 'hopper', 'spikeball', 'chaser', 'spawner', 'dragonegg'].includes(scheduledMech) &&
         !intent.wantsNoEnemies
       ) {
         const dims = defaultDimsForType(scheduledMech);
-        const yOff = scheduledMech === 'flyer' ? 96 : dims.height;
+        const yOff = scheduledMech === 'flyer' ? 96 : scheduledMech === 'spider' ? 140 : dims.height;
         add({
           type: scheduledMech,
           x: snap16(bx + blockW - 64),
@@ -3867,6 +3881,8 @@ const ELEMENT_FRIENDLY_NAMES: Record<string, { singular: string; plural: string;
   hopper: { singular: 'hopper enemy', plural: 'hopper enemies', category: 'enemy' },
   flyer: { singular: 'flying enemy', plural: 'flying enemies', category: 'enemy' },
   turret: { singular: 'turret', plural: 'turrets', category: 'enemy' },
+  shieldguard: { singular: 'shield guard', plural: 'shield guards', category: 'enemy' },
+  spider: { singular: 'ceiling spider', plural: 'ceiling spiders', category: 'enemy' },
   spikeball: { singular: 'spike ball', plural: 'spike balls', category: 'enemy' },
   boss: { singular: 'boss enemy', plural: 'bosses', category: 'enemy' },
   spring: { singular: 'spring pad', plural: 'spring pads', category: 'helper' },
@@ -4056,6 +4072,16 @@ const MECHANIC_EXPLANATIONS: Array<{
     explanation: 'Turrets fire projectiles at steady intervals — duck behind cover or hop between shots.',
   },
   {
+    keys: ['shieldguard', 'shield guard', 'guard'],
+    type: 'shieldguard',
+    explanation: 'Shield Guards carry a steel shield on the front — jump over and hit or stomp them from behind.',
+  },
+  {
+    keys: ['spider', 'ceiling spider'],
+    type: 'spider',
+    explanation: 'Spiders cling hidden on the ceiling and drop onto your head when you walk under — spam E 5 times in 2 seconds to shake them off!',
+  },
+  {
     keys: ['spikeball', 'spike ball'],
     type: 'spikeball',
     explanation: 'Spike balls roll or patrol along platforms and hurt on contact.',
@@ -4209,7 +4235,7 @@ const NOUN_TO_ELEMENT_TYPES: Array<{ patterns: RegExp; types: string[]; label: s
     ],
     label: 'expansion powerups & fun blocks',
   },
-  { patterns: /\b(enemy|enemies|monster|monsters|chaser|hopper|flyer|turret|boss)\b/, types: ['chaser', 'hopper', 'flyer', 'turret', 'spikeball', 'boss'], label: 'enemies' },
+  { patterns: /\b(enemy|enemies|monster|monsters|chaser|hopper|flyer|turret|shieldguard|guard|spider|boss)\b/, types: ['chaser', 'hopper', 'flyer', 'turret', 'shieldguard', 'spider', 'spikeball', 'boss'], label: 'enemies' },
   { patterns: /\b(platform|platforms|moving platform)\b/, types: ['platform', 'movingplatform', 'fallingplatform', 'crumble', 'beatblock'], label: 'platforms' },
   { patterns: /\b(ice)\b/, types: ['ice'], label: 'ice' },
   { patterns: /\b(slime)\b/, types: ['slime'], label: 'slime' },

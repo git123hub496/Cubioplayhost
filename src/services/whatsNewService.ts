@@ -80,6 +80,24 @@ export const BUILTIN_BLOCKS_CATALOG: CatalogBlockEntry[] = [
   { type: 'hopper', label: 'Hopper Enemy', category: 'Enemies', description: 'Leaps toward the player', baseline: true },
   { type: 'flyer', label: 'Flyer Drone', category: 'Enemies', description: 'Airborne swooping drone', baseline: true },
   { type: 'turret', label: 'Plasma Turret', category: 'Enemies', description: 'Aims and fires plasma bolts', baseline: true },
+  {
+    type: 'shieldguard',
+    label: 'Shield Guard',
+    category: 'Enemies',
+    description: 'Armored front shield blocks head-on hits; jump behind to defeat',
+    details:
+      'Patrols carrying a heavy steel shield that deflects frontal stomps and pet strikes with sparks. Leap over its back or smash it with a Pushable Crate to take it down.',
+    whereToFind: 'Level Editor -> Enemies',
+  },
+  {
+    type: 'spider',
+    label: 'Spider',
+    category: 'Enemies',
+    description: 'Hides on the ceiling until you walk underneath, then drops onto your head',
+    details:
+      'Snaps up onto the ceiling overhead and drops down on a silk web when you pass underneath. Once latched onto your head, spam E 5 times within 2 seconds to defeat it before it kills you.',
+    whereToFind: 'Level Editor -> Enemies',
+  },
   { type: 'boss', label: 'Boss Enemy', category: 'Enemies', description: 'Multi-HP armored boss', baseline: true },
   {
     type: 'dragonegg',

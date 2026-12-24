@@ -1156,6 +1156,8 @@ export function extractPackagableContentFromMap(map: GameMap): {
             'hopper',
             'flyer',
             'turret',
+            'shieldguard',
+            'spider',
             'boss',
             'spikeball',
             'dragonegg',

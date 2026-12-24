@@ -401,7 +401,9 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
           el.type === 'chaser' ||
           el.type === 'hopper' ||
           el.type === 'flyer' ||
-          el.type === 'turret'
+          el.type === 'turret' ||
+          el.type === 'shieldguard' ||
+          el.type === 'spider'
         ) {
           ctx.fillStyle = RETRO_PALETTE.darkest;
           ctx.fillRect(x, y, w, h);
@@ -1176,6 +1178,8 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
         case 'hopper':
         case 'flyer':
         case 'turret':
+        case 'shieldguard':
+        case 'spider':
         case 'boss': {
           if (isRetroThumb && el.type === 'boss') {
             drawRetroUniqueBoss(
@@ -1209,6 +1213,10 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
             ? '#f97316'
             : el.type === 'turret'
             ? '#64748b'
+            : el.type === 'shieldguard'
+            ? '#334155'
+            : el.type === 'spider'
+            ? '#4c1d95'
             : '#ef4444';
           ctx.fillRect(x, y, w, h);
           break;

@@ -177,6 +177,11 @@ import {
   DragonBreathType,
 } from '../services/enemyRenderer';
 import {
+  drawShieldGuardEnemy,
+  drawSpiderEnemy,
+  SpiderRuntimeState,
+} from '../services/guardAndSpiderRenderer';
+import {
   PartyData,
   PlayerPosition,
   ControllerInputState,
@@ -381,8 +386,8 @@ interface LavaBubble {
 
 interface RuntimeEnemy {
   id: string;
-  kind: 'chaser' | 'hopper' | 'flyer' | 'turret' | 'spikeball' | 'boss' | 'dragonegg' | 'dragon';
-  initialKind?: 'chaser' | 'hopper' | 'flyer' | 'turret' | 'spikeball' | 'boss' | 'dragonegg' | 'dragon';
+  kind: 'chaser' | 'hopper' | 'flyer' | 'turret' | 'shieldguard' | 'spider' | 'spikeball' | 'boss' | 'dragonegg' | 'dragon';
+  initialKind?: 'chaser' | 'hopper' | 'flyer' | 'turret' | 'shieldguard' | 'spider' | 'spikeball' | 'boss' | 'dragonegg' | 'dragon';
   initialX: number;
   initialY: number;
   x: number;
@@ -421,6 +426,13 @@ interface RuntimeEnemy {
   dragonPreferredBreath?: 'ice' | 'fire' | 'rock' | 'random';
   bossVariant?: LevelElement['bossVariant'];
   bossTitle?: string;
+  guardTurnLockMs?: number;
+  guardShieldFlashMs?: number;
+  spiderState?: SpiderRuntimeState;
+  spiderCeilingY?: number;
+  spiderLatchedTimerSec?: number;
+  spiderEscapePresses?: number;
+  spiderAnchorResolved?: boolean;
 }
 
 interface EnemyProjectile {
@@ -2340,6 +2352,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   const activeNpcChatRef = useRef<NpcChatState | null>(null);
   activeNpcChatRef.current = activeNpcChat;
   const triggerInteractionRef = useRef<(() => void) | null>(null);
+  const [spiderStruggleHud, setSpiderStruggleHud] = useState<{
+    presses: number;
+    maxPresses: number;
+    remainingSec: number;
+  } | null>(null);
+  const spiderStruggleHudRef = useRef<{
+    presses: number;
+    maxPresses: number;
+    remainingSec: number;
+  } | null>(null);
+  spiderStruggleHudRef.current = spiderStruggleHud;
+  const spiderEscapeHandlerRef = useRef<(() => boolean) | null>(null);
   const speechRecognitionRef = useRef<any>(null);
   const npcChatScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -3232,18 +3256,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     });
 
-    // Enemies Simulation (Chaser, Hopper, Flyer, Turret, Spikeball, Boss, Dragon Egg) & Projectiles
+    // Enemies Simulation (Chaser, Hopper, Flyer, Turret, Shield Guard, Spider, Spikeball, Boss, Dragon Egg) & Projectiles
     const getEnemyBaseHp = (kind: RuntimeEnemy['kind'], customHp?: number): number => {
       if (kind === 'boss') return Math.max(30, customHp ?? 120);
       if (kind === 'dragon') return 40;
       if (kind === 'dragonegg') return 20;
       if (kind === 'spikeball') return 36;
+      if (kind === 'shieldguard') return 28;
       if (kind === 'turret') return 26;
       if (kind === 'hopper') return 20;
       if (kind === 'chaser') return 18;
+      if (kind === 'spider') return 16;
       return 14;
     };
-    const enemyTypesSet = new Set(['chaser', 'hopper', 'flyer', 'turret', 'spikeball', 'boss', 'dragonegg', 'dragon']);
+    const enemyTypesSet = new Set(['chaser', 'hopper', 'flyer', 'turret', 'shieldguard', 'spider', 'spikeball', 'boss', 'dragonegg', 'dragon']);
     const runtimeEnemies: RuntimeEnemy[] = elements
       .filter((e) => enemyTypesSet.has(e.type))
       .map((e) => {
@@ -3257,7 +3283,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ? 44
             : kind === 'dragonegg'
             ? 38
-            : kind === 'flyer'
+            : kind === 'flyer' || kind === 'shieldguard'
             ? 34
             : kind === 'turret'
             ? 32
@@ -3272,7 +3298,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ? 44
             : kind === 'flyer'
             ? 26
-            : kind === 'turret'
+            : kind === 'turret' || kind === 'shieldguard'
             ? 34
             : 30);
         return {
@@ -3292,9 +3318,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           vx: kind === 'spikeball' ? (e.chaseSpeed || 2.8) : 0,
           vy: 0,
           facing: 'left' as const,
-          chaseSpeed: e.chaseSpeed || (kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : 2.4),
+          chaseSpeed: e.chaseSpeed || (kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : kind === 'shieldguard' ? 1.9 : 2.4),
           patrolRange: e.patrolRange || (kind === 'boss' ? 200 : 140),
-          detectionRange: e.detectionRange || (kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : 380),
+          detectionRange: e.detectionRange || (kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : kind === 'spider' ? 320 : 380),
           fireIntervalMs: e.fireIntervalMs || (kind === 'boss' ? 2200 : kind === 'dragonegg' || kind === 'dragon' ? 2000 : 1800),
           fireCooldownMs: 900,
           hopCooldownMs: 450,
@@ -3310,6 +3336,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           maxHp: baseHp,
           hitFlashTimer: 0,
           hasKey: Boolean(e.hasKey),
+          guardTurnLockMs: 0,
+          guardShieldFlashMs: 0,
+          spiderState: kind === 'spider' ? 'ceiling_hidden' : undefined,
+          spiderCeilingY: e.y,
+          spiderLatchedTimerSec: 0,
+          spiderEscapePresses: 0,
+          spiderAnchorResolved: false,
           dragonHatchSec: Math.max(0.5, Number(e.dragonHatchSec ?? 4)),
           dragonTimerSec: 0,
           dragonPreferredBreath: e.dragonBreath || 'random',
@@ -3732,7 +3765,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         c.isSquished = clearedAtSpawn;
         c.squishTimer = 0;
         c.hitFlashTimer = 0;
+        c.guardTurnLockMs = 0;
+        c.guardShieldFlashMs = 0;
+        if (c.kind === 'spider') {
+          c.spiderState = 'ceiling_hidden';
+          c.spiderLatchedTimerSec = 0;
+          c.spiderEscapePresses = 0;
+          c.spiderAnchorResolved = false;
+        }
       });
+      if (spiderStruggleHudRef.current !== null) {
+        setSpiderStruggleHud(null);
+      }
     };
 
     // Timing & Anti-Spawn-Trap State
@@ -4045,6 +4089,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         'hopper',
         'flyer',
         'turret',
+        'shieldguard',
+        'spider',
         'spikeball',
         'boss',
         'dragonegg',
@@ -4063,7 +4109,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ? 44
           : kind === 'dragonegg'
           ? 38
-          : kind === 'flyer'
+          : kind === 'flyer' || kind === 'shieldguard'
           ? 34
           : kind === 'turret'
           ? 32
@@ -4077,7 +4123,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ? 44
           : kind === 'flyer'
           ? 26
-          : kind === 'turret'
+          : kind === 'turret' || kind === 'shieldguard'
           ? 34
           : 30;
       const baseHp = getEnemyBaseHp(kind);
@@ -4110,9 +4156,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           vx: kind === 'spikeball' ? 2.8 : 0,
           vy: 0,
           facing: 'left',
-          chaseSpeed: kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : 2.4,
+          chaseSpeed: kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : kind === 'shieldguard' ? 1.9 : 2.4,
           patrolRange: kind === 'boss' ? 200 : 140,
-          detectionRange: kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : 380,
+          detectionRange: kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : kind === 'spider' ? 320 : 380,
           fireIntervalMs: kind === 'boss' ? 2200 : kind === 'dragonegg' || kind === 'dragon' ? 2000 : 1800,
           fireCooldownMs: 900,
           hopCooldownMs: 450,
@@ -4123,6 +4169,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           isSquished: false,
           squishTimer: 0,
           walkTimer: 0,
+          guardTurnLockMs: 0,
+          guardShieldFlashMs: 0,
+          spiderState: kind === 'spider' ? 'ceiling_hidden' : undefined,
+          spiderCeilingY: sy,
+          spiderLatchedTimerSec: 0,
+          spiderEscapePresses: 0,
+          spiderAnchorResolved: false,
           isGrounded: false,
           hp: baseHp,
           maxHp: baseHp,
@@ -4441,6 +4494,58 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
     resetV5ElementsState();
 
+    spiderEscapeHandlerRef.current = () => {
+      if (player.dead || gameCleared || showConsolePauseMenuRef.current) return false;
+      const latched = runtimeEnemies.find(
+        (en) => !en.isSquished && en.kind === 'spider' && en.spiderState === 'latched'
+      );
+      if (!latched) return false;
+      latched.spiderEscapePresses = (latched.spiderEscapePresses ?? 0) + 1;
+      screenShake = 3.5;
+      sounds.playClick();
+      const px = player.x + player.width / 2;
+      const py = player.y;
+      for (let s = 0; s < 5; s++) {
+        particles.push({
+          x: px + (Math.random() - 0.5) * 14,
+          y: py,
+          vx: (Math.random() - 0.5) * 4.5,
+          vy: -1.5 - Math.random() * 2.5,
+          color: '#e9d5ff',
+          size: 2.5 + Math.random() * 1.8,
+          alpha: 1,
+          life: 0,
+          maxLife: 14,
+        });
+      }
+      if (latched.spiderEscapePresses >= 5) {
+        latched.spiderState = 'reeling';
+        latched.spiderLatchedTimerSec = 0;
+        latched.spiderEscapePresses = 0;
+        latched.isSquished = true;
+        latched.squishTimer = 45;
+        latched.hp = 0;
+        latched.vx = 0;
+        latched.vy = 0;
+        player.vy = Math.min(player.vy, -4.2 * gravityDir);
+        spawnDeathParticles(latched.x + latched.width / 2, latched.y + latched.height / 2, '#a855f7');
+        sounds.playJump();
+        if (latched.hasKey) {
+          heldKeysByColor.treasure = (heldKeysByColor.treasure || 0) + 1;
+          syncKeyHud();
+          sounds.playKey();
+        }
+        setSpiderStruggleHud(null);
+      } else {
+        setSpiderStruggleHud({
+          presses: latched.spiderEscapePresses,
+          maxPresses: 5,
+          remainingSec: Math.max(0, latched.spiderLatchedTimerSec ?? 2.0),
+        });
+      }
+      return true;
+    };
+
     triggerInteractionRef.current = () => {
       if (player.dead || gameCleared || showConsolePauseMenuRef.current) return;
       const nearby = nearbyInteractionRef.current;
@@ -4714,15 +4819,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (isTypingTarget || isInputCaptureActive()) return;
       activePluginKeys.add(code);
 
-      if (
-        code === 'KeyE' &&
-        !e.repeat &&
-        !showConsolePauseMenuRef.current &&
-        nearbyInteractionRef.current
-      ) {
-        e.preventDefault();
-        triggerInteractionRef.current?.();
-        return;
+      if (code === 'KeyE' && !e.repeat && !showConsolePauseMenuRef.current) {
+        if (spiderEscapeHandlerRef.current?.()) {
+          e.preventDefault();
+          return;
+        }
+        if (nearbyInteractionRef.current) {
+          e.preventDefault();
+          triggerInteractionRef.current?.();
+          return;
+        }
       }
 
       if (scheme === 'all') {
@@ -5552,6 +5658,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     }
 
+    const deathAnim = {
+      active: false,
+      ticksElapsed: 0,
+      totalTicks: 78,
+      x: 0,
+      y: 0,
+      width: 30,
+      height: 30,
+      vx: 1.1,
+      vy: -11.5,
+      angle: 0,
+      spinDir: 1,
+    };
+
     const triggerDeath = (cause: 'spike' | 'lava' | 'fall' | 'reset', killerId?: string) => {
       if (player.dead) return;
       if (cause !== 'fall' && cause !== 'reset' && (respawnGraceTimer > 0 || phaseTimer > 0)) {
@@ -5642,8 +5762,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
+      for (const en of runtimeEnemies) {
+        if (en.kind === 'spider' && en.spiderState === 'latched') {
+          en.spiderState = 'reeling';
+          en.spiderLatchedTimerSec = 0;
+          en.spiderEscapePresses = 0;
+        }
+      }
+      if (spiderStruggleHudRef.current !== null) {
+        setSpiderStruggleHud(null);
+      }
+
       player.dead = true;
-      player.deathTimer = 35;
+      player.deathTimer = 78;
+      deathAnim.active = true;
+      deathAnim.ticksElapsed = 0;
+      deathAnim.totalTicks = 78;
+      deathAnim.x = player.x;
+      deathAnim.y = player.y;
+      deathAnim.width = player.width;
+      deathAnim.height = player.height;
+      deathAnim.vx = (player.facing === 'right' ? 1 : -1) * 1.15;
+      deathAnim.vy = -11.4;
+      deathAnim.angle = 0;
+      deathAnim.spinDir = player.facing === 'right' ? 1 : -1;
       currentDeaths += 1;
       setDeaths(currentDeaths);
       screenShake = 12;
@@ -6783,8 +6925,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Handle Death State & Respawn
       if (player.dead) {
         prevGamepadJump = ctrlJumpHeld;
+        if (deathAnim.active) {
+          deathAnim.ticksElapsed += 1;
+          if (deathAnim.ticksElapsed > 10) {
+            deathAnim.x += deathAnim.vx;
+            deathAnim.y += deathAnim.vy;
+            deathAnim.vy = Math.min(deathAnim.vy + 0.56, 17);
+            deathAnim.angle += 0.24 * deathAnim.spinDir;
+          }
+        }
         player.deathTimer -= 1;
         if (player.deathTimer <= 0) {
+          deathAnim.active = false;
           player.dead = false;
           if (activeGameMode === 'hardcore' || activeGameMode === 'speed_trial') {
             respawnX = initialSpawnX;
@@ -7575,6 +7727,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               } else if (crate.vy < 0) {
                 crate.y = other.y + other.height;
                 crate.vy = 0;
+              }
+            }
+          }
+
+          // Moving/falling Pushable Crates smash enemies (including Shield Guards)
+          if (Math.abs(crate.vx) > 0.35 || Math.abs(crate.vy) > 0.55) {
+            for (const en of runtimeEnemies) {
+              if (en.isSquished || en.kind === 'boss' || en.kind === 'dragon' || en.kind === 'spikeball') {
+                continue;
+              }
+              if (
+                crate.x < en.x + en.width &&
+                crate.x + crate.width > en.x &&
+                crate.y < en.y + en.height &&
+                crate.y + crate.height > en.y
+              ) {
+                en.hp = 0;
+                en.isSquished = true;
+                en.squishTimer = 45;
+                en.vx = 0;
+                spawnDeathParticles(en.x + en.width / 2, en.y + en.height / 2, '#94a3b8');
+                sounds.playLand();
+                if (en.hasKey) {
+                  heldKeysByColor.treasure = (heldKeysByColor.treasure || 0) + 1;
+                  syncKeyHud();
+                  sounds.playKey();
+                }
               }
             }
           }
@@ -11404,7 +11583,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                     (sim.gravityDir === 1
                       ? sim.vy > 0 && sim.y + pH <= en.y + stompDepth
                       : sim.vy < 0 && sim.y >= en.y + en.height - stompDepth);
-                  if (canStomp) {
+                  const simCx = sim.x + pW / 2;
+                  const enCx = en.x + en.width / 2;
+                  const guardFrontBlocked =
+                    en.kind === 'shieldguard' &&
+                    (en.facing === 'right' ? simCx >= enCx - 2 : simCx <= enCx + 2);
+                  if (canStomp && guardFrontBlocked) {
+                    sim.vy = -8.8 * sim.gravityDir;
+                    sim.vx = (en.facing === 'right' ? 4.8 : -4.8);
+                    sim.isGrounded = false;
+                    en.guardShieldFlashMs = 220;
+                    en.guardTurnLockMs = 950;
+                    sounds.playLand();
+                  } else if (canStomp) {
                     sim.vy = (en.kind === 'boss' || en.kind === 'dragon' ? -11.5 : -10.5) * sim.gravityDir;
                     sim.y = sim.gravityDir === 1 ? en.y - pH - 2 : en.y + en.height + 2;
                     sim.isGrounded = false;
@@ -11427,6 +11618,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                       sounds.playJump();
                       spawnDeathParticles(en.x + en.width / 2, en.y + en.height / 2, '#dc2626');
                     }
+                  } else if (en.kind === 'shieldguard' && !guardFrontBlocked) {
+                    en.isSquished = true;
+                    en.squishTimer = 45;
+                    en.vx = 0;
+                    sounds.playJump();
+                    spawnDeathParticles(en.x + en.width / 2, en.y + en.height / 2, '#64748b');
                   } else if (en.kind !== 'dragonegg') {
                     killSim();
                     break;
@@ -11572,6 +11769,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ? '#c084fc'
             : enemy.kind === 'turret'
             ? '#f97316'
+            : enemy.kind === 'shieldguard'
+            ? '#64748b'
+            : enemy.kind === 'spider'
+            ? '#a855f7'
             : enemy.kind === 'boss'
             ? '#facc15'
             : enemy.kind === 'dragon' || enemy.kind === 'dragonegg'
@@ -11835,6 +12036,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   'hopper',
                   'flyer',
                   'turret',
+                  'shieldguard',
+                  'spider',
                   'spikeball',
                   'boss',
                   'dragonegg',
@@ -11842,9 +12045,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 ];
                 const kind = validKinds.includes(kindRaw) ? kindRaw : 'chaser';
                 const ew =
-                  kind === 'boss' ? 64 : kind === 'dragon' ? 44 : kind === 'dragonegg' ? 38 : kind === 'flyer' ? 34 : kind === 'turret' ? 32 : 30;
+                  kind === 'boss' ? 64 : kind === 'dragon' ? 44 : kind === 'dragonegg' ? 38 : kind === 'flyer' || kind === 'shieldguard' ? 34 : kind === 'turret' ? 32 : 30;
                 const eh =
-                  kind === 'boss' ? 64 : kind === 'dragon' ? 38 : kind === 'dragonegg' ? 44 : kind === 'flyer' ? 26 : kind === 'turret' ? 34 : 30;
+                  kind === 'boss' ? 64 : kind === 'dragon' ? 38 : kind === 'dragonegg' ? 44 : kind === 'flyer' ? 26 : kind === 'turret' || kind === 'shieldguard' ? 34 : 30;
                 const baseHp = getEnemyBaseHp(kind);
                 const sx = Number(ev.x || 0);
                 const sy = Number(ev.y || 0);
@@ -11868,9 +12071,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   vx: kind === 'spikeball' ? 2.8 : 0,
                   vy: 0,
                   facing: 'left',
-                  chaseSpeed: kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : 2.4,
+                  chaseSpeed: kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : kind === 'shieldguard' ? 1.9 : 2.4,
                   patrolRange: kind === 'boss' ? 200 : 140,
-                  detectionRange: kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : 380,
+                  detectionRange: kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : kind === 'spider' ? 320 : 380,
                   fireIntervalMs: kind === 'boss' ? 2200 : kind === 'dragonegg' || kind === 'dragon' ? 2000 : 1800,
                   fireCooldownMs: 900,
                   hopCooldownMs: 450,
@@ -12124,6 +12327,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       for (const enemy of runtimeEnemies) {
         const enemyTarget = getEnemyTarget(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2);
         if (enemy.hitFlashTimer > 0) enemy.hitFlashTimer -= 1;
+        if (enemy.guardTurnLockMs && enemy.guardTurnLockMs > 0) {
+          enemy.guardTurnLockMs = Math.max(0, enemy.guardTurnLockMs - dtMs);
+        }
+        if (enemy.guardShieldFlashMs && enemy.guardShieldFlashMs > 0) {
+          enemy.guardShieldFlashMs = Math.max(0, enemy.guardShieldFlashMs - dtMs);
+        }
         if (enemy.scaleCooldownMs > 0) enemy.scaleCooldownMs = Math.max(0, enemy.scaleCooldownMs - dtMs);
         if (enemy.isSquished) {
           enemy.squishTimer -= 1;
@@ -12238,6 +12447,180 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   enemy.y = block.y + block.height;
                   enemy.vy = 0;
                 }
+              }
+            }
+          } else if (enemy.kind === 'shieldguard') {
+            enemy.vy = Math.min(enemy.vy + 0.52, 10);
+            const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 200;
+            enemy.isAlert = seesPlayer;
+            const turnLocked = (enemy.guardTurnLockMs ?? 0) > 0;
+
+            if (seesPlayer) {
+              if (!turnLocked && Math.abs(dx) > 10) {
+                enemy.facing = dx > 0 ? 'right' : 'left';
+              }
+              const advanceSpeed = turnLocked ? 0.3 : Math.min(2.6, enemy.chaseSpeed * 0.95);
+              const targetVx = (enemy.facing === 'right' ? 1 : -1) * advanceSpeed;
+              enemy.vx += (targetVx - enemy.vx) * 0.14;
+            } else {
+              const minX = enemy.patrolStartX - enemy.patrolRange / 2;
+              const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
+              if (!turnLocked) {
+                if (enemy.x <= minX) enemy.facing = 'right';
+                else if (enemy.x >= maxX) enemy.facing = 'left';
+              }
+              const patrolSpeed = Math.min(1.15, enemy.chaseSpeed * 0.52);
+              enemy.vx = enemy.facing === 'right' ? patrolSpeed : -patrolSpeed;
+            }
+
+            enemy.x += enemy.vx * enemyTimeFactor;
+            enemy.walkTimer += Math.abs(enemy.vx * enemyTimeFactor) * 0.14;
+
+            for (const block of solidBlocks) {
+              if (
+                enemy.x < block.x + block.width &&
+                enemy.x + enemy.width > block.x &&
+                enemy.y < block.y + block.height &&
+                enemy.y + enemy.height > block.y
+              ) {
+                if (enemy.vx > 0) {
+                  enemy.x = block.x - enemy.width;
+                  if (!turnLocked) enemy.facing = 'left';
+                } else if (enemy.vx < 0) {
+                  enemy.x = block.x + block.width;
+                  if (!turnLocked) enemy.facing = 'right';
+                }
+                enemy.vx = 0;
+              }
+            }
+
+            enemy.y += enemy.vy * enemyTimeFactor;
+            enemy.isGrounded = false;
+            for (const block of solidBlocks) {
+              if (
+                enemy.x < block.x + block.width &&
+                enemy.x + enemy.width > block.x &&
+                enemy.y < block.y + block.height &&
+                enemy.y + enemy.height > block.y
+              ) {
+                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 8) {
+                  enemy.y = block.y - enemy.height;
+                  enemy.vy = 0;
+                  enemy.isGrounded = true;
+                } else if (enemy.vy < 0) {
+                  enemy.y = block.y + block.height;
+                  enemy.vy = 0;
+                }
+              }
+            }
+          } else if (enemy.kind === 'spider') {
+            if (!enemy.spiderAnchorResolved) {
+              let bestCeilingBottom: number | null = null;
+              for (const block of solidBlocks) {
+                if (
+                  block.x < enemy.x + enemy.width - 2 &&
+                  block.x + block.width > enemy.x + 2 &&
+                  block.y + block.height <= enemy.y + enemy.height + 2
+                ) {
+                  const bBottom = block.y + block.height;
+                  if (bestCeilingBottom === null || bBottom > bestCeilingBottom) {
+                    bestCeilingBottom = bBottom;
+                  }
+                }
+              }
+              if (bestCeilingBottom !== null) {
+                enemy.spiderCeilingY = bestCeilingBottom;
+                enemy.y = bestCeilingBottom;
+              } else {
+                enemy.spiderCeilingY = enemy.initialY;
+              }
+              enemy.spiderAnchorResolved = true;
+              enemy.spiderState = 'ceiling_hidden';
+            }
+
+            const ceilY = enemy.spiderCeilingY ?? enemy.initialY;
+            const sState: SpiderRuntimeState = enemy.spiderState || 'ceiling_hidden';
+
+            if (sState === 'ceiling_hidden') {
+              enemy.y = ceilY;
+              enemy.vx = 0;
+              enemy.vy = 0;
+              enemy.isAlert = false;
+              const spiderCx = enemy.x + enemy.width / 2;
+              const horizUnder = Math.abs(enemyTarget.x - spiderCx) <= Math.max(46, enemy.width * 1.45);
+              const vertRange = Math.max(120, enemy.detectionRange || 320);
+              const vertBelow = enemyTarget.y >= ceilY && enemyTarget.y - ceilY <= vertRange;
+              if (enemyTarget.visible && horizUnder && vertBelow) {
+                let ceilingBlocked = false;
+                for (const block of solidBlocks) {
+                  if (
+                    block.x < spiderCx + 6 &&
+                    block.x + block.width > spiderCx - 6 &&
+                    block.y > ceilY + enemy.height * 0.5 &&
+                    block.y < enemyTarget.y
+                  ) {
+                    ceilingBlocked = true;
+                    break;
+                  }
+                }
+                if (!ceilingBlocked) {
+                  enemy.spiderState = 'dropping';
+                  enemy.vy = 7.8;
+                  enemy.isAlert = true;
+                }
+              }
+            } else if (sState === 'dropping') {
+              enemy.isAlert = true;
+              enemy.vy = Math.min(enemy.vy + 0.65 * enemyTimeFactor, 12.8);
+              enemy.y += enemy.vy * enemyTimeFactor;
+              let hitFloor = false;
+              for (const block of solidBlocks) {
+                if (block.y + block.height <= ceilY + 2) continue;
+                if (
+                  enemy.x + 2 < block.x + block.width &&
+                  enemy.x + enemy.width - 2 > block.x &&
+                  enemy.y < block.y + block.height &&
+                  enemy.y + enemy.height > block.y
+                ) {
+                  hitFloor = true;
+                  break;
+                }
+              }
+              if (hitFloor || enemy.y - ceilY > Math.max(160, enemy.detectionRange || 320) + 70) {
+                enemy.spiderState = 'reeling';
+                enemy.vy = -4.0;
+              }
+            } else if (sState === 'latched') {
+              enemy.isAlert = true;
+              if (player.dead) {
+                enemy.spiderState = 'reeling';
+                enemy.spiderLatchedTimerSec = 0;
+                enemy.spiderEscapePresses = 0;
+              } else {
+                enemy.x = player.x + player.width / 2 - enemy.width / 2;
+                enemy.y =
+                  gravityDir === 1
+                    ? player.y - enemy.height * 0.62
+                    : player.y + player.height - enemy.height * 0.38;
+                enemy.spiderLatchedTimerSec = Math.max(0, (enemy.spiderLatchedTimerSec ?? 2.0) - dt);
+                if (enemy.spiderLatchedTimerSec <= 0) {
+                  enemy.spiderState = 'reeling';
+                  enemy.spiderLatchedTimerSec = 0;
+                  enemy.spiderEscapePresses = 0;
+                  triggerDeath(
+                    'spike',
+                    enemy.sourceSpawnerId ? `spawner:${enemy.sourceSpawnerId}` : `enemy:${enemy.id}`
+                  );
+                }
+              }
+            } else if (sState === 'reeling') {
+              enemy.isAlert = false;
+              enemy.vy = -4.2;
+              enemy.y += enemy.vy * enemyTimeFactor;
+              if (enemy.y <= ceilY) {
+                enemy.y = ceilY;
+                enemy.vy = 0;
+                enemy.spiderState = 'ceiling_hidden';
               }
             }
           } else if (enemy.kind === 'hopper') {
@@ -12783,14 +13166,92 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             player.y + player.height > enemy.y;
 
           if (overlapX && overlapY) {
+            if (enemy.kind === 'spider') {
+              if (enemy.spiderState === 'latched') {
+                continue;
+              }
+              if (phaseTimer > 0) {
+                continue;
+              }
+              if (shieldTimer > 0) {
+                shieldTimer = 0;
+                onEnemyDefeated(enemy);
+                sounds.playCheckpoint();
+                showPluginToast('Shield Blocked Spider!');
+                continue;
+              }
+              if (playerScale >= 2.5) {
+                onEnemyDefeated(enemy);
+                continue;
+              }
+              const spiderStomp =
+                enemy.spiderState === 'reeling' &&
+                (gravityDir === 1
+                  ? player.vy > 0 && player.y + player.height <= enemy.y + 14
+                  : player.vy < 0 && player.y >= enemy.y + enemy.height - 14);
+              if (spiderStomp) {
+                player.vy = -10.5 * gravityDir;
+                player.isGrounded = false;
+                onEnemyDefeated(enemy);
+                continue;
+              }
+              enemy.spiderState = 'latched';
+              enemy.spiderLatchedTimerSec = 2.0;
+              enemy.spiderEscapePresses = 0;
+              enemy.vx = 0;
+              enemy.vy = 0;
+              enemy.x = player.x + player.width / 2 - enemy.width / 2;
+              enemy.y =
+                gravityDir === 1
+                  ? player.y - enemy.height * 0.62
+                  : player.y + player.height - enemy.height * 0.38;
+              sounds.playLand();
+              setSpiderStruggleHud({ presses: 0, maxPresses: 5, remainingSec: 2.0 });
+              continue;
+            }
+
             const stompDepth = enemy.kind === 'boss' || enemy.kind === 'dragon' ? 22 : 16;
             const canStomp =
               enemy.kind !== 'spikeball' &&
               (gravityDir === 1
                 ? player.vy > 0 && player.y + player.height <= enemy.y + stompDepth
                 : player.vy < 0 && player.y >= enemy.y + enemy.height - stompDepth);
+            const pCenter = player.x + player.width / 2;
+            const eCenter = enemy.x + enemy.width / 2;
+            const guardFrontBlocked =
+              enemy.kind === 'shieldguard' &&
+              (enemy.facing === 'right' ? pCenter >= eCenter - 2 : pCenter <= eCenter + 2);
 
-            if (canStomp) {
+            if (canStomp && guardFrontBlocked) {
+              player.vy = -9.2 * gravityDir;
+              player.vx = (enemy.facing === 'right' ? 4.8 : -4.8);
+              if (gravityDir === 1) {
+                player.y = enemy.y - player.height - 2;
+              } else {
+                player.y = enemy.y + enemy.height + 2;
+              }
+              player.isGrounded = false;
+              player.squashX = 1.25;
+              player.squashY = 0.78;
+              enemy.guardShieldFlashMs = 240;
+              enemy.guardTurnLockMs = 950;
+              screenShake = 4;
+              sounds.playLand();
+              for (let sp = 0; sp < 8; sp++) {
+                particles.push({
+                  x: enemy.x + (enemy.facing === 'right' ? enemy.width : 0),
+                  y: enemy.y + enemy.height * 0.4,
+                  vx: (enemy.facing === 'right' ? 1 : -1) * (2 + Math.random() * 3.5),
+                  vy: -1.5 - Math.random() * 3,
+                  color: sp % 2 === 0 ? '#bae6fd' : '#facc15',
+                  size: 3,
+                  alpha: 1,
+                  life: 0,
+                  maxLife: 16,
+                  shape: 'spark',
+                });
+              }
+            } else if (canStomp) {
               player.vy = (enemy.kind === 'boss' || enemy.kind === 'dragon' ? -11.5 : -10.5) * gravityDir;
               if (gravityDir === 1) {
                 player.y = enemy.y - player.height - 2;
@@ -12826,6 +13287,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               } else {
                 onEnemyDefeated(enemy);
               }
+            } else if (enemy.kind === 'shieldguard' && !guardFrontBlocked && phaseTimer <= 0) {
+              player.vy = -6.5 * gravityDir;
+              onEnemyDefeated(enemy);
             } else if (enemy.kind === 'dragonegg') {
               if (player.x + player.width / 2 < enemy.x + enemy.width / 2) {
                 player.x = enemy.x - player.width;
@@ -12850,6 +13314,24 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             }
           }
         }
+      }
+
+      const activeLatchedSpider = !player.dead
+        ? runtimeEnemies.find((en) => !en.isSquished && en.kind === 'spider' && en.spiderState === 'latched')
+        : undefined;
+      if (activeLatchedSpider) {
+        const curPresses = activeLatchedSpider.spiderEscapePresses ?? 0;
+        const curRem = Math.max(0, activeLatchedSpider.spiderLatchedTimerSec ?? 0);
+        const prevHud = spiderStruggleHudRef.current;
+        if (
+          !prevHud ||
+          prevHud.presses !== curPresses ||
+          Math.ceil(prevHud.remainingSec * 10) !== Math.ceil(curRem * 10)
+        ) {
+          setSpiderStruggleHud({ presses: curPresses, maxPresses: 5, remainingSec: curRem });
+        }
+      } else if (spiderStruggleHudRef.current !== null) {
+        setSpiderStruggleHud(null);
       }
 
       // Update Turret & Dragon Breath Projectiles
@@ -12949,6 +13431,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const ex = enemy.x + enemy.width / 2;
         const ey = enemy.y + enemy.height / 2;
         const px = pet.x + pet.width / 2;
+        if (
+          enemy.kind === 'shieldguard' &&
+          (enemy.facing === 'right' ? px >= ex - 2 : px <= ex + 2)
+        ) {
+          enemy.guardShieldFlashMs = 220;
+          enemy.guardTurnLockMs = 700;
+          pet.attackCooldownMs = 650;
+          pet.vx = (enemy.facing === 'right' ? 1 : -1) * 4.5;
+          sounds.playLand();
+          damagePopups.push({
+            x: ex,
+            y: enemy.y - 6,
+            vy: -1.0,
+            text: 'BLOCK',
+            color: '#38bdf8',
+            life: 0,
+            maxLife: 24,
+          });
+          return;
+        }
         enemy.hp = Math.max(0, enemy.hp - dmg);
         enemy.hitFlashTimer = 10;
         enemy.vx = (ex >= px ? 1 : -1) * 4.2;
@@ -15840,6 +16342,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               enemy.isSquished,
               squishRatio
             );
+          } else if (enemy.kind === 'shieldguard') {
+            drawShieldGuardEnemy(
+              tCtx,
+              enemy.x,
+              enemy.y,
+              enemy.width,
+              enemy.height,
+              enemy.facing,
+              enemy.isAlert,
+              enemy.isSquished,
+              squishRatio,
+              enemy.walkTimer,
+              enemy.guardShieldFlashMs || 0
+            );
+          } else if (enemy.kind === 'spider') {
+            drawSpiderEnemy(
+              tCtx,
+              enemy.x,
+              enemy.y,
+              enemy.width,
+              enemy.height,
+              enemy.spiderState || 'ceiling_hidden',
+              enemy.spiderCeilingY ?? enemy.initialY,
+              animSec,
+              enemy.isSquished,
+              squishRatio,
+              enemy.isAlert
+            );
           } else if (enemy.kind === 'spikeball') {
             drawSpikeballEnemy(
               tCtx,
@@ -17035,6 +17565,91 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
           ctx.restore();
         }
+      }
+
+      if (player.dead && deathAnim.active) {
+        const deathProg = Math.min(1, deathAnim.ticksElapsed / Math.max(1, deathAnim.totalTicks));
+        const borderProg = Math.min(1, deathProg / 0.88);
+        const borderEase = 1 - Math.pow(1 - borderProg, 2.2);
+        const padX = canvas.width * 0.44 * borderEase;
+        const padY = canvas.height * 0.44 * borderEase;
+        const holeW = Math.max(0, canvas.width - padX * 2);
+        const holeH = Math.max(0, canvas.height - padY * 2);
+        const cornerR = Math.min(38, holeW * 0.25, holeH * 0.25);
+
+        ctx.save();
+        ctx.fillStyle = '#000000';
+        ctx.beginPath();
+        ctx.rect(0, 0, canvas.width, canvas.height);
+        if (holeW > 2 && holeH > 2) {
+          ctx.roundRect(padX, padY, holeW, holeH, cornerR);
+        }
+        ctx.fill('evenodd');
+
+        if (deathProg > 0.85) {
+          const fadeOutAlpha = Math.min(1, (deathProg - 0.85) / 0.15);
+          ctx.fillStyle = `rgba(0, 0, 0, ${fadeOutAlpha.toFixed(3)})`;
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+        }
+
+        const camXDeath = Math.round(camera.x);
+        const camYDeath = Math.round(camera.y);
+        const dScreenX = (deathAnim.x + deathAnim.width / 2 - camXDeath) * renderWorldScale;
+        const dScreenY = (deathAnim.y + deathAnim.height / 2 - camYDeath) * renderWorldScale;
+        const dW = Math.max(10, deathAnim.width * renderWorldScale);
+        const dH = Math.max(10, deathAnim.height * renderWorldScale);
+
+        if (dScreenY - dH <= canvas.height + 60) {
+          ctx.translate(dScreenX, dScreenY);
+          ctx.rotate(deathAnim.angle);
+          const deathIsRetro = isRetroAtX(deathAnim.x + deathAnim.width * 0.5);
+          const deathIsPaper = isPaperAtX(deathAnim.x + deathAnim.width * 0.5);
+          if (deathIsRetro) {
+            drawRetroAvatar(
+              ctx,
+              -dW / 2,
+              -dH / 2,
+              dW,
+              dH,
+              player.facing,
+              1,
+              1,
+              avatar,
+              1
+            );
+          } else if (deathIsPaper) {
+            drawPaperAvatar(
+              ctx,
+              -dW / 2,
+              -dH / 2,
+              dW,
+              dH,
+              player.facing,
+              1,
+              1,
+              avatar,
+              1
+            );
+          } else {
+            drawCharacterAvatar(
+              ctx,
+              -dW / 2,
+              -dH / 2,
+              dW,
+              dH,
+              player.facing,
+              1,
+              1,
+              avatar,
+              undefined,
+              undefined,
+              1,
+              Boolean(partyRef.current || isCollabPlaytestRef.current),
+              isMoonLightAtX(deathAnim.x + deathAnim.width * 0.5)
+            );
+          }
+        }
+        ctx.restore();
       }
 
       if (paperVictorySketch.active) {
@@ -19112,8 +19727,43 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         </div>
       )}
 
+      {/* Spider Head-Latch Escape HUD (blurred transparent glass) */}
+      {spiderStruggleHud && !showConsolePauseMenu && (
+        <div className="absolute bottom-24 left-1/2 -translate-x-1/2 z-40 pointer-events-auto">
+          <button
+            type="button"
+            onClick={() => spiderEscapeHandlerRef.current?.()}
+            className="px-5 py-3 rounded-2xl backdrop-blur-2xl bg-purple-950/55 hover:bg-purple-900/65 border border-purple-300/45 text-white shadow-2xl flex flex-col items-center gap-2 transition cursor-pointer min-w-[235px]"
+          >
+            <div className="flex items-center gap-2 text-xs font-black tracking-wide uppercase text-purple-100">
+              <AlertTriangle className="w-4 h-4 text-rose-400 animate-pulse" />
+              <span>Spider on your head! Spam</span>
+              <span className="px-2 py-0.5 rounded-lg bg-white/20 border border-white/40 font-mono text-xs text-white">
+                E
+              </span>
+            </div>
+            <div className="w-full h-2 rounded-full bg-black/45 border border-white/15 overflow-hidden">
+              <div
+                className="h-full bg-gradient-to-r from-fuchsia-400 to-rose-400 transition-all duration-100"
+                style={{
+                  width: `${Math.min(100, (spiderStruggleHud.presses / spiderStruggleHud.maxPresses) * 100)}%`,
+                }}
+              />
+            </div>
+            <div className="w-full flex items-center justify-between text-[11px] font-bold text-purple-200/90 font-mono">
+              <span>
+                {spiderStruggleHud.presses} / {spiderStruggleHud.maxPresses} Presses
+              </span>
+              <span className="text-rose-300">
+                {spiderStruggleHud.remainingSec.toFixed(1)}s left
+              </span>
+            </div>
+          </button>
+        </div>
+      )}
+
       {/* Nearby Door / Cubio NPC [E] Glass Prompt */}
-      {nearbyInteraction && !activeNpcChat && !showConsolePauseMenu && (
+      {nearbyInteraction && !spiderStruggleHud && !activeNpcChat && !showConsolePauseMenu && (
         <div className="absolute bottom-14 left-1/2 -translate-x-1/2 z-30 pointer-events-auto">
           <button
             type="button"

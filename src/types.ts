@@ -19,6 +19,8 @@ export type ElementType =
   | 'flyer'
   | 'turret'
   | 'spikeball'
+  | 'shieldguard'
+  | 'spider'
   | 'portal'
   | 'gravityflip'
   | 'movingplatform'
@@ -107,6 +109,8 @@ export type SpawnableEnemyType =
   | 'flyer'
   | 'turret'
   | 'spikeball'
+  | 'shieldguard'
+  | 'spider'
   | 'boss'
   | 'dragon';
 

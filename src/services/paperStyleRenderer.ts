@@ -1228,7 +1228,12 @@ export function drawPaperVictorySketchOverlay(
       ctx.stroke();
     } else {
       ctx.fillStyle =
-        el.type === 'boss' || el.type === 'chaser' || el.type === 'hopper' || el.type === 'flyer'
+        el.type === 'boss' ||
+        el.type === 'chaser' ||
+        el.type === 'hopper' ||
+        el.type === 'flyer' ||
+        el.type === 'shieldguard' ||
+        el.type === 'spider'
           ? '#6b7280'
           : '#e5e7eb';
       ctx.fillRect(ex, ey, ew, eh);

@@ -483,6 +483,42 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
         </svg>
       )}
 
+      {type === 'shieldguard' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          {/* Helmet Plume */}
+          <path d="M9,5 Q12,1 16,3 L14,6 Z" fill="#ef4444" />
+          {/* Steel Armor Body */}
+          <rect x="3" y="6" width="13" height="14" rx="2.5" fill="#475569" stroke="#0f172a" strokeWidth="1" />
+          {/* Visor & Eye */}
+          <rect x="8" y="9" width="6" height="3" rx="1" fill="#0f172a" />
+          <circle cx="12" cy="10.5" r="1.1" fill="#fbbf24" />
+          {/* Heavy Front Shield */}
+          <rect x="14" y="4.5" width="7" height="17" rx="2" fill="#cbd5e1" stroke="#0f172a" strokeWidth="1.2" />
+          <circle cx="17.5" cy="13" r="1.8" fill="#f59e0b" />
+          {/* Boots */}
+          <rect x="4" y="20" width="4" height="2" rx="1" fill="#0f172a" />
+          <rect x="10" y="20" width="4" height="2" rx="1" fill="#0f172a" />
+        </svg>
+      )}
+
+      {type === 'spider' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          {/* Silk Thread */}
+          <line x1="12" y1="1" x2="12" y2="9" stroke="#e2e8f0" strokeWidth="1.4" />
+          {/* Spider Legs */}
+          <path d="M9,12 L5,9 L3,13 M9,14 L4,14 L2,18 M9,16 L5,19 L4,22" stroke="#1e1b4b" strokeWidth="1.6" strokeLinecap="round" fill="none" />
+          <path d="M15,12 L19,9 L21,13 M15,14 L20,14 L22,18 M15,16 L19,19 L20,22" stroke="#1e1b4b" strokeWidth="1.6" strokeLinecap="round" fill="none" />
+          {/* Abdomen */}
+          <ellipse cx="12" cy="14" rx="5" ry="4.5" fill="#4c1d95" stroke="#0f172a" strokeWidth="1" />
+          {/* Glowing Red Eyes */}
+          <circle cx="10.2" cy="15" r="1" fill="#ef4444" />
+          <circle cx="13.8" cy="15" r="1" fill="#ef4444" />
+          {/* Fangs */}
+          <polygon points="10.2,17.8 11,20 11.8,17.8" fill="#f8fafc" />
+          <polygon points="12.2,17.8 13,20 13.8,17.8" fill="#f8fafc" />
+        </svg>
+      )}
+
       {type === 'spikeball' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
           {/* Spikes */}
