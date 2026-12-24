@@ -123,6 +123,9 @@ const MashupResultsModal = lazy(() =>
 const EmbedPortalView = lazy(() =>
   import('./components/EmbedView').then((m) => ({ default: m.EmbedPortalView }))
 );
+const WikiView = lazy(() =>
+  import('./components/WikiView').then((m) => ({ default: m.WikiView }))
+);
 import {
   UpdateCatalogItem,
   acknowledgeCubioUpdates,
@@ -318,6 +321,7 @@ export default function App() {
 
   // App navigation state
   const [currentView, setCurrentView] = useState<AppView>('title');
+  const [wikiSlug, setWikiSlug] = useState<string | null>(null);
   const [exploreSection, setExploreSection] = useState<'maps' | 'worlds'>('maps');
   const [cubioInitialTab, setCubioInitialTab] = useState<'all' | 'maps' | 'worlds' | 'creations' | 'records'>('all');
   const [petsInitialTab, setPetsInitialTab] = useState<'storage' | 'eggs' | 'shop' | 'gifts'>('storage');
@@ -1072,6 +1076,38 @@ export default function App() {
       hash.toLowerCase() === '#/extensions'
     ) {
       setCurrentView('extensions');
+      return;
+    }
+
+    const lowerWikiPath = path.toLowerCase();
+    const lowerWikiHash = hash.toLowerCase();
+    if (
+      lowerWikiPath === '/wiki' ||
+      lowerWikiPath === '/wiki/' ||
+      lowerWikiHash === '#wiki' ||
+      lowerWikiHash === '#/wiki' ||
+      lowerWikiHash === '#/wiki/'
+    ) {
+      setWikiSlug(null);
+      setCurrentView('wiki');
+      return;
+    }
+    if (lowerWikiPath.startsWith('/wiki/')) {
+      const rawSlug = path.slice('/wiki/'.length).replace(/^\/+|\/+$/g, '').trim();
+      setWikiSlug(rawSlug ? decodeURIComponent(rawSlug) : null);
+      setCurrentView('wiki');
+      return;
+    }
+    if (lowerWikiHash.startsWith('#/wiki/')) {
+      const rawSlug = hash.slice('#/wiki/'.length).replace(/^\/+|\/+$/g, '').trim();
+      setWikiSlug(rawSlug ? decodeURIComponent(rawSlug) : null);
+      setCurrentView('wiki');
+      return;
+    }
+    if (lowerWikiHash.startsWith('#wiki/')) {
+      const rawSlug = hash.slice('#wiki/'.length).replace(/^\/+|\/+$/g, '').trim();
+      setWikiSlug(rawSlug ? decodeURIComponent(rawSlug) : null);
+      setCurrentView('wiki');
       return;
     }
 
@@ -2216,6 +2252,7 @@ export default function App() {
     currentView === 'zubio' ||
     currentView === 'passport' ||
     currentView === 'extensions' ||
+    currentView === 'wiki' ||
     currentView === 'not-found';
 
   return (
@@ -2345,6 +2382,10 @@ export default function App() {
           }}
           onOpenExtensions={() => {
             navigateTo('extensions', '/extensions');
+          }}
+          onOpenWiki={() => {
+            setWikiSlug(null);
+            navigateTo('wiki', '/wiki');
           }}
           onStartProjectStitch={() => handleStartEndless()}
           activePartyCode={activeParty?.id || null}
@@ -2862,6 +2903,71 @@ export default function App() {
               navigateTo('zubio', '/Zubio');
             } else {
               navigateTo('title', '/');
+            }
+          }}
+        />
+      )}
+
+      {/* 11B. Cubio Wiki / Cubio Wikipedia (/wiki & /wiki/:slug) */}
+      {currentView === 'wiki' && (
+        <WikiView
+          slug={wikiSlug}
+          onSelectSlug={(nextSlug) => {
+            setWikiSlug(nextSlug);
+            navigateTo('wiki', nextSlug ? `/wiki/${encodeURIComponent(nextSlug)}` : '/wiki');
+          }}
+          onBack={goHomeScreen}
+          onOpenAppRoute={(targetPath) => {
+            const p = targetPath.toLowerCase();
+            if (p === '/zubio') {
+              setZubioSplitConfig(null);
+              navigateTo('zubio', '/Zubio');
+            } else if (p === '/retro') {
+              navigateTo('retro', '/retro');
+            } else if (p === '/cubio') {
+              setCubioInitialTab('all');
+              navigateTo('cubio', '/cubio');
+            } else if (p === '/explore') {
+              setExploreSection('maps');
+              navigateTo('explore', '/explore');
+            } else if (p === '/leaderboards') {
+              navigateTo('leaderboards', '/leaderboards');
+            } else if (p === '/addon') {
+              navigateTo('addon', '/Addon');
+            } else if (p === '/plugins') {
+              navigateTo('plugins', '/Plugins');
+            } else if (p === '/extensions') {
+              navigateTo('extensions', '/extensions');
+            } else if (p === '/pets') {
+              setPetsInitialTab('storage');
+              navigateTo('pets', '/pets');
+            } else if (p === '/market') {
+              navigateTo('market', '/market');
+            } else if (p === '/survive') {
+              navigateTo('survive', '/survive');
+            } else if (p === '/edit') {
+              setEditorMap(null);
+              navigateTo('editor', '/edit');
+            } else if (p === '/chat') {
+              navigateTo('chat', '/chat');
+            } else if (p === '/forums') {
+              navigateTo('forums', '/forums');
+            } else if (p === '/servers') {
+              navigateTo('servers', '/servers');
+            } else if (p === '/sound-editor') {
+              setSoundEditorReturnMap(null);
+              setSoundEditorInitialTrackId(null);
+              navigateTo('sound-editor', '/sound-editor');
+            } else if (p === '/cubiomas') {
+              navigateTo('cubiomas', '/cubiomas');
+            } else if (p === '/mashups') {
+              navigateTo('mashups', '/mashups');
+            } else if (p === '/passport') {
+              navigateTo('passport', '/passport');
+            } else if (p === '/download') {
+              window.location.href = '/download';
+            } else {
+              goHomeScreen();
             }
           }}
         />

@@ -46,6 +46,12 @@ export function isOfficialZubioUser(name?: string, id?: string): boolean {
   return cleanName === 'zubio' || cleanId === 'zubio';
 }
 
+export function isAdrianUser(name?: string, id?: string): boolean {
+  const cleanName = (name || '').trim().toLowerCase();
+  const cleanId = (id || '').trim().toLowerCase();
+  return cleanName === 'adrian_' || cleanId === 'adrian_';
+}
+
 export function isOfficialMascotUser(name?: string, id?: string): boolean {
   return isOfficialCubioUser(name, id) || isOfficialZubioUser(name, id);
 }
@@ -70,6 +76,26 @@ export function isCurrentUserCubio(avatarName?: string): boolean {
   if ((getCurrentUsername() || '').trim().toLowerCase() === 'cubio') return true;
   if ((getMyProfile().name || '').trim().toLowerCase() === 'cubio') return true;
   return false;
+}
+
+export function isCurrentUserAdrian(avatarName?: string): boolean {
+  if ((avatarName || '').trim().toLowerCase() === 'adrian_') return true;
+  if ((getCurrentUsername() || '').trim().toLowerCase() === 'adrian_') return true;
+  if ((getMyProfile().name || '').trim().toLowerCase() === 'adrian_') return true;
+  return false;
+}
+
+export function isDeveloperUser(name?: string, id?: string): boolean {
+  return isOfficialCubioUser(name, id) || isAdrianUser(name, id);
+}
+
+export function canUseDeveloperTheme(name?: string, id?: string): boolean {
+  if (isDeveloperUser(name, id)) return true;
+  return isCurrentUserCubio(name) || isCurrentUserAdrian(name);
+}
+
+export function canUseMoonLightHillsTheme(name?: string, id?: string): boolean {
+  return canUseDeveloperTheme(name, id);
 }
 
 export function isCurrentUserZubio(avatarName?: string): boolean {

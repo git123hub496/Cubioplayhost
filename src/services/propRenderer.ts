@@ -59,6 +59,7 @@ function drawAdaptivePropRaw(
   isPaper: boolean
 ): boolean {
   const { x, y, width: w, height: h, type } = elem;
+  const isMoonLight = pal.name === 'Moon Light Hills';
 
   const foliageBase = isPaper ? '#e5e7eb' : (pal.grassTopColor || '#22c55e');
   const foliageLight = isPaper ? '#ffffff' : (pal.grassHighlight || '#4ade80');
@@ -149,12 +150,29 @@ function drawAdaptivePropRaw(
       ctx.fill();
     }
 
-    // Subtle crisp outline on canopy
-    ctx.strokeStyle = 'rgba(0,0,0,0.22)';
-    ctx.lineWidth = 1.5;
-    ctx.beginPath();
-    ctx.ellipse(cx, cy - h * 0.14, w * 0.27, h * 0.21, 0, Math.PI * 1.1, Math.PI * 1.9);
-    ctx.stroke();
+    // Subtle crisp outline on canopy (bold black in Moon Light Hills)
+    if (isMoonLight) {
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 2.2;
+      ctx.beginPath();
+      ctx.moveTo(trunkX + trunkW * 0.12, trunkTop);
+      ctx.lineTo(trunkX + trunkW * 0.88, trunkTop);
+      ctx.lineTo(trunkX + trunkW * 1.18, y + h);
+      ctx.lineTo(trunkX - trunkW * 0.18, y + h);
+      ctx.closePath();
+      ctx.stroke();
+      for (const [bx, by, rx, ry] of mainBlobs) {
+        ctx.beginPath();
+        ctx.ellipse(bx, by, rx, ry, 0, 0, Math.PI * 2);
+        ctx.stroke();
+      }
+    } else {
+      ctx.strokeStyle = 'rgba(0,0,0,0.22)';
+      ctx.lineWidth = 1.5;
+      ctx.beginPath();
+      ctx.ellipse(cx, cy - h * 0.14, w * 0.27, h * 0.21, 0, Math.PI * 1.1, Math.PI * 1.9);
+      ctx.stroke();
+    }
 
     ctx.restore();
     return true;
@@ -206,6 +224,26 @@ function drawAdaptivePropRaw(
       ctx.lineTo(cx - t.halfW * 0.16, t.topY + (t.botY - t.topY) * 0.42);
       ctx.closePath();
       ctx.fill();
+
+      if (isMoonLight) {
+        ctx.strokeStyle = '#090d16';
+        ctx.lineWidth = 2.1;
+        ctx.beginPath();
+        ctx.moveTo(cx, t.topY);
+        ctx.lineTo(cx + t.halfW, t.botY);
+        ctx.lineTo(cx + t.halfW * 0.35, t.botY - 3);
+        ctx.lineTo(cx, t.botY);
+        ctx.lineTo(cx - t.halfW * 0.35, t.botY - 3);
+        ctx.lineTo(cx - t.halfW, t.botY);
+        ctx.closePath();
+        ctx.stroke();
+      }
+    }
+
+    if (isMoonLight) {
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 2.1;
+      ctx.strokeRect(cx - trunkW / 2, trunkTop, trunkW, y + h - trunkTop);
     }
 
     ctx.restore();
@@ -231,6 +269,11 @@ function drawAdaptivePropRaw(
       ctx.beginPath();
       ctx.ellipse(bx, by, rx, ry, 0, 0, Math.PI * 2);
       ctx.fill();
+      if (isMoonLight) {
+        ctx.strokeStyle = '#090d16';
+        ctx.lineWidth = 2.1;
+        ctx.stroke();
+      }
     }
 
     // Highlight tufts
@@ -251,6 +294,11 @@ function drawAdaptivePropRaw(
       ctx.beginPath();
       ctx.arc(sx, sy, Math.max(2, w * 0.036), 0, Math.PI * 2);
       ctx.fill();
+      if (isMoonLight) {
+        ctx.strokeStyle = '#090d16';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
     }
 
     ctx.restore();
@@ -273,6 +321,11 @@ function drawAdaptivePropRaw(
       ctx.quadraticCurveTo(bx + 3, bottomY - tipH * 0.5, bx + 3, bottomY);
       ctx.closePath();
       ctx.fill();
+      if (isMoonLight) {
+        ctx.strokeStyle = '#090d16';
+        ctx.lineWidth = 1.5;
+        ctx.stroke();
+      }
     }
 
     // Two blossoms
@@ -296,12 +349,22 @@ function drawAdaptivePropRaw(
         ctx.beginPath();
         ctx.arc(fl.fx + Math.cos(ang) * fl.r * 0.72, fl.fy + Math.sin(ang) * fl.r * 0.72, fl.r * 0.56, 0, Math.PI * 2);
         ctx.fill();
+        if (isMoonLight) {
+          ctx.strokeStyle = '#090d16';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+        }
       }
       // Center
       ctx.fillStyle = isPaper ? '#1f2937' : '#fef08a';
       ctx.beginPath();
       ctx.arc(fl.fx, fl.fy, fl.r * 0.45, 0, Math.PI * 2);
       ctx.fill();
+      if (isMoonLight) {
+        ctx.strokeStyle = '#090d16';
+        ctx.lineWidth = 1.4;
+        ctx.stroke();
+      }
     }
 
     ctx.restore();
@@ -349,8 +412,8 @@ function drawAdaptivePropRaw(
     ctx.ellipse(x + w * 0.45, y + h * 0.21, w * 0.16, h * 0.07, -0.1, 0, Math.PI * 2);
     ctx.fill();
 
-    ctx.strokeStyle = 'rgba(15, 23, 42, 0.45)';
-    ctx.lineWidth = 1.5;
+    ctx.strokeStyle = isMoonLight ? '#090d16' : 'rgba(15, 23, 42, 0.45)';
+    ctx.lineWidth = isMoonLight ? 2.4 : 1.5;
     ctx.beginPath();
     ctx.moveTo(x + w * 0.04, bottomY);
     ctx.lineTo(x + w * 0.14, y + h * 0.36);
@@ -454,8 +517,8 @@ function drawAdaptivePropRaw(
       ctx.fillStyle = woodLight;
       ctx.fillRect(px + 1, y + h * 0.22, Math.max(1.5, picketW * 0.28), h * 0.74);
 
-      ctx.strokeStyle = 'rgba(0,0,0,0.3)';
-      ctx.lineWidth = 1;
+      ctx.strokeStyle = isMoonLight ? '#090d16' : 'rgba(0,0,0,0.3)';
+      ctx.lineWidth = isMoonLight ? 2.0 : 1;
       ctx.stroke();
     }
 
@@ -470,6 +533,11 @@ function drawAdaptivePropRaw(
     // Post
     ctx.fillStyle = woodDark;
     ctx.fillRect(cx - postW / 2, y + h * 0.18, postW, h * 0.82);
+    if (isMoonLight) {
+      ctx.strokeStyle = '#090d16';
+      ctx.lineWidth = 2;
+      ctx.strokeRect(cx - postW / 2, y + h * 0.18, postW, h * 0.82);
+    }
 
     // Board
     const boardH = Math.max(16, h * 0.44);
@@ -482,8 +550,8 @@ function drawAdaptivePropRaw(
     ctx.fillStyle = woodLight;
     ctx.fillRect(x + 4, boardY + 2, w - 8, 3);
 
-    ctx.strokeStyle = woodDark;
-    ctx.lineWidth = 1.6;
+    ctx.strokeStyle = isMoonLight ? '#090d16' : woodDark;
+    ctx.lineWidth = isMoonLight ? 2.2 : 1.6;
     ctx.beginPath();
     ctx.roundRect(x + 2, boardY, w - 4, boardH, 4);
     ctx.stroke();

@@ -6,7 +6,7 @@ interface VersionLogModalProps {
   onClose: () => void;
 }
 
-interface VersionEntry {
+export interface VersionEntry {
   version: string;
   date: string;
   title: string;
@@ -14,12 +14,27 @@ interface VersionEntry {
   items: string[];
 }
 
-const VERSION_HISTORY: VersionEntry[] = [
+export const VERSION_HISTORY: VersionEntry[] = [
+  {
+    version: 'Version 7.0',
+    date: 'December 24, 2026',
+    title: 'Moon Light Hills Developer Theme, Cubio Wikipedia, Physics Timing & Missing Features',
+    current: true,
+    items: [
+      'Added Moon Light Hills as an exclusive Developer Theme for the devs of the game (Adrian_ and Cubio) featuring a continuous moving parallax starry sky, crescent moon, snow mountains, flower hills, wavy earth strata, riveted steel platforms, bold black outlines, and physics grass reacting to wind and footsteps',
+      'Added Cubio Wikipedia (/wiki & /wiki/<item>) with categorized sidebar navigation, visual item grid, live block, theme, egg, and World Record previews, automatic bright-orange cross-links, and downloadable release versions',
+      'Added the official Cubio Trailer on the /trailer screen and inside Settings',
+      'Overhauled the Underground theme with sparse random-colored glowing crystals in grass and dirt, crystal spike trees, and crumble tiles shattering into crystal shards on fall',
+      'Fixed game speed scaling with normalized delta-time physics so movement and timer seconds stay fair across both fast and slow computers',
+      'Added Account Deletion in Settings (renaming profiles to {Deleted Account} and clearing personal records, pets, coins, cosmetics, and Market listings while keeping published creations) plus chat rename notices',
+      'Documented Cubio Beta (https://git123hub496.github.io/CubioBeta/) accurately as the archived original beta builds from when Cubio was first made—old code hosted on GitHub rather than a beta of the new game',
+      'Recorded previously unlisted platform features including Cubiomas 2026 (/cubiomas), 12 Days of Cubiofest, Daily Maps & Daily Map History, Cubio Parental Service (PIN lock, daily limits, bedtime curfew, and kid-safe filters), Cubio Servers (/servers), Shacks (/shacks), Phone Remote Room Controller (/room/controller), Desktop Installers (/downloads for Windows, macOS, and Linux), Customizable Home Shortcuts, Cubio Search, Merge Accounts, Transfer Maps, Remix Trees, Controls Remapper, SVG Maker, Custom Theme Editor, Since You Were Gone update catalog, BT & Official badges, and Campaign Cutscenes',
+    ],
+  },
   {
     version: 'Version 6.0',
     date: 'December 16, 2026',
     title: 'Cubio AI v3, Expansion Pack, Train Tracks & Project Stitch Overhaul',
-    current: true,
     items: [
       'Upgraded Cubio AI across level generation, NPC chat, and Project Stitch to cubio-v3',
       'Added the Cubio Expansion Pack (/extensions) featuring 3x Giant Elixir, Enemy Morph, Coin Magnet, Time Slowmo, Phase Ghost, Rainbow Bounce Block, Mystery Surprise Box, Turbo Slide Block, and Moon Bubble Zone',

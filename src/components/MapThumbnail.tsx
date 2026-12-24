@@ -41,6 +41,13 @@ import {
   drawRetroUniqueBoss,
   drawRetroWaterZone,
 } from '../services/retroStyleRenderer';
+import {
+  drawMoonLightHillsBackground,
+  drawMoonLightHillsPlatform,
+  MOON_LIGHT_HILLS_OUTLINE,
+  MOON_LIGHT_HILLS_THEME,
+  stepAndDrawMoonLightHillsGroundOrGrass,
+} from '../services/moonLightHillsRenderer';
 
 interface MapThumbnailProps {
   map: GameMap;
@@ -214,19 +221,22 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
     }
 
     // 2. Subtle Theme Scenery (celestial + silhouette + clouds)
-    if (startPal.celestialType !== 'none') {
-      ctx.save();
-      ctx.globalAlpha = 0.3;
-      ctx.fillStyle = startPal.celestialColor;
-      ctx.beginPath();
-      ctx.arc(width * 0.82, height * 0.24, compact ? 10 : 16, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.globalAlpha = 0.78;
-      ctx.beginPath();
-      ctx.arc(width * 0.82, height * 0.24, compact ? 6 : 9, 0, Math.PI * 2);
-      ctx.fill();
-      ctx.restore();
-    }
+    if (startPal.name === MOON_LIGHT_HILLS_THEME) {
+      drawMoonLightHillsBackground(ctx, width, height, 0, 1, 0);
+    } else {
+      if (startPal.celestialType !== 'none') {
+        ctx.save();
+        ctx.globalAlpha = 0.3;
+        ctx.fillStyle = startPal.celestialColor;
+        ctx.beginPath();
+        ctx.arc(width * 0.82, height * 0.24, compact ? 10 : 16, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.globalAlpha = 0.78;
+        ctx.beginPath();
+        ctx.arc(width * 0.82, height * 0.24, compact ? 6 : 9, 0, Math.PI * 2);
+        ctx.fill();
+        ctx.restore();
+      }
 
     if (startPal.hasClouds) {
       ctx.save();
@@ -274,6 +284,7 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
       }
       ctx.fill();
       ctx.restore();
+    }
     }
 
     // 3. Render Level Elements in World Coordinates
@@ -433,6 +444,26 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
             drawPaperGroundOrGrass(ctx, { ...el, width: w, height: h }, compact);
             break;
           }
+          if (elPal.name === MOON_LIGHT_HILLS_THEME) {
+            if (compact) {
+              ctx.fillStyle = '#b87333';
+              ctx.fillRect(x, y, w, h);
+              if (el.type === 'grass') {
+                ctx.fillStyle = '#22c55e';
+                ctx.fillRect(x, y, w, Math.min(h * 0.42, Math.max(5, h * 0.22)));
+              }
+              ctx.strokeStyle = MOON_LIGHT_HILLS_OUTLINE;
+              ctx.lineWidth = Math.max(minPx, 1.6);
+              ctx.strokeRect(x, y, w, h);
+              break;
+            }
+            stepAndDrawMoonLightHillsGroundOrGrass(ctx, { ...el, width: w, height: h }, {
+              isGrass: el.type === 'grass',
+              animSec: 0,
+              simplifyDetail: true,
+            });
+            break;
+          }
           ctx.fillStyle = elPal.groundColor;
           ctx.fillRect(x, y, w, h);
           const capH = Math.min(h * 0.45, Math.max(6, Math.min(14, h * 0.22)));
@@ -462,6 +493,14 @@ export const MapThumbnail: React.FC<MapThumbnailProps> = ({
               break;
             }
             drawPaperPlatform(ctx, { ...el, width: w, height: h }, { isMoving: el.type === 'movingplatform' });
+            break;
+          }
+          if (elPal.name === MOON_LIGHT_HILLS_THEME) {
+            drawMoonLightHillsPlatform(ctx, { ...el, width: w, height: h }, {
+              isMoving: el.type === 'movingplatform',
+              isFalling: el.type === 'fallingplatform',
+              isCrumble: el.type === 'crumble',
+            });
             break;
           }
           ctx.fillStyle =

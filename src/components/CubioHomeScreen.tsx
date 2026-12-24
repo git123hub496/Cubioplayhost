@@ -205,6 +205,7 @@ interface CubioHomeScreenProps {
   onOpenZubio?: () => void;
   onOpenPassport?: () => void;
   onOpenExtensions?: () => void;
+  onOpenWiki?: () => void;
   onStartProjectStitch?: () => void;
   activePartyCode?: string | null;
   forceRetroOpen?: boolean;
@@ -242,6 +243,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenZubio,
   onOpenPassport,
   onOpenExtensions,
+  onOpenWiki,
   onStartProjectStitch,
   activePartyCode,
   forceRetroOpen = false,
@@ -1231,6 +1233,22 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         window.location.href = '/download';
       },
     },
+    ...(onOpenWiki
+      ? [
+          {
+            id: 'wiki',
+            title: 'Cubio Wiki',
+            subtitle: 'Wikipedia, blocks & modes',
+            icon: BookOpen,
+            tint: softTileTint,
+            iconColor: softIconTone,
+            onClick: () => {
+              sounds.playClick();
+              onOpenWiki();
+            },
+          },
+        ]
+      : []),
     {
       id: 'feedback',
       title: 'Feedback',

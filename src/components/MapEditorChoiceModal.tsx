@@ -18,6 +18,7 @@ import {
   importMapFromCagFile,
   saveLocalMap,
 } from '../services/mapStorage';
+import { canUseMoonLightHillsTheme } from '../services/cubioService';
 import {
   BUILTIN_CHRISTMAS_ADDON,
   BUILTIN_HALLOWEEN_ADDON,
@@ -81,6 +82,7 @@ const THEME_OPTIONS: Array<{ value: ThemeType | 'Auto' | 'Custom'; label: string
   { value: 'Cosmic', label: 'Cosmic' },
   { value: 'New World', label: 'New World (Pink & Purple Space)' },
   { value: 'Paper', label: 'Paper (Pencil Sketch)' },
+  { value: 'Moon Light Hills', label: 'Moon Light Hills (Developer Theme — Devs Only)' },
 ];
 
 const DIFFICULTY_OPTIONS: Array<DifficultyType | 'Auto'> = [
@@ -1364,12 +1366,28 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
                   </label>
                   <select
                     value={selectedTheme}
-                    onChange={(e) => setSelectedTheme(e.target.value as ThemeType | 'Auto' | 'Custom')}
+                    onChange={(e) => {
+                      const nextVal = e.target.value as ThemeType | 'Auto' | 'Custom';
+                      if (
+                        nextVal === 'Moon Light Hills' &&
+                        !canUseMoonLightHillsTheme(getCurrentUsername(), getMyCreatorId())
+                      ) {
+                        return;
+                      }
+                      setSelectedTheme(nextVal);
+                    }}
                     disabled={isGeneratingAi}
                     className="w-full rounded-xl bg-white/85 dark:bg-slate-900/75 border border-slate-200 dark:border-white/20 focus:border-violet-500 px-3 py-2 text-xs font-semibold text-slate-900 dark:text-white focus:outline-none cursor-pointer"
                   >
                     {THEME_OPTIONS.map((t) => (
-                      <option key={t.value} value={t.value}>
+                      <option
+                        key={t.value}
+                        value={t.value}
+                        disabled={
+                          t.value === 'Moon Light Hills' &&
+                          !canUseMoonLightHillsTheme(getCurrentUsername(), getMyCreatorId())
+                        }
+                      >
                         {t.label}
                       </option>
                     ))}

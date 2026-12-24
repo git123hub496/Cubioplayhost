@@ -243,7 +243,8 @@ export type BuiltinThemeType =
   | 'Cosmic'
   | 'New World'
   | 'Paper'
-  | 'Retro';
+  | 'Retro'
+  | 'Moon Light Hills';
 
 export type ThemeType = BuiltinThemeType | string;
 export type DifficultyType = 'Easy' | 'Normal' | 'Hard' | 'Insane';
@@ -533,6 +534,7 @@ export type AppView =
   | 'passport'
   | 'views'
   | 'extensions'
+  | 'wiki'
   | 'not-found';
 
 export type LeaderboardCategory =

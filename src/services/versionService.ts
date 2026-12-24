@@ -7,7 +7,7 @@ export interface VersionStatus {
 }
 
 export const CURRENT_APP_VERSION =
-  typeof __CUBIO_APP_VERSION__ !== 'undefined' ? __CUBIO_APP_VERSION__ : '5.0.0';
+  typeof __CUBIO_APP_VERSION__ !== 'undefined' ? __CUBIO_APP_VERSION__ : '7.0.0';
 export const CURRENT_BUILD_ID =
   typeof __CUBIO_BUILD_ID__ !== 'undefined' ? __CUBIO_BUILD_ID__ : 'dev';
 

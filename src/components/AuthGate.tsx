@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { Suspense, lazy, useEffect, useState } from 'react';
 import { Gamepad2, LogIn, UserPlus, ShieldCheck, FileText } from 'lucide-react';
 import { AuthModal } from './AuthModal';
 import { GameCanvas } from './GameCanvas';
@@ -10,6 +10,37 @@ import { completePendingNovaIdCallback, getStoredAuthSession } from '../services
 import { acceptTerms, hasAcceptedTerms } from '../services/tosService';
 import { attachLocalSkinToAvatar } from '../services/avatarStyle';
 import { AvatarConfig } from '../types';
+
+const WikiView = lazy(() =>
+  import('./WikiView').then((m) => ({ default: m.WikiView }))
+);
+
+function parsePublicWikiRoute(): { isWiki: boolean; slug: string | null } {
+  const path = window.location.pathname || '';
+  const hash = window.location.hash || '';
+  const lowerPath = path.toLowerCase();
+  const lowerHash = hash.toLowerCase();
+
+  if (lowerPath === '/wiki' || lowerPath === '/wiki/') {
+    return { isWiki: true, slug: null };
+  }
+  if (lowerPath.startsWith('/wiki/')) {
+    const raw = path.slice('/wiki/'.length).replace(/^\/+|\/+$/g, '').trim();
+    return { isWiki: true, slug: raw ? decodeURIComponent(raw) : null };
+  }
+  if (lowerHash === '#wiki' || lowerHash === '#/wiki' || lowerHash === '#/wiki/') {
+    return { isWiki: true, slug: null };
+  }
+  if (lowerHash.startsWith('#/wiki/')) {
+    const raw = hash.slice('#/wiki/'.length).replace(/^\/+|\/+$/g, '').trim();
+    return { isWiki: true, slug: raw ? decodeURIComponent(raw) : null };
+  }
+  if (lowerHash.startsWith('#wiki/')) {
+    const raw = hash.slice('#wiki/'.length).replace(/^\/+|\/+$/g, '').trim();
+    return { isWiki: true, slug: raw ? decodeURIComponent(raw) : null };
+  }
+  return { isWiki: false, slug: null };
+}
 
 const LANDER_SEEN_KEY = 'cubio_lander_seen';
 
@@ -194,6 +225,7 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
   const [, force] = useState(0);
   const [authMode, setAuthMode] = useState<'login' | 'register' | 'local' | null>(null);
   const [firstVisit] = useState(isFirstVisit);
+  const [wikiRoute, setWikiRoute] = useState(parsePublicWikiRoute);
 
   useEffect(() => {
     void completePendingNovaIdCallback().then((res) => {
@@ -210,16 +242,56 @@ export const AuthGate: React.FC<{ children: React.ReactNode }> = ({ children }) 
       }
     });
 
+    const syncWiki = () => setWikiRoute(parsePublicWikiRoute());
     const bump = () => force((n) => n + 1);
     window.addEventListener('cag_auth_changed', bump);
     window.addEventListener('cubio_tos_changed', bump);
     window.addEventListener('storage', bump);
+    window.addEventListener('popstate', syncWiki);
+    window.addEventListener('hashchange', syncWiki);
     return () => {
       window.removeEventListener('cag_auth_changed', bump);
       window.removeEventListener('cubio_tos_changed', bump);
       window.removeEventListener('storage', bump);
+      window.removeEventListener('popstate', syncWiki);
+      window.removeEventListener('hashchange', syncWiki);
     };
   }, []);
+
+  if ((!isSignedIn() || !hasAcceptedTerms()) && wikiRoute.isWiki) {
+    return (
+      <Suspense
+        fallback={
+          <div className="w-screen h-screen flex items-center justify-center p-6">
+            <div className="px-6 py-4 rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-slate-900/50 border border-white/60 dark:border-white/20 shadow-xl text-xs font-black">
+              Loading Cubio Wiki...
+            </div>
+          </div>
+        }
+      >
+        <WikiView
+          slug={wikiRoute.slug}
+          onSelectSlug={(nextSlug) => {
+            const targetPath = nextSlug ? `/wiki/${encodeURIComponent(nextSlug)}` : '/wiki';
+            try {
+              window.history.pushState(null, '', targetPath);
+            } catch {
+              window.location.hash = targetPath;
+            }
+            setWikiRoute({ isWiki: true, slug: nextSlug });
+          }}
+          onBack={() => {
+            try {
+              window.history.pushState(null, '', '/');
+            } catch {
+              window.location.hash = '';
+            }
+            setWikiRoute({ isWiki: false, slug: null });
+          }}
+        />
+      </Suspense>
+    );
+  }
 
   if (!isSignedIn()) {
     const markSeen = () => {

@@ -154,6 +154,14 @@ import {
   drawWithRetroPixelSprite,
 } from '../services/retroStyleRenderer';
 import {
+  drawMoonLightHillsPlatform,
+  drawMoonLightHillsStoneBlock,
+  GrassPhysicsActor,
+  MOON_LIGHT_HILLS_OUTLINE,
+  MOON_LIGHT_HILLS_THEME,
+  stepAndDrawMoonLightHillsGroundOrGrass,
+} from '../services/moonLightHillsRenderer';
+import {
   drawBrittleIceCrumble,
   drawSantaHatOverlay,
   drawChristmasVariantElement,
@@ -440,7 +448,8 @@ export function drawCharacterAvatar(
   nameTag?: string,
   isFinished?: boolean,
   gravityDir: 1 | -1 = 1,
-  hideSkin = false
+  hideSkin = false,
+  blackOutline = false
 ) {
   ctx.save();
   const px = x + width / 2;
@@ -493,9 +502,9 @@ export function drawCharacterAvatar(
     ctx.roundRect(-hw + 1, -h + 1, Math.max(2, width - 2), Math.max(2, faceH - 2), Math.max(4, radius - 1));
     ctx.stroke();
 
-    // Outer orange cube frame
-    ctx.strokeStyle = SKIN_CUBE_ACCENT.orangeOutline;
-    ctx.lineWidth = 1.6;
+    // Outer cube frame
+    ctx.strokeStyle = blackOutline ? '#090d16' : SKIN_CUBE_ACCENT.orangeOutline;
+    ctx.lineWidth = blackOutline ? 2.4 : 1.6;
     ctx.beginPath();
     ctx.roundRect(-hw, -h, width, faceH, radius);
     ctx.stroke();
@@ -518,8 +527,8 @@ export function drawCharacterAvatar(
     ctx.roundRect(-hw, -h, width, faceH, radius);
     ctx.fill();
 
-    ctx.strokeStyle = palette.outlineColor;
-    ctx.lineWidth = 1.4;
+    ctx.strokeStyle = blackOutline ? '#090d16' : palette.outlineColor;
+    ctx.lineWidth = blackOutline ? 2.3 : 1.4;
     ctx.stroke();
 
     // 3. Soft Upper Specular Gloss Sheen
@@ -9083,6 +9092,31 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                     player.squashX = 1.35;
                     player.squashY = 0.72;
                     spawnLandDust(player.x, player.y);
+                    if (elem.type === 'grass') {
+                      const landPal =
+                        getThemePaletteAtX(
+                          theme,
+                          activeCustomTheme,
+                          liveMap.themeZones,
+                          player.x + player.width * 0.5,
+                          addonThemes
+                        );
+                      if (landPal.name === MOON_LIGHT_HILLS_THEME) {
+                        for (let gi = 0; gi < 6; gi++) {
+                          particles.push({
+                            x: player.x + player.width * 0.5 + (Math.random() - 0.5) * player.width,
+                            y: elemTopY - 2,
+                            vx: (Math.random() - 0.5) * 3.2,
+                            vy: -1.2 - Math.random() * 2.2,
+                            color: gi % 2 === 0 ? '#4ade80' : '#22c55e',
+                            size: 2.2 + Math.random() * 1.8,
+                            alpha: 0.95,
+                            life: 0,
+                            maxLife: 18,
+                          });
+                        }
+                      }
+                    }
                   }
                 }
               } else if (player.vy < 0) {
@@ -13409,7 +13443,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         theme,
         activeCustomTheme,
         liveMap.themeZones,
-        addonThemes
+        addonThemes,
+        animSec
       );
 
       // Apply Phone Zoom-Out / TV Auto-Zoom Scale & World Camera offset
@@ -13442,6 +13477,93 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ).name === 'Retro'
         );
       };
+      const isMoonLightAtX = (worldX: number): boolean => {
+        if (singleThemePal) return singleThemePal.name === MOON_LIGHT_HILLS_THEME;
+        return (
+          getThemePaletteAtX(
+            theme,
+            activeCustomTheme,
+            liveMap.themeZones,
+            worldX,
+            addonThemes
+          ).name === MOON_LIGHT_HILLS_THEME
+        );
+      };
+
+      const moonLightGrassActors: GrassPhysicsActor[] = [];
+      const mightHaveMoonLight = hasThemeZones || singleThemePal?.name === MOON_LIGHT_HILLS_THEME;
+      if (mightHaveMoonLight) {
+        if (!player.dead) {
+          moonLightGrassActors.push({
+            x: player.x,
+            y: player.y,
+            width: player.width,
+            height: player.height,
+            vx: player.vx,
+            vy: player.vy,
+          });
+        }
+        for (const pet of runtimePets) {
+          moonLightGrassActors.push({
+            x: pet.x,
+            y: pet.y,
+            width: pet.width,
+            height: pet.height,
+            vx: pet.vx,
+            vy: pet.vy,
+          });
+        }
+        for (const en of runtimeEnemies) {
+          if (!en.isSquished) {
+            moonLightGrassActors.push({
+              x: en.x,
+              y: en.y,
+              width: en.width,
+              height: en.height,
+              vx: en.vx,
+              vy: en.vy,
+            });
+          }
+        }
+        for (const cr of runtimeCrates) {
+          if (!cr.broken) {
+            moonLightGrassActors.push({
+              x: cr.x,
+              y: cr.y,
+              width: cr.width,
+              height: cr.height,
+              vx: cr.vx,
+              vy: cr.vy,
+            });
+          }
+        }
+        const splitP = splitPeerRefHolder.current?.current;
+        if (splitP && !splitP.isDead) {
+          moonLightGrassActors.push({
+            x: splitP.x,
+            y: splitP.y,
+            width: 30,
+            height: 30,
+            vx: 0,
+            vy: 0,
+          });
+        }
+        const activePartyForGrass = partyRef.current;
+        if (activePartyForGrass?.players) {
+          for (const gp of Object.values(activePartyForGrass.players)) {
+            if (!gp || gp.id === myId) continue;
+            const pr = peerRenderMapRef.current[gp.id] || peerPositionsRef.current[gp.id] || gp.pos;
+            if (pr && !pr.isDead) {
+              moonLightGrassActors.push({
+                x: pr.x,
+                y: pr.y,
+                width: 30 * (peerScaleRef.current[gp.id] ?? 1),
+                height: 30 * (peerScaleRef.current[gp.id] ?? 1),
+              });
+            }
+          }
+        }
+      }
 
       // 2. Render Map Elements
       let visibleElementsCount = 0;
@@ -13453,6 +13575,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         visibleElementsCount += 1;
         const elemIsPaper = isPaperAtX(elem.x + elem.width * 0.5);
         const elemIsRetro = isRetroAtX(elem.x + elem.width * 0.5);
+        const elemIsMoonLight = !elemIsRetro && !elemIsPaper && isMoonLightAtX(elem.x + elem.width * 0.5);
         if (elem.christmasVariant && !elem.pluginId && !elem.customImg) {
           if (elem.type === 'coin' && collectedCoins.has(elem.id)) continue;
           if (elem.type === 'starcoin' && collectedStarCoins.has(elem.id)) continue;
@@ -13520,6 +13643,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
           if (elemIsPaper) {
             drawPaperGroundOrGrass(ctx, elem, simplifyDetail);
+            continue;
+          }
+          if (elemIsMoonLight) {
+            stepAndDrawMoonLightHillsGroundOrGrass(ctx, elem, {
+              isGrass: elem.type === 'grass',
+              actors: moonLightGrassActors,
+              animSec,
+              simplifyDetail,
+            });
             continue;
           }
           ctx.fillStyle = singleThemePal
@@ -13653,6 +13785,35 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             });
             continue;
           }
+          if (elemIsMoonLight) {
+            if (isMovingPlat && dpState) {
+              const range = Math.max(16, elem.moveRange ?? 120);
+              const axis = elem.moveAxis || 'horizontal';
+              const rcx = dpState.initialX + elem.width / 2;
+              const rcy = dpState.initialY + elem.height / 2;
+              ctx.save();
+              ctx.strokeStyle = 'rgba(148, 163, 184, 0.35)';
+              ctx.lineWidth = 2;
+              ctx.setLineDash([6, 5]);
+              ctx.beginPath();
+              if (axis === 'vertical') {
+                ctx.moveTo(rcx, rcy - range);
+                ctx.lineTo(rcx, rcy + range);
+              } else {
+                ctx.moveTo(rcx - range, rcy);
+                ctx.lineTo(rcx + range, rcy);
+              }
+              ctx.stroke();
+              ctx.restore();
+            }
+            drawMoonLightHillsPlatform(ctx, elem, {
+              isMoving: isMovingPlat,
+              moveAxis: elem.moveAxis || 'horizontal',
+              initialX: dpState?.initialX,
+              initialY: dpState?.initialY,
+            });
+            continue;
+          }
           if (isMovingPlat && dpState) {
             const range = Math.max(16, elem.moveRange ?? 120);
             const axis = elem.moveAxis || 'horizontal';
@@ -13779,6 +13940,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             });
             continue;
           }
+          if (elemIsMoonLight) {
+            drawMoonLightHillsPlatform(ctx, elem, {
+              isFalling: true,
+              isBroken: dpState?.collapseState === 'broken',
+              isShaking: dpState?.collapseState === 'shaking',
+              initialX: dpState?.initialX,
+              initialY: dpState?.initialY,
+              shakeX: dpState?.shakeOffsetX,
+              shakeY: dpState?.shakeOffsetY,
+              opacity: dpState?.opacity,
+            });
+            continue;
+          }
           if (dpState && dpState.collapseState === 'broken') {
             ctx.save();
             ctx.strokeStyle = 'rgba(251, 191, 36, 0.28)';
@@ -13838,6 +14012,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               initialY: dpState?.initialY,
               shakeX: dpState?.shakeOffsetX,
               shakeY: dpState?.shakeOffsetY,
+            });
+            continue;
+          }
+          if (elemIsMoonLight && elem.crumbleSkin !== 'brittle_ice') {
+            drawMoonLightHillsPlatform(ctx, elem, {
+              isCrumble: true,
+              isBroken: dpState?.collapseState === 'broken',
+              isShaking: dpState?.collapseState === 'shaking',
+              initialX: dpState?.initialX,
+              initialY: dpState?.initialY,
+              shakeX: dpState?.shakeOffsetX,
+              shakeY: dpState?.shakeOffsetY,
+              opacity: dpState?.opacity,
             });
             continue;
           }
@@ -14575,6 +14762,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (elem.type === 'stone') {
           if (elemIsPaper) {
             drawPaperStoneBlock(ctx, elem);
+          } else if (elemIsMoonLight) {
+            drawMoonLightHillsStoneBlock(ctx, elem);
           } else {
             drawStoneBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.color);
           }
@@ -15028,8 +15217,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           const step = (dir === 'up' || dir === 'down' ? elem.width : elem.height) / spikeCount;
 
           ctx.fillStyle = '#cbd5e1';
-          ctx.strokeStyle = '#334155';
-          ctx.lineWidth = 1.5;
+          ctx.strokeStyle = elemIsMoonLight ? MOON_LIGHT_HILLS_OUTLINE : '#334155';
+          ctx.lineWidth = elemIsMoonLight ? 2.2 : 1.5;
 
           for (let i = 0; i < spikeCount; i++) {
             ctx.beginPath();
@@ -15102,6 +15291,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             ctx.lineTo(elem.x, elem.y + 6);
             ctx.closePath();
             ctx.fill();
+            if (elemIsMoonLight) {
+              ctx.strokeStyle = MOON_LIGHT_HILLS_OUTLINE;
+              ctx.lineWidth = 2.2;
+              ctx.strokeRect(elem.x, elem.y, elem.width, elem.height);
+            }
           }
         }
 
@@ -15115,20 +15309,35 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             // Metal base plate
             ctx.fillStyle = '#475569';
             ctx.fillRect(elem.x + 2, elem.y + elem.height - 6, elem.width - 4, 6);
+            if (elemIsMoonLight) {
+              ctx.strokeStyle = MOON_LIGHT_HILLS_OUTLINE;
+              ctx.lineWidth = 2;
+              ctx.strokeRect(elem.x + 2, elem.y + elem.height - 6, elem.width - 4, 6);
+            }
 
             // Coiled spring
-            ctx.strokeStyle = '#e2e8f0';
-            ctx.lineWidth = 3;
+            ctx.strokeStyle = elemIsMoonLight ? MOON_LIGHT_HILLS_OUTLINE : '#e2e8f0';
+            ctx.lineWidth = elemIsMoonLight ? 5 : 3;
             ctx.beginPath();
             ctx.moveTo(elem.x + 8, elem.y + elem.height - 6);
             ctx.lineTo(elem.x + elem.width - 8, elem.y + elem.height - 12);
             ctx.lineTo(elem.x + 8, elem.y + elem.height - 18);
             ctx.lineTo(elem.x + elem.width - 8, elem.y + 8);
             ctx.stroke();
+            if (elemIsMoonLight) {
+              ctx.strokeStyle = '#e2e8f0';
+              ctx.lineWidth = 2.2;
+              ctx.stroke();
+            }
 
             // Red bouncy pad top
             ctx.fillStyle = '#ef4444';
             ctx.fillRect(elem.x + 4, elem.y + 2, elem.width - 8, 8);
+            if (elemIsMoonLight) {
+              ctx.strokeStyle = MOON_LIGHT_HILLS_OUTLINE;
+              ctx.lineWidth = 2;
+              ctx.strokeRect(elem.x + 4, elem.y + 2, elem.width - 8, 8);
+            }
           }
         }
 
@@ -15152,6 +15361,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.beginPath();
           ctx.arc(0, 0, elem.width / 2, 0, Math.PI * 2);
           ctx.fill();
+          if (elemIsMoonLight) {
+            ctx.strokeStyle = MOON_LIGHT_HILLS_OUTLINE;
+            ctx.lineWidth = 2.2;
+            ctx.stroke();
+          }
 
           ctx.fillStyle = '#fef08a';
           ctx.beginPath();
@@ -16181,7 +16395,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             undefined,
             undefined,
             gravityDir,
-            Boolean(partyRef.current || isCollabPlaytestRef.current)
+            Boolean(partyRef.current || isCollabPlaytestRef.current),
+            isMoonLightAtX(player.x + player.width * 0.5)
           );
         }
         ctx.restore();
@@ -16398,7 +16613,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 p.name || 'Player',
                 peerDone,
                 1,
-                true
+                true,
+                isMoonLightAtX(peerX + peerSize * 0.5)
               );
             }
           }
@@ -16447,7 +16663,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             1,
             splitMeta.avatar,
             splitMeta.name,
-            splitPeer.finished
+            splitPeer.finished,
+            1,
+            false,
+            isMoonLightAtX(splitPeer.x + 15)
           );
         }
       }
@@ -16489,7 +16708,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   `${rc.name || 'Player'} · Verifying`,
                   false,
                   1,
-                  true
+                  true,
+                  isMoonLightAtX(rx + 15)
                 );
               }
             }
@@ -16591,6 +16811,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             crate.elem.crateColor,
             respawnAlpha > 0 ? 0.35 + respawnAlpha * 0.65 : 0
           );
+          if (isMoonLightAtX(crate.x + crate.width * 0.5)) {
+            ctx.save();
+            ctx.strokeStyle = MOON_LIGHT_HILLS_OUTLINE;
+            ctx.lineWidth = 2.4;
+            ctx.strokeRect(crate.x, crate.y, crate.width, crate.height);
+            ctx.restore();
+          }
         }
       }
 

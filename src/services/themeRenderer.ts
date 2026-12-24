@@ -1,6 +1,11 @@
 import { CustomTheme, ThemeType, ThemeZone } from '../types';
 import { drawPaperBackground } from './paperStyleRenderer';
 import { drawRetroBackground } from './retroStyleRenderer';
+import {
+  drawMoonLightHillsBackground,
+  isMoonLightHillsTheme,
+  MOON_LIGHT_HILLS_THEME,
+} from './moonLightHillsRenderer';
 
 export interface ResolvedThemePalette {
   name: string;
@@ -100,10 +105,11 @@ export function resolveSingleThemePalette(
   customTheme?: CustomTheme,
   addonThemes: CustomTheme[] = []
 ): ResolvedThemePalette {
+  const effectiveTheme = isMoonLightHillsTheme(theme) ? MOON_LIGHT_HILLS_THEME : theme;
   const matchedAddon =
-    customTheme && (customTheme.name === theme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Cosmic', 'New World', 'Paper', 'Retro'].includes(theme))
+    customTheme && (customTheme.name === effectiveTheme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Cosmic', 'New World', 'Paper', 'Retro', MOON_LIGHT_HILLS_THEME].includes(effectiveTheme))
       ? customTheme
-      : addonThemes.find((at) => at.name === theme);
+      : addonThemes.find((at) => at.name === effectiveTheme);
 
   if (matchedAddon) {
     return {
@@ -129,7 +135,28 @@ export function resolveSingleThemePalette(
     };
   }
 
-  switch (theme) {
+  switch (effectiveTheme) {
+    case 'Moon Light Hills':
+      return {
+        name: MOON_LIGHT_HILLS_THEME,
+        skyTop: '#060919',
+        skyMid: '#10193b',
+        skyBottom: '#1d2b57',
+        cloudColor: 'rgba(148, 163, 184, 0.16)',
+        hasClouds: false,
+        groundColor: '#b87333',
+        grassTopColor: '#22c55e',
+        grassHighlight: '#4ade80',
+        platformColor: '#64748b',
+        platformHighlight: '#94a3b8',
+        accentColor: '#fef3c7',
+        celestialType: 'moon',
+        celestialColor: '#fef3c7',
+        silhouetteType: 'hills',
+        silhouetteColor: '#15803d',
+        particleType: 'stars',
+        particleColor: '#fef08a',
+      };
     case 'Volcano':
       return {
         name: 'Volcano',
@@ -433,11 +460,18 @@ function drawSceneryForPalette(
   canvasWidth: number,
   canvasHeight: number,
   parallaxX: number,
-  alpha: number
+  alpha: number,
+  animSec: number = 0
 ) {
   if (alpha <= 0.01) return;
   ctx.save();
   ctx.globalAlpha = alpha;
+
+  if (pal.name === MOON_LIGHT_HILLS_THEME) {
+    drawMoonLightHillsBackground(ctx, canvasWidth, canvasHeight, parallaxX, alpha, animSec);
+    ctx.restore();
+    return;
+  }
 
   if (pal.name === 'Paper') {
     drawPaperBackground(ctx, canvasWidth, canvasHeight, parallaxX, alpha);
@@ -688,7 +722,8 @@ export function drawBlendedSkyAndScenery(
   baseTheme: ThemeType,
   baseCustomTheme: CustomTheme | undefined,
   themeZones: ThemeZone[] | undefined,
-  addonThemes: CustomTheme[] = []
+  addonThemes: CustomTheme[] = [],
+  animSec: number = typeof performance !== 'undefined' ? performance.now() * 0.001 : 0
 ) {
   const sorted = getSortedThemeZones(themeZones);
 
@@ -701,7 +736,7 @@ export function drawBlendedSkyAndScenery(
     grad.addColorStop(1, pal.skyBottom);
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, canvasWidth, canvasHeight);
-    drawSceneryForPalette(ctx, pal, canvasWidth, canvasHeight, parallaxX, 1);
+    drawSceneryForPalette(ctx, pal, canvasWidth, canvasHeight, parallaxX, 1, animSec);
     return;
   }
 
@@ -748,7 +783,7 @@ export function drawBlendedSkyAndScenery(
     const half = Math.max(24, (leftDivider.fadeWidth || 320) / 2);
     if (centerWorldX < leftDivider.x + half) {
       const t = smoothstep((centerWorldX - (leftDivider.x - half)) / (half * 2));
-      drawSceneryForPalette(ctx, allSegments[activeSegIdx - 1].palette, canvasWidth, canvasHeight, parallaxX, 1 - t);
+      drawSceneryForPalette(ctx, allSegments[activeSegIdx - 1].palette, canvasWidth, canvasHeight, parallaxX, 1 - t, animSec);
       primaryAlpha = t;
     }
   }
@@ -757,11 +792,11 @@ export function drawBlendedSkyAndScenery(
     const half = Math.max(24, (rightDivider.fadeWidth || 320) / 2);
     if (centerWorldX > rightDivider.x - half) {
       const t = smoothstep((centerWorldX - (rightDivider.x - half)) / (half * 2));
-      drawSceneryForPalette(ctx, allSegments[activeSegIdx + 1].palette, canvasWidth, canvasHeight, parallaxX, t);
+      drawSceneryForPalette(ctx, allSegments[activeSegIdx + 1].palette, canvasWidth, canvasHeight, parallaxX, t, animSec);
       primaryAlpha = Math.min(primaryAlpha, 1 - t);
     }
   }
-  drawSceneryForPalette(ctx, primarySeg.palette, canvasWidth, canvasHeight, parallaxX, primaryAlpha);
+  drawSceneryForPalette(ctx, primarySeg.palette, canvasWidth, canvasHeight, parallaxX, primaryAlpha, animSec);
 }
 
 export function getBlendedHorizontalFill(

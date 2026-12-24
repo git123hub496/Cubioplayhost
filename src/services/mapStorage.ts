@@ -34,6 +34,22 @@ import {
   isCensoredMapTitle,
   isPlaceholderOrMissingTitle,
 } from './profanityFilter';
+import { isMoonLightHillsTheme } from './moonLightHillsRenderer';
+import { isAdrianUser, isOfficialCubioUser } from './cubioService';
+
+function isMapAllowedMoonLightHills(map: Pick<GameMap, 'theme' | 'themeZones' | 'authorName' | 'authorId' | 'collaborators'>): boolean {
+  const usesMoonLight =
+    isMoonLightHillsTheme(map.theme) ||
+    Boolean(map.themeZones?.some((z) => isMoonLightHillsTheme(z.theme)));
+  if (!usesMoonLight) return true;
+  const currentName = getCurrentUsername();
+  const currentId = getMyCreatorId();
+  if (isAdrianUser(currentName, currentId) || isOfficialCubioUser(currentName, currentId)) {
+    return true;
+  }
+  const authors = getMapAuthorList(map);
+  return authors.some((a) => isAdrianUser(a.name, a.id) || isOfficialCubioUser(a.name, a.id));
+}
 
 export function formatRecordTimeMs(ms: number): string {
   const safeMs = Math.max(0, Math.round(ms));
@@ -719,6 +735,9 @@ export async function syncMapToCloud(map: GameMap): Promise<string> {
   if (isCensoredMapTitle(map.title)) {
     throw new Error('Map name contains inappropriate language and cannot be published.');
   }
+  if (!isMapAllowedMoonLightHills(map)) {
+    throw new Error('Moon Light Hills is a Developer Theme and can only be used by the game devs (Adrian_ and Cubio).');
+  }
   const myCreatorId = getMyCreatorId();
   const resolvedAuthorId =
     map.authorId && map.authorId !== 'unknown' && map.authorId !== 'imported'
@@ -813,6 +832,9 @@ export async function publishMapToCloud(map: GameMap): Promise<PublishMapResult>
   }
   if (isCensoredMapTitle(map.title)) {
     throw new Error('Map name contains inappropriate language and cannot be published.');
+  }
+  if (!isMapAllowedMoonLightHills(map)) {
+    throw new Error('Moon Light Hills is a Developer Theme and can only be used by the game devs (Adrian_ and Cubio).');
   }
   const mapId = map.id && /^cag-/i.test(map.id) ? map.id : generateMapId();
   const myCreatorId = getMyCreatorId();
