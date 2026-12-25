@@ -35,6 +35,7 @@ import {
   Server,
   Shield,
   Skull,
+  Smartphone,
   Sparkles,
   Store,
   Terminal,
@@ -1329,6 +1330,13 @@ export const WikiVisualExample: React.FC<{
         curl: 'curl -fsSL https://cubioplay.com/downloads/install-cubio-linux.sh | bash',
         note: 'Installs a standalone Cubio launcher in your local app menu without sudo.',
       },
+      {
+        title: 'Android (APK)',
+        file: 'Cubio-debug.apk',
+        href: '/downloads/Cubio-debug.apk',
+        icon: <Smartphone className="w-5 h-5" />,
+        note: 'Direct Android debug APK build (~21 MB). Open on your Android device and allow installing unknown apps when prompted.',
+      },
     ];
 
     return (
@@ -1342,7 +1350,7 @@ export const WikiVisualExample: React.FC<{
           </p>
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
           {installers.map((inst) => (
             <div key={inst.file} className={`${GLASS_SUBCARD} p-4 space-y-3 flex flex-col justify-between`}>
               <div className="space-y-2">
@@ -1410,6 +1418,15 @@ export const WikiVisualExample: React.FC<{
                   >
                     <Download className="w-3.5 h-3.5" /> Linux
                   </a>
+                  {ver.current && (
+                    <a
+                      href="/downloads/Cubio-debug.apk"
+                      download="Cubio-debug.apk"
+                      className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white text-[11px] font-black inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Download className="w-3.5 h-3.5" /> APK
+                    </a>
+                  )}
                   <button
                     type="button"
                     onClick={() => downloadVersionManifest(ver)}

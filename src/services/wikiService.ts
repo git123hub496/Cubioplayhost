@@ -2256,17 +2256,18 @@ const RAW_WIKI_PAGES: Omit<WikiPageEntry, 'slug'>[] = [
   {
     title: 'Download Cubio',
     category: 'apps-community',
-    summary: 'Official desktop installers and all downloadable Cubio release versions for Windows, macOS, Linux, and mobile.',
+    summary: 'Official installers and Android APK download for Windows, macOS, Linux, and mobile.',
     description:
-      'Download Cubio lets you install and launch Cubio like a standalone native app across Windows, macOS, and Linux—or check archived release versions directly from this Wikipedia page. Choose your operating system installer below or browse every release listed in Version History.',
+      'Download Cubio lets you install and launch Cubio like a standalone native app across Windows, macOS, Linux, and Android (via Cubio-debug.apk)—or check archived release versions directly from this Wikipedia page. Choose your operating system installer below or browse every release listed in Version History.',
     specialKind: 'downloads-list',
     facts: [
       'Windows 10/11 one-click Install-Cubio.bat installer (no admin password needed)',
       'macOS terminal command & install-cubio-mac.command script for ~/Applications',
       'Linux desktop curl installer & install-cubio-linux.sh',
+      'Android debug APK download (Cubio-debug.apk, ~21 MB)',
       'Full PWA mobile install support plus downloadable version manifest snapshots below',
     ],
-    aliases: ['Download', 'Install Cubio'],
+    aliases: ['Download', 'Install Cubio', 'Android APK', 'APK'],
   },
   {
     title: 'Sound Editor',

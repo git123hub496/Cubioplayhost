@@ -1,5 +1,5 @@
 import React, { useState } from 'react';
-import { Apple, Check, Copy, Download, Monitor, Terminal, Wrench } from 'lucide-react';
+import { Apple, Check, Copy, Download, Monitor, Smartphone, Terminal, Wrench } from 'lucide-react';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 
 const card =
@@ -7,12 +7,13 @@ const card =
 const primaryBtn =
   'w-full sm:w-auto inline-flex items-center justify-center gap-2 px-6 py-3 rounded-2xl bg-sky-500 hover:bg-sky-400 text-white text-base font-black shadow-lg cursor-pointer';
 
-type Os = 'windows' | 'mac' | 'linux' | 'other';
+type Os = 'windows' | 'mac' | 'linux' | 'android' | 'other';
 
 function detectOs(): Os {
   const ua = (navigator.userAgent || '').toLowerCase();
   if (ua.includes('windows')) return 'windows';
-  if (ua.includes('android') || ua.includes('cros')) return 'other';
+  if (ua.includes('android')) return 'android';
+  if (ua.includes('cros')) return 'other';
   if (ua.includes('mac')) return 'mac';
   if (ua.includes('linux')) return 'linux';
   return 'other';
@@ -23,6 +24,7 @@ const FILES = {
   windows: { href: '/downloads/Install-Cubio.bat', name: 'Install-Cubio.bat' },
   mac: { href: '/downloads/install-cubio-mac.command', name: 'install-cubio-mac.command' },
   linux: { href: '/downloads/install-cubio-linux.sh', name: 'install-cubio-linux.sh' },
+  android: { href: '/downloads/Cubio-debug.apk', name: 'Cubio-debug.apk' },
 } as const;
 
 const CopyBox: React.FC<{ command: string }> = ({ command }) => {
@@ -192,8 +194,30 @@ export const DownloadView: React.FC<{ onBack?: () => void }> = ({ onBack }) => {
           />
         </div>
 
+        {/* Android APK */}
+        <div className={card + ' space-y-4' + ring('android')}>
+          <Header icon={<Smartphone className="w-6 h-6" />} name="Android" sub="APK debug build · free · ~21 MB" mine={os === 'android'} />
+          <a href={FILES.android.href} download={FILES.android.name} className={primaryBtn}>
+            <Download className="w-5 h-5" /> Download Android APK
+          </a>
+          <Steps
+            steps={[
+              'Download Cubio-debug.apk on your Android phone or tablet.',
+              'Open the downloaded file from your notifications or Files app.',
+              'Allow installing unknown apps if prompted, then tap Install.',
+            ]}
+          />
+          <Notes
+            items={[
+              'This is the direct debug APK build (Cubio-debug.apk).',
+              'If Android asks about installing from your browser or Files app, tap Settings and turn on Allow from this source.',
+              'You can remove it anytime by holding the Cubio icon and tapping Uninstall.',
+            ]}
+          />
+        </div>
+
         <p className="text-center text-xs font-bold opacity-65">
-          Phone or tablet? Open cubioplay.com in your browser and use <b>Add to Home Screen</b> or <b>Install app</b>.
+          On iPhone or iPad? Open cubioplay.com in Safari and use <b>Add to Home Screen</b>.
         </p>
       </div>
     </FullScreenGlassShell>
