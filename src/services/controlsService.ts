@@ -22,6 +22,7 @@ export type ControllerAction =
 
 export type MobileControlsDefault = 'off' | 'auto' | 'on';
 export type MobileControlStyle = 'joystick' | 'side_by_side';
+export type DeathAnimationStyle = 'mario' | 'classic';
 
 export interface ControlBindings {
   keyboard: Record<KeyboardAction, string[]>;
@@ -33,6 +34,7 @@ export interface ControlBindings {
 export interface GameplayPreferences {
   mobileControlsDefault: MobileControlsDefault;
   mobileControlStyle: MobileControlStyle;
+  deathAnimationStyle: DeathAnimationStyle;
   screenShakeEnabled: boolean;
   showControlHints: boolean;
   reducedParticles: boolean;
@@ -71,6 +73,7 @@ export const DEFAULT_CONTROL_BINDINGS: ControlBindings = {
 export const DEFAULT_GAMEPLAY_PREFERENCES: GameplayPreferences = {
   mobileControlsDefault: 'off',
   mobileControlStyle: 'joystick',
+  deathAnimationStyle: 'mario',
   screenShakeEnabled: true,
   showControlHints: true,
   reducedParticles: false,
@@ -356,6 +359,12 @@ export function getGameplayPreferences(): GameplayPreferences {
       parsed.mobileControlStyle === 'side_by_side'
     ) {
       base.mobileControlStyle = parsed.mobileControlStyle;
+    }
+    if (
+      parsed.deathAnimationStyle === 'mario' ||
+      parsed.deathAnimationStyle === 'classic'
+    ) {
+      base.deathAnimationStyle = parsed.deathAnimationStyle;
     }
     if (typeof parsed.screenShakeEnabled === 'boolean') {
       base.screenShakeEnabled = parsed.screenShakeEnabled;

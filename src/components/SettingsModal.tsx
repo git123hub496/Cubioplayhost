@@ -8,6 +8,7 @@ import { TransferMapsModal } from './TransferMapsModal';
 import { AiProviderId } from '../services/gameAiService';
 import { CubioParentalPanel } from './CubioParentalPanel';
 import { CubioTrailerCard } from './CubioTrailerCard';
+import { DeathAnimationPreview } from './DeathAnimationPreview';
 import {
   appendParentalLog,
   formatDurationCompact,
@@ -33,6 +34,7 @@ import {
   useLowRamMode,
 } from '../services/fpsService';
 import {
+  DeathAnimationStyle,
   MobileControlStyle,
   MobileControlsDefault,
   updateGameplayPreferences,
@@ -780,6 +782,67 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 >
                   {gameplayPrefs.reducedParticles ? 'Reduced' : 'Full'}
                 </button>
+              </div>
+
+              {/* Death Animation Style */}
+              <div className="px-5 py-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
+                    <div className="text-sm font-black text-slate-900 dark:text-white">
+                      Death Animation
+                    </div>
+                    <div className="text-xs text-slate-600 dark:text-slate-300">
+                      Choose between the Mario-style spinning fall or the classic burst respawn
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1 p-1 rounded-xl bg-white/55 dark:bg-white/10 border border-white/80 dark:border-white/15 shrink-0">
+                    {(
+                      [
+                        { id: 'mario', label: 'Mario Style' },
+                        { id: 'classic', label: 'Classic' },
+                      ] as Array<{ id: DeathAnimationStyle; label: string }>
+                    ).map((opt) => {
+                      const active = gameplayPrefs.deathAnimationStyle === opt.id;
+                      return (
+                        <button
+                          key={opt.id}
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            updateGameplayPreferences({ deathAnimationStyle: opt.id });
+                          }}
+                          className={`px-3 py-1.5 rounded-lg text-xs font-bold whitespace-nowrap transition cursor-pointer ${
+                            active
+                              ? 'bg-indigo-600 text-white shadow-sm'
+                              : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
+                          }`}
+                        >
+                          {opt.label}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <DeathAnimationPreview
+                    style="mario"
+                    compact
+                    selected={gameplayPrefs.deathAnimationStyle === 'mario'}
+                    onSelect={() => {
+                      sounds.playClick();
+                      updateGameplayPreferences({ deathAnimationStyle: 'mario' });
+                    }}
+                  />
+                  <DeathAnimationPreview
+                    style="classic"
+                    compact
+                    selected={gameplayPrefs.deathAnimationStyle === 'classic'}
+                    onSelect={() => {
+                      sounds.playClick();
+                      updateGameplayPreferences({ deathAnimationStyle: 'classic' });
+                    }}
+                  />
+                </div>
               </div>
             </div>
           </div>

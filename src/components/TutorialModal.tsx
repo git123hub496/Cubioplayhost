@@ -3,13 +3,20 @@ import {
   Gamepad2,
   Hammer,
   Shield,
+  Sparkles,
   ArrowRight,
   ArrowLeft,
   Check,
 } from 'lucide-react';
 import { sounds } from '../services/sound';
+import {
+  DeathAnimationStyle,
+  updateGameplayPreferences,
+  useGameplayPreferences,
+} from '../services/controlsService';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { CubioTrailerCard } from './CubioTrailerCard';
+import { DeathAnimationPreview } from './DeathAnimationPreview';
 
 interface TutorialModalProps {
   onClose: () => void;
@@ -35,6 +42,14 @@ const TUTORIAL_STEPS: TutorialStep[] = [
       'Explore community courses or test your skills in speedruns.',
     ],
     icon: Gamepad2,
+  },
+  {
+    title: 'Death Animation Style',
+    tag: 'Setup Preference',
+    description:
+      'Pick how you want defeats to look while playing. Preview both styles below and switch anytime in Settings.',
+    details: [],
+    icon: Sparkles,
   },
   {
     title: 'Controls & Movement',
@@ -78,6 +93,12 @@ const TUTORIAL_STEPS: TutorialStep[] = [
 
 export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose }) => {
   const [currentStepIndex, setCurrentStepIndex] = useState(0);
+  const gameplayPrefs = useGameplayPreferences();
+
+  const handleSelectDeathStyle = (style: DeathAnimationStyle) => {
+    sounds.playClick();
+    updateGameplayPreferences({ deathAnimationStyle: style });
+  };
 
   const step = TUTORIAL_STEPS[currentStepIndex];
   const StepIcon = step.icon;
@@ -155,14 +176,31 @@ export const TutorialModal: React.FC<TutorialModalProps> = ({ onClose }) => {
 
         {currentStepIndex === 0 && <CubioTrailerCard variant="settings" />}
 
-        <div className="p-5 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-white/10 border border-white/85 dark:border-white/15 space-y-3">
-          {step.details.map((item, idx) => (
-            <div key={idx} className="flex items-start gap-3 text-sm text-slate-700 dark:text-slate-200">
-              <div className="w-2 h-2 rounded-full bg-indigo-500 mt-1.5 shrink-0" />
-              <span className="leading-relaxed">{item}</span>
-            </div>
-          ))}
-        </div>
+        {currentStepIndex === 1 && (
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+            <DeathAnimationPreview
+              style="mario"
+              selected={gameplayPrefs.deathAnimationStyle === 'mario'}
+              onSelect={() => handleSelectDeathStyle('mario')}
+            />
+            <DeathAnimationPreview
+              style="classic"
+              selected={gameplayPrefs.deathAnimationStyle === 'classic'}
+              onSelect={() => handleSelectDeathStyle('classic')}
+            />
+          </div>
+        )}
+
+        {step.details.length > 0 && (
+          <div className="p-5 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-white/10 border border-white/85 dark:border-white/15 space-y-3">
+            {step.details.map((item, idx) => (
+              <div key={idx} className="flex items-start gap-3 text-sm text-slate-700 dark:text-slate-200">
+                <div className="w-2 h-2 rounded-full bg-indigo-500 mt-1.5 shrink-0" />
+                <span className="leading-relaxed">{item}</span>
+              </div>
+            ))}
+          </div>
+        )}
 
         <div className="pt-2 flex items-center justify-between gap-3">
           <button

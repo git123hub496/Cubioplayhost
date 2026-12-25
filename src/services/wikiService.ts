@@ -801,15 +801,16 @@ const RAW_WIKI_PAGES: Omit<WikiPageEntry, 'slug'>[] = [
     category: 'systems-modes',
     summary: 'Classic Mario-style defeat sequence with spinning knockoff off the screen edge and closing black borders.',
     description:
-      'Introduced in Version 7.0, every defeat against Spikes, Lava Pool, Spider, or enemy hazards triggers a dramatic Mario-style Death Animation: after a quick shock freeze-frame, Cubio pops upward, spins through the air off the bottom edge of the viewport, and thick black borders close inward from all four edges before respawning at Spawn Point or Checkpoint.',
+      'Introduced in Version 7.0, every defeat against Spikes, Lava Pool, Spider, or enemy hazards triggers a dramatic Mario-style Death Animation: after a quick shock freeze-frame, Cubio pops upward, spins through the air off the bottom edge of the viewport, and thick black borders close inward from all four edges before respawning at Spawn Point or Checkpoint. Players can also switch back to the Classic particle-burst death animation anytime in Settings or during the Tutorial setup with live previews.',
     specialKind: 'standard',
     facts: [
       'Works consistently at 60Hz fixed physics across all Themes including Paper and Retro',
       'Triggered by Spikes, Lava Pool, Laser Emitter, Black Hole, Shield Guard, or Spider',
       'Closes black viewport borders inward around the spinning falling player',
+      'Switch between Mario Style and Classic burst anytime in Settings or the Tutorial setup',
       'Respawns cleanly at Spawn Point or your latest activated Checkpoint',
     ],
-    aliases: ['Mario Death Animation', 'Dying Animation', 'Dieing Animation'],
+    aliases: ['Mario Death Animation', 'Dying Animation', 'Dieing Animation', 'Classic Death Animation'],
   },
   {
     title: 'Boss Enemy',

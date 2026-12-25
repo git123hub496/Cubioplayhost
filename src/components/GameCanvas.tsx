@@ -302,6 +302,7 @@ import { PauseMenuChatPanel } from './PauseMenuChatPanel';
 import { ControlsRemapPanel } from './ControlsRemapPanel';
 import {
   ControlBindings,
+  DeathAnimationStyle,
   GameplayPreferences,
   MobileControlStyle,
   MobileControlsDefault,
@@ -5773,19 +5774,26 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         setSpiderStruggleHud(null);
       }
 
+      const useClassicDeath = gameplayPrefsRef.current.deathAnimationStyle === 'classic';
       player.dead = true;
-      player.deathTimer = 78;
-      deathAnim.active = true;
-      deathAnim.ticksElapsed = 0;
-      deathAnim.totalTicks = 78;
-      deathAnim.x = player.x;
-      deathAnim.y = player.y;
-      deathAnim.width = player.width;
-      deathAnim.height = player.height;
-      deathAnim.vx = (player.facing === 'right' ? 1 : -1) * 1.15;
-      deathAnim.vy = -11.4;
-      deathAnim.angle = 0;
-      deathAnim.spinDir = player.facing === 'right' ? 1 : -1;
+      if (useClassicDeath) {
+        player.deathTimer = 35;
+        deathAnim.active = false;
+        deathAnim.ticksElapsed = 0;
+      } else {
+        player.deathTimer = 78;
+        deathAnim.active = true;
+        deathAnim.ticksElapsed = 0;
+        deathAnim.totalTicks = 78;
+        deathAnim.x = player.x;
+        deathAnim.y = player.y;
+        deathAnim.width = player.width;
+        deathAnim.height = player.height;
+        deathAnim.vx = (player.facing === 'right' ? 1 : -1) * 1.15;
+        deathAnim.vy = -11.4;
+        deathAnim.angle = 0;
+        deathAnim.spinDir = player.facing === 'right' ? 1 : -1;
+      }
       currentDeaths += 1;
       setDeaths(currentDeaths);
       screenShake = 12;
@@ -19323,6 +19331,43 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                                   onClick={() => {
                                     sounds.playClick();
                                     updateGameplayPreferences({ reducedParticles: opt.id });
+                                  }}
+                                  className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
+                                    selected
+                                      ? 'bg-sky-500/80 text-white shadow-sm'
+                                      : 'text-slate-200 hover:bg-white/15'
+                                  }`}
+                                >
+                                  {opt.label}
+                                </button>
+                              );
+                            })}
+                          </div>
+                        </div>
+
+                        {/* Death Animation */}
+                        <div className="p-3.5 sm:p-4 flex items-center justify-between gap-3">
+                          <div className="min-w-0">
+                            <div className="text-sm font-black text-white">Death Animation</div>
+                            <div className="text-[11px] text-slate-300">
+                              Mario-style spinning fall or classic particle burst
+                            </div>
+                          </div>
+                          <div className="flex items-center gap-1 p-1 rounded-xl bg-white/10 border border-white/15 shrink-0">
+                            {(
+                              [
+                                { id: 'mario', label: 'Mario' },
+                                { id: 'classic', label: 'Classic' },
+                              ] as Array<{ id: DeathAnimationStyle; label: string }>
+                            ).map((opt) => {
+                              const selected = gameplayPrefs.deathAnimationStyle === opt.id;
+                              return (
+                                <button
+                                  key={opt.id}
+                                  type="button"
+                                  onClick={() => {
+                                    sounds.playClick();
+                                    updateGameplayPreferences({ deathAnimationStyle: opt.id });
                                   }}
                                   className={`px-2.5 py-1 rounded-lg text-[11px] font-bold whitespace-nowrap transition cursor-pointer ${
                                     selected
