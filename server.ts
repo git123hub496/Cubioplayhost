@@ -2895,25 +2895,42 @@ async function startServer() {
   const EMPTY_ROOM_GRACE_MS = 60_000;
 
   function extractClientIp(req: http.IncomingMessage): string {
-    const forwarded = req.headers['x-forwarded-for'];
-    let raw = '';
-    if (typeof forwarded === 'string' && forwarded.trim()) {
-      raw = forwarded.split(',')[0].trim();
-    } else if (Array.isArray(forwarded) && forwarded.length > 0) {
-      raw = String(forwarded[0]).split(',')[0].trim();
-    } else {
-      raw = String(req.socket?.remoteAddress || '');
+    const headerValue = (name: string): string => {
+      const h = req.headers[name];
+      if (typeof h === 'string' && h.trim()) return h.split(',')[0].trim();
+      if (Array.isArray(h) && h.length > 0) return String(h[0]).split(',')[0].trim();
+      return '';
+    };
+    let raw =
+      headerValue('cf-connecting-ip') ||
+      headerValue('true-client-ip') ||
+      headerValue('x-real-ip') ||
+      headerValue('x-forwarded-for') ||
+      String(req.socket?.remoteAddress || '');
+    raw = raw.trim();
+    if (raw.startsWith('[') && raw.includes(']')) {
+      raw = raw.slice(1, raw.indexOf(']'));
     }
-    if (raw.startsWith('::ffff:')) {
+    if (raw.toLowerCase().startsWith('::ffff:')) {
       raw = raw.slice(7);
+    }
+    // Strip trailing port on IPv4 (e.g. 203.0.113.5:54321)
+    if (/^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(raw)) {
+      raw = raw.slice(0, raw.lastIndexOf(':'));
     }
     return raw || '127.0.0.1';
   }
 
   function isPrivateOrLocalIp(ip: string): boolean {
-    if (ip === '::1' || ip === '127.0.0.1' || ip === 'localhost') return true;
-    if (ip.startsWith('10.') || ip.startsWith('192.168.')) return true;
-    const match172 = ip.match(/^172\.(\d+)\./);
+    const lower = ip.toLowerCase();
+    if (!lower || lower === '::1' || lower === '::' || lower === '0.0.0.0' || lower === '127.0.0.1' || lower === 'localhost') {
+      return true;
+    }
+    if (lower.startsWith('10.') || lower.startsWith('192.168.') || lower.startsWith('169.254.')) return true;
+    if (lower.startsWith('fe80:') || lower.startsWith('fc') && lower.includes(':') || lower.startsWith('fd') && lower.includes(':')) {
+      return true;
+    }
+    const match172 = lower.match(/^172\.(\d+)\./);
     if (match172) {
       const second = Number(match172[1]);
       if (second >= 16 && second <= 31) return true;
@@ -6712,18 +6729,101 @@ async function startServer() {
   const socketToServerPeerId = new Map<WebSocket, string>();
   const hostedWifiServers = new Map<string, HostedWifiServerRecord>();
 
-  function getServerNetworkKey(req: http.IncomingMessage): string {
+  function isValidIpv4(ip: string): boolean {
+    const m = ip.trim().match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+    if (!m) return false;
+    return [m[1], m[2], m[3], m[4]].every((oct) => {
+      const n = Number(oct);
+      return Number.isInteger(n) && n >= 0 && n <= 255;
+    });
+  }
+
+  function expandIpv6(ip: string): string | null {
+    const clean = ip.trim().toLowerCase().split('%')[0];
+    if (!clean.includes(':')) return null;
+    if (clean.includes('.')) return null;
+    const halves = clean.split('::');
+    if (halves.length > 2) return null;
+    const left = halves[0] ? halves[0].split(':').filter(Boolean) : [];
+    const right = halves.length === 2 && halves[1] ? halves[1].split(':').filter(Boolean) : [];
+    const missing = 8 - (left.length + right.length);
+    if (halves.length === 1 && missing !== 0) return null;
+    if (missing < 0) return null;
+    const groups = [...left, ...Array(missing).fill('0'), ...right];
+    if (groups.length !== 8) return null;
+    return groups.map((g) => g.padStart(4, '0')).join(':');
+  }
+
+  function sanitizeManualGroupCode(raw: unknown): string {
+    return String(raw || '')
+      .trim()
+      .toUpperCase()
+      .replace(/[^A-Z0-9-]/g, '')
+      .slice(0, 20);
+  }
+
+  function makeWifiLabel(netKey: string): string {
+    if (netKey === 'local-wifi') return 'Local Wi-Fi';
+    if (netKey.startsWith('grp:')) {
+      return `Group ${netKey.slice(4)}`;
+    }
+    const shortHash = crypto.createHash('sha256').update(netKey).digest('hex').slice(0, 4).toUpperCase();
+    return `Wi-Fi #${shortHash}`;
+  }
+
+  function resolveServerNetworkKey(
+    req: http.IncomingMessage,
+    reportedIpv4?: unknown,
+    manualGroupCode?: unknown
+  ): string {
+    const grp = sanitizeManualGroupCode(manualGroupCode);
+    if (grp) return `grp:${grp}`;
+
+    const rep = typeof reportedIpv4 === 'string' ? reportedIpv4.trim() : '';
+    if (rep && isValidIpv4(rep) && !isPrivateOrLocalIp(rep)) {
+      return `pub:${rep}`;
+    }
+
     const base = getWifiNetworkKey(req);
     if (base.startsWith('net:') && base.includes(':')) {
       const ip = base.slice(4).toLowerCase();
+      const expanded = expandIpv6(ip);
+      if (expanded) {
+        return `v6:${expanded.split(':').slice(0, 4).join(':')}`;
+      }
       const parts = ip.split(':').slice(0, 4).join(':');
       if (parts) return `v6:${parts}`;
     }
     return base;
   }
 
+  function getServerNetworkKey(req: http.IncomingMessage): string {
+    return resolveServerNetworkKey(req);
+  }
+
   function isSameServerWifi(netA: string, netB: string): boolean {
     return isSameWifiNetwork(netA, netB) || netA === netB;
+  }
+
+  function findActiveServerOnWifi(networkKey: string): HostedWifiServerRecord | null {
+    let found: HostedWifiServerRecord | null = null;
+    for (const [id, srv] of Array.from(hostedWifiServers.entries())) {
+      const hostPeer = wifiServerPeers.get(srv.hostPeerId);
+      if (
+        srv.hostWs.readyState !== WebSocket.OPEN ||
+        !hostPeer ||
+        hostPeer.ws.readyState !== WebSocket.OPEN
+      ) {
+        hostedWifiServers.delete(id);
+        continue;
+      }
+      if (isSameServerWifi(srv.networkKey, networkKey)) {
+        if (!found || srv.startedAt < found.startedAt) {
+          found = srv;
+        }
+      }
+    }
+    return found;
   }
 
   function sanitizeSharedMapsList(rawMaps: unknown): Record<string, any>[] {
@@ -6822,13 +6922,26 @@ async function startServer() {
   }
 
   function broadcastWifiDirectory(networkKey: string) {
+    // Prune any dead servers first so stale records never block new hosts
+    for (const [id, srv] of Array.from(hostedWifiServers.entries())) {
+      const hostPeer = wifiServerPeers.get(srv.hostPeerId);
+      if (
+        srv.hostWs.readyState !== WebSocket.OPEN ||
+        !hostPeer ||
+        hostPeer.ws.readyState !== WebSocket.OPEN
+      ) {
+        hostedWifiServers.delete(id);
+      }
+    }
+
     const visibleServers: ReturnType<typeof serializeServerSummary>[] = [];
     for (const srv of hostedWifiServers.values()) {
-      if (srv.hostWs.readyState !== WebSocket.OPEN) continue;
       if (!isSameServerWifi(srv.networkKey, networkKey)) continue;
       visibleServers.push(serializeServerSummary(srv));
     }
-    visibleServers.sort((a, b) => b.startedAt - a.startedAt);
+    visibleServers.sort((a, b) => a.startedAt - b.startedAt);
+    // Guarantee at most one active server advertised per Wi-Fi
+    const primaryServers = visibleServers.length > 0 ? [visibleServers[0]] : [];
 
     const visiblePeers: ReturnType<typeof serializePeerPublic>[] = [];
     for (const peer of wifiServerPeers.values()) {
@@ -6838,13 +6951,17 @@ async function startServer() {
     }
     visiblePeers.sort((a, b) => a.name.localeCompare(b.name));
 
+    const networkLabel = makeWifiLabel(networkKey);
     for (const peer of wifiServerPeers.values()) {
       if (peer.ws.readyState !== WebSocket.OPEN) continue;
       if (!isSameServerWifi(peer.networkKey, networkKey)) continue;
       sendWsJson(peer.ws, {
         type: 'directory_update',
-        servers: visibleServers,
+        servers: primaryServers,
         wifiPeers: visiblePeers,
+        networkLabel,
+        networkDetected: true,
+        transport: 'websocket',
       });
     }
   }
@@ -6922,7 +7039,6 @@ async function startServer() {
   }
 
   serversWss.on('connection', (ws: WebSocket, req: http.IncomingMessage) => {
-    const clientNetKey = getServerNetworkKey(req);
     wsAliveMap.set(ws, true);
     ws.on('pong', () => {
       wsAliveMap.set(ws, true);
@@ -6974,12 +7090,17 @@ async function startServer() {
         const sharedMaps = Array.isArray(msg.maps)
           ? sanitizeSharedMapsList(msg.maps)
           : prevPeer?.sharedMaps || [];
+        const resolvedNetKey = resolveServerNetworkKey(
+          req,
+          msg.reportedIpv4,
+          msg.manualGroupCode
+        );
 
         const record: WifiServerPeerRecord = {
           peerId,
           name,
           avatar,
-          networkKey: clientNetKey,
+          networkKey: resolvedNetKey,
           activityLabel,
           activeMapId,
           activeMapTitle,
@@ -6995,7 +7116,10 @@ async function startServer() {
 
         wifiServerPeers.set(peerId, record);
         socketToServerPeerId.set(ws, peerId);
-        broadcastWifiDirectory(clientNetKey);
+        if (prevPeer && prevPeer.networkKey !== resolvedNetKey) {
+          broadcastWifiDirectory(prevPeer.networkKey);
+        }
+        broadcastWifiDirectory(resolvedNetKey);
         if (record.joinedServerId) {
           const srv = hostedWifiServers.get(record.joinedServerId);
           if (srv) broadcastJoinedServerState(srv);
@@ -7050,6 +7174,60 @@ async function startServer() {
         return;
       }
 
+      if (msg.type === 'update_network') {
+        const nextNetKey = resolveServerNetworkKey(
+          req,
+          msg.reportedIpv4,
+          msg.manualGroupCode
+        );
+        if (nextNetKey !== peer.networkKey) {
+          const oldNetKey = peer.networkKey;
+          // If this peer was hosting a server, move the server only if destination Wi-Fi has no active server
+          let hostedByMe: HostedWifiServerRecord | null = null;
+          for (const srv of hostedWifiServers.values()) {
+            if (srv.hostPeerId === peer.peerId) {
+              hostedByMe = srv;
+              break;
+            }
+          }
+          peer.networkKey = nextNetKey;
+          if (hostedByMe) {
+            const clash = findActiveServerOnWifi(nextNetKey);
+            if (clash && clash.serverId !== hostedByMe.serverId) {
+              closeHostedServerByHostPeer(
+                peer.peerId,
+                `Switched networks — joined ${clash.serverName} instead.`
+              );
+              peer.joinedServerId = clash.serverId;
+              clash.memberPeerIds.add(peer.peerId);
+              sendWsJson(ws, {
+                type: 'server_exists_redirect',
+                serverId: clash.serverId,
+                serverName: clash.serverName,
+                hostName: clash.hostName,
+                message: `Only one Cubio Server can exist on this Wi-Fi. Joined ${clash.serverName} instead.`,
+              });
+              broadcastJoinedServerState(clash);
+            } else {
+              hostedByMe.networkKey = nextNetKey;
+              broadcastJoinedServerState(hostedByMe);
+            }
+          } else if (peer.joinedServerId) {
+            const curSrv = hostedWifiServers.get(peer.joinedServerId);
+            if (curSrv && !isSameServerWifi(curSrv.networkKey, nextNetKey)) {
+              curSrv.memberPeerIds.delete(peer.peerId);
+              peer.joinedServerId = null;
+              broadcastJoinedServerState(curSrv);
+            }
+          }
+          broadcastWifiDirectory(oldNetKey);
+          broadcastWifiDirectory(nextNetKey);
+        } else {
+          broadcastWifiDirectory(peer.networkKey);
+        }
+        return;
+      }
+
       if (msg.type === 'host_start') {
         const cleanServerName =
           censorMapTitleForDisplay(
@@ -7075,10 +7253,36 @@ async function startServer() {
           existingSrv.hostWs = ws;
           existingSrv.hostName = peer.name;
           existingSrv.hostAvatar = peer.avatar;
+          existingSrv.networkKey = peer.networkKey;
           existingSrv.memberPeerIds.add(peer.peerId);
           peer.joinedServerId = existingSrv.serverId;
           broadcastWifiDirectory(peer.networkKey);
           broadcastJoinedServerState(existingSrv);
+          return;
+        }
+
+        // STRICT RULE: Only ONE Cubio Server may exist per Wi-Fi network.
+        // If one already exists, refuse creating a second server and join the existing one.
+        const existingOnWifi = findActiveServerOnWifi(peer.networkKey);
+        if (existingOnWifi && existingOnWifi.hostPeerId !== peer.peerId) {
+          if (peer.joinedServerId && peer.joinedServerId !== existingOnWifi.serverId) {
+            const oldSrv = hostedWifiServers.get(peer.joinedServerId);
+            if (oldSrv) {
+              oldSrv.memberPeerIds.delete(peer.peerId);
+              broadcastJoinedServerState(oldSrv);
+            }
+          }
+          peer.joinedServerId = existingOnWifi.serverId;
+          existingOnWifi.memberPeerIds.add(peer.peerId);
+          sendWsJson(ws, {
+            type: 'server_exists_redirect',
+            serverId: existingOnWifi.serverId,
+            serverName: existingOnWifi.serverName,
+            hostName: existingOnWifi.hostName,
+            message: `Only one Cubio Server can exist on this Wi-Fi. Joined "${existingOnWifi.serverName}" instead.`,
+          });
+          broadcastWifiDirectory(peer.networkKey);
+          broadcastJoinedServerState(existingOnWifi);
           return;
         }
 

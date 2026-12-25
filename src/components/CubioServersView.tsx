@@ -22,10 +22,13 @@ import { MapThumbnail } from './MapThumbnail';
 import { sounds } from '../services/sound';
 import {
   CubioServersSnapshot,
+  enterCubioServersView,
   joinCubioServer,
   leaveCubioServer,
   refreshCubioServerLocalMaps,
+  rescanCubioWifi,
   sendCubioServerChat,
+  setCubioWifiGroupCode,
   startCubioServersClient,
   startHostingCubioServer,
   stopHostingCubioServer,
@@ -60,11 +63,14 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
   const [motdDraft, setMotdDraft] = useState('');
   const [mapSearch, setMapSearch] = useState('');
   const [chatDraft, setChatDraft] = useState('');
+  const [showGroupCodeEditor, setShowGroupCodeEditor] = useState(false);
+  const [groupCodeDraft, setGroupCodeDraft] = useState('');
   const chatEndRef = useRef<HTMLDivElement | null>(null);
   const draftInitializedRef = useRef(false);
 
   useEffect(() => {
     startCubioServersClient(avatar);
+    const leaveView = enterCubioServersView();
     refreshCubioServerLocalMaps();
     const unsub = subscribeCubioServers((next) => {
       setSnapshot(next);
@@ -72,10 +78,12 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
         draftInitializedRef.current = true;
         setServerNameDraft(next.hostConfig.serverName);
         setMotdDraft(next.hostConfig.motd);
+        setGroupCodeDraft(next.manualGroupCode || '');
       }
     });
     return () => {
       unsub();
+      leaveView();
     };
   }, [avatar]);
 
@@ -90,6 +98,15 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
   const servers = snapshot?.servers || [];
   const isHosting = Boolean(snapshot?.isHosting);
   const autoStart = Boolean(snapshot?.hostConfig.autoStart);
+  const otherActiveServer = useMemo(
+    () => servers.find((s) => s.hostPeerId !== snapshot?.myPeerId) || null,
+    [servers, snapshot?.myPeerId]
+  );
+  const wifiStatusText = useMemo(() => {
+    if (!snapshot || snapshot.transport === 'connecting') return 'Finding Wi-Fi...';
+    if (snapshot.transport === 'offline' || !snapshot.connected) return 'Wi-Fi Offline';
+    return snapshot.networkLabel || 'Wi-Fi Connected';
+  }, [snapshot]);
 
   const filteredWifiMaps = useMemo(() => {
     const list = joinedServer?.wifiMaps || [];
@@ -118,6 +135,8 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
     sounds.playClick();
     if (isHosting) {
       stopHostingCubioServer();
+    } else if (otherActiveServer) {
+      joinCubioServer(otherActiveServer.serverId);
     } else {
       startHostingCubioServer(
         serverNameDraft.trim() || `${avatar.name || 'Player'}'s Cubio Server`,
@@ -130,7 +149,7 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
     sounds.playClick();
     const nextAuto = !autoStart;
     updateCubioServerHostSettings({ autoStart: nextAuto });
-    if (nextAuto && !isHosting) {
+    if (nextAuto && !isHosting && !otherActiveServer) {
       startHostingCubioServer(serverNameDraft, motdDraft);
     }
   };
@@ -141,6 +160,12 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
       serverName: serverNameDraft,
       motd: motdDraft,
     });
+  };
+
+  const handleApplyGroupCode = (e?: React.FormEvent) => {
+    e?.preventDefault();
+    sounds.playClick();
+    setCubioWifiGroupCode(groupCodeDraft);
   };
 
   const handleSendChat = (e?: React.FormEvent) => {
@@ -156,7 +181,7 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
   return (
     <FullScreenGlassShell
       title="Cubio Servers"
-      subtitle="Host from this tab or join local Wi-Fi servers with maps, active players & chat"
+      subtitle="One server per Wi-Fi — host from this tab or join the active Wi-Fi server"
       badge="Wi-Fi"
       icon={<Server className="w-5 h-5 text-amber-600 dark:text-amber-300" />}
       onBack={onBack}
@@ -167,21 +192,23 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
           <div className="px-3 py-1.5 rounded-2xl backdrop-blur-xl bg-white/45 dark:bg-white/10 border border-white/60 dark:border-white/20 text-xs font-bold flex items-center gap-1.5 text-slate-800 dark:text-slate-100">
             <Wifi
               className={`w-3.5 h-3.5 ${
-                snapshot?.connected
+                snapshot?.connected && snapshot?.transport !== 'offline'
                   ? 'text-emerald-600 dark:text-emerald-300'
+                  : snapshot?.transport === 'offline'
+                  ? 'text-rose-500 dark:text-rose-300'
                   : 'text-amber-600 dark:text-amber-300'
               }`}
             />
-            <span>{snapshot?.connected ? 'Wi-Fi Ready' : 'Connecting...'}</span>
+            <span>{wifiStatusText}</span>
           </div>
           <button
             type="button"
             onClick={() => {
               sounds.playClick();
-              refreshCubioServerLocalMaps();
+              rescanCubioWifi();
             }}
             className="p-2 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/70 dark:bg-white/10 dark:hover:bg-white/20 border border-white/60 dark:border-white/20 text-slate-800 dark:text-white transition cursor-pointer"
-            title="Sync your maps to Wi-Fi"
+            title="Re-scan Wi-Fi and sync maps"
           >
             <RefreshCw className="w-4 h-4" />
           </button>
@@ -218,14 +245,18 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
                     className={`px-2.5 py-0.5 rounded-xl backdrop-blur-md text-[10px] font-black uppercase tracking-wider border ${
                       isHosting
                         ? 'bg-emerald-500/25 border-emerald-400/55 text-emerald-900 dark:text-emerald-200'
+                        : otherActiveServer
+                        ? 'bg-amber-500/25 border-amber-400/55 text-amber-900 dark:text-amber-200'
                         : 'bg-white/40 dark:bg-white/10 border-white/60 dark:border-white/20 text-slate-700 dark:text-slate-300'
                     }`}
                   >
-                    {isHosting ? 'Online' : 'Offline'}
+                    {isHosting ? 'Online' : otherActiveServer ? 'Server Exists' : 'Offline'}
                   </span>
                 </div>
                 <p className="text-xs text-slate-700 dark:text-slate-300">
-                  Your computer hosts this server while the tab is open. Closing the tab or turning off your computer turns the server off.
+                  {otherActiveServer && !isHosting
+                    ? `Only one Cubio Server can run on this Wi-Fi. "${otherActiveServer.serverName}" by ${otherActiveServer.hostName} is already online — join it instead.`
+                    : 'Your computer hosts this server while the tab is open. Closing the tab or turning off your computer turns the server off.'}
                 </p>
               </div>
             </div>
@@ -239,26 +270,51 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
                     ? 'bg-amber-500/30 border-amber-400/60 text-slate-950 dark:text-white shadow-sm'
                     : 'bg-white/40 hover:bg-white/60 dark:bg-white/10 dark:hover:bg-white/20 border-white/65 dark:border-white/20 text-slate-800 dark:text-slate-200'
                 }`}
+                title="Starts automatically only if no server is already running on your Wi-Fi"
               >
                 <Power className="w-3.5 h-3.5" />
                 <span>Auto-Start on Tab Open: {autoStart ? 'On' : 'Off'}</span>
               </button>
 
-              <button
-                type="button"
-                onClick={handleToggleHosting}
-                className={`px-4 py-2.5 rounded-2xl backdrop-blur-xl border text-xs font-black flex items-center gap-2 shadow-md transition cursor-pointer ${
-                  isHosting
-                    ? 'bg-rose-500/30 hover:bg-rose-500/45 border-rose-400/60 text-rose-950 dark:text-rose-100'
-                    : 'bg-emerald-500/35 hover:bg-emerald-500/50 border-emerald-400/65 text-emerald-950 dark:text-white'
-                }`}
-              >
-                <Server className="w-3.5 h-3.5" />
-                <span>{isHosting ? 'Disable Server' : 'Enable Server'}</span>
-              </button>
+              {isHosting ? (
+                <button
+                  type="button"
+                  onClick={handleToggleHosting}
+                  className="px-4 py-2.5 rounded-2xl backdrop-blur-xl border text-xs font-black flex items-center gap-2 shadow-md transition cursor-pointer bg-rose-500/30 hover:bg-rose-500/45 border-rose-400/60 text-rose-950 dark:text-rose-100"
+                >
+                  <Server className="w-3.5 h-3.5" />
+                  <span>Disable Server</span>
+                </button>
+              ) : otherActiveServer ? (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    joinCubioServer(otherActiveServer.serverId);
+                  }}
+                  className="px-4 py-2.5 rounded-2xl backdrop-blur-xl border text-xs font-black flex items-center gap-2 shadow-md transition cursor-pointer bg-amber-500/35 hover:bg-amber-500/55 border-amber-400/65 text-slate-950 dark:text-white"
+                >
+                  <Server className="w-3.5 h-3.5" />
+                  <span>
+                    {joinedServer?.serverId === otherActiveServer.serverId
+                      ? 'Joined Active Server'
+                      : `Join ${otherActiveServer.serverName}`}
+                  </span>
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={handleToggleHosting}
+                  className="px-4 py-2.5 rounded-2xl backdrop-blur-xl border text-xs font-black flex items-center gap-2 shadow-md transition cursor-pointer bg-emerald-500/35 hover:bg-emerald-500/50 border-emerald-400/65 text-emerald-950 dark:text-white"
+                >
+                  <Server className="w-3.5 h-3.5" />
+                  <span>Enable Server</span>
+                </button>
+              )}
             </div>
           </div>
 
+          {(!otherActiveServer || isHosting) && (
           <div className="grid grid-cols-1 md:grid-cols-12 gap-2.5">
             <div className="md:col-span-4">
               <label className="block text-[10px] font-black uppercase tracking-wider text-slate-600 dark:text-slate-300 mb-1">
@@ -298,6 +354,7 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
               </button>
             </div>
           </div>
+          )}
         </section>
 
         {/* Active Joined Server Hub OR Wi-Fi Discovery Directory */}
@@ -588,14 +645,27 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
                       Click Enable Server above to host one from this tab, or wait for someone on your Wi-Fi to turn theirs on.
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleToggleHosting}
-                    className="px-4 py-2 rounded-2xl backdrop-blur-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-400/65 text-xs font-black text-emerald-950 dark:text-white inline-flex items-center gap-1.5 transition cursor-pointer"
-                  >
-                    <Power className="w-3.5 h-3.5" />
-                    <span>Enable Server Now</span>
-                  </button>
+                  <div className="flex flex-wrap items-center justify-center gap-2">
+                    <button
+                      type="button"
+                      onClick={handleToggleHosting}
+                      className="px-4 py-2 rounded-2xl backdrop-blur-xl bg-emerald-500/35 hover:bg-emerald-500/50 border border-emerald-400/65 text-xs font-black text-emerald-950 dark:text-white inline-flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <Power className="w-3.5 h-3.5" />
+                      <span>Enable Server Now</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        rescanCubioWifi();
+                      }}
+                      className="px-4 py-2 rounded-2xl backdrop-blur-xl bg-white/45 hover:bg-white/70 dark:bg-white/10 dark:hover:bg-white/20 border border-white/65 dark:border-white/20 text-xs font-bold text-slate-900 dark:text-white inline-flex items-center gap-1.5 transition cursor-pointer"
+                    >
+                      <RefreshCw className="w-3.5 h-3.5" />
+                      <span>Re-scan Wi-Fi</span>
+                    </button>
+                  </div>
                 </div>
               ) : (
                 <div className="space-y-2.5">
@@ -684,6 +754,63 @@ export const CubioServersView: React.FC<CubioServersViewProps> = ({
             </section>
           </div>
         )}
+
+        {/* Compact Wi-Fi Match Diagnostic & Optional Group Code */}
+        <div className="flex flex-col items-center gap-2 pt-1">
+          <div className="flex flex-wrap items-center justify-center gap-3 text-[11px] font-semibold text-slate-600 dark:text-slate-300">
+            <span>Network: {wifiStatusText}</span>
+            <button
+              type="button"
+              onClick={() => {
+                sounds.playClick();
+                setShowGroupCodeEditor((prev) => !prev);
+              }}
+              className="underline hover:text-amber-600 dark:hover:text-amber-300 cursor-pointer"
+            >
+              {showGroupCodeEditor ? 'Hide manual Wi-Fi code' : "Can't see your Wi-Fi?"}
+            </button>
+          </div>
+
+          {showGroupCodeEditor && (
+            <form
+              onSubmit={handleApplyGroupCode}
+              className="w-full max-w-md p-3.5 rounded-2xl backdrop-blur-xl bg-white/40 dark:bg-white/[0.08] border border-white/65 dark:border-white/20 flex flex-col gap-2"
+            >
+              <p className="text-[11px] text-slate-700 dark:text-slate-300">
+                Using a VPN, hotspot, or cellular? Enter the same code on both devices to share one Wi-Fi server.
+              </p>
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={groupCodeDraft}
+                  maxLength={20}
+                  onChange={(e) => setGroupCodeDraft(e.target.value.toUpperCase())}
+                  placeholder="e.g. HOME-1"
+                  className="flex-1 min-w-0 px-3 py-1.5 rounded-xl backdrop-blur-xl bg-white/55 dark:bg-white/10 border border-white/70 dark:border-white/20 text-xs font-bold text-slate-900 dark:text-white focus:outline-none focus:border-amber-400"
+                />
+                <button
+                  type="submit"
+                  className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-amber-500/35 hover:bg-amber-500/50 border border-amber-400/60 text-xs font-black text-slate-950 dark:text-white cursor-pointer"
+                >
+                  Apply
+                </button>
+                {snapshot?.manualGroupCode && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      setGroupCodeDraft('');
+                      setCubioWifiGroupCode('');
+                    }}
+                    className="px-2.5 py-1.5 rounded-xl backdrop-blur-xl bg-white/45 hover:bg-white/70 dark:bg-white/10 border border-white/65 dark:border-white/20 text-xs font-bold text-slate-800 dark:text-white cursor-pointer"
+                  >
+                    Auto
+                  </button>
+                )}
+              </div>
+            </form>
+          )}
+        </div>
       </div>
     </FullScreenGlassShell>
   );
