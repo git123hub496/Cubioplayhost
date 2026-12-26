@@ -3,14 +3,28 @@ import { useState, useEffect } from 'react';
 export const HOME_SHORTCUTS_STORAGE_KEY = 'cag_home_shortcuts_v1';
 export const HOME_SHORTCUTS_UPDATED_EVENT = 'cag_home_shortcuts_updated';
 
+export const DEFAULT_PINNED_HOME_APP_IDS: string[] = [
+  'play',
+  'create',
+  'my-maps',
+  'explore',
+  'cubio-servers',
+  'friends',
+  'survive',
+  'avatar',
+  'settings',
+];
+
 export interface HomeShortcutsPreferences {
   order: string[];
   hiddenIds: string[];
+  pinnedIds?: string[];
 }
 
 const DEFAULT_PREFS: HomeShortcutsPreferences = {
   order: [],
   hiddenIds: [],
+  pinnedIds: undefined,
 };
 
 function dedupeStrings(values: unknown): string[] {
@@ -34,6 +48,7 @@ export function getHomeShortcutsPreferences(): HomeShortcutsPreferences {
     return {
       order: dedupeStrings(parsed?.order),
       hiddenIds: dedupeStrings(parsed?.hiddenIds),
+      pinnedIds: Array.isArray(parsed?.pinnedIds) ? dedupeStrings(parsed.pinnedIds) : undefined,
     };
   } catch {
     return DEFAULT_PREFS;
@@ -43,9 +58,13 @@ export function getHomeShortcutsPreferences(): HomeShortcutsPreferences {
 export function saveHomeShortcutsPreferences(
   prefs: HomeShortcutsPreferences
 ): HomeShortcutsPreferences {
+  const sanitizedPinned = Array.isArray(prefs.pinnedIds)
+    ? dedupeStrings([...prefs.pinnedIds, 'settings'])
+    : undefined;
   const sanitized: HomeShortcutsPreferences = {
     order: dedupeStrings(prefs.order),
     hiddenIds: dedupeStrings(prefs.hiddenIds).filter((id) => id !== 'settings'),
+    ...(sanitizedPinned !== undefined ? { pinnedIds: sanitizedPinned } : {}),
   };
   try {
     localStorage.setItem(HOME_SHORTCUTS_STORAGE_KEY, JSON.stringify(sanitized));
@@ -67,6 +86,9 @@ export function applyHomeShortcutPreferences<T extends { id: string }>(
   orderedItems: T[];
   visibleItems: T[];
   hiddenItems: T[];
+  pinnedItems: T[];
+  otherItems: T[];
+  effectivePinnedIds: string[];
 } {
   const byId = new Map<string, T>();
   for (const item of items) {
@@ -91,17 +113,31 @@ export function applyHomeShortcutPreferences<T extends { id: string }>(
   }
 
   const hiddenSet = new Set(prefs.hiddenIds.filter((id) => id !== 'settings'));
+  const effectivePinnedIds = dedupeStrings([
+    ...(prefs.pinnedIds !== undefined ? prefs.pinnedIds : DEFAULT_PINNED_HOME_APP_IDS),
+    'settings',
+  ]);
+  const pinnedSet = new Set(effectivePinnedIds);
+
   const visibleItems: T[] = [];
   const hiddenItems: T[] = [];
+  const pinnedItems: T[] = [];
+  const otherItems: T[] = [];
+
   for (const item of orderedItems) {
     if (hiddenSet.has(item.id)) {
       hiddenItems.push(item);
     } else {
       visibleItems.push(item);
+      if (pinnedSet.has(item.id)) {
+        pinnedItems.push(item);
+      } else {
+        otherItems.push(item);
+      }
     }
   }
 
-  return { orderedItems, visibleItems, hiddenItems };
+  return { orderedItems, visibleItems, hiddenItems, pinnedItems, otherItems, effectivePinnedIds };
 }
 
 export function moveHomeShortcutInOrder(
@@ -153,6 +189,18 @@ export function toggleHomeShortcutVisibility(hiddenIds: string[], id: string): s
   } else {
     nextSet.add(id);
   }
+  return Array.from(nextSet);
+}
+
+export function toggleHomeShortcutPinned(pinnedIds: string[], id: string): string[] {
+  if (!id || id === 'settings') return dedupeStrings([...pinnedIds, 'settings']);
+  const nextSet = new Set(dedupeStrings([...pinnedIds, 'settings']));
+  if (nextSet.has(id)) {
+    nextSet.delete(id);
+  } else {
+    nextSet.add(id);
+  }
+  nextSet.add('settings');
   return Array.from(nextSet);
 }
 

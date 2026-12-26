@@ -25,6 +25,7 @@ import {
   Pencil,
   Trash2,
   Pin,
+  PinOff,
   MessageSquare,
   Store,
   Wifi,
@@ -62,6 +63,9 @@ import {
   Lock,
   ChevronLeft,
   ChevronRight,
+  ChevronDown,
+  ChevronUp,
+  MoreHorizontal,
   RotateCcw,
 } from 'lucide-react';
 import { AvatarConfig, GameMap, GameWorld } from '../types';
@@ -102,6 +106,7 @@ import {
   moveHomeShortcutInOrder,
   resetHomeShortcutsPreferences,
   saveHomeShortcutsPreferences,
+  toggleHomeShortcutPinned,
   toggleHomeShortcutVisibility,
   useHomeShortcutsPreferences,
 } from '../services/homeShortcutsService';
@@ -302,6 +307,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const parental = useParentalControl();
   const shortcutPrefs = useHomeShortcutsPreferences();
   const [customizingShortcuts, setCustomizingShortcuts] = useState(false);
+  const [showMoreApps, setShowMoreApps] = useState(false);
   const [draggingShortcutId, setDraggingShortcutId] = useState<string | null>(null);
   const [dragOverShortcutId, setDragOverShortcutId] = useState<string | null>(null);
   const [showCustomizer, setShowCustomizer] = useState(false);
@@ -1267,13 +1273,21 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     orderedItems: orderedAppGridItems,
     visibleItems: visibleAppGridItems,
     hiddenItems: hiddenAppGridItems,
+    pinnedItems: primaryAppGridItems,
+    otherItems: secondaryAppGridItems,
+    effectivePinnedIds,
   } = applyHomeShortcutPreferences(appGridItems, shortcutPrefs);
+  const secondaryBadgeTotal = secondaryAppGridItems.reduce(
+    (sum, it) => sum + ('badgeCount' in it ? it.badgeCount || 0 : 0),
+    0
+  );
   const currentOrderedShortcutIds = orderedAppGridItems.map((it) => it.id);
 
   const commitShortcutOrder = (nextOrderIds: string[]) => {
     saveHomeShortcutsPreferences({
       order: nextOrderIds,
       hiddenIds: shortcutPrefs.hiddenIds,
+      pinnedIds: effectivePinnedIds,
     });
   };
 
@@ -1281,6 +1295,15 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     saveHomeShortcutsPreferences({
       order: currentOrderedShortcutIds,
       hiddenIds: toggleHomeShortcutVisibility(shortcutPrefs.hiddenIds, id),
+      pinnedIds: effectivePinnedIds,
+    });
+  };
+
+  const commitToggleShortcutPinned = (id: string) => {
+    saveHomeShortcutsPreferences({
+      order: currentOrderedShortcutIds,
+      hiddenIds: shortcutPrefs.hiddenIds,
+      pinnedIds: toggleHomeShortcutPinned(effectivePinnedIds, id),
     });
   };
 
@@ -2107,12 +2130,28 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               </h2>
               {customizingShortcuts && (
                 <span className="text-[11px] font-semibold opacity-75">
-                  Drag tiles or use arrows to reorder
+                  Drag to reorder, pin apps to the grid, or move extras to Other Apps
                 </span>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              {customizingShortcuts && (shortcutPrefs.order.length > 0 || shortcutPrefs.hiddenIds.length > 0) && (
+              {!customizingShortcuts && secondaryAppGridItems.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    sounds.playClick();
+                    setShowMoreApps(true);
+                  }}
+                  className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/30 hover:bg-white/50 dark:bg-white/10 dark:hover:bg-white/20 border border-white/55 dark:border-white/20 text-[11px] font-bold flex items-center gap-1 transition cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>Add App</span>
+                </button>
+              )}
+              {customizingShortcuts &&
+                (shortcutPrefs.order.length > 0 ||
+                  shortcutPrefs.hiddenIds.length > 0 ||
+                  shortcutPrefs.pinnedIds !== undefined) && (
                 <button
                   type="button"
                   onClick={() => {
@@ -2140,7 +2179,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                 }`}
               >
                 {customizingShortcuts ? <Check className="w-3 h-3" /> : <Sliders className="w-3 h-3" />}
-                <span>{customizingShortcuts ? 'Done Customizing' : 'Customize Shortcuts'}</span>
+                <span>{customizingShortcuts ? 'Done Customizing' : 'Customize Grid'}</span>
               </button>
               <button
                 type="button"
@@ -2155,138 +2194,344 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             </div>
           </div>
 
-          <div className="grid grid-cols-3 sm:grid-cols-6 lg:grid-cols-8 xl:grid-cols-9 gap-1.5">
-            {visibleAppGridItems.map((item, idx) => {
-              const IconComp = item.icon;
-              const badgeCount = 'badgeCount' in item ? (item.badgeCount || 0) : 0;
-              const canHide = item.id !== 'settings';
-              if (customizingShortcuts) {
-                const isDragging = draggingShortcutId === item.id;
-                const isDropTarget = dragOverShortcutId === item.id && draggingShortcutId !== item.id;
-                return (
-                  <div
-                    key={item.id}
-                    draggable
-                    onDragStart={(e) => {
-                      setDraggingShortcutId(item.id);
-                      try {
-                        e.dataTransfer.effectAllowed = 'move';
-                        e.dataTransfer.setData('text/plain', item.id);
-                      } catch {}
+          {customizingShortcuts ? (
+            <div className="space-y-3">
+              <div className="space-y-2">
+                <div className="text-[11px] font-bold uppercase tracking-wider opacity-70 px-0.5">
+                  Pinned on Grid ({primaryAppGridItems.length})
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-5 gap-2">
+                  {primaryAppGridItems.map((item, idx) => {
+                    const IconComp = item.icon;
+                    const canModify = item.id !== 'settings';
+                    const isDragging = draggingShortcutId === item.id;
+                    const isDropTarget = dragOverShortcutId === item.id && draggingShortcutId !== item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        draggable
+                        onDragStart={(e) => {
+                          setDraggingShortcutId(item.id);
+                          try {
+                            e.dataTransfer.effectAllowed = 'move';
+                            e.dataTransfer.setData('text/plain', item.id);
+                          } catch {}
+                        }}
+                        onDragOver={(e) => {
+                          e.preventDefault();
+                          if (dragOverShortcutId !== item.id) setDragOverShortcutId(item.id);
+                        }}
+                        onDragLeave={() => {
+                          if (dragOverShortcutId === item.id) setDragOverShortcutId(null);
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          const srcId = draggingShortcutId || e.dataTransfer?.getData('text/plain') || '';
+                          setDraggingShortcutId(null);
+                          setDragOverShortcutId(null);
+                          if (srcId && srcId !== item.id) {
+                            sounds.playClick();
+                            commitShortcutOrder(
+                              moveHomeShortcutInOrder(currentOrderedShortcutIds, srcId, item.id)
+                            );
+                          }
+                        }}
+                        onDragEnd={() => {
+                          setDraggingShortcutId(null);
+                          setDragOverShortcutId(null);
+                        }}
+                        className={`rounded-2xl backdrop-blur-xl bg-white/32 dark:bg-white/[0.1] border px-3 py-2.5 shadow-sm transition flex flex-col justify-between gap-2 min-w-0 cursor-grab active:cursor-grabbing ${
+                          isDragging
+                            ? 'opacity-50 border-[#ff9429]'
+                            : isDropTarget
+                            ? 'border-[#ff9429] ring-2 ring-[#ff9429]/50 bg-white/50 dark:bg-white/15'
+                            : 'border-white/60 dark:border-white/20'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2 min-w-0">
+                          <IconComp className={`w-4 h-4 shrink-0 ${item.iconColor}`} />
+                          <span className="text-xs font-bold tracking-tight truncate">
+                            {item.title}
+                          </span>
+                        </div>
+                        <div className="flex items-center justify-between gap-1">
+                          <div className="flex items-center gap-0.5">
+                            <button
+                              type="button"
+                              disabled={idx === 0}
+                              onClick={() => {
+                                sounds.playClick();
+                                commitShortcutOrder(
+                                  moveHomeShortcutInOrder(currentOrderedShortcutIds, item.id, 'prev')
+                                );
+                              }}
+                              aria-label={`Move ${item.title} earlier`}
+                              title="Move earlier"
+                              className="p-1 rounded-lg backdrop-blur-xl bg-white/35 hover:bg-white/60 dark:bg-white/10 dark:hover:bg-white/20 border border-white/50 dark:border-white/15 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <ChevronLeft className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={idx === primaryAppGridItems.length - 1}
+                              onClick={() => {
+                                sounds.playClick();
+                                commitShortcutOrder(
+                                  moveHomeShortcutInOrder(currentOrderedShortcutIds, item.id, 'next')
+                                );
+                              }}
+                              aria-label={`Move ${item.title} later`}
+                              title="Move later"
+                              className="p-1 rounded-lg backdrop-blur-xl bg-white/35 hover:bg-white/60 dark:bg-white/10 dark:hover:bg-white/20 border border-white/50 dark:border-white/15 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
+                            >
+                              <ChevronRight className="w-3 h-3" />
+                            </button>
+                          </div>
+                          {canModify ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  commitToggleShortcutPinned(item.id);
+                                }}
+                                aria-label={`Move ${item.title} to Other Apps`}
+                                title="Move to Other Apps"
+                                className="px-1.5 py-1 rounded-lg backdrop-blur-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-400/45 text-[10px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                              >
+                                <PinOff className="w-3 h-3" />
+                                <span className="hidden sm:inline">Unpin</span>
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  commitToggleShortcutHidden(item.id);
+                                }}
+                                aria-label={`Hide ${item.title}`}
+                                title="Hide app"
+                                className="p-1 rounded-lg backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/45 text-rose-900 dark:text-rose-200 cursor-pointer"
+                              >
+                                <EyeOff className="w-3 h-3" />
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-[10px] font-bold opacity-60 pr-0.5">Always pinned</span>
+                          )}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </div>
+
+              <div className="p-3 sm:p-4 rounded-2xl backdrop-blur-2xl bg-white/24 dark:bg-white/[0.06] border border-white/55 dark:border-white/20 space-y-2.5">
+                <div className="text-[11px] font-bold uppercase tracking-wider opacity-70 px-0.5">
+                  Other Apps ({secondaryAppGridItems.length}) — Add to Grid
+                </div>
+                {secondaryAppGridItems.length === 0 ? (
+                  <p className="text-xs opacity-65 px-0.5">
+                    Every app is pinned to your grid right now. Unpin any tile above to move it here.
+                  </p>
+                ) : (
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                    {secondaryAppGridItems.map((item) => {
+                      const IconComp = item.icon;
+                      return (
+                        <div
+                          key={item.id}
+                          className="rounded-xl backdrop-blur-xl bg-white/28 dark:bg-white/[0.07] border border-white/55 dark:border-white/15 px-2.5 py-2 flex items-center justify-between gap-1.5 min-w-0"
+                        >
+                          <div className="flex items-center gap-2 min-w-0">
+                            <IconComp className={`w-3.5 h-3.5 shrink-0 ${item.iconColor}`} />
+                            <span className="text-[11px] font-bold tracking-tight truncate">
+                              {item.title}
+                            </span>
+                          </div>
+                          <div className="flex items-center gap-1 shrink-0">
+                            <button
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                commitToggleShortcutPinned(item.id);
+                              }}
+                              aria-label={`Add ${item.title} to grid`}
+                              title="Add to grid"
+                              className={`px-2 py-1 rounded-lg text-[10px] font-bold inline-flex items-center gap-0.5 cursor-pointer ${primaryActionBtn}`}
+                            >
+                              <Plus className="w-3 h-3" />
+                              <span>Add</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                commitToggleShortcutHidden(item.id);
+                              }}
+                              aria-label={`Hide ${item.title}`}
+                              title="Hide app"
+                              className="p-1 rounded-lg backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/45 text-rose-900 dark:text-rose-200 cursor-pointer"
+                            >
+                              <EyeOff className="w-3 h-3" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          ) : (
+            <div className="space-y-3">
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2.5">
+                {primaryAppGridItems.map((item) => {
+                  const IconComp = item.icon;
+                  const badgeCount = 'badgeCount' in item ? item.badgeCount || 0 : 0;
+                  return (
+                    <button
+                      key={item.id}
+                      type="button"
+                      onClick={item.onClick}
+                      title={item.subtitle}
+                      className="group rounded-2xl backdrop-blur-xl bg-white/28 hover:bg-white/48 dark:bg-white/[0.08] dark:hover:bg-white/[0.16] border border-white/55 dark:border-white/20 px-3.5 py-3 text-left shadow-sm transition cursor-pointer flex items-center justify-between gap-2 min-w-0"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="p-1.5 rounded-xl bg-white/40 dark:bg-white/10 border border-white/50 dark:border-white/15 shrink-0">
+                          <IconComp className={`w-4 h-4 ${item.iconColor}`} />
+                        </div>
+                        <span className="text-xs font-bold tracking-tight truncate">
+                          {item.title}
+                        </span>
+                      </div>
+                      {badgeCount > 0 && (
+                        <span className={`px-1.5 py-0.5 rounded-lg ${primaryActionBtn} text-[10px] font-bold tabular-nums shrink-0`}>
+                          {badgeCount}
+                        </span>
+                      )}
+                    </button>
+                  );
+                })}
+                {secondaryAppGridItems.length > 0 && (
+                  <button
+                    type="button"
+                    aria-expanded={showMoreApps}
+                    onClick={() => {
+                      sounds.playClick();
+                      setShowMoreApps((prev) => !prev);
                     }}
-                    onDragOver={(e) => {
-                      e.preventDefault();
-                      if (dragOverShortcutId !== item.id) setDragOverShortcutId(item.id);
-                    }}
-                    onDragLeave={() => {
-                      if (dragOverShortcutId === item.id) setDragOverShortcutId(null);
-                    }}
-                    onDrop={(e) => {
-                      e.preventDefault();
-                      const srcId = draggingShortcutId || e.dataTransfer?.getData('text/plain') || '';
-                      setDraggingShortcutId(null);
-                      setDragOverShortcutId(null);
-                      if (srcId && srcId !== item.id) {
-                        sounds.playClick();
-                        commitShortcutOrder(
-                          moveHomeShortcutInOrder(currentOrderedShortcutIds, srcId, item.id)
-                        );
-                      }
-                    }}
-                    onDragEnd={() => {
-                      setDraggingShortcutId(null);
-                      setDragOverShortcutId(null);
-                    }}
-                    className={`rounded-xl backdrop-blur-xl bg-white/30 dark:bg-white/[0.09] border px-2 py-2 shadow-sm transition flex flex-col justify-between gap-1.5 min-w-0 cursor-grab active:cursor-grabbing ${
-                      isDragging
-                        ? 'opacity-50 border-[#ff9429]'
-                        : isDropTarget
-                        ? 'border-[#ff9429] ring-2 ring-[#ff9429]/50 bg-white/50 dark:bg-white/15'
-                        : 'border-white/60 dark:border-white/20'
+                    title={
+                      showMoreApps
+                        ? 'Hide Other Apps'
+                        : `View ${secondaryAppGridItems.length} unpinned apps and add them to your grid`
+                    }
+                    className={`group rounded-2xl backdrop-blur-xl border px-3.5 py-3 text-left shadow-sm transition cursor-pointer flex items-center justify-between gap-2 min-w-0 ${
+                      showMoreApps
+                        ? `${primaryActionBtn}`
+                        : 'bg-white/28 hover:bg-white/48 dark:bg-white/[0.08] dark:hover:bg-white/[0.16] border-white/55 dark:border-white/20'
                     }`}
                   >
-                    <div className="flex items-center gap-1.5 min-w-0">
-                      <IconComp className={`w-3.5 h-3.5 shrink-0 ${item.iconColor}`} />
-                      <span className="text-[11px] font-bold tracking-tight truncate">
-                        {item.title}
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className={`p-1.5 rounded-xl border shrink-0 ${
+                          showMoreApps
+                            ? 'bg-white/25 border-white/35'
+                            : 'bg-white/40 dark:bg-white/10 border-white/50 dark:border-white/15'
+                        }`}
+                      >
+                        <MoreHorizontal className={`w-4 h-4 ${showMoreApps ? '' : softIconTone}`} />
+                      </div>
+                      <span className="text-xs font-bold tracking-tight truncate">
+                        {showMoreApps ? 'Other Apps' : `Other Apps (${secondaryAppGridItems.length})`}
                       </span>
                     </div>
-                    <div className="flex items-center justify-between gap-1">
-                      <div className="flex items-center gap-0.5">
-                        <button
-                          type="button"
-                          disabled={idx === 0}
-                          onClick={() => {
-                            sounds.playClick();
-                            commitShortcutOrder(
-                              moveHomeShortcutInOrder(currentOrderedShortcutIds, item.id, 'prev')
-                            );
-                          }}
-                          aria-label={`Move ${item.title} earlier`}
-                          title="Move earlier"
-                          className="p-1 rounded-lg backdrop-blur-xl bg-white/35 hover:bg-white/60 dark:bg-white/10 dark:hover:bg-white/20 border border-white/50 dark:border-white/15 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
-                        >
-                          <ChevronLeft className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          disabled={idx === visibleAppGridItems.length - 1}
-                          onClick={() => {
-                            sounds.playClick();
-                            commitShortcutOrder(
-                              moveHomeShortcutInOrder(currentOrderedShortcutIds, item.id, 'next')
-                            );
-                          }}
-                          aria-label={`Move ${item.title} later`}
-                          title="Move later"
-                          className="p-1 rounded-lg backdrop-blur-xl bg-white/35 hover:bg-white/60 dark:bg-white/10 dark:hover:bg-white/20 border border-white/50 dark:border-white/15 disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed"
-                        >
-                          <ChevronRight className="w-3 h-3" />
-                        </button>
-                      </div>
-                      {canHide ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            sounds.playClick();
-                            commitToggleShortcutHidden(item.id);
-                          }}
-                          aria-label={`Hide ${item.title}`}
-                          title="Hide shortcut"
-                          className="p-1 rounded-lg backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-400/45 text-rose-900 dark:text-rose-200 cursor-pointer"
-                        >
-                          <EyeOff className="w-3 h-3" />
-                        </button>
+                    <div className="flex items-center gap-1 shrink-0">
+                      {!showMoreApps && secondaryBadgeTotal > 0 && (
+                        <span className={`px-1.5 py-0.5 rounded-lg ${primaryActionBtn} text-[10px] font-bold tabular-nums`}>
+                          {secondaryBadgeTotal}
+                        </span>
+                      )}
+                      {showMoreApps ? (
+                        <ChevronUp className="w-3.5 h-3.5 opacity-80" />
                       ) : (
-                        <span className="text-[9px] font-bold opacity-60 pr-0.5">Pinned</span>
+                        <ChevronDown className="w-3.5 h-3.5 opacity-70" />
                       )}
                     </div>
+                  </button>
+                )}
+              </div>
+
+              {showMoreApps && secondaryAppGridItems.length > 0 && (
+                <div className="p-3 sm:p-4 rounded-2xl backdrop-blur-2xl bg-white/24 dark:bg-white/[0.06] border border-white/55 dark:border-white/20 shadow-md space-y-2.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 px-0.5">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider opacity-65">
+                        Other Apps ({secondaryAppGridItems.length})
+                      </span>
+                      <span className="text-[11px] opacity-60">
+                        Unpinned apps. Tap Pin to add any app to your main grid.
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setShowMoreApps(false);
+                      }}
+                      className="text-[11px] font-semibold opacity-65 hover:opacity-100 cursor-pointer"
+                    >
+                      Close
+                    </button>
                   </div>
-                );
-              }
-              return (
-                <button
-                  key={item.id}
-                  type="button"
-                  onClick={item.onClick}
-                  title={item.subtitle}
-                  className="group rounded-xl backdrop-blur-xl bg-white/25 hover:bg-white/45 dark:bg-white/[0.07] dark:hover:bg-white/[0.15] border border-white/55 dark:border-white/15 px-2.5 py-2 text-left shadow-sm transition cursor-pointer flex items-center justify-between gap-1.5 min-w-0"
-                >
-                  <div className="flex items-center gap-1.5 min-w-0">
-                    <IconComp className={`w-3.5 h-3.5 shrink-0 ${item.iconColor}`} />
-                    <span className="text-[11px] font-bold tracking-tight truncate">
-                      {item.title}
-                    </span>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+                    {secondaryAppGridItems.map((item) => {
+                      const IconComp = item.icon;
+                      const badgeCount = 'badgeCount' in item ? item.badgeCount || 0 : 0;
+                      return (
+                        <div
+                          key={item.id}
+                          className="group rounded-xl backdrop-blur-xl bg-white/28 hover:bg-white/46 dark:bg-white/[0.07] dark:hover:bg-white/[0.14] border border-white/55 dark:border-white/15 px-2.5 py-2 shadow-sm transition flex items-center justify-between gap-1.5 min-w-0"
+                        >
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setShowMoreApps(false);
+                              item.onClick();
+                            }}
+                            title={item.subtitle}
+                            className="flex items-center gap-2 min-w-0 flex-1 text-left cursor-pointer"
+                          >
+                            <IconComp className={`w-3.5 h-3.5 shrink-0 ${item.iconColor}`} />
+                            <span className="text-[11px] font-bold tracking-tight truncate">
+                              {item.title}
+                            </span>
+                            {badgeCount > 0 && (
+                              <span className={`px-1.5 py-0.5 rounded-lg ${primaryActionBtn} text-[9px] font-bold tabular-nums shrink-0 ml-auto`}>
+                                {badgeCount}
+                              </span>
+                            )}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              sounds.playClick();
+                              commitToggleShortcutPinned(item.id);
+                            }}
+                            aria-label={`Pin ${item.title} to grid`}
+                            title="Pin to grid"
+                            className="p-1.5 rounded-lg backdrop-blur-xl bg-white/40 hover:bg-[#ff9429]/75 dark:bg-white/10 dark:hover:bg-[#cc5c00]/80 border border-white/55 dark:border-white/20 text-slate-800 dark:text-slate-100 transition cursor-pointer shrink-0"
+                          >
+                            <Pin className="w-3 h-3" />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
-                  {badgeCount > 0 && (
-                    <span className={`px-1.5 py-0.5 rounded-lg ${primaryActionBtn} text-[9px] font-bold tabular-nums shrink-0`}>
-                      {badgeCount}
-                    </span>
-                  )}
-                </button>
-              );
-            })}
-          </div>
+                </div>
+              )}
+            </div>
+          )}
 
           {customizingShortcuts && hiddenAppGridItems.length > 0 && (
             <div className="p-3 rounded-2xl backdrop-blur-2xl bg-white/25 dark:bg-white/[0.06] border border-white/55 dark:border-white/20 space-y-2">

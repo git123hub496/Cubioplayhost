@@ -1302,6 +1302,52 @@
         "$ref": "#/entities/ParentalControl"
       },
       "description": "CubioParental Service screen-time limits, live daily usage, PIN hash, and kid-safety rules"
+    },
+    "/cubio_wifi_servers/{networkId}": {
+      "schema": "object",
+      "description": "Single active Wi-Fi hosted Cubio Server record keyed by network ID"
+    },
+    "/cubio_wifi_servers/{networkId}/peers/{peerId}": {
+      "schema": "object",
+      "description": "Active tab peer presence and compact shared maps inside a Wi-Fi server network"
+    },
+    "/cubio_wifi_servers/{networkId}/messages/{messageId}": {
+      "schema": "object",
+      "description": "Live server chat messages for the Wi-Fi server"
+    },
+    "/wifi_rooms/{roomId}": {
+      "schema": {
+        "$ref": "#/entities/Party"
+      },
+      "description": "Static-host fallback Wi-Fi and online party rooms"
+    },
+    "/extensions/{extensionId}": {
+      "schema": {
+        "$ref": "#/entities/Addon"
+      },
+      "description": "Extension pack registry records"
+    },
+    "/plugins/{pluginId}": {
+      "schema": {
+        "$ref": "#/entities/Addon"
+      },
+      "description": "Plugin package records"
+    },
+    "/pet_wallets/{walletId}": {
+      "schema": "object",
+      "description": "Player pet coin wallet and inventory sync records"
+    },
+    "/qr_logins/{sessionId}": {
+      "schema": "object",
+      "description": "Short-lived QR sign-in handoff sessions"
+    },
+    "/mashup_queue/{playerId}": {
+      "schema": "object",
+      "description": "Mini Mashup matchmaking queue entries"
+    },
+    "/mashup_matches/{matchId}": {
+      "schema": "object",
+      "description": "Mini Mashup live match state records"
     }
   }
 }

@@ -823,6 +823,7 @@ const RAW_WIKI_PAGES: Omit<WikiPageEntry, 'slug'>[] = [
     facts: [
       'Default size: 64 x 64 px (limit 1 Boss Enemy per map)',
       '5 distinct variants: Slime King, Cave Golem, Circuit Tank, Nimbus Wraith, Cartridge Overlord',
+      'Version 7.0 attack combo: telegraphed Ground Slam shockwaves that summon a Shield Guard or ceiling Spider',
       'Customizable Boss Title and Hit Points (HP) counter',
       'Powers boss stages in Cubio PaperWhite, Cubio New World, and Cubio Retro',
     ],

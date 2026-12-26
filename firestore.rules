@@ -1,9 +1,491 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    // Completely permit all reads and writes across all documents and collections
+    // -------------------------------------------------------------------------
+    // Hardened non-breaking validation helpers
+    // Keeps username/password accounts working while enforcing document IDs,
+    // safe data shapes/types/byte bounds, blocking mass deletes on core
+    // persistent/shared collections, and denying all unknown collections.
+    // -------------------------------------------------------------------------
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 160
+        && id.matches('^[a-zA-Z0-9_.:\\-]+$');
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isOptString(data, key, maxLen) {
+      return !(key in data) || (data[key] is string && data[key].size() <= maxLen);
+    }
+
+    function isNonEmptyString(data, key, maxLen) {
+      return (key in data) && data[key] is string && data[key].size() >= 1 && data[key].size() <= maxLen;
+    }
+
+    function isOptNonNegNumber(data, key) {
+      return !(key in data) || (data[key] is number && data[key] >= 0 && data[key] <= 100000000000000);
+    }
+
+    function isOptBool(data, key) {
+      return !(key in data) || data[key] is bool;
+    }
+
+    function isOptList(data, key, maxSize) {
+      return !(key in data) || (data[key] is list && data[key].size() <= maxSize);
+    }
+
+    function isBoundedDoc(maxKeys) {
+      return incoming().keys().size() >= 1 && incoming().keys().size() <= maxKeys;
+    }
+
+    function isValidAccount(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 45
+        && isOptString(data, 'username', 64)
+        && isOptString(data, 'passwordHash', 512)
+        && isOptString(data, 'profileId', 160)
+        && isOptString(data, 'email', 160)
+        && isOptList(data, 'ownedMapIds', 1000)
+        && isOptList(data, 'ownedWorldIds', 500)
+        && (!('username' in data) || data.username.size() >= 1)
+        && (!('passwordHash' in data) || data.passwordHash.size() <= 512);
+    }
+
+    function isValidProfile(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 45
+        && isOptString(data, 'id', 160)
+        && isOptString(data, 'name', 64)
+        && isOptString(data, 'nameLower', 64)
+        && isOptString(data, 'avatarJson', 30000)
+        && isOptString(data, 'petsJson', 200000)
+        && isOptString(data, 'equippedPetIdsJson', 10000)
+        && isOptString(data, 'unlockedCosmeticsJson', 50000)
+        && isOptString(data, 'feedPrefsJson', 50000)
+        && isOptBool(data, 'isPublic')
+        && isOptBool(data, 'deleted')
+        && isOptNonNegNumber(data, 'coins')
+        && isOptNonNegNumber(data, 'mapsCleared')
+        && isOptNonNegNumber(data, 'mapsCreated')
+        && isOptNonNegNumber(data, 'partiesPlayed')
+        && isOptNonNegNumber(data, 'partiesWon');
+    }
+
+    function isValidMap(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 60
+        && isOptString(data, 'title', 80)
+        && isOptString(data, 'description', 600)
+        && isOptString(data, 'authorName', 64)
+        && isOptString(data, 'authorId', 160)
+        && isOptString(data, 'elementsJson', 450000)
+        && isOptString(data, 'customThemeJson', 50000)
+        && isOptString(data, 'themeZonesJson', 50000)
+        && isOptString(data, 'musicJson', 120000)
+        && isOptString(data, 'collaboratorsJson', 40000)
+        && isOptList(data, 'collaboratorIds', 100)
+        && isOptBool(data, 'verified')
+        && isOptNonNegNumber(data, 'playCount')
+        && isOptNonNegNumber(data, 'clearCount')
+        && isOptNonNegNumber(data, 'likesCount')
+        && isOptNonNegNumber(data, 'verifiedTimeMs')
+        && isOptNonNegNumber(data, 'worldRecordTimeMs')
+        && isOptNonNegNumber(data, 'petWorldRecordTimeMs');
+    }
+
+    function isValidWorld(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 35
+        && isOptString(data, 'id', 160)
+        && isOptString(data, 'title', 100)
+        && isOptString(data, 'description', 600)
+        && isOptString(data, 'authorName', 64)
+        && isOptString(data, 'authorId', 160)
+        && isOptString(data, 'levelsJson', 450000)
+        && isOptBool(data, 'published')
+        && isOptNonNegNumber(data, 'playCount')
+        && isOptNonNegNumber(data, 'clearCount')
+        && isOptNonNegNumber(data, 'likesCount');
+    }
+
+    function isValidChatRoom(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 25
+        && isOptString(data, 'id', 160)
+        && isOptString(data, 'name', 100)
+        && isOptString(data, 'lastMessageText', 500)
+        && isOptBool(data, 'isGroup')
+        && isOptList(data, 'memberIds', 100);
+    }
+
+    function isValidChatMessage(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 30
+        && isOptString(data, 'id', 160)
+        && isOptString(data, 'roomId', 160)
+        && isOptString(data, 'senderId', 160)
+        && isOptString(data, 'senderName', 64)
+        && isOptString(data, 'senderAvatarJson', 30000)
+        && isOptString(data, 'text', 1200)
+        && isOptString(data, 'mapId', 160)
+        && isOptString(data, 'mapTitle', 100);
+    }
+
+    function isValidForumPost(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 25
+        && isOptString(data, 'title', 160)
+        && isOptString(data, 'body', 8000)
+        && isOptString(data, 'authorId', 160)
+        && isOptString(data, 'authorName', 64)
+        && isOptString(data, 'authorAvatarJson', 30000)
+        && isOptNonNegNumber(data, 'answerCount');
+    }
+
+    function isValidForumAnswer(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 25
+        && isOptString(data, 'body', 8000)
+        && isOptString(data, 'authorId', 160)
+        && isOptString(data, 'authorName', 64)
+        && isOptString(data, 'authorAvatarJson', 30000);
+    }
+
+    function isValidFeedback(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 20
+        && isOptString(data, 'senderName', 64)
+        && isOptString(data, 'senderId', 160)
+        && isOptString(data, 'category', 64)
+        && isOptString(data, 'subject', 160)
+        && isOptString(data, 'message', 4000);
+    }
+
+    function isValidWifiServer(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 20
+        && isNonEmptyString(data, 'serverId', 128)
+        && isNonEmptyString(data, 'hostPeerId', 128)
+        && isOptString(data, 'hostName', 64)
+        && isOptString(data, 'hostAvatarJson', 30000)
+        && isOptString(data, 'serverName', 80)
+        && isOptString(data, 'motd', 180)
+        && isOptString(data, 'networkLabel', 64)
+        && isOptNonNegNumber(data, 'startedAt')
+        && isOptNonNegNumber(data, 'updatedAtMs');
+    }
+
+    function isValidWifiPeer(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 20
+        && isOptString(data, 'peerId', 128)
+        && isOptString(data, 'name', 64)
+        && isOptString(data, 'avatarJson', 30000)
+        && isOptString(data, 'activityLabel', 120)
+        && isOptString(data, 'mapsJson', 360000)
+        && isOptNonNegNumber(data, 'mapsCount')
+        && isOptNonNegNumber(data, 'updatedAtMs');
+    }
+
+    function isValidWifiMessage(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 12
+        && isOptString(data, 'senderPeerId', 128)
+        && isOptString(data, 'senderName', 64)
+        && isOptString(data, 'senderAvatarJson', 30000)
+        && isNonEmptyString(data, 'text', 400)
+        && isOptNonNegNumber(data, 'createdAt');
+    }
+
+    // -------------------------------------------------------------------------
+    // Accounts & Profiles (username/password login stays working; mass deletes blocked)
+    // -------------------------------------------------------------------------
+    match /accounts/{accountId} {
+      allow list: if true;
+      allow get: if isValidId(accountId);
+      allow create: if isValidId(accountId) && isValidAccount(incoming());
+      allow update: if isValidId(accountId) && isValidAccount(incoming())
+        && (!('username' in existing()) || !('username' in incoming()) || incoming().username.size() >= 1);
+      allow delete: if false;
+    }
+
+    match /profiles/{profileId} {
+      allow list: if true;
+      allow get: if isValidId(profileId);
+      allow create, update: if isValidId(profileId) && isValidProfile(incoming());
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Maps, Worlds & Creations
+    // -------------------------------------------------------------------------
+    match /maps/{mapId} {
+      allow list: if true;
+      allow get: if isValidId(mapId);
+      allow create, update: if isValidId(mapId) && isValidMap(incoming());
+      // Allow deleting only single existing map doc when authenticated or via valid id
+      allow delete: if isValidId(mapId) && resource != null;
+    }
+
+    match /worlds/{worldId} {
+      allow list: if true;
+      allow get: if isValidId(worldId);
+      allow create, update: if isValidId(worldId) && isValidWorld(incoming());
+      allow delete: if isValidId(worldId) && resource != null;
+    }
+
+    match /sound_tracks/{trackId} {
+      allow list: if true;
+      allow get: if isValidId(trackId);
+      allow create, update: if isValidId(trackId) && isBoundedDoc(35);
+      allow delete: if isValidId(trackId) && resource != null;
+    }
+
+    // Shared catalogs — block deletes to prevent wiping community packs/mods
+    match /addons/{addonId} {
+      allow list: if true;
+      allow get: if isValidId(addonId);
+      allow create, update: if isValidId(addonId) && isBoundedDoc(45);
+      allow delete: if false;
+    }
+
+    match /extensions/{extensionId} {
+      allow list: if true;
+      allow get: if isValidId(extensionId);
+      allow create, update: if isValidId(extensionId) && isBoundedDoc(45);
+      allow delete: if false;
+    }
+
+    match /plugins/{pluginId} {
+      allow list: if true;
+      allow get: if isValidId(pluginId);
+      allow create, update: if isValidId(pluginId) && isBoundedDoc(45);
+      allow delete: if false;
+    }
+
+    match /survival_mods/{modId} {
+      allow list: if true;
+      allow get: if isValidId(modId);
+      allow create, update: if isValidId(modId) && isBoundedDoc(45);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Economy, Pets, Market & Parental Controls (no mass deletes)
+    // -------------------------------------------------------------------------
+    match /pet_wallets/{walletId} {
+      allow list: if true;
+      allow get: if isValidId(walletId);
+      allow create, update: if isValidId(walletId) && isBoundedDoc(30)
+        && isOptNonNegNumber(incoming(), 'coins');
+      allow delete: if false;
+    }
+
+    match /market_stands/{ownerId} {
+      allow list: if true;
+      allow get: if isValidId(ownerId);
+      allow create, update: if isValidId(ownerId) && isBoundedDoc(35);
+      allow delete: if false;
+    }
+
+    match /gifts/{giftId} {
+      allow list: if true;
+      allow get: if isValidId(giftId);
+      allow create, update: if isValidId(giftId) && isBoundedDoc(30);
+      allow delete: if false;
+    }
+
+    match /parental_controls/{profileId} {
+      allow list: if true;
+      allow get: if isValidId(profileId);
+      allow create, update: if isValidId(profileId) && isBoundedDoc(40);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Forums & Feedback (no deletes — prevents wiping community threads/reports)
+    // -------------------------------------------------------------------------
+    match /forums/{postId} {
+      allow list: if true;
+      allow get: if isValidId(postId);
+      allow create, update: if isValidId(postId) && isValidForumPost(incoming());
+      allow delete: if false;
+
+      match /answers/{answerId} {
+        allow list: if true;
+        allow get: if isValidId(answerId);
+        allow create, update: if isValidId(answerId) && isValidForumAnswer(incoming());
+        allow delete: if false;
+      }
+    }
+
+    match /feedback/{feedbackId} {
+      allow list: if true;
+      allow get: if isValidId(feedbackId);
+      allow create, update: if isValidId(feedbackId) && isValidFeedback(incoming());
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Chat
+    // -------------------------------------------------------------------------
+    match /chat_rooms/{roomId} {
+      allow list: if true;
+      allow get: if isValidId(roomId);
+      allow create, update: if isValidId(roomId) && isValidChatRoom(incoming());
+      allow delete: if false;
+
+      match /messages/{messageId} {
+        allow list: if true;
+        allow get: if isValidId(messageId);
+        allow create, update: if isValidId(messageId) && isValidChatMessage(incoming());
+        allow delete: if isValidId(messageId);
+      }
+    }
+
+    match /chat_meta/{metaId} {
+      allow list: if true;
+      allow get: if isValidId(metaId);
+      allow create, update: if isValidId(metaId) && isBoundedDoc(15);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Live Multiplayer, Parties, Wi-Fi Servers & Collab (ephemeral cleanup allowed)
+    // -------------------------------------------------------------------------
+    match /cubio_wifi_servers/{networkId} {
+      allow list: if true;
+      allow get: if isValidId(networkId);
+      allow create, update: if isValidId(networkId) && isValidWifiServer(incoming());
+      allow delete: if isValidId(networkId);
+
+      match /peers/{peerId} {
+        allow list: if true;
+        allow get: if isValidId(peerId);
+        allow create, update: if isValidId(peerId) && isValidWifiPeer(incoming());
+        allow delete: if isValidId(peerId);
+      }
+
+      match /messages/{messageId} {
+        allow list: if true;
+        allow get: if isValidId(messageId);
+        allow create: if isValidId(messageId) && isValidWifiMessage(incoming());
+        allow update, delete: if false;
+      }
+    }
+
+    match /wifi_rooms/{roomId} {
+      allow list: if true;
+      allow get: if isValidId(roomId);
+      allow create, update: if isValidId(roomId) && isBoundedDoc(35);
+      allow delete: if isValidId(roomId);
+    }
+
+    match /parties/{partyId} {
+      allow list: if true;
+      allow get: if isValidId(partyId);
+      allow create, update: if isValidId(partyId) && isBoundedDoc(35);
+      allow delete: if isValidId(partyId);
+    }
+
+    match /map_collab/{mapId} {
+      allow list: if true;
+      allow get: if isValidId(mapId);
+      allow create, update: if isValidId(mapId) && isBoundedDoc(35);
+      allow delete: if isValidId(mapId);
+    }
+
+    match /survival_servers/{serverId} {
+      allow list: if true;
+      allow get: if isValidId(serverId);
+      allow create, update: if isValidId(serverId) && isBoundedDoc(35);
+      allow delete: if isValidId(serverId);
+    }
+
+    match /mashup_queue/{playerId} {
+      allow list: if true;
+      allow get: if isValidId(playerId);
+      allow create, update: if isValidId(playerId) && isBoundedDoc(25);
+      allow delete: if isValidId(playerId);
+    }
+
+    match /mashup_matches/{matchId} {
+      allow list: if true;
+      allow get: if isValidId(matchId);
+      allow create, update: if isValidId(matchId) && isBoundedDoc(35);
+      allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // System, Analytics, AI Training, Devices & Daily Maps (no mass deletes)
+    // -------------------------------------------------------------------------
+    match /cubio/{docId} {
+      allow list: if true;
+      allow get: if isValidId(docId);
+      allow create, update: if isValidId(docId) && isBoundedDoc(35);
+      allow delete: if false;
+    }
+
+    match /ai_training/{lessonId} {
+      allow list: if true;
+      allow get: if isValidId(lessonId);
+      allow create, update: if isValidId(lessonId) && isBoundedDoc(35);
+      allow delete: if false;
+    }
+
+    match /daily_maps/{dayKey} {
+      allow list: if true;
+      allow get: if isValidId(dayKey);
+      allow create, update: if isValidId(dayKey) && isBoundedDoc(35);
+      allow delete: if false;
+    }
+
+    match /page_views/{recordId} {
+      allow list: if true;
+      allow get: if isValidId(recordId);
+      allow create, update: if isValidId(recordId) && isBoundedDoc(25);
+      allow delete: if false;
+    }
+
+    match /page_view_meta/{metaId} {
+      allow list: if true;
+      allow get: if isValidId(metaId);
+      allow create, update: if isValidId(metaId) && isBoundedDoc(15);
+      allow delete: if false;
+    }
+
+    match /user_map_plays/{playId} {
+      allow list: if true;
+      allow get: if isValidId(playId);
+      allow create, update: if isValidId(playId) && isBoundedDoc(25);
+      allow delete: if false;
+    }
+
+    match /devices/{deviceId} {
+      allow list: if true;
+      allow get: if isValidId(deviceId);
+      allow create, update: if isValidId(deviceId) && isBoundedDoc(35);
+      allow delete: if false;
+    }
+
+    match /device_warnings/{warningId} {
+      allow list: if true;
+      allow get: if isValidId(warningId);
+      allow create, update: if isValidId(warningId) && isBoundedDoc(25);
+      allow delete: if false;
+    }
+
+    match /qr_logins/{sessionId} {
+      allow list: if false;
+      allow get: if isValidId(sessionId);
+      allow create, update: if isValidId(sessionId) && isBoundedDoc(20);
+      allow delete: if false;
+    }
+
+    match /test/{docId} {
+      allow get: if isValidId(docId);
+      allow list, create, update, delete: if false;
+    }
+
+    // Default deny for everything else
     match /{document=**} {
-      allow read, write: if true;
+      allow read, write: if false;
     }
   }
 }

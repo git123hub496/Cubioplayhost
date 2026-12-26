@@ -427,6 +427,10 @@ interface RuntimeEnemy {
   dragonPreferredBreath?: 'ice' | 'fire' | 'rock' | 'random';
   bossVariant?: LevelElement['bossVariant'];
   bossTitle?: string;
+  bossSlamCooldownMs?: number;
+  bossSlamPhase?: 'none' | 'windup' | 'rising' | 'slamming';
+  bossSlamTimerMs?: number;
+  bossSlamSummonToggle?: boolean;
   guardTurnLockMs?: number;
   guardShieldFlashMs?: number;
   spiderState?: SpiderRuntimeState;
@@ -444,7 +448,7 @@ interface EnemyProjectile {
   radius: number;
   life: number;
   sourceEnemyId?: string;
-  kind?: 'plasma' | DragonBreathType;
+  kind?: 'plasma' | DragonBreathType | 'shockwave';
   bouncesLeft?: number;
 }
 
@@ -12815,7 +12819,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               bk: EnemyProjectile['kind'] = 'plasma',
               bounces = 0
             ) => {
-              if (enemyProjectiles.length >= 180) return;
+              const projCap = lowRamRef.current ? 85 : 180;
+              if (enemyProjectiles.length >= projCap) return;
               enemyProjectiles.push({
                 x: px,
                 y: py,
@@ -12827,7 +12832,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 kind: bk,
                 bouncesLeft: bounces > 0 ? bounces : undefined,
               });
-              if (localMpRef.current && isHostRef.current) {
+              if (localMpRef.current && isHostRef.current && bk !== 'shockwave') {
                 mpSend({
                   k: 'proj',
                   x: Math.round(px),
@@ -12843,7 +12848,41 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             };
 
-            if (seesPlayer) {
+            // Initialize slam cooldown for ground bosses
+            if (enemy.bossSlamCooldownMs === undefined) {
+              enemy.bossSlamCooldownMs = 4600;
+              enemy.bossSlamPhase = 'none';
+              enemy.bossSlamTimerMs = 0;
+            }
+            const slamPhase = enemy.bossSlamPhase || 'none';
+            const canDoSlam = !isFloatingWraith;
+
+            if (seesPlayer && canDoSlam && slamPhase !== 'none') {
+              // Active telegraphed Ground Slam sequence
+              enemy.bossSlamTimerMs = (enemy.bossSlamTimerMs ?? 0) + dtMs;
+              enemy.facing = dx >= 0 ? 'right' : 'left';
+              if (slamPhase === 'windup') {
+                enemy.vx *= 0.72;
+                enemy.vy = Math.max(enemy.vy, 0);
+                if (enemy.bossSlamTimerMs >= 580) {
+                  enemy.bossSlamPhase = 'rising';
+                  enemy.bossSlamTimerMs = 0;
+                  enemy.vy = -12.6;
+                  enemy.vx = (dx >= 0 ? 1 : -1) * Math.min(3.8, Math.max(1.2, Math.abs(dx) * 0.018));
+                  enemy.isGrounded = false;
+                }
+              } else if (slamPhase === 'rising') {
+                if (enemy.vy >= -1.2 || enemy.bossSlamTimerMs >= 520) {
+                  enemy.bossSlamPhase = 'slamming';
+                  enemy.bossSlamTimerMs = 0;
+                  enemy.vx *= 0.35;
+                  enemy.vy = 13.6;
+                }
+              } else if (slamPhase === 'slamming') {
+                enemy.vx *= 0.85;
+                enemy.vy = Math.max(enemy.vy, 13.6);
+              }
+            } else if (seesPlayer) {
               enemy.facing = dx >= 0 ? 'right' : 'left';
               if (isFloatingWraith) {
                 // World 4-5 Nimbus Wraith: hovers & weaves through air above player
@@ -12857,33 +12896,44 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 enemy.vy += (targetVy - enemy.vy) * 0.1;
                 enemy.facing = hoverX >= 0 ? 'right' : 'left';
               } else {
-                const maxSpeed =
-                  bVar === 'cave_golem'
-                    ? Math.min(4.6, enemy.chaseSpeed * 1.4)
-                    : overlordEnraged
-                    ? Math.min(4.8, enemy.chaseSpeed * 1.45)
-                    : Math.min(3.5, enemy.chaseSpeed);
-                const targetVx = (dx > 0 ? 1 : -1) * maxSpeed;
-                enemy.vx += (targetVx - enemy.vx) * (bVar === 'cave_golem' ? 0.09 : 0.12);
-                enemy.hopCooldownMs -= dtMs;
-                if (enemy.isGrounded && enemy.hopCooldownMs <= 0) {
-                  if (bVar === 'slime_king') {
-                    enemy.hopCooldownMs = 1150;
-                    enemy.vy = -10.8;
-                  } else if (bVar === 'cave_golem') {
-                    enemy.hopCooldownMs = 1750;
-                    enemy.vy = -7.2;
-                  } else if (bVar === 'circuit_tank') {
-                    enemy.hopCooldownMs = 2600;
-                    enemy.vy = -5.6;
-                  } else if (overlordEnraged) {
-                    enemy.hopCooldownMs = 950;
-                    enemy.vy = -10.4;
-                  } else {
-                    enemy.hopCooldownMs = 1550;
-                    enemy.vy = -8.6;
+                enemy.bossSlamCooldownMs -= dtMs;
+                if (enemy.isGrounded && enemy.bossSlamCooldownMs <= 0) {
+                  // Trigger telegraphed slam shockwave + reinforcement combo
+                  enemy.bossSlamPhase = 'windup';
+                  enemy.bossSlamTimerMs = 0;
+                  enemy.bossSlamCooldownMs =
+                    enemy.hp <= enemy.maxHp * 0.5 ? 5200 : 6800;
+                  enemy.vx = 0;
+                  sounds.playBossSlamCharge();
+                } else {
+                  const maxSpeed =
+                    bVar === 'cave_golem'
+                      ? Math.min(4.6, enemy.chaseSpeed * 1.4)
+                      : overlordEnraged
+                      ? Math.min(4.8, enemy.chaseSpeed * 1.45)
+                      : Math.min(3.5, enemy.chaseSpeed);
+                  const targetVx = (dx > 0 ? 1 : -1) * maxSpeed;
+                  enemy.vx += (targetVx - enemy.vx) * (bVar === 'cave_golem' ? 0.09 : 0.12);
+                  enemy.hopCooldownMs -= dtMs;
+                  if (enemy.isGrounded && enemy.hopCooldownMs <= 0) {
+                    if (bVar === 'slime_king') {
+                      enemy.hopCooldownMs = 1150;
+                      enemy.vy = -10.8;
+                    } else if (bVar === 'cave_golem') {
+                      enemy.hopCooldownMs = 1750;
+                      enemy.vy = -7.2;
+                    } else if (bVar === 'circuit_tank') {
+                      enemy.hopCooldownMs = 2600;
+                      enemy.vy = -5.6;
+                    } else if (overlordEnraged) {
+                      enemy.hopCooldownMs = 950;
+                      enemy.vy = -10.4;
+                    } else {
+                      enemy.hopCooldownMs = 1550;
+                      enemy.vy = -8.6;
+                    }
+                    enemy.isGrounded = false;
                   }
-                  enemy.isGrounded = false;
                 }
               }
 
@@ -13011,7 +13061,86 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   }
                 }
               }
-              if (bVar === 'slime_king' && !wasGrounded && enemy.isGrounded && seesPlayer) {
+              if (!wasGrounded && enemy.isGrounded && enemy.bossSlamPhase === 'slamming') {
+                // Ground Slam impact: twin shockwaves + Shield Guard / Spider reinforcement!
+                enemy.bossSlamPhase = 'none';
+                enemy.bossSlamTimerMs = 0;
+                const floorY = enemy.y + enemy.height - 10;
+                sounds.playBossSlamImpact();
+                screenShake = Math.max(screenShake, 11);
+                spawnDeathParticles(enemyCenterX, enemy.y + enemy.height - 4, '#f97316');
+                spawnBossBolt(enemyCenterX - 24, floorY, -5.2, 0, 11, 95, 'shockwave', 0);
+                spawnBossBolt(enemyCenterX + 24, floorY, 5.2, 0, 11, 95, 'shockwave', 0);
+
+                // Count live reinforcements spawned by this boss (capped at 2 for fair play & performance)
+                const liveSummons = runtimeEnemies.filter(
+                  (e2) => !e2.isSquished && e2.sourceSpawnerId === `boss:${enemy.id}`
+                ).length;
+                const maxSummons = lowRamRef.current ? 1 : 2;
+                if (liveSummons < maxSummons && runtimeEnemies.length < 48) {
+                  const summonSpider = Boolean(enemy.bossSlamSummonToggle);
+                  enemy.bossSlamSummonToggle = !summonSpider;
+                  const summonKind: 'spider' | 'shieldguard' = summonSpider ? 'spider' : 'shieldguard';
+                  const sw = summonKind === 'shieldguard' ? 34 : 30;
+                  const sh = summonKind === 'shieldguard' ? 34 : 30;
+                  const dirToPlayer = dx >= 0 ? 1 : -1;
+                  const spawnX = summonSpider
+                    ? enemyTarget.x - sw / 2
+                    : enemyCenterX + dirToPlayer * 52 - sw / 2;
+                  const spawnY = summonSpider
+                    ? Math.max(20, enemyTarget.y - 165)
+                    : Math.max(0, enemy.y + enemy.height - sh);
+                  const summonHp = getEnemyBaseHp(summonKind);
+                  runtimeEnemies.push({
+                    id: `bsum_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`,
+                    kind: summonKind,
+                    initialKind: summonKind,
+                    initialX: spawnX,
+                    initialY: spawnY,
+                    x: spawnX,
+                    y: spawnY,
+                    width: sw,
+                    height: sh,
+                    baseWidth: sw,
+                    baseHeight: sh,
+                    scaleFactor: 1,
+                    scaleCooldownMs: 0,
+                    vx: 0,
+                    vy: 0,
+                    facing: dirToPlayer >= 0 ? 'right' : 'left',
+                    chaseSpeed: summonKind === 'shieldguard' ? 1.9 : 2.2,
+                    patrolRange: 140,
+                    detectionRange: summonKind === 'spider' ? 320 : 380,
+                    fireIntervalMs: 1800,
+                    fireCooldownMs: 900,
+                    hopCooldownMs: 450,
+                    aimAngle: Math.PI,
+                    spinAngle: 0,
+                    patrolStartX: spawnX,
+                    isAlert: true,
+                    isSquished: false,
+                    squishTimer: 0,
+                    walkTimer: 0,
+                    isGrounded: false,
+                    hp: summonHp,
+                    maxHp: summonHp,
+                    hitFlashTimer: 8,
+                    hasKey: false,
+                    sourceSpawnerId: `boss:${enemy.id}`,
+                    spiderState: summonKind === 'spider' ? 'ceiling_hidden' : undefined,
+                  });
+                  sounds.playBossSummon();
+                  damagePopups.push({
+                    x: spawnX + sw / 2,
+                    y: spawnY - 12,
+                    vy: -1.1,
+                    text: summonSpider ? 'Spider!' : 'Shield Guard!',
+                    color: summonSpider ? '#e879f9' : '#fbbf24',
+                    life: 0,
+                    maxLife: 44,
+                  });
+                }
+              } else if (bVar === 'slime_king' && !wasGrounded && enemy.isGrounded && seesPlayer) {
                 spawnBossBolt(enemyCenterX - 18, enemy.y + enemy.height - 12, -3.2, -4.8, 5, 110, 'rock', 1);
                 spawnBossBolt(enemyCenterX + 18, enemy.y + enemy.height - 12, 3.2, -4.8, 5, 110, 'rock', 1);
               }
@@ -13362,7 +13491,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               bolt.y + bolt.radius > block.y &&
               bolt.y - bolt.radius < block.y + block.height
             ) {
-              if (bolt.kind === 'rock' && (bolt.bouncesLeft ?? 0) > 0) {
+              if (bolt.kind === 'shockwave') {
+                // Ground shockwaves skim across floor tops and only break on tall walls
+                if (bolt.y + bolt.radius - block.y <= 14) {
+                  continue;
+                }
+                removeBolt = true;
+              } else if (bolt.kind === 'rock' && (bolt.bouncesLeft ?? 0) > 0) {
                 bolt.bouncesLeft = (bolt.bouncesLeft ?? 0) - 1;
                 bolt.y = block.y - bolt.radius - 1;
                 bolt.vy = -Math.max(4.4, Math.abs(bolt.vy) * 0.72);
@@ -16388,6 +16523,27 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               enemy.spinAngle
             );
           } else if (enemy.kind === 'boss') {
+            if (enemy.bossSlamPhase === 'windup' || enemy.bossSlamPhase === 'slamming') {
+              const pulse = 0.5 + 0.5 * Math.sin(animSec * 28);
+              const bx = enemy.x + enemy.width / 2;
+              const by = enemy.y + enemy.height;
+              tCtx.save();
+              tCtx.strokeStyle =
+                enemy.bossSlamPhase === 'slamming'
+                  ? 'rgba(239, 68, 68, 0.92)'
+                  : `rgba(249, 115, 22, ${(0.45 + pulse * 0.45).toFixed(2)})`;
+              tCtx.lineWidth = enemy.bossSlamPhase === 'slamming' ? 4 : 3;
+              tCtx.beginPath();
+              tCtx.ellipse(bx, by - 2, enemy.width * (0.58 + pulse * 0.25), 9, 0, 0, Math.PI * 2);
+              tCtx.stroke();
+              if (!simplifyDetail && !lowRamRef.current) {
+                tCtx.fillStyle = `rgba(239, 68, 68, ${(0.12 + pulse * 0.14).toFixed(2)})`;
+                tCtx.beginPath();
+                tCtx.arc(bx, enemy.y + enemy.height / 2, enemy.width * 0.72, 0, Math.PI * 2);
+                tCtx.fill();
+              }
+              tCtx.restore();
+            }
             if (enemyIsRetro || enemy.bossVariant) {
               drawRetroUniqueBoss(
                 tCtx,
@@ -16603,9 +16759,43 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           ctx.restore();
           continue;
         }
+        if (bolt.kind === 'shockwave') {
+          const dir = bolt.vx >= 0 ? 1 : -1;
+          const r = bolt.radius;
+          const lowDetail = simplifyDetail || lowRamRef.current;
+          ctx.translate(bolt.x, bolt.y);
+          ctx.scale(dir, 1);
+          if (!lowDetail && !boltPaper) {
+            ctx.shadowColor = '#f97316';
+            ctx.shadowBlur = 10;
+          }
+          // Outer crescent wave crest skimming the floor
+          ctx.fillStyle = boltPaper ? '#0f172a' : '#ef4444';
+          ctx.beginPath();
+          ctx.moveTo(-r * 1.15, r * 0.9);
+          ctx.quadraticCurveTo(-r * 0.35, -r * 0.25, r * 0.95, -r * 1.2);
+          ctx.quadraticCurveTo(r * 0.55, r * 0.05, r * 1.1, r * 0.9);
+          ctx.closePath();
+          ctx.fill();
+          // Bright inner energy arc
+          ctx.fillStyle = boltPaper ? '#f8fafc' : '#fbbf24';
+          ctx.beginPath();
+          ctx.moveTo(-r * 0.65, r * 0.85);
+          ctx.quadraticCurveTo(-r * 0.1, -r * 0.05, r * 0.62, -r * 0.78);
+          ctx.quadraticCurveTo(r * 0.3, r * 0.1, r * 0.58, r * 0.85);
+          ctx.closePath();
+          ctx.fill();
+          if (boltPaper) {
+            ctx.strokeStyle = '#0f172a';
+            ctx.lineWidth = 1.4;
+            ctx.stroke();
+          }
+          ctx.restore();
+          continue;
+        }
         if (bolt.kind === 'ice') {
           ctx.fillStyle = boltPaper ? '#e2e8f0' : '#38bdf8';
-          if (!simplifyDetail && !boltPaper) {
+          if (!simplifyDetail && !lowRamRef.current && !boltPaper) {
             ctx.shadowColor = '#bae6fd';
             ctx.shadowBlur = 9;
           }
