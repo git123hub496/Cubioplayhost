@@ -7,3 +7,5 @@ coverage/
 .env*
 !.env.example
 .env
+ctlta-workspace/
+ctlta-build-report.json

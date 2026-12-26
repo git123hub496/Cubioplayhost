@@ -14,12 +14,14 @@ import {
   Save,
   Search,
   Send,
+  Smartphone,
   Trash2,
   Users,
 } from 'lucide-react';
 import { db } from '../firebase';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { PageViewsPanel } from './PageViewsPanel';
+import { MonitorCtltaTab } from './MonitorCtltaTab';
 import { BtTag, OfficialTag } from './OfficialTag';
 import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
 import {
@@ -48,7 +50,7 @@ import {
   sendWarning,
 } from '../services/adminService';
 
-type Tab = 'storage' | 'views' | 'accounts' | 'data' | 'transfer' | 'warnings' | 'feedback';
+type Tab = 'storage' | 'views' | 'accounts' | 'data' | 'transfer' | 'warnings' | 'feedback' | 'ctlta';
 
 const card =
   'rounded-3xl backdrop-blur-2xl bg-white/50 dark:bg-white/10 border border-white/75 dark:border-white/15 p-4 sm:p-5 shadow-lg';
@@ -89,6 +91,7 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     { id: 'transfer', label: 'Transfer', icon: <Repeat className="w-4 h-4" /> },
     { id: 'warnings', label: 'Warnings', icon: <AlertTriangle className="w-4 h-4" /> },
     { id: 'feedback', label: 'Feedback', icon: <MessageSquare className="w-4 h-4" /> },
+    { id: 'ctlta', label: 'CTLTA (Android)', icon: <Smartphone className="w-4 h-4" /> },
   ];
 
   return (
@@ -136,6 +139,7 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         {tab === 'transfer' && <TransferTab />}
         {tab === 'warnings' && <WarningsTab initialUsername={warnUsername} />}
         {tab === 'feedback' && <FeedbackTab />}
+        {tab === 'ctlta' && <MonitorCtltaTab />}
       </div>
     </FullScreenGlassShell>
   );
