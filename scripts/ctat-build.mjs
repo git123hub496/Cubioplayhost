@@ -1,22 +1,23 @@
 #!/usr/bin/env node
 /**
- * CTLTA - Cubio Translation Layer to Android
- * Runs strictly on your local machine to translate the Cubio web codebase (dist/)
- * into a native Android APK or AAB via Capacitor + Gradle.
+ * CTAT - Cubio to Android Translation
+ * Translates the Cubio web codebase (dist/) into a native Android APK or AAB
+ * via Capacitor + Gradle. Can be invoked directly from the terminal, via the
+ * Express backend (/api/ctat/build), or as a standalone loopback bridge (--serve).
  *
  * Usage:
- *   node scripts/ctlta-build.mjs --check
- *   node scripts/ctlta-build.mjs --format=apk --mode=debug
- *   node scripts/ctlta-build.mjs --format=aab --mode=release
- *   node scripts/ctlta-build.mjs --format=both --mode=release
- *   node scripts/ctlta-build.mjs --update --format=apk --mode=debug
- *   node scripts/ctlta-build.mjs --serve   (starts loopback bridge on 127.0.0.1:4177 for /monitor)
+ *   node scripts/ctat-build.mjs --check
+ *   node scripts/ctat-build.mjs --format=apk --mode=debug
+ *   node scripts/ctat-build.mjs --format=aab --mode=release
+ *   node scripts/ctat-build.mjs --format=both --mode=release
+ *   node scripts/ctat-build.mjs --sync-only
+ *   node scripts/ctat-build.mjs --serve   (loopback bridge on 127.0.0.1:4177)
  *
  * Optional release signing via local environment variables (never store secrets in files):
- *   CTLTA_KEYSTORE_PATH
- *   CTLTA_KEYSTORE_PASSWORD
- *   CTLTA_KEY_ALIAS
- *   CTLTA_KEY_PASSWORD
+ *   CTAT_KEYSTORE_PATH
+ *   CTAT_KEYSTORE_PASSWORD
+ *   CTAT_KEY_ALIAS
+ *   CTAT_KEY_PASSWORD
  */
 
 import fs from 'node:fs';
@@ -27,15 +28,15 @@ import { spawn, spawnSync } from 'node:child_process';
 import os from 'node:os';
 
 const CWD = process.cwd();
-const WORKSPACE_DIR = path.join(CWD, 'ctlta-workspace');
-const DEFAULT_CONFIG_PATH = path.join(CWD, 'ctlta.config.json');
-const REPORT_PATH = path.join(CWD, 'ctlta-build-report.json');
+const WORKSPACE_DIR = path.join(CWD, 'ctat-workspace');
+const DEFAULT_CONFIG_PATH = path.join(CWD, 'ctat.config.json');
+const REPORT_PATH = path.join(CWD, 'ctat-build-report.json');
 const BRIDGE_HOST = '127.0.0.1';
-const BRIDGE_PORT = Number(process.env.CTLTA_PORT || 4177);
+const BRIDGE_PORT = Number(process.env.CTAT_PORT || 4177);
 
 const DEFAULT_CONFIG = {
   appName: 'Cubio',
-  appId: 'com.cubioplay.app',
+  appId: 'com.cubio.play',
   versionName: '7.0.0',
   versionCode: 70,
   targetFormat: 'apk', // 'apk' | 'aab' | 'both'
@@ -50,14 +51,12 @@ const DEFAULT_CONFIG = {
   backgroundColor: '#0f172a',
 };
 
-const APP_ID_RE = /^[a-z][a-z0-9_]*(\.[a-z][a-z0-9_]*){1,6}$/i;
 const VERSION_RE = /^[0-9]+(\.[0-9]+){0,3}(-[a-zA-Z0-9._-]+)?$/;
 
 function parseArgs(argv) {
   const opts = {
     check: false,
     serve: false,
-    update: false,
     syncOnly: false,
     configPath: DEFAULT_CONFIG_PATH,
     format: undefined,
@@ -67,7 +66,6 @@ function parseArgs(argv) {
   for (const arg of argv) {
     if (arg === '--check') opts.check = true;
     else if (arg === '--serve') opts.serve = true;
-    else if (arg === '--update') opts.update = true;
     else if (arg === '--sync-only') opts.syncOnly = true;
     else if (arg.startsWith('--config=')) opts.configPath = path.resolve(CWD, arg.slice('--config='.length));
     else if (arg.startsWith('--format=')) opts.format = arg.slice('--format='.length).toLowerCase();
@@ -84,7 +82,7 @@ function sanitizeConfig(raw, overrides = {}) {
   if (overrides.outputDir) merged.outputDir = overrides.outputDir;
 
   const appName = String(merged.appName || 'Cubio').replace(/[\r\n<>"]/g, '').trim().slice(0, 48) || 'Cubio';
-  const appId = APP_ID_RE.test(String(merged.appId || '')) ? String(merged.appId) : 'com.cubioplay.app';
+  const appId = 'com.cubio.play';
   const versionName = VERSION_RE.test(String(merged.versionName || '')) ? String(merged.versionName) : '7.0.0';
   const parsedCode = Math.floor(Number(merged.versionCode));
   const versionCode = Number.isFinite(parsedCode) && parsedCode >= 1 ? parsedCode : 70;
@@ -94,7 +92,6 @@ function sanitizeConfig(raw, overrides = {}) {
     ? merged.orientation
     : 'sensorLandscape';
 
-  // Ensure outputDir stays inside the project directory
   const rawOut = String(merged.outputDir || 'public/downloads').trim();
   const resolvedOut = path.resolve(CWD, rawOut);
   const outputDir = resolvedOut.startsWith(CWD) ? rawOut : 'public/downloads';
@@ -172,10 +169,10 @@ function inspectEnvironment() {
     : null;
   const adbOk = Boolean(adbPath && fs.existsSync(adbPath)) || findCommand('adb', ['version']).ok;
   const hasKeystore = Boolean(
-    process.env.CTLTA_KEYSTORE_PATH &&
-      process.env.CTLTA_KEYSTORE_PASSWORD &&
-      process.env.CTLTA_KEY_ALIAS &&
-      fs.existsSync(process.env.CTLTA_KEYSTORE_PATH)
+    process.env.CTAT_KEYSTORE_PATH &&
+      process.env.CTAT_KEYSTORE_PASSWORD &&
+      process.env.CTAT_KEY_ALIAS &&
+      fs.existsSync(process.env.CTAT_KEYSTORE_PATH)
   );
   const hasDist = fs.existsSync(path.join(CWD, 'dist', 'index.html'));
   const hasWorkspace = fs.existsSync(path.join(WORKSPACE_DIR, 'android'));
@@ -235,7 +232,6 @@ function copyDirRecursive(src, dst) {
     if (entry.isDirectory()) {
       copyDirRecursive(srcPath, dstPath);
     } else if (entry.isFile()) {
-      // Avoid bundling huge downloads/APKs inside the Android WebView bundle
       if (srcPath.includes(`${path.sep}downloads${path.sep}`)) continue;
       fs.copyFileSync(srcPath, dstPath);
     }
@@ -250,22 +246,21 @@ function patchBuildGradle(androidDir, cfg, log) {
   content = content.replace(/versionCode\s+\d+/, `versionCode ${cfg.versionCode}`);
   content = content.replace(/versionName\s+"[^"]*"/, `versionName "${cfg.versionName}"`);
 
-  // Optional local signing block sourced strictly from environment variables
   if (
     cfg.buildMode === 'release' &&
-    process.env.CTLTA_KEYSTORE_PATH &&
-    process.env.CTLTA_KEYSTORE_PASSWORD &&
-    process.env.CTLTA_KEY_ALIAS &&
-    fs.existsSync(process.env.CTLTA_KEYSTORE_PATH)
+    process.env.CTAT_KEYSTORE_PATH &&
+    process.env.CTAT_KEYSTORE_PASSWORD &&
+    process.env.CTAT_KEY_ALIAS &&
+    fs.existsSync(process.env.CTAT_KEYSTORE_PATH)
   ) {
     if (!content.includes('signingConfigs {')) {
       const signingBlock = `
     signingConfigs {
         release {
-            storeFile file(System.getenv("CTLTA_KEYSTORE_PATH"))
-            storePassword System.getenv("CTLTA_KEYSTORE_PASSWORD")
-            keyAlias System.getenv("CTLTA_KEY_ALIAS")
-            keyPassword System.getenv("CTLTA_KEY_PASSWORD") ?: System.getenv("CTLTA_KEYSTORE_PASSWORD")
+            storeFile file(System.getenv("CTAT_KEYSTORE_PATH"))
+            storePassword System.getenv("CTAT_KEYSTORE_PASSWORD")
+            keyAlias System.getenv("CTAT_KEY_ALIAS")
+            keyPassword System.getenv("CTAT_KEY_PASSWORD") ?: System.getenv("CTAT_KEYSTORE_PASSWORD")
         }
     }
 `;
@@ -334,32 +329,31 @@ function copyAppIconIfAvailable(androidDir, log) {
   ];
   const srcIcon = candidates.find((p) => fs.existsSync(p));
   if (!srcIcon) return;
-  const mipmapDir = path.join(androidDir, 'app', 'src', 'main', 'res', 'drawable');
-  fs.mkdirSync(mipmapDir, { recursive: true });
-  fs.copyFileSync(srcIcon, path.join(mipmapDir, 'cubio_icon_source.png'));
+  const drawableDir = path.join(androidDir, 'app', 'src', 'main', 'res', 'drawable');
+  fs.mkdirSync(drawableDir, { recursive: true });
+  fs.copyFileSync(srcIcon, path.join(drawableDir, 'cubio_icon_source.png'));
   log(`Copied icon source ${path.basename(srcIcon)} into Android drawable resources.`);
 }
 
-async function executeCtltaBuild(cfg, opts, log) {
+async function executeCtatBuild(cfg, opts, log) {
   const env = inspectEnvironment();
   if (!env.node.ok) throw new Error(`Node.js 18+ required (found ${env.node.version}).`);
   if (!env.npm.ok) throw new Error('npm was not found on PATH.');
 
   if (!opts.syncOnly && !env.java.ok) {
-    throw new Error('Java JDK 17+ was not found on PATH. Install Android Studio or OpenJDK 17.');
+    throw new Error('Java JDK 17+ was not found on this host. Install Android Studio or OpenJDK 17.');
   }
   if (!opts.syncOnly && !env.androidSdk.ok) {
-    throw new Error('Android SDK not found. Set ANDROID_HOME or install Android Studio SDK.');
+    throw new Error('Android SDK not found on this host. Set ANDROID_HOME or install Android Studio SDK.');
   }
 
-  log(`CTLTA starting (${cfg.targetFormat.toUpperCase()} / ${cfg.buildMode}) for ${cfg.appName} v${cfg.versionName}...`);
+  log(`CTAT starting (${cfg.targetFormat.toUpperCase()} / ${cfg.buildMode}) for ${cfg.appName} v${cfg.versionName}...`);
 
-  // Step 1: Build the web app into dist/
   if (fs.existsSync(path.join(CWD, 'package.json'))) {
     log('Step 1/5: Building web bundle (npm run build)...');
     await runStep('npm', ['run', 'build'], CWD, log);
   } else {
-    throw new Error('Run CTLTA from the root of the Cubio repository (package.json not found).');
+    throw new Error('Run CTAT from the root of the Cubio repository (package.json not found).');
   }
 
   const distDir = path.join(CWD, 'dist');
@@ -367,8 +361,7 @@ async function executeCtltaBuild(cfg, opts, log) {
     throw new Error('Build completed without dist/index.html.');
   }
 
-  // Step 2: Prepare isolated ctlta-workspace/ so root package.json stays clean
-  log('Step 2/5: Staging web assets inside ctlta-workspace/...');
+  log('Step 2/5: Staging web assets inside ctat-workspace/...');
   fs.mkdirSync(WORKSPACE_DIR, { recursive: true });
   const wsPkgPath = path.join(WORKSPACE_DIR, 'package.json');
   if (!fs.existsSync(wsPkgPath)) {
@@ -376,7 +369,7 @@ async function executeCtltaBuild(cfg, opts, log) {
       wsPkgPath,
       JSON.stringify(
         {
-          name: 'cubio-ctlta-workspace',
+          name: 'cubio-ctat-workspace',
           private: true,
           version: cfg.versionName,
         },
@@ -412,10 +405,9 @@ async function executeCtltaBuild(cfg, opts, log) {
     'utf8'
   );
 
-  // Step 3: Ensure Capacitor packages inside ctlta-workspace/
   const capAndroidDir = path.join(WORKSPACE_DIR, 'node_modules', '@capacitor', 'android');
   if (!fs.existsSync(capAndroidDir)) {
-    log('Step 3/5: Installing Capacitor Android bridge in ctlta-workspace/...');
+    log('Step 3/5: Installing Capacitor Android bridge in ctat-workspace/...');
     await runStep(
       'npm',
       ['install', '--no-audit', '--no-fund', '@capacitor/core', '@capacitor/cli', '@capacitor/android'],
@@ -435,19 +427,17 @@ async function executeCtltaBuild(cfg, opts, log) {
   }
   await runStep('npx', ['cap', 'sync', 'android'], WORKSPACE_DIR, log);
 
-  // Step 4: Patch Gradle, Manifest, local.properties, and icon
-  log('Step 4/5: Applying CTLTA Android config...');
+  log('Step 4/5: Applying CTAT Android config...');
   patchBuildGradle(androidDir, cfg, log);
   patchManifest(androidDir, cfg, log);
   patchLocalProperties(androidDir, env.androidSdk.path);
   copyAppIconIfAvailable(androidDir, log);
 
   if (opts.syncOnly) {
-    log('Sync-only complete. Open ctlta-workspace/android in Android Studio to inspect or build.');
+    log('Sync-only complete. Open ctat-workspace/android in Android Studio to inspect or build.');
     return { ok: true, artifacts: [], reportPath: null };
   }
 
-  // Step 5: Compile APK and/or AAB with Gradle
   log('Step 5/5: Compiling Android artifacts with Gradle...');
   const gradlew = process.platform === 'win32' ? 'gradlew.bat' : './gradlew';
   const tasks = [];
@@ -463,7 +453,6 @@ async function executeCtltaBuild(cfg, opts, log) {
     : {};
   await runStep(gradlew, tasks, androidDir, log, extraEnv);
 
-  // Locate and copy generated artifacts
   const outDirAbs = path.join(CWD, cfg.outputDir);
   fs.mkdirSync(outDirAbs, { recursive: true });
   const artifacts = [];
@@ -515,7 +504,8 @@ async function executeCtltaBuild(cfg, opts, log) {
   }
 
   const report = {
-    tool: 'CTLTA',
+    tool: 'CTAT',
+    toolName: 'Cubio to Android Translation',
     toolVersion: '1.0.0',
     appName: cfg.appName,
     appId: cfg.appId,
@@ -580,7 +570,7 @@ function startBridgeServer(initialConfig) {
     };
 
     if (req.method === 'GET' && url === '/health') {
-      sendJson(200, { ok: true, tool: 'CTLTA', env: inspectEnvironment() });
+      sendJson(200, { ok: true, tool: 'CTAT', env: inspectEnvironment() });
       return;
     }
 
@@ -599,7 +589,7 @@ function startBridgeServer(initialConfig) {
 
     if (req.method === 'POST' && url === '/build') {
       if (state.running) {
-        sendJson(409, { ok: false, error: 'A CTLTA build is already running.' });
+        sendJson(409, { ok: false, error: 'A CTAT build is already running.' });
         return;
       }
       let body = '';
@@ -622,12 +612,12 @@ function startBridgeServer(initialConfig) {
         state.logs = [];
         sendJson(202, { ok: true, message: 'Build started on local machine.', config: cfg });
 
-        executeCtltaBuild(cfg, { syncOnly: Boolean(parsed.syncOnly) }, pushLog)
+        executeCtatBuild(cfg, { syncOnly: Boolean(parsed.syncOnly) }, pushLog)
           .then((result) => {
             state.running = false;
             state.lastStatus = 'done';
             state.lastReport = result.report || null;
-            pushLog('CTLTA build finished successfully.');
+            pushLog('CTAT build finished successfully.');
           })
           .catch((err) => {
             state.running = false;
@@ -643,8 +633,8 @@ function startBridgeServer(initialConfig) {
   });
 
   server.listen(BRIDGE_PORT, BRIDGE_HOST, () => {
-    console.log(`CTLTA local bridge listening on http://${BRIDGE_HOST}:${BRIDGE_PORT}`);
-    console.log('Open /monitor -> CTLTA tab to check status or trigger APK/AAB builds.');
+    console.log(`CTAT local bridge listening on http://${BRIDGE_HOST}:${BRIDGE_PORT}`);
+    console.log('Open /monitor -> CTAT tab to check status or trigger APK/AAB builds.');
     console.log('Press Ctrl+C to stop.');
   });
 }
@@ -664,10 +654,10 @@ async function main() {
     return;
   }
 
-  await executeCtltaBuild(cfg, opts, (line) => console.log(line));
+  await executeCtatBuild(cfg, opts, (line) => console.log(line));
 }
 
 main().catch((err) => {
-  console.error(`CTLTA failed: ${err instanceof Error ? err.message : String(err)}`);
+  console.error(`CTAT failed: ${err instanceof Error ? err.message : String(err)}`);
   process.exit(1);
 });

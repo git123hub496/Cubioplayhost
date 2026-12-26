@@ -9,7 +9,13 @@
     "build": "vite build",
     "preview": "vite preview",
     "clean": "rm -rf dist server.js",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "ctat": "node scripts/ctat-build.mjs",
+    "ctat:check": "node scripts/ctat-build.mjs --check",
+    "ctat:apk": "node scripts/ctat-build.mjs --format=apk --mode=debug",
+    "ctat:aab": "node scripts/ctat-build.mjs --format=aab --mode=release",
+    "ctat:both": "node scripts/ctat-build.mjs --format=both --mode=release",
+    "ctat:serve": "node scripts/ctat-build.mjs --serve"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

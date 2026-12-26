@@ -78,6 +78,7 @@ import {
   listDailyMapHistory,
   type DailyMapGeneratorDeps,
 } from './server/dailyMapGenerator.ts';
+import { registerCtatRoutes } from './server/ctatBackend.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4555,6 +4556,9 @@ async function startServer() {
       res.status(500).json({ error: 'Could not load daily level history.' });
     }
   });
+
+  // CTAT (Cubio to Android Translation) backend runner & artifact downloads
+  registerCtatRoutes(app, __dirname);
 
   // Anti-embedding: only /embed/{map code} may be shown inside someone else's site.
   // (Enforced in production only, because dev previews such as AI Studio live inside an iframe.)
