@@ -15,7 +15,13 @@
     "ctat:apk": "node scripts/ctat-build.mjs --format=apk --mode=debug",
     "ctat:aab": "node scripts/ctat-build.mjs --format=aab --mode=release",
     "ctat:both": "node scripts/ctat-build.mjs --format=both --mode=release",
-    "ctat:serve": "node scripts/ctat-build.mjs --serve"
+    "ctat:serve": "node scripts/ctat-build.mjs --serve",
+    "ctct": "node scripts/ctct-build.mjs",
+    "ctct:check": "node scripts/ctct-build.mjs --check",
+    "ctct:win": "node scripts/ctct-build.mjs --platform=windows --mode=portable",
+    "ctct:mac": "node scripts/ctct-build.mjs --platform=macos --mode=portable",
+    "ctct:linux": "node scripts/ctct-build.mjs --platform=linux --mode=portable",
+    "ctct:all": "node scripts/ctct-build.mjs --platform=all --mode=portable"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",

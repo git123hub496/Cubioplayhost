@@ -223,6 +223,7 @@ export function registerCtatRoutes(app: Express, rootDir: string): void {
     lastReport: null,
     lastError: null,
   };
+  let activeChild: ReturnType<typeof spawn> | null = null;
 
   const updateProgressFromLine = (line: string) => {
     const low = line.toLowerCase();
@@ -232,16 +233,30 @@ export function registerCtatRoutes(app: Express, rootDir: string): void {
       }
       state.stageLabel = label;
     };
-    if (low.includes('step 1/5')) bump(15, 'Building web bundle (dist/)');
+    if (low.includes('step 1/5')) bump(15, low.includes('reusing existing') ? 'Reusing existing dist/' : 'Building web bundle (dist/)');
     else if (low.includes('step 2/5')) bump(35, 'Staging web assets');
-    else if (low.includes('step 3/5')) bump(50, 'Preparing Capacitor Android bridge');
+    else if (low.includes('step 3/5')) bump(50, 'Preparing Capacitor 7 Android bridge');
     else if (low.includes('initializing android project')) bump(58, 'Creating Android project');
+    else if (low.includes('copying updated web assets')) bump(60, 'Fast-copying web assets');
     else if (low.includes('updating existing android project')) bump(58, 'Syncing Android project');
-    else if (low.includes('step 4/5')) bump(70, 'Applying CTAT config (com.cubio.play)');
-    else if (low.includes('step 5/5')) bump(80, 'Compiling with Gradle');
-    else if (low.includes(':app:assemble') || low.includes(':app:bundle')) bump(88, 'Packaging Android artifact');
-    else if (low.includes('output ready:')) bump(95, 'Finalizing output file');
-    else if (low.includes('saved build report')) bump(98, 'Saving build report');
+    else if (low.includes('step 4/5')) bump(68, 'Applying CTAT config (com.cubio.play)');
+    else if (low.includes('tuned gradle.properties')) bump(72, 'Configured low-RAM Gradle');
+    else if (low.includes('step 5/5')) bump(75, 'Starting Gradle (--build-cache)');
+    else if (low.includes('downloading https://services.gradle.org')) bump(78, 'Downloading Gradle runtime');
+    else if (low.includes('welcome to gradle') || low.includes('daemon will be stopped')) bump(80, 'Preparing Gradle tasks & dependencies');
+    else if (low.includes('configure project') || low.includes(':app:prebuild') || low.includes('predebugbuild') || low.includes('prereleasebuild')) bump(82, 'Configuring Android project');
+    else if (low.includes('mergedebugresources') || low.includes('mergereleaseresources') || low.includes('bundledebugresources') || low.includes('bundlereleaseresources') || low.includes('processdebugresources') || low.includes('processreleaseresources')) bump(85, 'Processing Android resources');
+    else if (low.includes('compiledebugjava') || low.includes('compilereleasejava') || low.includes('compiledebugkotlin') || low.includes('compilereleasekotlin')) bump(88, 'Compiling Java/Kotlin sources');
+    else if (low.includes('mergeextdex') || low.includes('dexbuilder') || low.includes('mergedex') || low.includes('compressdebugassets')) bump(91, 'Building DEX bytecode & assets');
+    else if (/:app:package(debug|release)\b/.test(low) || /:app:assemble(debug|release)\b/.test(low) || /:app:bundle(debug|release)\b/.test(low)) bump(94, 'Packaging APK/AAB file');
+    else if (low.includes('output ready:')) bump(97, 'Finalizing output file');
+    else if (low.includes('saved build report')) bump(99, 'Saving build report');
+    else if (line.startsWith('> Task ')) {
+      const taskName = line.slice('> Task '.length).trim().split(/\s+/)[0];
+      if (taskName && !low.includes('up-to-date') && !low.includes('from-cache')) {
+        state.stageLabel = `Gradle ${taskName}`;
+      }
+    }
   };
 
   const pushLog = (line: string) => {
@@ -260,6 +275,10 @@ export function registerCtatRoutes(app: Express, rootDir: string): void {
     const elapsedMs = state.startedAt
       ? Math.max(0, (state.running ? now : state.finishedAt || now) - state.startedAt)
       : 0;
+    const secondsSinceLog =
+      state.running && state.lastActivityAt
+        ? Math.max(0, Math.floor((now - state.lastActivityAt) / 1000))
+        : 0;
     res.json({
       ok: true,
       tool: 'CTAT',
@@ -274,6 +293,8 @@ export function registerCtatRoutes(app: Express, rootDir: string): void {
         finishedAt: state.finishedAt,
         lastActivityAt: state.lastActivityAt,
         elapsedMs,
+        secondsSinceLog,
+        processAlive: Boolean(activeChild && activeChild.exitCode === null),
       },
       logs: state.logs.slice(-120),
       lastReport: state.lastReport,
@@ -281,6 +302,39 @@ export function registerCtatRoutes(app: Express, rootDir: string): void {
       env: inspectBackendEnv(rootDir),
       artifacts: listDownloadableArtifacts(rootDir),
     });
+  });
+
+  app.post('/api/ctat/cancel', (_req, res) => {
+    if (process.env.CTAT_ADMIN_TOKEN) {
+      const provided = String(_req.headers['x-ctat-token'] || '');
+      if (provided !== process.env.CTAT_ADMIN_TOKEN) {
+        res.status(403).json({ ok: false, error: 'CTAT admin token required.' });
+        return;
+      }
+    }
+    if (!state.running || !activeChild) {
+      res.status(200).json({ ok: true, message: 'No active CTAT build to stop.' });
+      return;
+    }
+    const childToStop = activeChild;
+    const pid = childToStop.pid;
+    pushLog('Stop requested — terminating active CTAT/Gradle process...');
+    try {
+      if (pid && process.platform !== 'win32') {
+        process.kill(-pid, 'SIGTERM');
+      } else {
+        childToStop.kill('SIGTERM');
+      }
+    } catch {}
+    setTimeout(() => {
+      try {
+        if (childToStop.exitCode === null) {
+          if (pid && process.platform !== 'win32') process.kill(-pid, 'SIGKILL');
+          else childToStop.kill('SIGKILL');
+        }
+      } catch {}
+    }, 3000);
+    res.json({ ok: true, message: 'Stopping CTAT build.' });
   });
 
   app.post('/api/ctat/check', (_req, res) => {
@@ -410,6 +464,7 @@ export function registerCtatRoutes(app: Express, rootDir: string): void {
     }
 
     const syncOnly = Boolean(req.body?.syncOnly);
+    const skipWebBuild = Boolean(req.body?.skipWebBuild);
     const cfg = sanitizeConfig(req.body?.config);
     const env = inspectBackendEnv(rootDir);
 
@@ -446,6 +501,7 @@ export function registerCtatRoutes(app: Express, rootDir: string): void {
       `--mode=${cfg.buildMode}`,
     ];
     if (syncOnly) args.push('--sync-only');
+    if (skipWebBuild) args.push('--skip-web-build');
 
     state.running = true;
     state.lastStatus = 'building';
@@ -457,26 +513,42 @@ export function registerCtatRoutes(app: Express, rootDir: string): void {
     state.lastError = null;
     state.logs = [];
     pushLog(
-      `Starting CTAT backend ${syncOnly ? 'sync' : `build (${cfg.targetFormat.toUpperCase()} / ${cfg.buildMode})`} for ${cfg.appName} v${cfg.versionName} (${FIXED_APP_ID})...`
+      `Starting CTAT backend ${syncOnly ? 'sync' : `build (${cfg.targetFormat.toUpperCase()} / ${cfg.buildMode}${skipWebBuild ? ' / fast' : ''})`} for ${cfg.appName} v${cfg.versionName} (${FIXED_APP_ID})...`
     );
 
     const child = spawn(process.execPath, args, {
       cwd: rootDir,
       shell: false,
       env: { ...process.env },
+      stdio: ['ignore', 'pipe', 'pipe'],
+      detached: process.platform !== 'win32',
     });
+    activeChild = child;
 
-    child.stdout.on('data', (chunk) => {
-      for (const line of String(chunk).split(/\r?\n/)) {
-        if (line.trim()) pushLog(line);
-      }
-    });
-    child.stderr.on('data', (chunk) => {
-      for (const line of String(chunk).split(/\r?\n/)) {
-        if (line.trim()) pushLog(line);
-      }
-    });
+    const makeFlusher = () => {
+      let buf = '';
+      return {
+        push(chunk: Buffer | string) {
+          buf += String(chunk);
+          const parts = buf.split(/\r?\n/);
+          buf = parts.pop() || '';
+          for (const line of parts) {
+            if (line.trim()) pushLog(line);
+          }
+        },
+        flush() {
+          if (buf.trim()) pushLog(buf);
+          buf = '';
+        },
+      };
+    };
+    const outFlusher = makeFlusher();
+    const errFlusher = makeFlusher();
+
+    child.stdout.on('data', (chunk) => outFlusher.push(chunk));
+    child.stderr.on('data', (chunk) => errFlusher.push(chunk));
     child.on('error', (err) => {
+      if (activeChild === child) activeChild = null;
       state.running = false;
       state.lastStatus = 'error';
       state.finishedAt = Date.now();
@@ -484,7 +556,10 @@ export function registerCtatRoutes(app: Express, rootDir: string): void {
       state.lastError = err.message;
       pushLog(`ERROR: ${err.message}`);
     });
-    child.on('close', (code) => {
+    child.on('close', (code, signal) => {
+      if (activeChild === child) activeChild = null;
+      outFlusher.flush();
+      errFlusher.flush();
       state.running = false;
       state.finishedAt = Date.now();
       if (code === 0) {
@@ -500,8 +575,10 @@ export function registerCtatRoutes(app: Express, rootDir: string): void {
         pushLog('CTAT backend build finished. File is ready to download.');
       } else {
         state.lastStatus = 'error';
-        state.stageLabel = `Failed (exit code ${code})`;
-        state.lastError = `CTAT process exited with code ${code}.`;
+        state.stageLabel = signal ? `Stopped (${signal})` : `Failed (exit code ${code})`;
+        state.lastError = signal
+          ? `CTAT build stopped (${signal}).`
+          : `CTAT process exited with code ${code}.`;
         pushLog(`ERROR: ${state.lastError}`);
       }
     });
@@ -537,6 +614,35 @@ export function registerCtatRoutes(app: Express, rootDir: string): void {
       return;
     }
 
-    res.download(resolved, fileName);
+    const lower = fileName.toLowerCase();
+    if (lower.endsWith('.apk') || lower.endsWith('.aab')) {
+      try {
+        const fd = fs.openSync(resolved, 'r');
+        const sig = Buffer.alloc(4);
+        const read = fs.readSync(fd, sig, 0, 4, 0);
+        fs.closeSync(fd);
+        const isZip = read === 4 && sig[0] === 0x50 && sig[1] === 0x4b && (sig[2] === 0x03 || sig[2] === 0x05);
+        if (!isZip) {
+          res.status(500).json({ ok: false, error: 'Stored APK/AAB file is corrupted (not a valid archive).' });
+          return;
+        }
+      } catch {
+        res.status(500).json({ ok: false, error: 'Could not read artifact file.' });
+        return;
+      }
+    }
+
+    const mime = lower.endsWith('.apk')
+      ? 'application/vnd.android.package-archive'
+      : lower.endsWith('.aab')
+      ? 'application/octet-stream'
+      : 'application/json; charset=utf-8';
+    const stat = fs.statSync(resolved);
+    res.setHeader('Content-Type', mime);
+    res.setHeader('Content-Disposition', `attachment; filename="${fileName}"`);
+    res.setHeader('Content-Length', String(stat.size));
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+    fs.createReadStream(resolved).pipe(res);
   });
 }

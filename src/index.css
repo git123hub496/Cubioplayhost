@@ -450,4 +450,29 @@ html {
   text-rendering: optimizeLegibility;
 }
 
+html,
+body {
+  overscroll-behavior: none;
+  overflow-x: hidden;
+}
 
+html.cubio-native-apk,
+html.cubio-native-apk body {
+  height: 100dvh;
+  overflow: hidden;
+  margin: 0;
+  padding: 0;
+  overscroll-behavior: none;
+  -webkit-user-select: none;
+  user-select: none;
+}
+
+html.cubio-native-apk [data-web-only="true"] {
+  display: none !important;
+}
+
+@media (max-width: 767px) {
+  [data-web-only="true"] {
+    display: none !important;
+  }
+}

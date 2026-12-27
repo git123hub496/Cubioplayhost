@@ -111,6 +111,12 @@ const FeedbackView = lazy(() =>
 const ForumsView = lazy(() =>
   import('./components/ForumsView').then((m) => ({ default: m.ForumsView }))
 );
+const ClubsView = lazy(() =>
+  import('./components/ClubsView').then((m) => ({ default: m.ClubsView }))
+);
+const ProfileModal = lazy(() =>
+  import('./components/ProfileModal').then((m) => ({ default: m.ProfileModal }))
+);
 const CubioServersView = lazy(() =>
   import('./components/CubioServersView').then((m) => ({ default: m.CubioServersView }))
 );
@@ -198,6 +204,7 @@ const PassportView = lazy(() =>
   import('./components/PassportView').then((m) => ({ default: m.PassportView }))
 );
 import { recordPassportMapPlay, recordPassportMapClear } from './services/passportService';
+import { flushQueuedClubCoins, recordClubActivity } from './services/clubsService';
 import { CampaignCutsceneModal, CampaignCutsceneMode } from './components/CampaignCutsceneModal';
 import {
   fetchMapById,
@@ -238,6 +245,7 @@ import {
   saveMyProfile,
   subscribeMyCloudProfileAndWallet,
   syncMyProfileFromCloud,
+  getUserProfilePath,
 } from './services/profileService';
 import {
   applyCloudSnapshotToWallet,
@@ -367,6 +375,8 @@ export default function App() {
     stageNumber: number;
   } | null>(null);
   const [zubioLastMode, setZubioLastMode] = useState<'solo' | 'twin'>('solo');
+  const [viewedUsername, setViewedUsername] = useState<string | null>(null);
+  const [viewedProfileId, setViewedProfileId] = useState<string | null>(null);
 
   // Endless Mode / Project Stitch state (offline-capable, pure math map stitching)
   const [endlessSession, setEndlessSession] = useState<EndlessRunSession | null>(null);
@@ -518,6 +528,10 @@ export default function App() {
       activity = `Editing ${editorMap?.title || 'a level'}`;
     } else if (currentView === 'servers') {
       activity = 'Browsing Cubio Servers';
+    } else if (currentView === 'clubs') {
+      activity = 'In Player Clubs';
+    } else if (currentView === 'user-profile') {
+      activity = `Viewing ${viewedUsername || 'a profile'}`;
     } else if (currentView === 'wifi-party') {
       activity = 'In a Party Room';
     } else if (currentView === 'explore') {
@@ -1270,6 +1284,15 @@ export default function App() {
     }
 
     if (
+      cleanLowerPath === '/clubs' ||
+      cleanLowerHash === '#clubs' ||
+      cleanLowerHash === '#/clubs'
+    ) {
+      setCurrentView('clubs');
+      return;
+    }
+
+    if (
       cleanLowerPath === '/servers' ||
       cleanLowerHash === '#servers' ||
       cleanLowerHash === '#/servers'
@@ -1382,6 +1405,26 @@ export default function App() {
       setPartyScope('wifi');
       setPendingRoomCode(normalizeRoomCode(roomTargetCode));
       setCurrentView('wifi-party');
+      return;
+    }
+
+    let userProfileTarget: string | null = null;
+    if (path.toLowerCase().startsWith('/user/')) {
+      userProfileTarget = path.slice('/user/'.length).replace(/^\/+|\/+$/g, '').trim();
+    } else if (hash.toLowerCase().startsWith('#/user/')) {
+      userProfileTarget = hash.slice('#/user/'.length).replace(/^\/+|\/+$/g, '').trim();
+    } else if (hash.toLowerCase().startsWith('#user/')) {
+      userProfileTarget = hash.slice('#user/'.length).replace(/^\/+|\/+$/g, '').trim();
+    }
+
+    if (userProfileTarget) {
+      let decodedName = userProfileTarget;
+      try {
+        decodedName = decodeURIComponent(userProfileTarget);
+      } catch {}
+      setViewedUsername(decodedName.trim());
+      setViewedProfileId(null);
+      setCurrentView('user-profile');
       return;
     }
 
@@ -2119,6 +2162,13 @@ export default function App() {
         incrementMapClears(targetMap.id);
         void recordPassportMapClear(targetMap, clearTimeMs);
         incrementProfileStat('mapsCleared');
+        void flushQueuedClubCoins(avatar).then(() =>
+          recordClubActivity({
+            mapsCleared: 1,
+            dailyTimeMs: targetMap.isDailyLevel ? clearTimeMs : undefined,
+            avatar,
+          })
+        );
         appendParentalLog('map_clear', `Cleared "${targetMap.title || 'Untitled Map'}"`);
         const pwLevel = getPaperWhiteLevelNumber(targetMap.id);
         if (pwLevel !== null) {
@@ -2248,6 +2298,8 @@ export default function App() {
     currentView === 'embed' ||
     currentView === 'feedback' ||
     currentView === 'forums' ||
+    currentView === 'clubs' ||
+    currentView === 'user-profile' ||
     currentView === 'servers' ||
     currentView === 'zubio' ||
     currentView === 'passport' ||
@@ -2370,6 +2422,9 @@ export default function App() {
           onOpenForums={() => {
             navigateTo('forums', '/forums');
           }}
+          onOpenClubs={() => {
+            navigateTo('clubs', '/clubs');
+          }}
           onOpenServers={() => {
             navigateTo('servers', '/servers');
           }}
@@ -2486,6 +2541,35 @@ export default function App() {
       {currentView === 'feedback' && <FeedbackView onBack={goHomeScreen} />}
 
       {currentView === 'forums' && <ForumsView onBack={goHomeScreen} />}
+
+      {currentView === 'clubs' && (
+        <ClubsView
+          avatar={avatar}
+          onPlayMap={handlePlayMap}
+          onOpenUserProfile={(name, profileId) => {
+            const cleanName = (name || '').trim();
+            if (!cleanName) return;
+            setViewedUsername(cleanName);
+            setViewedProfileId(profileId || null);
+            navigateTo('user-profile', getUserProfilePath(cleanName));
+          }}
+          onBack={goHomeScreen}
+        />
+      )}
+
+      {currentView === 'user-profile' && (
+        <ProfileModal
+          targetProfileId={viewedProfileId || undefined}
+          targetAuthorName={viewedUsername || undefined}
+          currentAvatar={avatar}
+          onUpdateAvatar={handleUpdateAvatar}
+          onPlayMap={handlePlayMap}
+          onPlayWorld={handleOpenWorld}
+          onOpenAddonStudio={() => navigateTo('addon-studio', '/addon/studio')}
+          onOpenPlugins={() => navigateTo('plugins', '/plugins')}
+          onClose={goHomeScreen}
+        />
+      )}
 
       {currentView === 'servers' && (
         <CubioServersView
@@ -2952,6 +3036,8 @@ export default function App() {
               navigateTo('chat', '/chat');
             } else if (p === '/forums') {
               navigateTo('forums', '/forums');
+            } else if (p === '/clubs') {
+              navigateTo('clubs', '/clubs');
             } else if (p === '/servers') {
               navigateTo('servers', '/servers');
             } else if (p === '/sound-editor') {

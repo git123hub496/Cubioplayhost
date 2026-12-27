@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import {
   User,
   X,
@@ -60,6 +60,7 @@ import {
   fetchPublicProfile,
   syncMyProfileFromCloud,
   beginLocalAvatarEdit,
+  getUserProfilePath,
 } from '../services/profileService';
 import { AvatarRenderer, AvatarHatSvg, AvatarFaceSvg, AvatarTrailSvg } from './AvatarRenderer';
 import { AvatarCustomizer } from './AvatarCustomizer';
@@ -499,6 +500,38 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
       });
     }
   }, [targetProfileId, targetAuthorName, loadAllCreatorContent]);
+
+  // Keep the browser URL at /user/<username> while viewing any profile
+  const prevUrlRef = useRef<string | null>(null);
+  const startedOnUserRouteRef = useRef(false);
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const current = window.location.pathname + window.location.search + window.location.hash;
+    prevUrlRef.current = current;
+    startedOnUserRouteRef.current =
+      window.location.pathname.toLowerCase().startsWith('/user/') ||
+      window.location.hash.toLowerCase().startsWith('#/user/') ||
+      window.location.hash.toLowerCase().startsWith('#user/');
+    return () => {
+      if (!startedOnUserRouteRef.current && prevUrlRef.current) {
+        try {
+          window.history.replaceState(null, '', prevUrlRef.current);
+        } catch {}
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const displayName = (profile.name || targetAuthorName || '').trim();
+    if (!displayName || displayName === 'Anonymous') return;
+    const nextPath = getUserProfilePath(displayName);
+    if (window.location.pathname !== nextPath) {
+      try {
+        window.history.replaceState(null, '', nextPath);
+      } catch {}
+    }
+  }, [profile.name, targetAuthorName]);
 
   useEffect(() => {
     if (!isSelf) return;

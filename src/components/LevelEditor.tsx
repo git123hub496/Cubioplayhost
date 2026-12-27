@@ -41,6 +41,16 @@ import {
   ParticleEmitterDir,
 } from '../services/extraElementsRenderer';
 import { drawShieldGuardEnemy, drawSpiderEnemy } from '../services/guardAndSpiderRenderer';
+import {
+  drawLogicElement,
+  drawLogicWires,
+  isLogicSourceElement,
+  isLogicTargetElement,
+  LOGIC_WIRE_COLORS,
+  LogicGateOp,
+  LogicTimerMode,
+  LogicWireColor,
+} from '../services/logicWiring';
 import { sounds } from '../services/sound';
 import {
   BUILTIN_MUSIC_TRACKS,
@@ -427,7 +437,7 @@ const SQUARE_PALETTE_CATEGORIES: Array<{
     id: 'sq_logic',
     label: 'Logic & Spawners',
     shortLabel: 'Logic',
-    types: ['switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal'],
+    types: ['pressureplate', 'lever', 'logictimer', 'logicgate', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal'],
   },
   {
     id: 'sq_effects',
@@ -1514,10 +1524,10 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const selectedToolRef = useRef<ElementType>(selectedTool);
   selectedToolRef.current = selectedTool;
 
-  // Cursor object-picking state for Trigger blocks (touch block event / delete object output)
+  // Cursor object-picking state for Trigger blocks & Logic Wiring targets
   const [cursorPickMode, setCursorPickMode] = useState<{
     triggerId: string;
-    kind: 'event_block' | 'delete_object';
+    kind: 'event_block' | 'delete_object' | 'wire_target';
     outputIndex?: number;
   } | null>(null);
   const cursorPickModeRef = useRef(cursorPickMode);
@@ -2074,6 +2084,35 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       windStrength: type === 'windfan' ? 100 : undefined,
       switchColor: type === 'switchblock' || type === 'bridgeblock' ? 'red' : undefined,
       bridgeDefaultOpen: type === 'bridgeblock' ? true : undefined,
+      wireTargetIds:
+        type === 'pressureplate' ||
+        type === 'lever' ||
+        type === 'logictimer' ||
+        type === 'logicgate'
+          ? []
+          : undefined,
+      wireColor:
+        type === 'pressureplate'
+          ? 'amber'
+          : type === 'lever'
+          ? 'cyan'
+          : type === 'logictimer'
+          ? 'violet'
+          : type === 'logicgate'
+          ? 'emerald'
+          : undefined,
+      showWiresInPlay:
+        type === 'pressureplate' ||
+        type === 'lever' ||
+        type === 'logictimer' ||
+        type === 'logicgate'
+          ? true
+          : undefined,
+      plateLatch: type === 'pressureplate' ? false : undefined,
+      leverDefaultOn: type === 'lever' ? false : undefined,
+      timerMode: type === 'logictimer' ? 'countdown' : undefined,
+      timerDurationSec: type === 'logictimer' ? 4 : undefined,
+      gateOp: type === 'logicgate' ? 'AND' : undefined,
       triggerShape: type === 'trigger' ? 'diamond' : undefined,
       triggerEvent: type === 'trigger' ? 'on_touch_trigger' : undefined,
       triggerOnce: type === 'trigger' ? true : undefined,
@@ -2679,7 +2718,21 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           pushUndoSnapshot();
           sounds.playClick();
           let updatedTrigger: LevelElement;
-          if (activePick.kind === 'event_block') {
+          if (activePick.kind === 'wire_target') {
+            if (pickedElem.id === triggerElem.id || !isLogicTargetElement(pickedElem)) {
+              return null;
+            }
+            const curTargets = Array.isArray(triggerElem.wireTargetIds)
+              ? [...triggerElem.wireTargetIds]
+              : [];
+            const nextTargets = curTargets.includes(pickedElem.id)
+              ? curTargets.filter((id) => id !== pickedElem.id)
+              : [...curTargets, pickedElem.id];
+            updatedTrigger = {
+              ...triggerElem,
+              wireTargetIds: nextTargets,
+            };
+          } else if (activePick.kind === 'event_block') {
             updatedTrigger = {
               ...triggerElem,
               triggerTargetBlockId: pickedElem.id,
@@ -4554,6 +4607,13 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         drawBumperOrb(ctx, elem.x, elem.y, elem.width, elem.height, 0, 0);
       } else if (elem.type === 'switchblock') {
         drawSwitchBlock(ctx, elem.x, elem.y, elem.width, elem.height, elem.switchColor, false, 0);
+      } else if (
+        elem.type === 'pressureplate' ||
+        elem.type === 'lever' ||
+        elem.type === 'logictimer' ||
+        elem.type === 'logicgate'
+      ) {
+        drawLogicElement(ctx, elem, { timeSec: performance.now() * 0.001, isEditor: true });
       } else if (elem.type === 'bridgeblock') {
         drawBridgeBlock(
           ctx,
@@ -5244,6 +5304,13 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         ctx.restore();
       }
     }
+
+    // Draw all Logic Wiring links across the canvas
+    drawLogicWires(ctx, map.elements, {
+      timeSec: performance.now() * 0.001,
+      selectedElemId: selectedElement?.id || null,
+      isEditor: true,
+    });
 
     // Highlight linked targets when a Trigger element is selected
     if (selectedElement?.type === 'trigger') {
@@ -9442,6 +9509,245 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     </div>
                   )}
 
+                  {/* Logic Wiring & Puzzle Trigger Controls */}
+                  {(isLogicSourceElement(selectedElement) || isLogicTargetElement(selectedElement)) && (
+                    <div className="backdrop-blur-md bg-white/5 border border-amber-400/35 rounded-xl p-3 flex flex-col gap-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs text-amber-300 font-bold uppercase tracking-wide">
+                          Logic Wiring
+                        </span>
+                        <span className="text-[10px] font-mono text-amber-200 uppercase">
+                          {selectedElement.type}
+                        </span>
+                      </div>
+
+                      {selectedElement.type === 'pressureplate' && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ plateLatch: false });
+                            }}
+                            className={`py-1.5 px-2 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                              !selectedElement.plateLatch
+                                ? 'bg-amber-500/30 border-amber-300 text-white'
+                                : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                            }`}
+                          >
+                            Hold to Press
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ plateLatch: true });
+                            }}
+                            className={`py-1.5 px-2 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                              selectedElement.plateLatch
+                                ? 'bg-amber-500/30 border-amber-300 text-white'
+                                : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                            }`}
+                          >
+                            Stay Pressed
+                          </button>
+                        </div>
+                      )}
+
+                      {selectedElement.type === 'lever' && (
+                        <div className="grid grid-cols-2 gap-1.5">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ leverDefaultOn: false });
+                            }}
+                            className={`py-1.5 px-2 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                              !selectedElement.leverDefaultOn
+                                ? 'bg-cyan-500/30 border-cyan-300 text-white'
+                                : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                            }`}
+                          >
+                            Starts OFF
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              updateSelected({ leverDefaultOn: true });
+                            }}
+                            className={`py-1.5 px-2 rounded-lg text-[10px] font-bold border transition cursor-pointer ${
+                              selectedElement.leverDefaultOn
+                                ? 'bg-cyan-500/30 border-cyan-300 text-white'
+                                : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                            }`}
+                          >
+                            Starts ON
+                          </button>
+                        </div>
+                      )}
+
+                      {selectedElement.type === 'logictimer' && (
+                        <div className="flex flex-col gap-2">
+                          <div className="grid grid-cols-3 gap-1">
+                            {(['countdown', 'delay', 'pulse'] as LogicTimerMode[]).map((tm) => (
+                              <button
+                                key={tm}
+                                type="button"
+                                onClick={() => {
+                                  sounds.playClick();
+                                  updateSelected({ timerMode: tm });
+                                }}
+                                className={`py-1 px-1.5 rounded-lg text-[10px] font-bold border capitalize transition cursor-pointer ${
+                                  (selectedElement.timerMode || 'pulse') === tm
+                                    ? 'bg-violet-500/35 border-violet-300 text-white'
+                                    : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                                }`}
+                              >
+                                {tm}
+                              </button>
+                            ))}
+                          </div>
+                          <label className="flex flex-col gap-1 text-[10px] text-neutral-300 font-bold">
+                            <span>Duration: {selectedElement.timerDurationSec ?? 4}s</span>
+                            <input
+                              type="range"
+                              min={0.5}
+                              max={20}
+                              step={0.5}
+                              value={selectedElement.timerDurationSec ?? 4}
+                              onChange={(e) =>
+                                updateSelected({ timerDurationSec: Number(e.target.value) })
+                              }
+                              className="accent-violet-400"
+                            />
+                          </label>
+                        </div>
+                      )}
+
+                      {selectedElement.type === 'logicgate' && (
+                        <div className="grid grid-cols-4 gap-1">
+                          {(['AND', 'OR', 'NOT', 'XOR'] as LogicGateOp[]).map((op) => (
+                            <button
+                              key={op}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                updateSelected({ gateOp: op });
+                              }}
+                              className={`py-1.5 px-1 rounded-lg text-[10px] font-black border transition cursor-pointer ${
+                                (selectedElement.gateOp || 'AND') === op
+                                  ? 'bg-emerald-500/35 border-emerald-300 text-white'
+                                  : 'bg-black/30 border-white/15 text-neutral-300 hover:bg-white/10'
+                              }`}
+                            >
+                              {op}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {isLogicSourceElement(selectedElement) && (
+                        <>
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {(Object.keys(LOGIC_WIRE_COLORS) as LogicWireColor[]).map((wc) => {
+                              const active = (selectedElement.wireColor || 'amber') === wc;
+                              return (
+                                <button
+                                  key={wc}
+                                  type="button"
+                                  title={LOGIC_WIRE_COLORS[wc].label}
+                                  onClick={() => {
+                                    sounds.playClick();
+                                    updateSelected({ wireColor: wc });
+                                  }}
+                                  className={`w-6 h-6 rounded-full border-2 cursor-pointer transition ${
+                                    active ? 'border-white scale-110' : 'border-white/25 opacity-75 hover:opacity-100'
+                                  }`}
+                                  style={{ backgroundColor: LOGIC_WIRE_COLORS[wc].hex }}
+                                />
+                              );
+                            })}
+                          </div>
+
+                          <label className="flex items-center justify-between text-[11px] font-bold text-neutral-200 cursor-pointer">
+                            <span>Show wires during play</span>
+                            <input
+                              type="checkbox"
+                              checked={selectedElement.showWiresInPlay !== false}
+                              onChange={(e) =>
+                                updateSelected({ showWiresInPlay: e.target.checked })
+                              }
+                              className="accent-amber-400"
+                            />
+                          </label>
+
+                          <button
+                            type="button"
+                            onClick={() => {
+                              sounds.playClick();
+                              setCursorPickMode(
+                                cursorPickMode?.kind === 'wire_target' &&
+                                  cursorPickMode.triggerId === selectedElement.id
+                                  ? null
+                                  : { triggerId: selectedElement.id, kind: 'wire_target' }
+                              );
+                            }}
+                            className={`w-full py-2 px-3 rounded-xl text-[11px] font-black border transition cursor-pointer ${
+                              cursorPickMode?.kind === 'wire_target' &&
+                              cursorPickMode.triggerId === selectedElement.id
+                                ? 'bg-amber-500 text-slate-950 border-amber-200'
+                                : 'bg-amber-500/20 hover:bg-amber-500/35 text-amber-200 border-amber-300/40'
+                            }`}
+                          >
+                            {cursorPickMode?.kind === 'wire_target' &&
+                            cursorPickMode.triggerId === selectedElement.id
+                              ? 'Click a Door, Moving Platform, Bridge, Trapdoor, Laser, or Gate...'
+                              : 'Link Wire to Target Block'}
+                          </button>
+
+                          {(selectedElement.wireTargetIds || []).length > 0 && (
+                            <div className="flex flex-wrap gap-1.5">
+                              {(selectedElement.wireTargetIds || []).map((tid) => {
+                                const tEl = map.elements.find((e) => e.id === tid);
+                                return (
+                                  <button
+                                    key={tid}
+                                    type="button"
+                                    title="Click to remove link"
+                                    onClick={() => {
+                                      sounds.playClick();
+                                      updateSelected({
+                                        wireTargetIds: (selectedElement.wireTargetIds || []).filter(
+                                          (id) => id !== tid
+                                        ),
+                                      });
+                                    }}
+                                    className="px-2 py-1 rounded-lg bg-black/40 hover:bg-rose-500/30 border border-white/20 text-[10px] font-bold text-neutral-100 cursor-pointer"
+                                  >
+                                    {tEl ? tEl.type : 'missing'} x
+                                  </button>
+                                );
+                              })}
+                            </div>
+                          )}
+                        </>
+                      )}
+
+                      {isLogicTargetElement(selectedElement) && !isLogicSourceElement(selectedElement) && (
+                        <label className="flex items-center justify-between text-[11px] font-bold text-neutral-200 cursor-pointer">
+                          <span>Invert incoming wire signal</span>
+                          <input
+                            type="checkbox"
+                            checked={Boolean(selectedElement.invertSignal)}
+                            onChange={(e) => updateSelected({ invertSignal: e.target.checked })}
+                            className="accent-amber-400"
+                          />
+                        </label>
+                      )}
+                    </div>
+                  )}
+
                   {/* Switch & Bridge Block Controls */}
                   {(selectedElement.type === 'switchblock' || selectedElement.type === 'bridgeblock') && (
                     <div className="backdrop-blur-md bg-white/5 border border-rose-400/30 rounded-xl p-3 flex flex-col gap-2.5">
@@ -12163,6 +12469,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
               <span>
                 {cursorPickMode.kind === 'event_block'
                   ? 'Click any block on the canvas to trigger when touched'
+                  : cursorPickMode.kind === 'wire_target'
+                  ? 'Click a Door, Moving Platform, Bridge, Trapdoor, Laser, Timer, or Gate to toggle its wire link'
                   : 'Click any object on the canvas to delete from view when triggered'}
               </span>
               <button

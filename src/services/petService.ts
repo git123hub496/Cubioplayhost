@@ -8,6 +8,7 @@ import {
   where,
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
+import { queueClubCoins } from './clubsService';
 import {
   OwnedPetInstance,
   PetDefinition,
@@ -673,6 +674,7 @@ export function addCoinsToWallet(amount: number): PlayerPetWallet {
   };
   saveWalletLocally(profile.id, next, true);
   scheduleWalletCloudSync(profile.id, next);
+  queueClubCoins(delta);
   return next;
 }
 
@@ -692,6 +694,7 @@ export function addCoinsImmediate(amount: number): {
     updatedAt: nowIso,
   };
   saveWalletLocally(profile.id, next, true);
+  queueClubCoins(delta);
   const cloudSyncPromise = persistWalletToCloud(profile.id, next);
   return { wallet: next, cloudSyncPromise };
 }

@@ -60,6 +60,15 @@ import { drawPetOnCanvas } from '../services/petRenderer';
 import { getMyCreatorId } from '../services/mapStorage';
 import { isBtUser } from '../services/cubioService';
 import {
+  createLogicWiringRuntime,
+  drawLogicElement,
+  drawLogicWires,
+  evaluateLogicTargetSignal,
+  stepLogicWiring,
+  toggleLeverInRuntime,
+  type LogicRect,
+} from '../services/logicWiring';
+import {
   CollabCursor,
   CollabOp,
   CollabTransportStatus,
@@ -2333,12 +2342,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     phaseTotal: number;
   } | null>(null);
   const [nearbyInteraction, setNearbyInteraction] = useState<{
-    kind: 'door' | 'npc';
+    kind: 'door' | 'npc' | 'lever';
     elemId: string;
     label: string;
   } | null>(null);
   const nearbyInteractionRef = useRef<{
-    kind: 'door' | 'npc';
+    kind: 'door' | 'npc' | 'lever';
     elemId: string;
     label: string;
   } | null>(null);
@@ -4308,10 +4317,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
     };
 
+    let logicWiringRt = createLogicWiringRuntime(elements);
+
     const isBridgeBlockSolid = (elem: LevelElement): boolean => {
+      const startsOpen = elem.bridgeDefaultOpen !== false;
+      if (logicWiringRt.wiredTargetIds.has(elem.id)) {
+        const sig = evaluateLogicTargetSignal(logicWiringRt, elem);
+        return startsOpen ? sig : !sig;
+      }
       const c = resolveBeatColor(elem.switchColor);
       const switchedOn = toggledSwitchColors.has(c);
-      const startsOpen = elem.bridgeDefaultOpen !== false;
       return startsOpen ? switchedOn : !switchedOn;
     };
 
@@ -4453,6 +4468,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     const resetV5ElementsState = () => {
       openedDoorIds.clear();
+      logicWiringRt = createLogicWiringRuntime(elements);
       npcRuntimeState.clear();
       vehicleRuntimeState.clear();
       standingVehicleId = null;
@@ -4557,6 +4573,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (!nearby) return;
       const elem = elements.find((el) => el.id === nearby.elemId && !hiddenElementIds.has(el.id));
       if (!elem) return;
+
+      if (elem.type === 'lever') {
+        const nowOn = toggleLeverInRuntime(logicWiringRt, elem.id);
+        sounds.playSwitchToggle();
+        const nextLabel = nowOn ? 'Flip Lever OFF' : 'Flip Lever ON';
+        setNearbyInteraction({ kind: 'lever', elemId: elem.id, label: nextLabel });
+        return;
+      }
 
       if (elem.type === 'door') {
         const mode = elem.doorMode || 'toggle';
@@ -7039,6 +7063,78 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         respawnGraceTimer = Math.max(0, respawnGraceTimer - dt);
       }
 
+      // Step Logic Wiring & Puzzle Triggers BEFORE moving platforms/doors/trapdoors
+      if (logicWiringRt.sourceIds.size > 0) {
+        const pressureBoxes: LogicRect[] = [];
+        if (!player.dead) {
+          pressureBoxes.push({
+            x: player.x,
+            y: player.y,
+            width: player.width,
+            height: player.height,
+          });
+        }
+        for (const cr of runtimeCrates) {
+          if (!cr.broken && !hiddenElementIds.has(cr.id)) {
+            pressureBoxes.push({
+              x: cr.x,
+              y: cr.y,
+              width: cr.width,
+              height: cr.height,
+            });
+          }
+        }
+        const logicDelta = stepLogicWiring(
+          logicWiringRt,
+          elements,
+          hiddenElementIds,
+          pressureBoxes,
+          dt
+        );
+        if (logicDelta.newlyActivatedIds.length > 0 || logicDelta.newlyDeactivatedIds.length > 0) {
+          // Only click on physical plates/gates/timers (lever plays its own sound)
+          const hasNonLever = [...logicDelta.newlyActivatedIds, ...logicDelta.newlyDeactivatedIds].some((id) => {
+            const src = elements.find((e) => e.id === id);
+            return src && src.type !== 'lever' && src.type !== 'logictimer';
+          });
+          if (hasNonLever) {
+            sounds.playSwitchToggle();
+          }
+        }
+        // Apply logic signal directly to wired doors & trapdoors
+        for (const el of elements) {
+          if (!logicWiringRt.wiredTargetIds.has(el.id)) continue;
+          const sig = evaluateLogicTargetSignal(logicWiringRt, el);
+          if (el.type === 'door' && (el.doorMode || 'toggle') === 'toggle') {
+            if (sig && !openedDoorIds.has(el.id)) {
+              openedDoorIds.add(el.id);
+              sounds.playDoorToggle(true);
+            } else if (!sig && openedDoorIds.has(el.id)) {
+              const insideDoor =
+                player.x + 2 < el.x + el.width &&
+                player.x + player.width - 2 > el.x &&
+                player.y + 2 < el.y + el.height &&
+                player.y + player.height - 2 > el.y;
+              if (!insideDoor) {
+                openedDoorIds.delete(el.id);
+                sounds.playDoorToggle(false);
+              }
+            }
+          } else if (el.type === 'trapdoor') {
+            const td = trapdoorById.get(el.id);
+            if (td) {
+              if (sig) {
+                td.state = 'open';
+                td.openAngle = 1;
+              } else if (td.state === 'open') {
+                td.state = 'closed';
+                td.openAngle = 0;
+              }
+            }
+          }
+        }
+      }
+
       // Update Moving, Falling, and Crumble Platforms BEFORE player physics
       const dtMsPlat = dt * 1000;
       for (const dp of dynamicPlatforms) {
@@ -7051,9 +7147,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           dp.elem.type === 'movingplatform' ||
           (dp.elem.type === 'platform' && Boolean(dp.elem.moving));
         if (isMovingPlat) {
+          const isWiredPlat = logicWiringRt.wiredTargetIds.has(dp.elem.id);
+          const platActive = !isWiredPlat || evaluateLogicTargetSignal(logicWiringRt, dp.elem);
+          if (platActive) {
+            const range = Math.max(16, dp.elem.moveRange ?? 120);
+            const speed = Math.max(0.25, dp.elem.moveSpeed ?? 2);
+            dp.phase += dt * speed * 1.15;
+          }
           const range = Math.max(16, dp.elem.moveRange ?? 120);
-          const speed = Math.max(0.25, dp.elem.moveSpeed ?? 2);
-          dp.phase += dt * speed * 1.15;
           const offset = Math.sin(dp.phase) * range;
           if ((dp.elem.moveAxis || 'horizontal') === 'vertical') {
             dp.elem.x = dp.initialX;
@@ -10034,8 +10135,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // Pulsing Laser Beam Hazard
-        if (elem.type === 'laserbeam' && !player.dead && !hiddenElementIds.has(elem.id) && isLaserBeamActive(performance.now() * 0.001)) {
+        // Pulsing Laser Beam Hazard (disabled when powered OFF via logic wire)
+        const wiredLaserOff =
+          elem.type === 'laserbeam' &&
+          logicWiringRt.wiredTargetIds.has(elem.id) &&
+          evaluateLogicTargetSignal(logicWiringRt, elem);
+        if (
+          elem.type === 'laserbeam' &&
+          !wiredLaserOff &&
+          !player.dead &&
+          !hiddenElementIds.has(elem.id) &&
+          isLaserBeamActive(performance.now() * 0.001)
+        ) {
           const beamX = elem.x + elem.width * 0.28;
           const beamW = Math.max(6, elem.width * 0.44);
           if (
@@ -10475,13 +10586,29 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       // Update Cubio NPCs, AI Vehicles, Trains, and Nearest [E] Interaction
       const pCxV5 = player.x + player.width / 2;
       const pCyV5 = player.y + player.height / 2;
-      let nextNearest: { kind: 'door' | 'npc'; elemId: string; label: string } | null = null;
+      let nextNearest: { kind: 'door' | 'npc' | 'lever'; elemId: string; label: string } | null = null;
       let bestNearestDist = 72;
 
       for (const elem of elements) {
         if (hiddenElementIds.has(elem.id)) continue;
 
-        if (elem.type === 'door') {
+        if (elem.type === 'lever') {
+          const lCx = elem.x + elem.width / 2;
+          const lCy = elem.y + elem.height / 2;
+          const dist = Math.hypot(pCxV5 - lCx, pCyV5 - lCy);
+          if (!player.dead && dist < bestNearestDist) {
+            bestNearestDist = dist;
+            const leverOn = Boolean(logicWiringRt.nodes.get(elem.id)?.active);
+            nextNearest = {
+              kind: 'lever',
+              elemId: elem.id,
+              label: leverOn ? 'Flip Lever OFF' : 'Flip Lever ON',
+            };
+          }
+        } else if (elem.type === 'door') {
+          if (logicWiringRt.wiredTargetIds.has(elem.id) && (elem.doorMode || 'toggle') === 'toggle') {
+            continue;
+          }
           const dCx = elem.x + elem.width / 2;
           const dCy = elem.y + elem.height / 2;
           const dist = Math.hypot(pCxV5 - dCx, pCyV5 - dCy);
@@ -11522,7 +11649,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 if (Math.hypot(sim.x + pW / 2 - sawCx, sim.y + pH / 2 - sawCy) < sawRadius + Math.max(6, 10 * sim.scale)) {
                   killSim();
                 }
-              } else if (elem.type === 'laserbeam' && isLaserBeamActive(performance.now() * 0.001)) {
+              } else if (
+                elem.type === 'laserbeam' &&
+                !(logicWiringRt.wiredTargetIds.has(elem.id) && evaluateLogicTargetSignal(logicWiringRt, elem)) &&
+                isLaserBeamActive(performance.now() * 0.001)
+              ) {
                 const beamX = elem.x + elem.width * 0.28;
                 const beamW = Math.max(6, elem.width * 0.44);
                 if (
@@ -14211,6 +14342,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       // 2. Render Map Elements
+      if (logicWiringRt.sourceIds.size > 0) {
+        drawLogicWires(ctx, elements, {
+          timeSec: animSec,
+          runtime: logicWiringRt,
+          isEditor: false,
+        });
+      }
       let visibleElementsCount = 0;
       for (const elem of elements) {
         if (enemyTypesSet.has(elem.type) || hiddenElementIds.has(elem.id)) continue;
@@ -15447,7 +15585,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           drawDashRing(ctx, elem.x, elem.y, elem.width, elem.height, elem.boostDir || 'right', animSec, dashRingCooldown > 0);
         }
         if (elem.type === 'laserbeam') {
-          drawLaserBeamBlock(ctx, elem.x, elem.y, elem.width, elem.height, animSec, false);
+          const wiredOff =
+            logicWiringRt.wiredTargetIds.has(elem.id) &&
+            evaluateLogicTargetSignal(logicWiringRt, elem);
+          drawLaserBeamBlock(ctx, elem.x, elem.y, elem.width, elem.height, animSec, wiredOff);
         }
         if (elem.type === 'shieldorb' && !collectedShieldOrbs.has(elem.id)) {
           drawShieldOrb(ctx, elem.x, elem.y, elem.width, elem.height, animSec);
@@ -15546,6 +15687,20 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             toggledSwitchColors.has(resolveBeatColor(elem.switchColor)),
             animSec
           );
+        }
+
+        // Logic Wiring & Puzzle Triggers
+        if (
+          elem.type === 'pressureplate' ||
+          elem.type === 'lever' ||
+          elem.type === 'logictimer' ||
+          elem.type === 'logicgate'
+        ) {
+          drawLogicElement(ctx, elem, {
+            timeSec: animSec,
+            node: logicWiringRt.nodes.get(elem.id) || null,
+            isEditor: false,
+          });
         }
 
         // Bridge Block

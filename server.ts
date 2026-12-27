@@ -79,6 +79,7 @@ import {
   type DailyMapGeneratorDeps,
 } from './server/dailyMapGenerator.ts';
 import { registerCtatRoutes } from './server/ctatBackend.ts';
+import { registerCtctRoutes } from './server/ctctBackend.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4560,6 +4561,9 @@ async function startServer() {
   // CTAT (Cubio to Android Translation) backend runner & artifact downloads
   registerCtatRoutes(app, __dirname);
 
+  // CTCT (Cubio to Computer Translation) backend runner & desktop downloads
+  registerCtctRoutes(app, __dirname);
+
   // Anti-embedding: only /embed/{map code} may be shown inside someone else's site.
   // (Enforced in production only, because dev previews such as AI Studio live inside an iframe.)
   if (process.env.NODE_ENV === 'production') {
@@ -4579,7 +4583,34 @@ async function startServer() {
   const isProd = process.env.NODE_ENV === 'production';
   const distDir = path.resolve(__dirname, 'dist');
 
+  const setPackageHeaders = (res: express.Response, filePath: string) => {
+    const low = filePath.toLowerCase();
+    if (low.endsWith('.apk')) {
+      res.setHeader('Content-Type', 'application/vnd.android.package-archive');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-store');
+    } else if (low.endsWith('.aab')) {
+      res.setHeader('Content-Type', 'application/octet-stream');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'no-store');
+    } else if (low.endsWith('.zip')) {
+      res.setHeader('Content-Type', 'application/zip');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    } else if (low.endsWith('.tar.gz')) {
+      res.setHeader('Content-Type', 'application/gzip');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+    }
+  };
+
   if (!isProd || !fs.existsSync(distDir)) {
+    const publicDownloadsDir = path.resolve(__dirname, 'public', 'downloads');
+    app.use('/downloads', express.static(publicDownloadsDir, { setHeaders: setPackageHeaders }));
+    app.get('/api/*', (_req, res) => {
+      res.status(404).json({ ok: false, error: 'API route not found.' });
+    });
+    app.get(/\.(apk|aab|zip|tar\.gz)$/i, (_req, res) => {
+      res.status(404).type('text/plain').send('Downloadable package not found.');
+    });
     const { createServer: createViteServer } = await import('vite');
     const vite = await createViteServer({
       server: { middlewareMode: true },
@@ -4591,7 +4622,13 @@ async function startServer() {
       res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
       res.sendFile(path.join(distDir, 'version.json'));
     });
-    app.use(express.static(distDir));
+    app.use(express.static(distDir, { setHeaders: setPackageHeaders }));
+    app.get('/api/*', (_req, res) => {
+      res.status(404).json({ ok: false, error: 'API route not found.' });
+    });
+    app.get(/\.(apk|aab|zip|tar\.gz)$/i, (_req, res) => {
+      res.status(404).type('text/plain').send('Downloadable package not found.');
+    });
     app.get('*', (_req, res) => {
       res.sendFile(path.join(distDir, 'index.html'));
     });

@@ -37,17 +37,17 @@ export const FullScreenGlassShell: React.FC<FullScreenGlassShellProps> = ({
 
   return (
     <div
-      className={`fixed inset-0 ${zIndexClass} w-screen h-screen overflow-y-auto flex flex-col ${getThemeBackgroundClass(
+      className={`fixed inset-0 ${zIndexClass} w-screen h-[100dvh] overflow-hidden flex flex-col ${getThemeBackgroundClass(
         theme.active
       )} text-slate-900 dark:text-slate-100 select-none`}
     >
       <GlobalSeasonalBackdrop withParticles={true} fixed={true} />
 
-      {/* Full-Width Frosted Sticky Top Navigation Bar */}
+      {/* Full-Width Frosted Locked Top Navigation Bar */}
       <header
-        className={`sticky top-0 z-30 w-full ${getThemeHeaderClass(
+        className={`relative z-30 w-full shrink-0 ${getThemeHeaderClass(
           theme.active
-        )} shadow-sm px-4 sm:px-6 py-3.5 shrink-0`}
+        )} shadow-sm px-4 sm:px-6 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))]`}
       >
         <div className="max-w-6xl mx-auto flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -95,7 +95,7 @@ export const FullScreenGlassShell: React.FC<FullScreenGlassShellProps> = ({
       </header>
 
       {/* Main Full-Screen Content Area */}
-      <main className={`relative z-10 w-full ${maxWidthClass} mx-auto px-4 sm:px-6 py-6 flex-1`}>
+      <main className={`relative z-10 w-full ${maxWidthClass} mx-auto px-4 sm:px-6 py-6 flex-1 min-h-0 overflow-y-auto overscroll-y-contain`}>
         {children}
       </main>
     </div>

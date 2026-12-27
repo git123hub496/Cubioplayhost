@@ -9,3 +9,5 @@ coverage/
 .env
 ctat-workspace/
 ctat-build-report.json
+ctct-workspace/
+ctct-build-report.json

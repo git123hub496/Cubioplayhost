@@ -800,6 +800,25 @@ class SoundController {
     osc.stop(now + 0.14);
   }
 
+  public playSwitchToggle(on: boolean = true) {
+    if (this.isMuted) return;
+    this.initCtx();
+    if (!this.ctx) return;
+
+    const now = this.ctx.currentTime;
+    const osc = this.ctx.createOscillator();
+    const gain = this.ctx.createGain();
+    osc.type = 'square';
+    osc.frequency.setValueAtTime(on ? 320 : 520, now);
+    osc.frequency.exponentialRampToValueAtTime(on ? 680 : 240, now + 0.065);
+    gain.gain.setValueAtTime(0.11, now);
+    gain.gain.exponentialRampToValueAtTime(0.001, now + 0.08);
+    osc.connect(gain);
+    gain.connect(this.ctx.destination);
+    osc.start(now);
+    osc.stop(now + 0.09);
+  }
+
   public playTrainHorn() {
     if (this.isMuted) return;
     this.initCtx();

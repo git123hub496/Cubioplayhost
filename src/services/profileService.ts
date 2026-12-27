@@ -446,6 +446,12 @@ function hydrateProfileDoc(fallbackId: string, data: Record<string, any>): Playe
   };
 }
 
+export function getUserProfilePath(username: string): string {
+  const clean = (username || '').trim();
+  if (!clean) return '/';
+  return `/user/${encodeURIComponent(clean)}`;
+}
+
 export async function fetchPublicProfile(
   profileId: string,
   fallbackName?: string

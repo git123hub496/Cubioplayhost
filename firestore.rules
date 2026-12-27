@@ -193,6 +193,76 @@ service cloud.firestore {
         && isOptNonNegNumber(data, 'createdAt');
     }
 
+    function isValidClub(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 18
+        && isNonEmptyString(data, 'id', 64)
+        && isNonEmptyString(data, 'name', 40)
+        && isOptString(data, 'nameLower', 40)
+        && isNonEmptyString(data, 'tag', 5)
+        && isOptString(data, 'description', 180)
+        && isOptString(data, 'color', 24)
+        && isOptBool(data, 'isPublic')
+        && isNonEmptyString(data, 'inviteCode', 12)
+        && isNonEmptyString(data, 'ownerId', 128)
+        && isNonEmptyString(data, 'ownerName', 32)
+        && isOptNonNegNumber(data, 'memberCount')
+        && isOptString(data, 'createdAt', 40)
+        && isOptString(data, 'updatedAt', 40);
+    }
+
+    function isValidClubMember(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 12
+        && isNonEmptyString(data, 'id', 128)
+        && isNonEmptyString(data, 'clubId', 64)
+        && isNonEmptyString(data, 'playerId', 128)
+        && isNonEmptyString(data, 'name', 32)
+        && isOptString(data, 'avatarJson', 30000)
+        && ('role' in data && (data.role == 'owner' || data.role == 'member'))
+        && isOptString(data, 'joinedAt', 40);
+    }
+
+    function isValidClubLevel(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 16
+        && isNonEmptyString(data, 'id', 96)
+        && isNonEmptyString(data, 'clubId', 64)
+        && isNonEmptyString(data, 'mapId', 96)
+        && isNonEmptyString(data, 'title', 80)
+        && isOptString(data, 'description', 240)
+        && isOptString(data, 'theme', 60)
+        && isOptString(data, 'difficulty', 24)
+        && isNonEmptyString(data, 'authorId', 128)
+        && isNonEmptyString(data, 'authorName', 32)
+        && isOptString(data, 'elementsJson', 450000)
+        && isOptString(data, 'mapSnapshotJson', 450000)
+        && isOptString(data, 'sharedAt', 40);
+    }
+
+    function isValidClubWeeklyScore(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 14
+        && isNonEmptyString(data, 'id', 160)
+        && isNonEmptyString(data, 'clubId', 64)
+        && isNonEmptyString(data, 'weekKey', 16)
+        && isNonEmptyString(data, 'playerId', 128)
+        && isNonEmptyString(data, 'playerName', 32)
+        && isOptString(data, 'avatarJson', 30000)
+        && isOptNonNegNumber(data, 'coinsEarned')
+        && isOptNonNegNumber(data, 'mapsCleared')
+        && isOptNonNegNumber(data, 'bestDailyTimeMs')
+        && isOptString(data, 'updatedAt', 40);
+    }
+
+    function isValidClubMessage(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 12
+        && isNonEmptyString(data, 'id', 96)
+        && isNonEmptyString(data, 'clubId', 64)
+        && isNonEmptyString(data, 'senderId', 128)
+        && isNonEmptyString(data, 'senderName', 32)
+        && isOptString(data, 'senderAvatarJson', 30000)
+        && isNonEmptyString(data, 'text', 600)
+        && isOptString(data, 'createdAt', 40)
+        && isOptNonNegNumber(data, 'createdAtMs');
+    }
+
     // -------------------------------------------------------------------------
     // Accounts & Profiles (username/password login stays working; mass deletes blocked)
     // -------------------------------------------------------------------------
@@ -476,6 +546,45 @@ service cloud.firestore {
       allow get: if isValidId(sessionId);
       allow create, update: if isValidId(sessionId) && isBoundedDoc(20);
       allow delete: if false;
+    }
+
+    // -------------------------------------------------------------------------
+    // Player Clubs (shared private levels + weekly scoreboards; club doc delete blocked)
+    // -------------------------------------------------------------------------
+    match /clubs/{clubId} {
+      allow list: if true;
+      allow get: if isValidId(clubId);
+      allow create, update: if isValidId(clubId) && isValidClub(incoming());
+      allow delete: if false;
+
+      match /members/{memberId} {
+        allow list: if true;
+        allow get: if isValidId(memberId);
+        allow create, update: if isValidId(memberId) && isValidClubMember(incoming());
+        allow delete: if isValidId(memberId) && resource != null;
+      }
+
+      match /levels/{levelId} {
+        allow list: if true;
+        allow get: if isValidId(levelId);
+        allow create, update: if isValidId(levelId) && isValidClubLevel(incoming());
+        allow delete: if isValidId(levelId) && resource != null;
+      }
+
+      match /scores/{scoreId} {
+        allow list: if true;
+        allow get: if isValidId(scoreId);
+        allow create, update: if isValidId(scoreId) && isValidClubWeeklyScore(incoming());
+        allow delete: if false;
+      }
+
+      match /messages/{messageId} {
+        allow list: if true;
+        allow get: if isValidId(messageId);
+        allow create: if isValidId(messageId) && isValidClubMessage(incoming());
+        allow update: if false;
+        allow delete: if isValidId(messageId) && resource != null;
+      }
     }
 
     match /test/{docId} {

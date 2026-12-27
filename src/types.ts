@@ -91,6 +91,10 @@ export type ElementType =
   | 'exp_surprise_box'
   | 'exp_turbo_ice'
   | 'exp_zero_g_zone'
+  | 'pressureplate'
+  | 'lever'
+  | 'logictimer'
+  | 'logicgate'
   | string;
 
 export type TriggerEventType =
@@ -234,6 +238,16 @@ export interface LevelElement {
   morphEnemyType?: 'chaser' | 'hopper' | 'flyer';
   morphDurationSec?: number;
   powerupDurationSec?: number;
+  // Logic Wiring & Puzzle Triggers
+  wireTargetIds?: string[];
+  wireColor?: 'amber' | 'cyan' | 'emerald' | 'rose' | 'violet';
+  showWiresInPlay?: boolean;
+  plateLatch?: boolean;
+  leverDefaultOn?: boolean;
+  timerMode?: 'pulse' | 'delay' | 'countdown';
+  timerDurationSec?: number;
+  gateOp?: 'AND' | 'OR' | 'NOT' | 'XOR';
+  invertSignal?: boolean;
 }
 
 export type BuiltinThemeType =
@@ -539,6 +553,8 @@ export type AppView =
   | 'views'
   | 'extensions'
   | 'wiki'
+  | 'clubs'
+  | 'user-profile'
   | 'not-found';
 
 export type LeaderboardCategory =

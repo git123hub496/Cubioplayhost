@@ -1138,6 +1138,96 @@
         "updatedAt": { "type": "string", "maxLength": 40 }
       },
       "required": ["childProfileId", "enabled", "dailyLimitMinutes", "screenTimeDateKey", "screenTimeSeconds"]
+    },
+    "Club": {
+      "title": "Club",
+      "description": "A small player club with shared private levels and a weekly scoreboard",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 64 },
+        "name": { "type": "string", "minLength": 1, "maxLength": 40 },
+        "nameLower": { "type": "string", "maxLength": 40 },
+        "tag": { "type": "string", "minLength": 2, "maxLength": 5 },
+        "description": { "type": "string", "maxLength": 180 },
+        "color": { "type": "string", "maxLength": 24 },
+        "isPublic": { "type": "boolean" },
+        "inviteCode": { "type": "string", "maxLength": 12 },
+        "ownerId": { "type": "string", "maxLength": 128 },
+        "ownerName": { "type": "string", "maxLength": 32 },
+        "memberCount": { "type": "number" },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "name", "tag", "isPublic", "inviteCode", "ownerId", "ownerName", "memberCount", "createdAt", "updatedAt"]
+    },
+    "ClubMember": {
+      "title": "ClubMember",
+      "description": "Membership record for a player inside a club",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "clubId": { "type": "string", "maxLength": 64 },
+        "playerId": { "type": "string", "maxLength": 128 },
+        "name": { "type": "string", "maxLength": 32 },
+        "avatarJson": { "type": "string", "maxLength": 8000 },
+        "role": { "type": "string", "enum": ["owner", "member"] },
+        "joinedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "clubId", "playerId", "name", "role", "joinedAt"]
+    },
+    "ClubLevel": {
+      "title": "ClubLevel",
+      "description": "A private level shared exclusively inside a player club",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 96 },
+        "clubId": { "type": "string", "maxLength": 64 },
+        "mapId": { "type": "string", "maxLength": 96 },
+        "title": { "type": "string", "maxLength": 80 },
+        "description": { "type": "string", "maxLength": 240 },
+        "theme": { "type": "string", "maxLength": 60 },
+        "difficulty": { "type": "string", "maxLength": 24 },
+        "authorId": { "type": "string", "maxLength": 128 },
+        "authorName": { "type": "string", "maxLength": 32 },
+        "elementsJson": { "type": "string", "maxLength": 200000 },
+        "mapSnapshotJson": { "type": "string", "maxLength": 250000 },
+        "sharedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "clubId", "mapId", "title", "authorId", "authorName", "elementsJson", "sharedAt"]
+    },
+    "ClubWeeklyScore": {
+      "title": "ClubWeeklyScore",
+      "description": "Weekly friendly club scoreboard stats per member",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 160 },
+        "clubId": { "type": "string", "maxLength": 64 },
+        "weekKey": { "type": "string", "maxLength": 16 },
+        "playerId": { "type": "string", "maxLength": 128 },
+        "playerName": { "type": "string", "maxLength": 32 },
+        "avatarJson": { "type": "string", "maxLength": 8000 },
+        "coinsEarned": { "type": "number" },
+        "mapsCleared": { "type": "number" },
+        "bestDailyTimeMs": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["id", "clubId", "weekKey", "playerId", "playerName", "coinsEarned", "mapsCleared", "updatedAt"]
+    },
+    "ClubMessage": {
+      "title": "ClubMessage",
+      "description": "Real-time chat message posted inside a player club",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 96 },
+        "clubId": { "type": "string", "maxLength": 64 },
+        "senderId": { "type": "string", "maxLength": 128 },
+        "senderName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "senderAvatarJson": { "type": "string", "maxLength": 8000 },
+        "text": { "type": "string", "minLength": 1, "maxLength": 600 },
+        "createdAt": { "type": "string", "maxLength": 40 },
+        "createdAtMs": { "type": "number" }
+      },
+      "required": ["id", "clubId", "senderId", "senderName", "text", "createdAt", "createdAtMs"]
     }
   },
   "firestore": {
@@ -1348,6 +1438,36 @@
     "/mashup_matches/{matchId}": {
       "schema": "object",
       "description": "Mini Mashup live match state records"
+    },
+    "/clubs/{clubId}": {
+      "schema": {
+        "$ref": "#/entities/Club"
+      },
+      "description": "Player clubs with shared private levels and weekly scoreboards"
+    },
+    "/clubs/{clubId}/members/{memberId}": {
+      "schema": {
+        "$ref": "#/entities/ClubMember"
+      },
+      "description": "Members belonging to a player club"
+    },
+    "/clubs/{clubId}/levels/{levelId}": {
+      "schema": {
+        "$ref": "#/entities/ClubLevel"
+      },
+      "description": "Private levels shared exclusively within a player club"
+    },
+    "/clubs/{clubId}/scores/{scoreId}": {
+      "schema": {
+        "$ref": "#/entities/ClubWeeklyScore"
+      },
+      "description": "Weekly scoreboard entries for club members"
+    },
+    "/clubs/{clubId}/messages/{messageId}": {
+      "schema": {
+        "$ref": "#/entities/ClubMessage"
+      },
+      "description": "Real-time chat messages inside a player club"
     }
   }
 }

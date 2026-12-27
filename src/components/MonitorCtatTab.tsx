@@ -16,6 +16,7 @@ import {
   Server,
   Shield,
   Smartphone,
+  Square,
   Terminal,
   Trash2,
   Upload,
@@ -72,6 +73,8 @@ interface CtatProgressInfo {
   finishedAt: number | null;
   lastActivityAt: number | null;
   elapsedMs: number;
+  secondsSinceLog?: number;
+  processAlive?: boolean;
 }
 
 interface CtatStatusResponse {
@@ -239,6 +242,10 @@ export const MonitorCtatTab: React.FC = () => {
   const [backendMsg, setBackendMsg] = useState<{ ok: boolean; text: string } | null>(null);
   const [building, setBuilding] = useState(false);
   const [nowTick, setNowTick] = useState(() => Date.now());
+  const [skipWebBuild, setSkipWebBuild] = useState(false);
+  const [pollErrors, setPollErrors] = useState(0);
+  const wasActiveRef = useRef(false);
+  const pollErrorsRef = useRef(0);
 
   // Optional local runner commands drawer
   const [showLocalRunner, setShowLocalRunner] = useState(false);
@@ -273,13 +280,34 @@ export const MonitorCtatTab: React.FC = () => {
   const pollBackend = useCallback(
     async (silent = false) => {
       if (!silent) setBackendChecking(true);
+      const controller = new AbortController();
+      const timeoutId = window.setTimeout(() => controller.abort(), 8000);
       try {
-        const res = await fetch('/api/ctat/status', { cache: 'no-store' });
+        const res = await fetch('/api/ctat/status', {
+          cache: 'no-store',
+          signal: controller.signal,
+        });
         if (!res.ok) throw new Error(`Backend status returned ${res.status}`);
         const data = (await res.json()) as CtatStatusResponse;
+        pollErrorsRef.current = 0;
+        setPollErrors(0);
         setBackendAvailable(true);
         setStatus(data);
-        setBuilding(Boolean(data.running));
+        setNowTick(Date.now());
+        const nowRunning = Boolean(data.running) || data.lastStatus === 'building';
+        if (wasActiveRef.current && !nowRunning && data.lastStatus === 'idle') {
+          setBackendMsg({
+            ok: false,
+            text: 'The backend server restarted before the build finished (often due to low memory during Gradle). Retry with Fast rebuild enabled, or build locally.',
+          });
+        }
+        wasActiveRef.current = nowRunning;
+        setBuilding(nowRunning);
+
+        if (data.lastReport?.versionCode && Number(data.lastReport.versionCode) > 0) {
+          const reportedCode = Number(data.lastReport.versionCode);
+          setConfig((prev) => (reportedCode > prev.versionCode ? { ...prev, versionCode: reportedCode } : prev));
+        }
 
         if (data.lastReport?.artifacts?.length) {
           appendHistory(
@@ -297,15 +325,43 @@ export const MonitorCtatTab: React.FC = () => {
           );
         }
       } catch {
-        setBackendAvailable(false);
-        setBuilding(false);
-        if (!silent) {
-          setBackendMsg({
-            ok: false,
-            text: 'CTAT backend API is not reachable from this host (static site). Download the existing APK or run server.ts locally.',
-          });
+        pollErrorsRef.current += 1;
+        setPollErrors(pollErrorsRef.current);
+        setNowTick(Date.now());
+        // Only treat backend as offline after 4 consecutive failed polls while building
+        // so brief CPU spikes during Gradle DEXing do not freeze the progress clock.
+        if (!wasActiveRef.current || pollErrorsRef.current >= 4) {
+          setBackendAvailable(false);
+          if (pollErrorsRef.current >= 4 && wasActiveRef.current) {
+            wasActiveRef.current = false;
+            setBuilding(false);
+            setStatus((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    running: false,
+                    lastStatus: 'error',
+                    lastError: 'Lost connection to backend during Gradle build.',
+                    progress: prev.progress
+                      ? { ...prev.progress, stage: 'Connection lost (check server)' }
+                      : undefined,
+                  }
+                : prev
+            );
+            setBackendMsg({
+              ok: false,
+              text: 'Lost connection to backend while Gradle was running. Click Refresh Backend to check if it restarted.',
+            });
+          } else if (!silent) {
+            setBuilding(false);
+            setBackendMsg({
+              ok: false,
+              text: 'CTAT backend API is not reachable from this host (static site). Download the existing APK or run server.ts locally.',
+            });
+          }
         }
       } finally {
+        window.clearTimeout(timeoutId);
         if (!silent) setBackendChecking(false);
       }
     },
@@ -316,11 +372,12 @@ export const MonitorCtatTab: React.FC = () => {
     void pollBackend(true);
   }, [pollBackend]);
 
+  const activeFlag = building || status?.lastStatus === 'building';
   useEffect(() => {
-    if (!building) return;
+    if (!activeFlag) return;
     const pollTimer = window.setInterval(() => {
       void pollBackend(true);
-    }, 1500);
+    }, 2000);
     const clockTimer = window.setInterval(() => {
       setNowTick(Date.now());
     }, 1000);
@@ -328,7 +385,7 @@ export const MonitorCtatTab: React.FC = () => {
       window.clearInterval(pollTimer);
       window.clearInterval(clockTimer);
     };
-  }, [building, pollBackend]);
+  }, [activeFlag, pollBackend]);
 
   const startBackendBuild = async (syncOnly = false) => {
     setBackendMsg(null);
@@ -336,7 +393,11 @@ export const MonitorCtatTab: React.FC = () => {
       const res = await fetch('/api/ctat/build', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ config: { ...config, appId: FIXED_PACKAGE_ID }, syncOnly }),
+        body: JSON.stringify({
+          config: { ...config, appId: FIXED_PACKAGE_ID },
+          syncOnly,
+          skipWebBuild: skipWebBuild && Boolean(env?.hasDist),
+        }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -599,7 +660,7 @@ export const MonitorCtatTab: React.FC = () => {
             </div>
           )}
 
-          <div className="flex flex-wrap gap-2 pt-1">
+          <div className="flex flex-wrap items-center gap-2 pt-1">
             <button
               type="button"
               onClick={() => void startBackendBuild(false)}
@@ -621,6 +682,32 @@ export const MonitorCtatTab: React.FC = () => {
             >
               <FolderOpen className="w-3.5 h-3.5" /> Sync Only
             </button>
+            <label className="inline-flex items-center gap-2 text-xs font-bold cursor-pointer select-none px-2 py-1">
+              <input
+                type="checkbox"
+                checked={skipWebBuild}
+                onChange={(e) => setSkipWebBuild(e.target.checked)}
+                className="rounded accent-emerald-500"
+              />
+              <span>Fast rebuild (reuse dist/)</span>
+            </label>
+            {isActive && (
+              <button
+                type="button"
+                onClick={async () => {
+                  try {
+                    await fetch('/api/ctat/cancel', { method: 'POST' });
+                    setBackendMsg({ ok: false, text: 'Stopping active CTAT build...' });
+                    window.setTimeout(() => void pollBackend(true), 600);
+                  } catch {
+                    setBackendMsg({ ok: false, text: 'Could not reach /api/ctat/cancel.' });
+                  }
+                }}
+                className={`${btn} bg-rose-500/90 hover:bg-rose-400 text-xs py-1.5 px-3`}
+              >
+                <Square className="w-3.5 h-3.5" /> Stop Build
+              </button>
+            )}
           </div>
 
           {/* Live Active Status & Progress Bar */}
@@ -678,8 +765,29 @@ export const MonitorCtatTab: React.FC = () => {
               />
             </div>
             {isActive && progress?.lastActivityAt && (
-              <div className="text-[10px] font-semibold opacity-65">
-                Last backend activity: {new Date(progress.lastActivityAt).toLocaleTimeString()}
+              <div className="text-[10px] font-semibold flex flex-wrap items-center justify-between gap-2">
+                {(() => {
+                  const silentSec = Math.max(0, Math.floor((nowTick - progress.lastActivityAt) / 1000));
+                  const stalled = silentSec >= 120;
+                  return (
+                    <>
+                      <span className={pollErrors > 0 || stalled ? 'text-amber-600 dark:text-amber-300 font-black' : 'opacity-70'}>
+                        {pollErrors > 0
+                          ? `Reconnecting to backend (retry ${pollErrors}/4)...`
+                          : stalled
+                          ? `No new output for ${formatElapsed(silentSec * 1000)} — may be stalled (click Stop Build to retry)`
+                          : silentSec >= 20
+                          ? `Last output ${silentSec}s ago (Gradle runs DEX/packaging silently)`
+                          : `Last output ${silentSec}s ago`}
+                      </span>
+                      {progress.processAlive !== undefined && (
+                        <span className="font-mono opacity-65">
+                          {progress.processAlive ? 'Process alive' : 'Finishing'}
+                        </span>
+                      )}
+                    </>
+                  );
+                })()}
               </div>
             )}
           </div>
@@ -738,8 +846,9 @@ export const MonitorCtatTab: React.FC = () => {
                     </div>
                   </div>
                   <a
-                    href={art.downloadUrl}
+                    href={`${art.downloadUrl}?v=${encodeURIComponent(art.updatedAt)}`}
                     download={art.fileName}
+                    target="_self"
                     className={`${btn} bg-sky-500/90 hover:bg-sky-400 text-xs py-1.5 px-3`}
                   >
                     <Download className="w-3.5 h-3.5" /> Download
@@ -748,6 +857,17 @@ export const MonitorCtatTab: React.FC = () => {
               ))}
             </div>
           )}
+
+          <div className="rounded-2xl backdrop-blur-xl bg-amber-500/15 border border-amber-400/35 p-3 text-xs font-semibold space-y-1">
+            <div className="flex items-center gap-1.5 font-black text-amber-800 dark:text-amber-200">
+              <Smartphone className="w-3.5 h-3.5" /> Seeing &quot;App can&apos;t be installed&quot;?
+            </div>
+            <p className="opacity-85">
+              If Android says the update cannot be installed, uninstall the existing Cubio app once
+              and install the new APK. Builds signed with a different debug key cannot install directly
+              over an older key.
+            </p>
+          </div>
 
           <div className="rounded-2xl backdrop-blur-xl bg-white/40 dark:bg-white/5 border border-white/60 dark:border-white/15 p-3 text-xs font-semibold space-y-1">
             <div className="flex items-center gap-1.5 font-black">

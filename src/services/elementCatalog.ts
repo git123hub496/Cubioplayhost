@@ -53,6 +53,10 @@ export const ELEMENT_PALETTE: PaletteItem[] = [
   { type: 'bumperorb', label: 'Bumper Orb', defaultW: 42, defaultH: 42, color: '#ec4899', desc: 'Circular pinball bumper that knocks players away on contact' },
   { type: 'switchblock', label: 'Floor Switch', defaultW: 44, defaultH: 18, color: '#ef4444', desc: 'Color-coded switch that toggles matching Bridge Blocks open/solid' },
   { type: 'bridgeblock', label: 'Bridge Block', defaultW: 96, defaultH: 24, color: '#ef4444', desc: 'Retractable bridge/gate toggled solid or hollow by matching Switches' },
+  { type: 'pressureplate', label: 'Pressure Plate', defaultW: 52, defaultH: 16, color: '#f59e0b', desc: 'Pressed by players or crates; wire to doors, moving platforms, bridges, trapdoors, or lasers' },
+  { type: 'lever', label: 'Lever', defaultW: 36, defaultH: 44, color: '#06b6d4', desc: 'Press E to flip ON/OFF; wire to doors, moving platforms, bridges, trapdoors, or lasers' },
+  { type: 'logictimer', label: 'Logic Timer', defaultW: 44, defaultH: 44, color: '#8b5cf6', desc: 'Pulse, delay, or countdown timer block for timed escape rooms and puzzle doors' },
+  { type: 'logicgate', label: 'Logic Gate', defaultW: 46, defaultH: 36, color: '#10b981', desc: 'Combine multiple switches/plates using AND, OR, NOT, or XOR logic' },
   { type: 'trigger', label: 'Trigger', defaultW: 64, defaultH: 64, color: '#38bdf8', desc: 'Hidden in-game logic block with shape, event trigger, and outputs' },
   { type: 'spawner', label: 'Enemy Spawner', defaultW: 48, defaultH: 48, color: '#ef4444', desc: 'Spawns chosen enemies every N seconds forever or up to 1-100 max' },
   { type: 'portal', label: 'Portal', defaultW: 36, defaultH: 56, color: '#06b6d4', desc: 'Teleports to matching channel portal' },
@@ -133,7 +137,7 @@ export const CORE_PALETTE_CATEGORIES: Array<{
   {
     id: 'cat_interactive',
     label: 'Interactive & Goals',
-    types: ['spawn', 'door', 'crate', 'spring', 'bouncewall', 'boostpad', 'dashring', 'windfan', 'bumperorb', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal', 'gravityflip', 'scaleblock', 'invisibilitytoken', 'shieldorb', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin', 'checkpoint', 'flag', 'coinvault'],
+    types: ['spawn', 'door', 'crate', 'pressureplate', 'lever', 'logictimer', 'logicgate', 'spring', 'bouncewall', 'boostpad', 'dashring', 'windfan', 'bumperorb', 'switchblock', 'bridgeblock', 'trigger', 'spawner', 'portal', 'gravityflip', 'scaleblock', 'invisibilitytoken', 'shieldorb', 'key', 'lockeddoor', 'chest', 'coin', 'starcoin', 'checkpoint', 'flag', 'coinvault'],
   },
   {
     id: 'cat_props',

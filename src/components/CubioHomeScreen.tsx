@@ -110,6 +110,7 @@ import {
   toggleHomeShortcutVisibility,
   useHomeShortcutsPreferences,
 } from '../services/homeShortcutsService';
+import { isNativeApk, useIsMobileOrNative } from '../services/nativeApp';
 import {
   CUBIO_DEFAULT_AVATAR,
   CUBIO_DESCRIPTION,
@@ -206,6 +207,7 @@ interface CubioHomeScreenProps {
   onOpenCubiomas?: () => void;
   onOpenFeedback?: () => void;
   onOpenForums?: () => void;
+  onOpenClubs?: () => void;
   onOpenServers?: () => void;
   onOpenZubio?: () => void;
   onOpenPassport?: () => void;
@@ -244,6 +246,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenCubiomas,
   onOpenFeedback,
   onOpenForums,
+  onOpenClubs,
   onOpenServers,
   onOpenZubio,
   onOpenPassport,
@@ -305,6 +308,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   const [showSettingsModal, setShowSettingsModal] = useState(false);
   const [settingsInitialTab, setSettingsInitialTab] = useState<'general' | 'gameai' | 'parental'>('general');
   const parental = useParentalControl();
+  const isMobileOrNative = useIsMobileOrNative();
   const shortcutPrefs = useHomeShortcutsPreferences();
   const [customizingShortcuts, setCustomizingShortcuts] = useState(false);
   const [showMoreApps, setShowMoreApps] = useState(false);
@@ -1214,6 +1218,18 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       },
     },
     {
+      id: 'clubs',
+      title: 'Clubs',
+      subtitle: 'Private levels & weekly scores',
+      icon: Users,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        onOpenClubs?.();
+      },
+    },
+    {
       id: 'cubio-servers',
       title: 'Cubio Servers',
       subtitle: parental.isPartiesBlocked
@@ -1227,18 +1243,22 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         onOpenServers?.();
       },
     },
-    {
-      id: 'download',
-      title: 'Download',
-      subtitle: 'Get Cubio for Windows',
-      icon: Download,
-      tint: softTileTint,
-      iconColor: softIconTone,
-      onClick: () => {
-        sounds.playClick();
-        window.location.href = '/download';
-      },
-    },
+    ...(!isMobileOrNative
+      ? [
+          {
+            id: 'download',
+            title: 'Download',
+            subtitle: 'Get Cubio for Windows',
+            icon: Download,
+            tint: softTileTint,
+            iconColor: softIconTone,
+            onClick: () => {
+              sounds.playClick();
+              window.location.href = '/download';
+            },
+          },
+        ]
+      : []),
     ...(onOpenWiki
       ? [
           {
@@ -1454,14 +1474,14 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
   return (
     <div
-      className={`relative min-h-screen w-full overflow-y-auto bg-[#ffc285] dark:bg-[#291002] text-[#291002] dark:text-[#fff4e6] transition-all duration-250 ease-in-out ${
+      className={`relative h-[100dvh] w-full flex flex-col overflow-hidden bg-[#ffc285] dark:bg-[#291002] text-[#291002] dark:text-[#fff4e6] transition-all duration-250 ease-in-out ${
         isZoomingOutToCubiomas ? 'scale-90 opacity-0' : 'opacity-100'
       }`}
     >
       <GlobalSeasonalBackdrop withParticles={false} />
 
       <header
-        className={`sticky top-0 z-20 px-4 sm:px-6 py-3 flex flex-wrap items-center justify-between gap-3 ${getThemeHeaderClass(
+        className={`relative z-20 shrink-0 px-4 sm:px-6 pb-3 pt-[max(0.75rem,env(safe-area-inset-top))] flex flex-wrap items-center justify-between gap-3 ${getThemeHeaderClass(
           theme.active
         )}`}
       >
@@ -1583,7 +1603,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
         </div>
       </header>
 
-      <main className="relative z-10 max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-16">
+      <main className="relative z-10 flex-1 min-h-0 w-full overflow-y-auto overscroll-y-contain">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 py-6 space-y-6 pb-16">
         {/* Top Main Menu Search Bar above My Feed (matches warm orange glass theme) */}
         <div ref={homeSearchContainerRef} className="relative z-20">
           <div className="rounded-3xl backdrop-blur-2xl bg-[#ffd9b3]/45 dark:bg-[#3b1803]/55 border border-white/65 dark:border-[#9e4708]/55 px-4 py-3 shadow-xl flex items-center gap-3 focus-within:border-[#ff9429]/80 transition">
@@ -2829,32 +2850,38 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
           </div>
         </section>
 
-        <section className="rounded-2xl backdrop-blur-2xl bg-white/25 dark:bg-white/[0.07] border border-white/55 dark:border-white/15 px-4 py-3 flex flex-wrap items-center justify-between gap-2.5 shadow-sm">
-          <span className="text-[11px] font-black uppercase tracking-wider opacity-70 flex items-center gap-1.5">
-            <Globe className="w-3.5 h-3.5" />
-            <span>Other Links</span>
-          </span>
-          <div className="flex flex-wrap items-center gap-2">
-            {[
-              { label: 'cubioplay.vercel.app', href: 'https://cubioplay.vercel.app' },
-              { label: 'levelcraft.ai.studio', href: 'https://levelcraft.ai.studio' },
-              { label: 'cubioplay.com', href: 'https://cubioplay.com' },
-              { label: 'cubioplay.onrender.com', href: 'https://cubioplay.onrender.com/' },
-              { label: 'cubioplay.netlify.app', href: 'https://cubioplay.netlify.app/' },
-            ].map((link) => (
-              <a
-                key={link.href}
-                href={link.href}
-                target="_blank"
-                rel="noopener noreferrer"
-                className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/30 hover:bg-white/50 dark:bg-white/[0.08] dark:hover:bg-white/[0.16] border border-white/55 dark:border-white/20 text-[11px] font-semibold inline-flex items-center gap-1 transition"
-              >
-                <span>{link.label}</span>
-                <ExternalLink className="w-3 h-3 opacity-70" />
-              </a>
-            ))}
-          </div>
-        </section>
+        {!isNativeApk() && !isMobileOrNative && (
+          <section
+            data-web-only="true"
+            className="hidden md:flex rounded-2xl backdrop-blur-2xl bg-white/25 dark:bg-white/[0.07] border border-white/55 dark:border-white/15 px-4 py-3 flex-wrap items-center justify-between gap-2.5 shadow-sm"
+          >
+            <span className="text-[11px] font-black uppercase tracking-wider opacity-70 flex items-center gap-1.5">
+              <Globe className="w-3.5 h-3.5" />
+              <span>Other Links</span>
+            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              {[
+                { label: 'cubioplay.vercel.app', href: 'https://cubioplay.vercel.app' },
+                { label: 'levelcraft.ai.studio', href: 'https://levelcraft.ai.studio' },
+                { label: 'cubioplay.com', href: 'https://cubioplay.com' },
+                { label: 'cubioplay.onrender.com', href: 'https://cubioplay.onrender.com/' },
+                { label: 'cubioplay.netlify.app', href: 'https://cubioplay.netlify.app/' },
+              ].map((link) => (
+                <a
+                  key={link.href}
+                  href={link.href}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/30 hover:bg-white/50 dark:bg-white/[0.08] dark:hover:bg-white/[0.16] border border-white/55 dark:border-white/20 text-[11px] font-semibold inline-flex items-center gap-1 transition"
+                >
+                  <span>{link.label}</span>
+                  <ExternalLink className="w-3 h-3 opacity-70" />
+                </a>
+              ))}
+            </div>
+          </section>
+        )}
+        </div>
       </main>
 
       {createPortal(

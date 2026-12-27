@@ -38,10 +38,11 @@ set +o pipefail
 yes | "$SDKMANAGER" --sdk_root="$SDK_ROOT" --licenses >/dev/null
 set -o pipefail
 
-echo "Installing platform-tools, Android 35/36 platforms, and build-tools..."
+echo "Installing platform-tools, Android 35 platform, and build-tools 34/35..."
 "$SDKMANAGER" --sdk_root="$SDK_ROOT" \
   "platform-tools" \
   "platforms;android-35" \
+  "build-tools;34.0.0" \
   "build-tools;35.0.0"
 
 echo "CTAT Android SDK setup complete at $SDK_ROOT"
