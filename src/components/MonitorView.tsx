@@ -7,9 +7,11 @@ import {
   Check,
   Copy,
   Database,
+  Edit3,
   Loader2,
   MessageSquare,
   Monitor,
+  PawPrint,
   RefreshCw,
   Repeat,
   Save,
@@ -17,6 +19,7 @@ import {
   Send,
   Smartphone,
   Trash2,
+  Trophy,
   Users,
 } from 'lucide-react';
 import { db } from '../firebase';
@@ -33,15 +36,19 @@ import {
   listAllFeedback,
 } from '../services/feedbackService';
 import {
+  AdminMapSummary,
   DeviceRecord,
   DeviceWarning,
   MONITORED_COLLECTIONS,
   StorageReport,
   WarningSeverity,
   adminDeleteDoc,
+  adminListMaps,
   adminReadDoc,
+  adminRenameMapId,
   adminTransferMap,
   adminTransferWorld,
+  adminUpdateMapRecords,
   adminWriteDoc,
   buildStorageReport,
   deleteWarning,
@@ -52,7 +59,7 @@ import {
   sendWarning,
 } from '../services/adminService';
 
-type Tab = 'storage' | 'views' | 'accounts' | 'data' | 'transfer' | 'warnings' | 'feedback' | 'ctat' | 'ctct';
+type Tab = 'storage' | 'views' | 'accounts' | 'data' | 'maps' | 'transfer' | 'warnings' | 'feedback' | 'ctat' | 'ctct';
 
 const card =
   'rounded-3xl backdrop-blur-2xl bg-white/50 dark:bg-white/10 border border-white/75 dark:border-white/15 p-4 sm:p-5 shadow-lg';
@@ -90,6 +97,7 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     { id: 'views', label: 'Page Views', icon: <BarChart3 className="w-4 h-4" /> },
     { id: 'accounts', label: 'Accounts & Fetcher', icon: <Users className="w-4 h-4" /> },
     { id: 'data', label: 'Browse & Edit', icon: <Database className="w-4 h-4" /> },
+    { id: 'maps', label: 'Maps & Records', icon: <Trophy className="w-4 h-4" /> },
     { id: 'transfer', label: 'Transfer', icon: <Repeat className="w-4 h-4" /> },
     { id: 'warnings', label: 'Warnings', icon: <AlertTriangle className="w-4 h-4" /> },
     { id: 'feedback', label: 'Feedback', icon: <MessageSquare className="w-4 h-4" /> },
@@ -139,6 +147,7 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
           />
         )}
         {tab === 'data' && <DataTab initialTarget={browseTarget} />}
+        {tab === 'maps' && <MapsAndRecordsTab />}
         {tab === 'transfer' && <TransferTab />}
         {tab === 'warnings' && <WarningsTab initialUsername={warnUsername} />}
         {tab === 'feedback' && <FeedbackTab />}
@@ -1070,4 +1079,492 @@ const FeedbackTab: React.FC = () => {
     </div>
   );
 };
+
+/* ------------------------------------------------------------------ maps & records */
+
+const MapsAndRecordsTab: React.FC = () => {
+  const [maps, setMaps] = useState<AdminMapSummary[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [search, setSearch] = useState('');
+  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [statusMsg, setStatusMsg] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+
+  // Rename ID form
+  const [newIdInput, setNewIdInput] = useState('');
+
+  // World Record form
+  const [wrHolderInput, setWrHolderInput] = useState('');
+  const [wrTimeSecInput, setWrTimeSecInput] = useState('');
+
+  // Pet World Record form
+  const [petHolderInput, setPetHolderInput] = useState('');
+  const [petTimeSecInput, setPetTimeSecInput] = useState('');
+  const [petLabelInput, setPetLabelInput] = useState('');
+  const [markVerified, setMarkVerified] = useState(true);
+
+  const loadMaps = useCallback(async () => {
+    setLoading(true);
+    try {
+      const list = await adminListMaps(250);
+      setMaps(list);
+    } catch (err) {
+      setStatusMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Failed to load maps.',
+      });
+    } finally {
+      setLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    void loadMaps();
+  }, [loadMaps]);
+
+  const selectedMap = useMemo(
+    () => maps.find((m) => m.id === selectedId) || null,
+    [maps, selectedId]
+  );
+
+  const selectMap = useCallback((m: AdminMapSummary) => {
+    setSelectedId(m.id);
+    setNewIdInput(m.id);
+    setWrHolderInput(m.worldRecordHolderName || '');
+    setWrTimeSecInput(
+      m.worldRecordTimeMs && m.worldRecordTimeMs > 0
+        ? (m.worldRecordTimeMs / 1000).toFixed(2)
+        : ''
+    );
+    setPetHolderInput(m.petWorldRecordHolderName || '');
+    setPetTimeSecInput(
+      m.petWorldRecordTimeMs && m.petWorldRecordTimeMs > 0
+        ? (m.petWorldRecordTimeMs / 1000).toFixed(2)
+        : ''
+    );
+    setPetLabelInput(m.petWorldRecordPetsLabel || '');
+    setMarkVerified(true);
+    setStatusMsg(null);
+  }, []);
+
+  const filteredMaps = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    if (!q) return maps;
+    return maps.filter(
+      (m) =>
+        m.id.toLowerCase().includes(q) ||
+        m.title.toLowerCase().includes(q) ||
+        m.authorName.toLowerCase().includes(q) ||
+        (m.worldRecordHolderName || '').toLowerCase().includes(q) ||
+        (m.petWorldRecordHolderName || '').toLowerCase().includes(q)
+    );
+  }, [maps, search]);
+
+  const handleRenameId = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMap || busy) return;
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const updatedId = await adminRenameMapId(selectedMap.id, newIdInput);
+      const oldId = selectedMap.id;
+      setMaps((prev) =>
+        prev.map((m) => (m.id === oldId ? { ...m, id: updatedId } : m))
+      );
+      setSelectedId(updatedId);
+      setNewIdInput(updatedId);
+      setStatusMsg({ kind: 'ok', text: `Map ID changed from "${oldId}" to "${updatedId}".` });
+    } catch (err) {
+      setStatusMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Could not change map ID.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSaveWorldRecord = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMap || busy) return;
+    const sec = Number(wrTimeSecInput);
+    if (!wrHolderInput.trim()) {
+      setStatusMsg({ kind: 'err', text: 'Enter the World Record holder username.' });
+      return;
+    }
+    if (!Number.isFinite(sec) || sec <= 0) {
+      setStatusMsg({ kind: 'err', text: 'Enter a valid World Record time in seconds.' });
+      return;
+    }
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const updated = await adminUpdateMapRecords(selectedMap.id, {
+        worldRecord: { action: 'set', holderName: wrHolderInput.trim(), timeMs: Math.round(sec * 1000) },
+        markVerified: !selectedMap.verified && markVerified,
+      });
+      setMaps((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      selectMap(updated);
+      setStatusMsg({
+        kind: 'ok',
+        text: `Updated World Record to ${updated.worldRecordHolderName} (${(
+          (updated.worldRecordTimeMs || 0) / 1000
+        ).toFixed(2)}s).`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Could not update World Record.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearWorldRecord = async () => {
+    if (!selectedMap || busy) return;
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const updated = await adminUpdateMapRecords(selectedMap.id, {
+        worldRecord: { action: 'clear' },
+      });
+      setMaps((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      selectMap(updated);
+      setStatusMsg({ kind: 'ok', text: `Cleared World Record on "${updated.title}".` });
+    } catch (err) {
+      setStatusMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Could not clear World Record.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSavePetRecord = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedMap || busy) return;
+    const sec = Number(petTimeSecInput);
+    if (!petHolderInput.trim()) {
+      setStatusMsg({ kind: 'err', text: 'Enter the Pet World Record holder username.' });
+      return;
+    }
+    if (!Number.isFinite(sec) || sec <= 0) {
+      setStatusMsg({ kind: 'err', text: 'Enter a valid Pet World Record time in seconds.' });
+      return;
+    }
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const updated = await adminUpdateMapRecords(selectedMap.id, {
+        petWorldRecord: {
+          action: 'set',
+          holderName: petHolderInput.trim(),
+          timeMs: Math.round(sec * 1000),
+          petsLabel: petLabelInput.trim(),
+        },
+        markVerified: !selectedMap.verified && markVerified,
+      });
+      setMaps((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      selectMap(updated);
+      setStatusMsg({
+        kind: 'ok',
+        text: `Updated Pet World Record to ${updated.petWorldRecordHolderName} (${(
+          (updated.petWorldRecordTimeMs || 0) / 1000
+        ).toFixed(2)}s).`,
+      });
+    } catch (err) {
+      setStatusMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Could not update Pet World Record.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleClearPetRecord = async () => {
+    if (!selectedMap || busy) return;
+    setBusy(true);
+    setStatusMsg(null);
+    try {
+      const updated = await adminUpdateMapRecords(selectedMap.id, {
+        petWorldRecord: { action: 'clear' },
+      });
+      setMaps((prev) => prev.map((m) => (m.id === updated.id ? updated : m)));
+      selectMap(updated);
+      setStatusMsg({ kind: 'ok', text: `Cleared Pet World Record on "${updated.title}".` });
+    } catch (err) {
+      setStatusMsg({
+        kind: 'err',
+        text: err instanceof Error ? err.message : 'Could not clear Pet World Record.',
+      });
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className={`${card} flex flex-col sm:flex-row sm:items-center justify-between gap-3`}>
+        <div>
+          <div className="text-sm font-black">Maps, IDs &amp; World Records</div>
+          <div className="text-xs font-semibold opacity-70">
+            Rename any map document ID (e.g. cag-abcde) or change/clear World Records and Pet World Records.
+          </div>
+        </div>
+        <button type="button" onClick={() => void loadMaps()} disabled={loading} className={`${btn} bg-sky-500/90 hover:bg-sky-400 shrink-0`}>
+          {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : <RefreshCw className="w-4 h-4" />}
+          Refresh
+        </button>
+      </div>
+
+      {statusMsg && (
+        <div
+          className={`rounded-2xl px-4 py-3 text-xs font-black border ${
+            statusMsg.kind === 'ok'
+              ? 'bg-emerald-500/15 border-emerald-400/50 text-emerald-800 dark:text-emerald-200'
+              : 'bg-rose-500/15 border-rose-400/50 text-rose-800 dark:text-rose-200'
+          }`}
+        >
+          {statusMsg.text}
+        </div>
+      )}
+
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+        {/* Map picker */}
+        <div className={`${card} lg:col-span-5 space-y-3`}>
+          <div className="relative">
+            <Search className="w-4 h-4 absolute left-3 top-1/2 -translate-y-1/2 opacity-50 pointer-events-none" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search by title, ID, author, or WR holder..."
+              className={`${input} pl-9`}
+            />
+          </div>
+
+          <div className="max-h-[480px] overflow-y-auto space-y-1.5 pr-1">
+            {loading && maps.length === 0 ? (
+              <div className="py-8 flex items-center justify-center gap-2 text-xs font-bold opacity-70">
+                <Loader2 className="w-4 h-4 animate-spin" />
+                Loading maps...
+              </div>
+            ) : filteredMaps.length === 0 ? (
+              <div className="py-8 text-center text-xs font-bold opacity-65">No matching maps.</div>
+            ) : (
+              filteredMaps.map((m) => {
+                const active = m.id === selectedId;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => selectMap(m)}
+                    className={`w-full text-left px-3 py-2.5 rounded-2xl border transition cursor-pointer ${
+                      active
+                        ? 'bg-sky-500/20 border-sky-400/70'
+                        : 'bg-white/40 dark:bg-white/5 hover:bg-white/65 dark:hover:bg-white/10 border-white/65 dark:border-white/15'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="text-xs font-black truncate">{m.title}</span>
+                      <span className="font-mono text-[10px] font-bold opacity-70 shrink-0">{m.id}</span>
+                    </div>
+                    <div className="text-[11px] font-semibold opacity-70 truncate mt-0.5">
+                      by {m.authorName}
+                      {m.worldRecordHolderName ? ` · WR: ${m.worldRecordHolderName}` : ''}
+                      {m.petWorldRecordHolderName ? ` · Pet WR: ${m.petWorldRecordHolderName}` : ''}
+                    </div>
+                  </button>
+                );
+              })
+            )}
+          </div>
+        </div>
+
+        {/* Editor pane */}
+        <div className="lg:col-span-7 space-y-4">
+          {!selectedMap ? (
+            <div className={`${card} p-10 text-center text-xs font-bold opacity-70`}>
+              Pick a map from the list to rename its ID or edit its World Records.
+            </div>
+          ) : (
+            <>
+              <div className={`${card} space-y-3`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div>
+                    <div className="text-sm font-black">{selectedMap.title}</div>
+                    <div className="text-xs font-semibold opacity-70">
+                      Author: {selectedMap.authorName} · {selectedMap.verified ? 'Verified' : 'Unverified'}
+                    </div>
+                  </div>
+                  <div className="font-mono text-xs font-black px-2.5 py-1 rounded-xl bg-white/60 dark:bg-white/10">
+                    {selectedMap.id}
+                  </div>
+                </div>
+
+                {/* Change Map ID */}
+                <form onSubmit={(e) => void handleRenameId(e)} className="pt-2 border-t border-white/50 dark:border-white/10 space-y-2">
+                  <div className="text-xs font-black inline-flex items-center gap-1.5">
+                    <Edit3 className="w-3.5 h-3.5 text-sky-500" />
+                    Change Map ID
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <input
+                      type="text"
+                      value={newIdInput}
+                      onChange={(e) => setNewIdInput(e.target.value)}
+                      placeholder="cag-abcde"
+                      className={`${input} font-mono`}
+                    />
+                    <button
+                      type="submit"
+                      disabled={busy || !newIdInput.trim() || newIdInput.trim() === selectedMap.id}
+                      className={`${btn} bg-sky-500/90 hover:bg-sky-400 shrink-0 justify-center`}
+                    >
+                      {busy ? <Loader2 className="w-4 h-4 animate-spin" /> : <Save className="w-4 h-4" />}
+                      Rename ID
+                    </button>
+                  </div>
+                  <p className="text-[11px] font-semibold opacity-65">
+                    Copies the map to the new ID, deletes the old ID, and updates the owner&apos;s map list, collab doc, and Cubio showcase if referenced.
+                  </p>
+                </form>
+              </div>
+
+              {/* World Record */}
+              <form onSubmit={(e) => void handleSaveWorldRecord(e)} className={`${card} space-y-3`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-black inline-flex items-center gap-1.5">
+                    <Trophy className="w-4 h-4 text-amber-500" />
+                    World Record
+                  </div>
+                  {selectedMap.worldRecordTimeMs ? (
+                    <span className="text-[11px] font-bold opacity-75">
+                      Current: {selectedMap.worldRecordHolderName || 'Player'} ({(selectedMap.worldRecordTimeMs / 1000).toFixed(2)}s)
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-bold opacity-55">None set</span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                  <input
+                    type="text"
+                    value={wrHolderInput}
+                    onChange={(e) => setWrHolderInput(e.target.value)}
+                    placeholder="Holder username"
+                    className={input}
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={wrTimeSecInput}
+                    onChange={(e) => setWrTimeSecInput(e.target.value)}
+                    placeholder="Time in seconds (e.g. 12.34)"
+                    className={input}
+                  />
+                </div>
+
+                {!selectedMap.verified && (
+                  <label className="flex items-center gap-2 text-xs font-semibold cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={markVerified}
+                      onChange={(e) => setMarkVerified(e.target.checked)}
+                    />
+                    Mark map verified (required to count on Leaderboards)
+                  </label>
+                )}
+
+                <div className="flex flex-wrap gap-2">
+                  <button type="submit" disabled={busy} className={`${btn} bg-amber-500/90 hover:bg-amber-400`}>
+                    <Save className="w-4 h-4" />
+                    Save World Record
+                  </button>
+                  {selectedMap.worldRecordTimeMs ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleClearWorldRecord()}
+                      className={`${btn} bg-rose-500/85 hover:bg-rose-500`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      Clear
+                    </button>
+                  ) : null}
+                </div>
+              </form>
+
+              {/* Pet World Record */}
+              <form onSubmit={(e) => void handleSavePetRecord(e)} className={`${card} space-y-3`}>
+                <div className="flex items-center justify-between gap-2">
+                  <div className="text-xs font-black inline-flex items-center gap-1.5">
+                    <PawPrint className="w-4 h-4 text-violet-500" />
+                    Pet World Record
+                  </div>
+                  {selectedMap.petWorldRecordTimeMs ? (
+                    <span className="text-[11px] font-bold opacity-75">
+                      Current: {selectedMap.petWorldRecordHolderName || 'Player'} ({(selectedMap.petWorldRecordTimeMs / 1000).toFixed(2)}s)
+                    </span>
+                  ) : (
+                    <span className="text-[11px] font-bold opacity-55">None set</span>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                  <input
+                    type="text"
+                    value={petHolderInput}
+                    onChange={(e) => setPetHolderInput(e.target.value)}
+                    placeholder="Holder username"
+                    className={input}
+                  />
+                  <input
+                    type="number"
+                    step="0.01"
+                    min="0.01"
+                    value={petTimeSecInput}
+                    onChange={(e) => setPetTimeSecInput(e.target.value)}
+                    placeholder="Time (sec)"
+                    className={input}
+                  />
+                  <input
+                    type="text"
+                    value={petLabelInput}
+                    onChange={(e) => setPetLabelInput(e.target.value)}
+                    placeholder="Pet label (optional)"
+                    className={input}
+                  />
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  <button type="submit" disabled={busy} className={`${btn} bg-violet-500/90 hover:bg-violet-400`}>
+                    <Save className="w-4 h-4" />
+                    Save Pet Record
+                  </button>
+                  {selectedMap.petWorldRecordTimeMs ? (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleClearPetRecord()}
+                      className={`${btn} bg-rose-500/85 hover:bg-rose-500`}
+                    >
+                      <Trash2 className="w-4 h-4" />
+                      Clear
+                    </button>
+                  ) : null}
+                </div>
+              </form>
+            </>
+          )}
+        </div>
+      </div>
+    </div>
+  );
+};
+
 

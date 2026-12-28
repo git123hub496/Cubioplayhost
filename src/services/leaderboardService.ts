@@ -190,6 +190,7 @@ export async function fetchLeaderboardEntries(
           partyWinsCount: 0,
           totalLikesCount: 0,
           worldRecordMaps: [],
+          petWorldRecordMaps: [],
         };
         entriesByKey.set(key, entry);
       } else {
@@ -313,6 +314,23 @@ export async function fetchLeaderboardEntries(
           if (!seenPetWr.has(mapItem.id)) {
             seenPetWr.add(mapItem.id);
             petHolder.petWorldRecordsCount = (petHolder.petWorldRecordsCount || 0) + 1;
+            if (!petHolder.petWorldRecordMaps) {
+              petHolder.petWorldRecordMaps = [];
+            }
+            petHolder.petWorldRecordMaps.push({
+              id: mapItem.id,
+              title: mapItem.title || 'Untitled Map',
+              timeMs: mapItem.petWorldRecordTimeMs,
+              ...(mapItem.petWorldRecordPetsLabel
+                ? { petsLabel: mapItem.petWorldRecordPetsLabel }
+                : {}),
+            });
+            if (
+              petHolder.bestPetWorldRecordMs === undefined ||
+              mapItem.petWorldRecordTimeMs < petHolder.bestPetWorldRecordMs
+            ) {
+              petHolder.bestPetWorldRecordMs = mapItem.petWorldRecordTimeMs;
+            }
           }
         }
       }
@@ -373,6 +391,7 @@ export async function fetchLeaderboardEntries(
     const list = Array.from(entriesByKey.values()).map((entry) => ({
       ...entry,
       worldRecordMaps: [...entry.worldRecordMaps].sort((a, b) => a.timeMs - b.timeMs),
+      petWorldRecordMaps: [...(entry.petWorldRecordMaps || [])].sort((a, b) => a.timeMs - b.timeMs),
     }));
 
     cachedEntries = list;
@@ -394,6 +413,8 @@ export function getLeaderboardScore(
   switch (category) {
     case 'worldRecords':
       return entry.worldRecordsCount;
+    case 'petWorldRecords':
+      return entry.petWorldRecordsCount || 0;
     case 'mapsMade':
       return entry.mapsMadeCount;
     case 'worldsMade':
@@ -420,6 +441,12 @@ export function sortLeaderboardEntries(
       if (category === 'worldRecords') {
         const aTime = a.bestWorldRecordMs ?? Number.MAX_SAFE_INTEGER;
         const bTime = b.bestWorldRecordMs ?? Number.MAX_SAFE_INTEGER;
+        if (aTime !== bTime) return aTime - bTime;
+      }
+
+      if (category === 'petWorldRecords') {
+        const aTime = a.bestPetWorldRecordMs ?? Number.MAX_SAFE_INTEGER;
+        const bTime = b.bestPetWorldRecordMs ?? Number.MAX_SAFE_INTEGER;
         if (aTime !== bTime) return aTime - bTime;
       }
 

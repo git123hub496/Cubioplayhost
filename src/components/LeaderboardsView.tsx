@@ -12,6 +12,7 @@ import {
   Search,
   ChevronRight,
   Loader2,
+  PawPrint,
 } from 'lucide-react';
 import {
   AvatarConfig,
@@ -61,6 +62,15 @@ const CATEGORIES: CategoryConfig[] = [
     emptyTitle: 'No world records claimed yet',
     emptyHint: 'Beat any verified map as fast as you can to claim the first world record.',
     icon: <Trophy className="w-4 h-4" />,
+  },
+  {
+    id: 'petWorldRecords',
+    label: 'Pet World Records',
+    unitSingular: 'Pet Record',
+    unitPlural: 'Pet Records',
+    emptyTitle: 'No pet world records claimed yet',
+    emptyHint: 'Equip a pet and clear any verified map fast to claim the first pet world record.',
+    icon: <PawPrint className="w-4 h-4" />,
   },
   {
     id: 'mapsMade',
@@ -201,6 +211,20 @@ export const LeaderboardsView: React.FC<LeaderboardsViewProps> = ({
       }
       if (entry.worldRecordMaps.length > 0) {
         parts.push(entry.worldRecordMaps[0].title);
+      }
+      return parts.join(' · ');
+    }
+    if (category === 'petWorldRecords') {
+      const parts: string[] = [];
+      if (entry.bestPetWorldRecordMs && entry.bestPetWorldRecordMs > 0) {
+        parts.push(`Fastest ${formatRecordTimeMs(entry.bestPetWorldRecordMs)}`);
+      }
+      if (entry.worldRecordsCount > 0) {
+        parts.push(`${entry.worldRecordsCount} WR`);
+      }
+      const firstPetMap = entry.petWorldRecordMaps?.[0];
+      if (firstPetMap) {
+        parts.push(firstPetMap.title);
       }
       return parts.join(' · ');
     }

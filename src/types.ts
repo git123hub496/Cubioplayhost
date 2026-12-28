@@ -559,6 +559,7 @@ export type AppView =
 
 export type LeaderboardCategory =
   | 'worldRecords'
+  | 'petWorldRecords'
   | 'mapsMade'
   | 'worldsMade'
   | 'addonsMade'
@@ -579,7 +580,9 @@ export interface LeaderboardEntry {
   partyWinsCount: number;
   totalLikesCount: number;
   bestWorldRecordMs?: number;
+  bestPetWorldRecordMs?: number;
   worldRecordMaps: { id: string; title: string; timeMs: number }[];
+  petWorldRecordMaps?: { id: string; title: string; timeMs: number; petsLabel?: string }[];
 }
 
 export interface CustomAddonElement {

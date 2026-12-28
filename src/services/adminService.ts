@@ -3,6 +3,7 @@ import {
   arrayUnion,
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getCountFromServer,
   getDoc,
@@ -17,6 +18,8 @@ import {
 } from 'firebase/firestore';
 import { db, handleFirestoreError, OperationType } from '../firebase';
 import { getStoredAuthSession, resolveAccountRecord } from './authService';
+import { invalidateMapsCloudCache } from './mapStorage';
+import { invalidateLeaderboardCache } from './leaderboardService';
 
 /**
  * NOTE ON SECURITY
@@ -347,4 +350,253 @@ export async function adminTransferWorld(worldId: string, newOwnerName: string):
   window.dispatchEvent(new CustomEvent('cag_worlds_updated'));
   return newName;
 }
+
+// ---------------------------------------------------------------- map IDs & world records
+
+export interface AdminMapSummary {
+  id: string;
+  title: string;
+  authorId: string;
+  authorName: string;
+  verified: boolean;
+  worldRecordTimeMs?: number;
+  worldRecordHolderId?: string;
+  worldRecordHolderName?: string;
+  petWorldRecordTimeMs?: number;
+  petWorldRecordHolderId?: string;
+  petWorldRecordHolderName?: string;
+  petWorldRecordPetsLabel?: string;
+}
+
+export async function adminListMaps(maxCount = 250): Promise<AdminMapSummary[]> {
+  if (!isCubioAdmin()) throw new Error('Only Cubio or Adrian_ can do this.');
+  try {
+    const snap = await getDocs(query(collection(db, 'maps'), limit(maxCount)));
+    const rows: AdminMapSummary[] = snap.docs.map((d) => {
+      const data = d.data() as Record<string, any>;
+      const wrMs = Number(data.worldRecordTimeMs || 0);
+      const petMs = Number(data.petWorldRecordTimeMs || 0);
+      return {
+        id: d.id,
+        title: String(data.title || 'Untitled Map'),
+        authorId: String(data.authorId || ''),
+        authorName: String(data.authorName || 'Creator'),
+        verified: Boolean(data.verified),
+        ...(Number.isFinite(wrMs) && wrMs > 0 ? { worldRecordTimeMs: wrMs } : {}),
+        ...(data.worldRecordHolderId ? { worldRecordHolderId: String(data.worldRecordHolderId) } : {}),
+        ...(data.worldRecordHolderName ? { worldRecordHolderName: String(data.worldRecordHolderName) } : {}),
+        ...(Number.isFinite(petMs) && petMs > 0 ? { petWorldRecordTimeMs: petMs } : {}),
+        ...(data.petWorldRecordHolderId ? { petWorldRecordHolderId: String(data.petWorldRecordHolderId) } : {}),
+        ...(data.petWorldRecordHolderName ? { petWorldRecordHolderName: String(data.petWorldRecordHolderName) } : {}),
+        ...(data.petWorldRecordPetsLabel ? { petWorldRecordPetsLabel: String(data.petWorldRecordPetsLabel) } : {}),
+      };
+    });
+    rows.sort((a, b) => a.title.localeCompare(b.title) || a.id.localeCompare(b.id));
+    return rows;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.LIST, 'maps');
+    throw err;
+  }
+}
+
+export async function adminRenameMapId(oldIdRaw: string, newIdRaw: string): Promise<string> {
+  if (!isCubioAdmin()) throw new Error('Only Cubio or Adrian_ can do this.');
+  const oldId = oldIdRaw.trim();
+  const newId = newIdRaw.trim();
+
+  if (!oldId) throw new Error('Select a map first.');
+  if (!newId) throw new Error('Enter a new map ID.');
+  if (oldId === newId) throw new Error('New ID must be different from the current ID.');
+  if (newId.length > 160 || !/^[a-zA-Z0-9_.:-]+$/.test(newId)) {
+    throw new Error('Map ID may only use letters, numbers, -, _, ., or : (max 160 chars).');
+  }
+
+  const oldRef = doc(db, 'maps', oldId);
+  const newRef = doc(db, 'maps', newId);
+
+  const [oldSnap, newSnap] = await Promise.all([getDoc(oldRef), getDoc(newRef)]);
+  if (!oldSnap.exists()) throw new Error(`No map found with ID "${oldId}".`);
+  if (newSnap.exists()) throw new Error(`A map already exists with ID "${newId}".`);
+
+  const data = { ...(oldSnap.data() as Record<string, unknown>) };
+  if ('id' in data) data.id = newId;
+
+  await setDoc(newRef, data);
+  await deleteDoc(oldRef);
+
+  // Best-effort updates to owner account ownedMapIds, collab session, and Cubio showcase
+  const authorId = String(data.authorId || '').trim();
+  if (authorId) {
+    await setDoc(
+      doc(db, 'accounts', authorId),
+      { ownedMapIds: arrayRemove(oldId) },
+      { merge: true }
+    ).catch(() => {});
+    await setDoc(
+      doc(db, 'accounts', authorId),
+      { ownedMapIds: arrayUnion(newId) },
+      { merge: true }
+    ).catch(() => {});
+  }
+
+  try {
+    const collabSnap = await getDoc(doc(db, 'map_collab', oldId));
+    if (collabSnap.exists()) {
+      const collabData = { ...(collabSnap.data() as Record<string, unknown>), mapId: newId };
+      await setDoc(doc(db, 'map_collab', newId), collabData);
+      await deleteDoc(doc(db, 'map_collab', oldId));
+    }
+  } catch {}
+
+  try {
+    const cubioSnap = await getDoc(doc(db, 'cubio', 'showcase'));
+    if (cubioSnap.exists()) {
+      const raw = cubioSnap.data().featuredMapIdsJson;
+      if (typeof raw === 'string') {
+        const list = JSON.parse(raw);
+        if (Array.isArray(list) && list.includes(oldId)) {
+          const updated = list.map((x: unknown) => (x === oldId ? newId : x));
+          await updateDoc(doc(db, 'cubio', 'showcase'), {
+            featuredMapIdsJson: JSON.stringify(updated),
+          });
+        }
+      }
+    }
+  } catch {}
+
+  invalidateMapsCloudCache();
+  invalidateLeaderboardCache();
+  window.dispatchEvent(new CustomEvent('cag_maps_updated'));
+  return newId;
+}
+
+async function resolveHolderIdentity(rawName: string): Promise<{ id: string; name: string }> {
+  const cleanName = rawName.trim().slice(0, 32);
+  if (!cleanName) throw new Error('Enter a holder username.');
+  try {
+    const acc = await resolveAccountRecord(cleanName);
+    if (acc) {
+      return {
+        id: String(acc.data.profileId || acc.id),
+        name: String(acc.data.username || cleanName).slice(0, 32),
+      };
+    }
+  } catch {}
+  try {
+    const snap = await getDocs(
+      query(collection(db, 'profiles'), where('nameLower', '==', cleanName.toLowerCase()), limit(1))
+    );
+    if (!snap.empty) {
+      const p = snap.docs[0];
+      const d = p.data();
+      return {
+        id: String(d.id || p.id),
+        name: String(d.name || cleanName).slice(0, 32),
+      };
+    }
+  } catch {}
+  return {
+    id: `manual_${cleanName.toLowerCase().replace(/[^a-z0-9_.:-]/g, '_')}`.slice(0, 120),
+    name: cleanName,
+  };
+}
+
+export interface AdminRecordUpdateInput {
+  worldRecord?:
+    | { action: 'keep' }
+    | { action: 'clear' }
+    | { action: 'set'; holderName: string; timeMs: number };
+  petWorldRecord?:
+    | { action: 'keep' }
+    | { action: 'clear' }
+    | { action: 'set'; holderName: string; timeMs: number; petsLabel?: string };
+  markVerified?: boolean;
+}
+
+export async function adminUpdateMapRecords(
+  mapIdRaw: string,
+  input: AdminRecordUpdateInput
+): Promise<AdminMapSummary> {
+  if (!isCubioAdmin()) throw new Error('Only Cubio or Adrian_ can do this.');
+  const mapId = mapIdRaw.trim();
+  const ref = doc(db, 'maps', mapId);
+  const snap = await getDoc(ref);
+  if (!snap.exists()) throw new Error(`No map found with ID "${mapId}".`);
+
+  const patch: Record<string, unknown> = {};
+  const nowIso = new Date().toISOString();
+
+  if (input.markVerified) {
+    patch.verified = true;
+  }
+
+  if (input.worldRecord?.action === 'clear') {
+    patch.worldRecordTimeMs = deleteField();
+    patch.worldRecordHolderId = deleteField();
+    patch.worldRecordHolderName = deleteField();
+    patch.worldRecordSetAt = deleteField();
+  } else if (input.worldRecord?.action === 'set') {
+    const ms = Math.round(input.worldRecord.timeMs);
+    if (!Number.isFinite(ms) || ms <= 0) {
+      throw new Error('World Record time must be greater than 0 seconds.');
+    }
+    const holder = await resolveHolderIdentity(input.worldRecord.holderName);
+    patch.worldRecordTimeMs = ms;
+    patch.worldRecordHolderId = holder.id;
+    patch.worldRecordHolderName = holder.name;
+    patch.worldRecordSetAt = nowIso;
+  }
+
+  if (input.petWorldRecord?.action === 'clear') {
+    patch.petWorldRecordTimeMs = deleteField();
+    patch.petWorldRecordHolderId = deleteField();
+    patch.petWorldRecordHolderName = deleteField();
+    patch.petWorldRecordPetsLabel = deleteField();
+    patch.petWorldRecordSetAt = deleteField();
+  } else if (input.petWorldRecord?.action === 'set') {
+    const ms = Math.round(input.petWorldRecord.timeMs);
+    if (!Number.isFinite(ms) || ms <= 0) {
+      throw new Error('Pet World Record time must be greater than 0 seconds.');
+    }
+    const holder = await resolveHolderIdentity(input.petWorldRecord.holderName);
+    patch.petWorldRecordTimeMs = ms;
+    patch.petWorldRecordHolderId = holder.id;
+    patch.petWorldRecordHolderName = holder.name;
+    patch.petWorldRecordSetAt = nowIso;
+    const petsLabel = (input.petWorldRecord.petsLabel || '').trim().slice(0, 120);
+    if (petsLabel) {
+      patch.petWorldRecordPetsLabel = petsLabel;
+    } else {
+      patch.petWorldRecordPetsLabel = deleteField();
+    }
+  }
+
+  if (Object.keys(patch).length > 0) {
+    await updateDoc(ref, patch);
+  }
+
+  invalidateMapsCloudCache();
+  invalidateLeaderboardCache();
+  window.dispatchEvent(new CustomEvent('cag_maps_updated'));
+
+  const updatedSnap = await getDoc(ref);
+  const data = (updatedSnap.data() || {}) as Record<string, any>;
+  const wrMs = Number(data.worldRecordTimeMs || 0);
+  const petMs = Number(data.petWorldRecordTimeMs || 0);
+  return {
+    id: mapId,
+    title: String(data.title || 'Untitled Map'),
+    authorId: String(data.authorId || ''),
+    authorName: String(data.authorName || 'Creator'),
+    verified: Boolean(data.verified),
+    ...(Number.isFinite(wrMs) && wrMs > 0 ? { worldRecordTimeMs: wrMs } : {}),
+    ...(data.worldRecordHolderId ? { worldRecordHolderId: String(data.worldRecordHolderId) } : {}),
+    ...(data.worldRecordHolderName ? { worldRecordHolderName: String(data.worldRecordHolderName) } : {}),
+    ...(Number.isFinite(petMs) && petMs > 0 ? { petWorldRecordTimeMs: petMs } : {}),
+    ...(data.petWorldRecordHolderId ? { petWorldRecordHolderId: String(data.petWorldRecordHolderId) } : {}),
+    ...(data.petWorldRecordHolderName ? { petWorldRecordHolderName: String(data.petWorldRecordHolderName) } : {}),
+    ...(data.petWorldRecordPetsLabel ? { petWorldRecordPetsLabel: String(data.petWorldRecordPetsLabel) } : {}),
+  };
+}
+
 
