@@ -59,6 +59,8 @@ import { addCoinsToWallet, getEquippedPetInstances } from '../services/petServic
 import { drawPetOnCanvas } from '../services/petRenderer';
 import { getMyCreatorId } from '../services/mapStorage';
 import { isBtUser } from '../services/cubioService';
+import { useExperimentalSettings } from '../services/experimentalService';
+import { ArHandController, ArHandInputState } from './ArHandController';
 import {
   createLogicWiringRuntime,
   drawLogicElement,
@@ -1972,6 +1974,33 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   gameplayPrefsRef.current = gameplayPrefs;
   const showConsolePauseMenuRef = useRef(false);
   showConsolePauseMenuRef.current = showConsolePauseMenu;
+  const { arModeEnabled } = useExperimentalSettings();
+  const arModeEnabledRef = useRef(arModeEnabled);
+  arModeEnabledRef.current = arModeEnabled;
+  const [idleAutoPaused, setIdleAutoPaused] = useState(false);
+  const arInputRef = useRef<ArHandInputState>({
+    active: false,
+    moveX: 0,
+    jumpHeld: false,
+    fingerCount: 0,
+    mode: 'idle',
+    handX: 0.5,
+    handY: 0.5,
+  });
+  const prevArJumpHeldRef = useRef(false);
+  const idleSecondsRef = useRef(0);
+  const sleepZSpawnAccumRef = useRef(0);
+  const sleepZParticlesRef = useRef<
+    Array<{
+      x: number;
+      y: number;
+      vy: number;
+      size: number;
+      life: number;
+      maxLife: number;
+      phase: number;
+    }>
+  >([]);
 
   const [equippedPets, setEquippedPets] = useState<{ instanceId: string; definition: PetDefinition }[]>(() =>
     getEquippedPetInstances().map((entry) => ({
@@ -2032,6 +2061,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         focusFirstInActiveScope();
       });
       return () => cancelAnimationFrame(id);
+    } else {
+      idleSecondsRef.current = 0;
+      sleepZSpawnAccumRef.current = 0;
+      sleepZParticlesRef.current = [];
+      setIdleAutoPaused(false);
     }
   }, [showConsolePauseMenu]);
 
@@ -4846,6 +4880,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       if (isTypingTarget || isInputCaptureActive()) return;
+      idleSecondsRef.current = 0;
+      sleepZSpawnAccumRef.current = 0;
+      sleepZParticlesRef.current = [];
       activePluginKeys.add(code);
 
       if (code === 'KeyE' && !e.repeat && !showConsolePauseMenuRef.current) {
@@ -8032,6 +8069,87 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       prevTouchJumpHeldRef.current = touchJumpNow;
 
+      // Experimental AR Mode hand tracking input (enabled only in Settings -> Experimental Features)
+      const arState = arInputRef.current;
+      const arActive = arModeEnabledRef.current && arState.active;
+      const arMoveX = arActive ? arState.moveX : 0;
+      const arMoveActive = Math.abs(arMoveX) > 0.12;
+      const arJumpNow = arActive && arState.jumpHeld;
+      if (arJumpNow && !prevArJumpHeldRef.current) {
+        inputRef.current.jumpPressed = true;
+      } else if (
+        !arJumpNow &&
+        prevArJumpHeldRef.current &&
+        !inputRef.current.up &&
+        !joyUpNow &&
+        !touchJumpNow &&
+        player.vy * gravityDir < -3
+      ) {
+        player.vy *= 0.45;
+      }
+      prevArJumpHeldRef.current = arJumpNow;
+
+      // Idle Sleep & Auto-Pause timer (30s drowsy, 60s asleep + floating Zs, 90s auto-pause)
+      const hasPlayerActivity = Boolean(
+        inputRef.current.left ||
+          inputRef.current.right ||
+          inputRef.current.up ||
+          inputRef.current.down ||
+          inputRef.current.jumpPressed ||
+          ctrlMoveLeftBtn ||
+          ctrlMoveRightBtn ||
+          ctrlMoveDownBtn ||
+          ctrlJumpHeld ||
+          stickActive ||
+          joyActive ||
+          joyUpNow ||
+          touchJumpNow ||
+          arMoveActive ||
+          arJumpNow
+      );
+      if (player.dead) {
+        idleSecondsRef.current = 0;
+        sleepZSpawnAccumRef.current = 0;
+        sleepZParticlesRef.current = [];
+      } else if (hasPlayerActivity) {
+        idleSecondsRef.current = 0;
+        sleepZSpawnAccumRef.current = 0;
+        sleepZParticlesRef.current = [];
+      } else {
+        idleSecondsRef.current += dt;
+        const zList = sleepZParticlesRef.current;
+        if (idleSecondsRef.current >= 60) {
+          sleepZSpawnAccumRef.current += dt;
+          if (sleepZSpawnAccumRef.current >= 0.72) {
+            sleepZSpawnAccumRef.current = 0;
+            const headOffsetX = player.facing === 'right' ? player.width * 0.68 : player.width * 0.32;
+            const headY = gravityDir === 1 ? player.y - 4 : player.y + player.height + 4;
+            zList.push({
+              x: player.x + headOffsetX,
+              y: headY,
+              vy: gravityDir === 1 ? -24 - Math.random() * 8 : 24 + Math.random() * 8,
+              size: 10 + Math.random() * 6,
+              life: 0,
+              maxLife: 2.2,
+              phase: Math.random() * Math.PI * 2,
+            });
+          }
+        }
+        for (let zi = zList.length - 1; zi >= 0; zi -= 1) {
+          const zp = zList[zi];
+          zp.life += dt;
+          zp.y += zp.vy * dt;
+          if (zp.life >= zp.maxLife) {
+            zList.splice(zi, 1);
+          }
+        }
+        if (idleSecondsRef.current >= 90 && !showConsolePauseMenuRef.current) {
+          setIdleAutoPaused(true);
+          setPauseMenuTab('main');
+          setShowConsolePauseMenu(true);
+        }
+      }
+
       // Update Moving Sawblades
       for (const sb of sawbladesState) {
         const range = Math.max(0, sb.elem.moveRange ?? 120);
@@ -8075,7 +8193,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         inputRef.current.left ||
         ctrlMoveLeftBtn ||
         (stickActive && gp.moveX < -stickDeadzone) ||
-        (joyActive && joyX < -0.16)
+        (joyActive && joyX < -0.16) ||
+        (arMoveActive && arMoveX < -0.12)
       ) {
         const analogRatio =
           inputRef.current.left || ctrlMoveLeftBtn
@@ -8084,7 +8203,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 stickActive && gp.moveX < -stickDeadzone
                   ? Math.min(1, Math.abs(gp.moveX) * 1.15)
                   : 0,
-                joyActive && joyX < -0.16 ? Math.min(1, Math.abs(joyX) * 1.15) : 0
+                joyActive && joyX < -0.16 ? Math.min(1, Math.abs(joyX) * 1.15) : 0,
+                arMoveActive && arMoveX < -0.12 ? Math.min(1, Math.abs(arMoveX) * 1.15) : 0
               );
         const targetMax = maxSpeed * analogRatio;
         if (boostMomentumTimer > 0 && player.vx < -targetMax) {
@@ -8097,7 +8217,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         inputRef.current.right ||
         ctrlMoveRightBtn ||
         (stickActive && gp.moveX > stickDeadzone) ||
-        (joyActive && joyX > 0.16)
+        (joyActive && joyX > 0.16) ||
+        (arMoveActive && arMoveX > 0.12)
       ) {
         const analogRatio =
           inputRef.current.right || ctrlMoveRightBtn
@@ -8106,7 +8227,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 stickActive && gp.moveX > stickDeadzone
                   ? Math.min(1, Math.abs(gp.moveX) * 1.15)
                   : 0,
-                joyActive && joyX > 0.16 ? Math.min(1, Math.abs(joyX) * 1.15) : 0
+                joyActive && joyX > 0.16 ? Math.min(1, Math.abs(joyX) * 1.15) : 0,
+                arMoveActive && arMoveX > 0.12 ? Math.min(1, Math.abs(arMoveX) * 1.15) : 0
               );
         const targetMax = maxSpeed * analogRatio;
         if (boostMomentumTimer > 0 && player.vx > targetMax) {
@@ -8156,7 +8278,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           inputRef.current.jumpPressed ||
           ctrlJumpHeld ||
           joyUpNow ||
-          touchJumpNow;
+          touchJumpNow ||
+          arJumpNow;
         if (holdingSwim) {
           const swimLift = inputRef.current.jumpPressed ? -5.0 : -4.2;
           if (gravityDir === 1) {
@@ -8234,7 +8357,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             inputRef.current.jumpPressed ||
             ctrlJumpHeld ||
             joyUpNow ||
-            touchJumpNow;
+            touchJumpNow ||
+            arJumpNow;
           if (holdingZeroGUp) {
             if (gravityDir === 1) {
               player.vy = Math.max(-5.2, player.vy - 0.42);
@@ -8283,7 +8407,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const holdingAirGlide = Boolean(
           activeMorphKind === 'flyer' &&
             !player.isGrounded &&
-            (inputRef.current.up || ctrlJumpHeld || joyUpNow || touchJumpNow)
+            (inputRef.current.up || ctrlJumpHeld || joyUpNow || touchJumpNow || arJumpNow)
         );
         if (holdingAirGlide) {
           player.vy = gravityDir === 1 ? Math.min(player.vy, 1.4) : Math.max(player.vy, -1.4);
@@ -17197,6 +17321,21 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const drawH = visSquare ? drawSize : player.height;
         const drawX = player.x + (player.width - drawW) / 2;
         const drawY = gravityDir === 1 ? player.y + player.height - drawH : player.y;
+        const idleSec = idleSecondsRef.current;
+        const isDrowsy = !player.dead && idleSec >= 30;
+        const isAsleep = !player.dead && idleSec >= 60;
+        if (isDrowsy) {
+          const drowsyAmt = Math.min(1, (idleSec - 30) / 30);
+          const pivotX = drawX + drawW * 0.5;
+          const pivotY = gravityDir === 1 ? drawY + drawH : drawY;
+          const dirSign = player.facing === 'right' ? 1 : -1;
+          const nodAngle = isAsleep
+            ? dirSign * (0.09 + Math.sin(animSec * 1.6) * 0.025)
+            : dirSign * drowsyAmt * (0.04 + Math.sin(animSec * 2.1) * 0.02);
+          ctx.translate(pivotX, pivotY);
+          ctx.rotate(nodAngle);
+          ctx.translate(-pivotX, -pivotY);
+        }
         const playerIsPaper = isPaperAtX(player.x + player.width * 0.5);
         const playerIsRetro = isRetroAtX(player.x + player.width * 0.5);
         if (activeMorphKind === 'chaser') {
@@ -17282,7 +17421,86 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             isMoonLightAtX(player.x + player.width * 0.5)
           );
         }
+        // Drowsy eyelids (30s-60s) & Closed sleeping eyes (60s+)
+        if (isDrowsy && !activeMorphKind) {
+          const drowsyAmt = Math.min(1, (idleSec - 30) / 30);
+          const eyeShiftX = player.facing === 'right' ? drawW * 0.08 : -drawW * 0.08;
+          const eyeCenterY =
+            gravityDir === 1 ? drawY + drawH * 0.42 : drawY + drawH * 0.58;
+          const eyeSpan = drawW * 0.19;
+          const eyeLX = drawX + drawW * 0.5 + eyeShiftX - eyeSpan;
+          const eyeRX = drawX + drawW * 0.5 + eyeShiftX + eyeSpan;
+          const eyeW = Math.max(4, drawW * 0.22);
+          const lidH = Math.max(3, drawH * 0.26);
+
+          if (isAsleep) {
+            // Soft base cover matching character body color so eyes read as closed
+            ctx.fillStyle = avatar.color || '#38bdf8';
+            ctx.beginPath();
+            ctx.roundRect(
+              eyeLX - eyeW * 0.65,
+              eyeCenterY - lidH * 0.55,
+              eyeSpan * 2 + eyeW * 1.3,
+              lidH * 1.1,
+              Math.max(2, lidH * 0.3)
+            );
+            ctx.fill();
+            // Subtle sleeping curved eye arcs
+            ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+            ctx.lineWidth = Math.max(1.8, drawW * 0.065);
+            ctx.lineCap = 'round';
+            const arcR = Math.max(2.6, eyeW * 0.48);
+            const arcY = eyeCenterY + (gravityDir === 1 ? -1 : 1);
+            for (const ex of [eyeLX, eyeRX]) {
+              ctx.beginPath();
+              if (gravityDir === 1) {
+                ctx.arc(ex, arcY, arcR, 0.15 * Math.PI, 0.85 * Math.PI);
+              } else {
+                ctx.arc(ex, arcY, arcR, 1.15 * Math.PI, 1.85 * Math.PI);
+              }
+              ctx.stroke();
+            }
+          } else {
+            // Drooping heavy eyelids progressing from 0 to 1 between 30s and 60s
+            const droopH = lidH * (0.35 + drowsyAmt * 0.72);
+            ctx.fillStyle = avatar.color || '#38bdf8';
+            for (const ex of [eyeLX, eyeRX]) {
+              const topY =
+                gravityDir === 1 ? eyeCenterY - lidH * 0.55 : eyeCenterY + lidH * 0.55 - droopH;
+              ctx.beginPath();
+              ctx.roundRect(ex - eyeW * 0.58, topY, eyeW * 1.16, droopH, 2);
+              ctx.fill();
+              ctx.strokeStyle = 'rgba(15, 23, 42, 0.82)';
+              ctx.lineWidth = Math.max(1.4, drawW * 0.05);
+              ctx.beginPath();
+              const lineY = gravityDir === 1 ? topY + droopH : topY;
+              ctx.moveTo(ex - eyeW * 0.52, lineY);
+              ctx.lineTo(ex + eyeW * 0.52, lineY);
+              ctx.stroke();
+            }
+          }
+        }
         ctx.restore();
+        // Floating Zs rising from the sleeping player after 1 minute idle
+        if (isAsleep && sleepZParticlesRef.current.length > 0) {
+          ctx.save();
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          for (const zp of sleepZParticlesRef.current) {
+            const p = zp.life / zp.maxLife;
+            const alpha = p < 0.18 ? p / 0.18 : p > 0.72 ? Math.max(0, (1 - p) / 0.28) : 1;
+            const swayX = Math.sin(zp.phase + zp.life * 2.8) * 7 + p * 8;
+            const fontSize = Math.round(zp.size * (0.85 + p * 0.55));
+            ctx.globalAlpha = alpha * 0.96;
+            ctx.font = `900 ${fontSize}px ui-sans-serif, system-ui, sans-serif`;
+            ctx.lineWidth = Math.max(2.5, fontSize * 0.24);
+            ctx.strokeStyle = 'rgba(15, 23, 42, 0.9)';
+            ctx.strokeText('Z', zp.x + swayX, zp.y);
+            ctx.fillStyle = '#e0f2fe';
+            ctx.fillText('Z', zp.x + swayX, zp.y);
+          }
+          ctx.restore();
+        }
         if (invisTimer > 0 || phaseTimer > 0 || magnetTimer > 0 || slowmoTimer > 0) {
           ctx.save();
           ctx.strokeStyle =
@@ -18096,6 +18314,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           petInputRef.current.attackPressed = false;
           resetMobileJoystick();
           resetTouchJump();
+          prevArJumpHeldRef.current = false;
         }
         accumulator = FIXED_STEP * 0.5;
       } else {
@@ -19156,6 +19375,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                     <p className="text-xs text-slate-300 mt-0.5 truncate">
                       {pauseMenuTab === 'settings'
                         ? 'General preferences, controller remapping & display'
+                        : idleAutoPaused
+                        ? 'Paused · Fell asleep after inactivity · Press Resume to wake up'
                         : consoleMode
                         ? 'D-Pad / L-Stick to Select · A to Confirm · Pause or B to Resume'
                         : `Paused · Press ${formatKeyList(controlBindings.keyboard.pause)} to Resume`}
@@ -20289,6 +20510,9 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             </form>
           </div>
         </div>
+      )}
+      {arModeEnabled && !localFinished && (
+        <ArHandController inputRef={arInputRef} playerColor={avatar.color} />
       )}
     </div>
   );
