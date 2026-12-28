@@ -50,7 +50,9 @@ import {
 } from '../services/authService';
 import { getMyProfile } from '../services/profileService';
 import {
+  MAX_AR_PLAYERS,
   setArModeEnabled,
+  setArPlayerCount,
   useExperimentalSettings,
 } from '../services/experimentalService';
 import { sounds } from '../services/sound';
@@ -1456,7 +1458,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </span>
                         </div>
                         <div className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                          Uses your webcam while playing so your hand acts as a cube to move your character. Move your hand left or right to steer, hold one finger up to jump and move left/right, and show all five fingers to stop moving so you can use one finger again.
+                          Play solo or with up to {MAX_AR_PLAYERS} people on one shared screen (camera zooms out as players spread apart). Left hand moves left only (returning to center never moves right), right hand moves right only (returning to center never moves left), and raising one or both hands above the jump line triggers one single jump.
                         </div>
                         <div className="text-[11px] text-amber-800/80 dark:text-amber-200/75">
                           Camera runs locally in your browser and turns off when you leave a level or disable AR Mode.
@@ -1478,6 +1480,40 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       {experimental.arModeEnabled ? 'Disable AR Mode' : 'Enable AR Mode'}
                     </button>
                   </div>
+                  {experimental.arModeEnabled && (
+                    <div className="px-5 py-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-amber-500/[0.05]">
+                      <div className="min-w-0">
+                        <div className="text-xs font-black text-slate-900 dark:text-white">
+                          Players on One Device (Shared Screen)
+                        </div>
+                        <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                          Each person gets an assigned cube and their own zone in front of the camera. You can also switch this live inside the AR preview.
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1 p-1 rounded-xl bg-white/60 dark:bg-white/10 border border-amber-500/30 shrink-0">
+                        {Array.from({ length: MAX_AR_PLAYERS }, (_, i) => i + 1).map((n) => {
+                          const selected = experimental.arPlayerCount === n;
+                          return (
+                            <button
+                              key={n}
+                              type="button"
+                              onClick={() => {
+                                sounds.playClick();
+                                setArPlayerCount(n);
+                              }}
+                              className={`px-2.5 py-1.5 rounded-lg text-xs font-black transition cursor-pointer ${
+                                selected
+                                  ? 'bg-amber-600 text-white shadow-sm'
+                                  : 'text-slate-700 dark:text-slate-200 hover:bg-white/60 dark:hover:bg-white/15'
+                              }`}
+                            >
+                              {n}P
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
                 </div>
               </div>
             </div>

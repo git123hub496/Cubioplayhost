@@ -59,8 +59,16 @@ import { addCoinsToWallet, getEquippedPetInstances } from '../services/petServic
 import { drawPetOnCanvas } from '../services/petRenderer';
 import { getMyCreatorId } from '../services/mapStorage';
 import { isBtUser } from '../services/cubioService';
-import { useExperimentalSettings } from '../services/experimentalService';
-import { ArHandController, ArHandInputState } from './ArHandController';
+import {
+  setArPlayerCount,
+  useExperimentalSettings,
+} from '../services/experimentalService';
+import {
+  ArHandController,
+  ArHandInputState,
+  ArPlayerSlotConfig,
+  createEmptyArHandInput,
+} from './ArHandController';
 import {
   createLogicWiringRuntime,
   drawLogicElement,
@@ -1974,20 +1982,72 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   gameplayPrefsRef.current = gameplayPrefs;
   const showConsolePauseMenuRef = useRef(false);
   showConsolePauseMenuRef.current = showConsolePauseMenu;
-  const { arModeEnabled } = useExperimentalSettings();
+  const { arModeEnabled, arPlayerCount } = useExperimentalSettings();
   const arModeEnabledRef = useRef(arModeEnabled);
   arModeEnabledRef.current = arModeEnabled;
+  const arPlayerCountRef = useRef(arPlayerCount);
+  arPlayerCountRef.current = arPlayerCount;
   const [idleAutoPaused, setIdleAutoPaused] = useState(false);
-  const arInputRef = useRef<ArHandInputState>({
-    active: false,
-    moveX: 0,
-    jumpHeld: false,
-    fingerCount: 0,
-    mode: 'idle',
-    handX: 0.5,
-    handY: 0.5,
-  });
-  const prevArJumpHeldRef = useRef(false);
+  const arInputRef = useRef<ArHandInputState>(createEmptyArHandInput());
+  const arP2InputRef = useRef<ArHandInputState>(createEmptyArHandInput());
+  const arP3InputRef = useRef<ArHandInputState>(createEmptyArHandInput());
+  const arP4InputRef = useRef<ArHandInputState>(createEmptyArHandInput());
+  const arP5InputRef = useRef<ArHandInputState>(createEmptyArHandInput());
+  const arP6InputRef = useRef<ArHandInputState>(createEmptyArHandInput());
+  const arAllInputRefs = useRef([
+    arInputRef,
+    arP2InputRef,
+    arP3InputRef,
+    arP4InputRef,
+    arP5InputRef,
+    arP6InputRef,
+  ]);
+  const prevArJumpSeqRef = useRef(0);
+  const arExtraPlayersRef = useRef<
+    Array<{
+      label: string;
+      color: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      vx: number;
+      vy: number;
+      isGrounded: boolean;
+      facing: 'left' | 'right';
+      squashX: number;
+      squashY: number;
+      prevJumpSeq: number;
+      initialized: boolean;
+    }>
+  >([
+    { label: 'P2', color: '#f43f5e', x: 0, y: 0, width: 30, height: 30, vx: 0, vy: 0, isGrounded: false, facing: 'right', squashX: 1, squashY: 1, prevJumpSeq: 0, initialized: false },
+    { label: 'P3', color: '#10b981', x: 0, y: 0, width: 30, height: 30, vx: 0, vy: 0, isGrounded: false, facing: 'right', squashX: 1, squashY: 1, prevJumpSeq: 0, initialized: false },
+    { label: 'P4', color: '#f59e0b', x: 0, y: 0, width: 30, height: 30, vx: 0, vy: 0, isGrounded: false, facing: 'right', squashX: 1, squashY: 1, prevJumpSeq: 0, initialized: false },
+    { label: 'P5', color: '#a855f7', x: 0, y: 0, width: 30, height: 30, vx: 0, vy: 0, isGrounded: false, facing: 'right', squashX: 1, squashY: 1, prevJumpSeq: 0, initialized: false },
+    { label: 'P6', color: '#06b6d4', x: 0, y: 0, width: 30, height: 30, vx: 0, vy: 0, isGrounded: false, facing: 'right', squashX: 1, squashY: 1, prevJumpSeq: 0, initialized: false },
+  ]);
+  const arPlayerSlots = React.useMemo<ArPlayerSlotConfig[]>(() => {
+    const p1Color = avatar.color || '#38bdf8';
+    const baseColors = ['#f43f5e', '#10b981', '#f59e0b', '#a855f7', '#06b6d4'];
+    const count = Math.max(1, Math.min(6, arPlayerCount));
+    const slots: ArPlayerSlotConfig[] = [
+      { label: 'P1', color: p1Color, inputRef: arInputRef },
+    ];
+    for (let i = 1; i < count; i += 1) {
+      let c = baseColors[i - 1] || '#38bdf8';
+      if (c.toLowerCase() === p1Color.toLowerCase()) {
+        c = i === 1 ? '#ec4899' : '#38bdf8';
+      }
+      arExtraPlayersRef.current[i - 1].color = c;
+      slots.push({
+        label: `P${i + 1}`,
+        color: c,
+        inputRef: arAllInputRefs.current[i],
+      });
+    }
+    return slots;
+  }, [arPlayerCount, avatar.color]);
   const idleSecondsRef = useRef(0);
   const sleepZSpawnAccumRef = useRef(0);
   const sleepZParticlesRef = useRef<
@@ -4814,6 +4874,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       bumperCooldownMap.clear();
       respawnX = initialSpawnX;
       respawnY = initialSpawnY;
+      for (let ei = 0; ei < arExtraPlayersRef.current.length; ei += 1) {
+        const ep = arExtraPlayersRef.current[ei];
+        ep.x = initialSpawnX + (ei + 1) * 34;
+        ep.y = initialSpawnY;
+        ep.vx = 0;
+        ep.vy = 0;
+        ep.isGrounded = false;
+        ep.squashX = 1;
+        ep.squashY = 1;
+        ep.prevJumpSeq = arAllInputRefs.current[ei + 1].current.jumpSeq;
+        ep.initialized = true;
+      }
+      prevArJumpSeqRef.current = arInputRef.current.jumpSeq;
       const resetWorldScale = getWorldScale();
       camera.x = player.x - (canvas.width / resetWorldScale) * 0.42;
       camera.y = player.y - (canvas.height / resetWorldScale) * 0.56;
@@ -8069,25 +8142,170 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
       prevTouchJumpHeldRef.current = touchJumpNow;
 
-      // Experimental AR Mode hand tracking input (enabled only in Settings -> Experimental Features)
+      // Experimental AR Mode hand tracking input (shared 1-6 players on one device)
+      // - Left hand moves LEFT only (returning to center gives 0, never RIGHT)
+      // - Right hand moves RIGHT only (returning to center gives 0, never LEFT)
+      // - Raising 1 or both hands triggers STRICTLY ONE single jump ("boom boom")
       const arState = arInputRef.current;
       const arActive = arModeEnabledRef.current && arState.active;
       const arMoveX = arActive ? arState.moveX : 0;
       const arMoveActive = Math.abs(arMoveX) > 0.12;
-      const arJumpNow = arActive && arState.jumpHeld;
-      if (arJumpNow && !prevArJumpHeldRef.current) {
-        inputRef.current.jumpPressed = true;
-      } else if (
-        !arJumpNow &&
-        prevArJumpHeldRef.current &&
-        !inputRef.current.up &&
-        !joyUpNow &&
-        !touchJumpNow &&
-        player.vy * gravityDir < -3
-      ) {
-        player.vy *= 0.45;
+      const arJumpTriggered =
+        arActive && arState.jumpSeq !== prevArJumpSeqRef.current;
+      prevArJumpSeqRef.current = arState.jumpSeq;
+      if (arJumpTriggered) {
+        const canArJump =
+          player.isGrounded || player.coyoteTimer > 0 || inWater || inZeroGZone;
+        if (canArJump) {
+          inputRef.current.jumpPressed = true;
+        }
       }
-      prevArJumpHeldRef.current = arJumpNow;
+
+      // Step extra AR players (P2..P6) sharing this exact same screen & map
+      let anyExtraArActivity = false;
+      const activeArCount = arModeEnabledRef.current ? Math.max(1, Math.min(6, arPlayerCountRef.current)) : 1;
+      if (activeArCount > 1) {
+        const extraGravity = (activeGameMode === 'low_gravity' ? 0.28 : 0.52) * gravityScale;
+        const extraMaxFall = (activeGameMode === 'low_gravity' ? 8.5 : 13.5) * Math.max(0.6, Math.sqrt(gravityScale));
+        const extraAccel = 0.85 * Math.max(0.7, speedScale);
+        const extraMaxSpeed = 5.6 * speedScale;
+        const extraJumpVy = activeGameMode === 'low_gravity' ? -10.2 : -11.2;
+
+        const isElemSolidForExtra = (elem: LevelElement): boolean => {
+          if (hiddenElementIds.has(elem.id)) return false;
+          if (
+            elem.type === 'ground' ||
+            elem.type === 'grass' ||
+            elem.type === 'ice' ||
+            elem.type === 'slime' ||
+            elem.type === 'haybale' ||
+            elem.type === 'bouncewall' ||
+            elem.type === 'windfan' ||
+            elem.type === 'conveyor' ||
+            elem.type === 'glassblock' ||
+            elem.type === 'metal' ||
+            elem.type === 'brick' ||
+            elem.type === 'wood' ||
+            elem.type === 'stone' ||
+            elem.type === 'girder' ||
+            elem.type === 'platform' ||
+            elem.type === 'movingplatform' ||
+            elem.type === 'exp_rainbow_bounce' ||
+            elem.type === 'exp_surprise_box' ||
+            elem.type === 'exp_turbo_ice'
+          ) {
+            return true;
+          }
+          if (elem.type === 'beatblock' && isBeatBlockSolid(elem.beatColor, beatSec)) return true;
+          if (elem.type === 'bridgeblock' && isBridgeBlockSolid(elem)) return true;
+          if (elem.type === 'door' && !openedDoorIds.has(elem.id)) return true;
+          return false;
+        };
+
+        for (let ei = 0; ei < activeArCount - 1; ei += 1) {
+          const ep = arExtraPlayersRef.current[ei];
+          const slotRef = arAllInputRefs.current[ei + 1].current;
+          if (!ep.initialized) {
+            ep.x = player.x + (ei + 1) * 34;
+            ep.y = player.y;
+            ep.vx = 0;
+            ep.vy = 0;
+            ep.isGrounded = false;
+            ep.prevJumpSeq = slotRef.jumpSeq;
+            ep.initialized = true;
+          }
+
+          const slotMoveX = slotRef.active ? slotRef.moveX : 0;
+          const slotMoveActive = Math.abs(slotMoveX) > 0.12;
+          const slotJumpTriggered = slotRef.active && slotRef.jumpSeq !== ep.prevJumpSeq;
+          ep.prevJumpSeq = slotRef.jumpSeq;
+
+          if (slotMoveActive || slotJumpTriggered) {
+            anyExtraArActivity = true;
+          }
+
+          if (slotMoveX < -0.12) {
+            ep.vx = Math.max(ep.vx - extraAccel, -extraMaxSpeed * Math.min(1, Math.abs(slotMoveX) * 1.15));
+            ep.facing = 'left';
+          } else if (slotMoveX > 0.12) {
+            ep.vx = Math.min(ep.vx + extraAccel, extraMaxSpeed * Math.min(1, Math.abs(slotMoveX) * 1.15));
+            ep.facing = 'right';
+          } else {
+            ep.vx *= 0.82;
+            if (Math.abs(ep.vx) < 0.08) ep.vx = 0;
+          }
+
+          // Strictly single jump ("boom boom"): only jumps when grounded
+          if (slotJumpTriggered && ep.isGrounded) {
+            ep.vy = extraJumpVy;
+            ep.isGrounded = false;
+            ep.squashX = 0.72;
+            ep.squashY = 1.35;
+            sounds.playJump();
+          }
+
+          ep.vy = Math.min(extraMaxFall, ep.vy + extraGravity);
+
+          // Horizontal move + solid collision
+          ep.x += ep.vx;
+          for (const elem of elements) {
+            if (!isElemSolidForExtra(elem)) continue;
+            if (
+              ep.x < elem.x + elem.width &&
+              ep.x + ep.width > elem.x &&
+              ep.y < elem.y + elem.height &&
+              ep.y + ep.height > elem.y
+            ) {
+              if (ep.vx > 0) {
+                ep.x = elem.x - ep.width;
+                ep.vx = 0;
+              } else if (ep.vx < 0) {
+                ep.x = elem.x + elem.width;
+                ep.vx = 0;
+              }
+            }
+          }
+
+          // Vertical move + solid collision
+          const wasGrounded = ep.isGrounded;
+          ep.isGrounded = false;
+          ep.y += ep.vy;
+          for (const elem of elements) {
+            if (!isElemSolidForExtra(elem)) continue;
+            if (
+              ep.x < elem.x + elem.width &&
+              ep.x + ep.width > elem.x &&
+              ep.y < elem.y + elem.height &&
+              ep.y + ep.height > elem.y
+            ) {
+              if (ep.vy >= 0) {
+                ep.y = elem.y - ep.height;
+                if (!wasGrounded && ep.vy > 3) {
+                  ep.squashX = 1.28;
+                  ep.squashY = 0.74;
+                }
+                ep.vy = 0;
+                ep.isGrounded = true;
+              } else if (ep.vy < 0) {
+                ep.y = elem.y + elem.height;
+                ep.vy = 0;
+              }
+            }
+          }
+
+          ep.squashX += (1 - ep.squashX) * 0.2;
+          ep.squashY += (1 - ep.squashY) * 0.2;
+
+          // Respawn beside P1 if falling off the map
+          if ((!liveMap.disableBottomDeathLine && ep.y > 1800) || ep.y < -2200) {
+            ep.x = player.x + (ei + 1) * 28;
+            ep.y = player.y - 16;
+            ep.vx = 0;
+            ep.vy = 0;
+            ep.isGrounded = false;
+          }
+        }
+      }
 
       // Idle Sleep & Auto-Pause timer (30s drowsy, 60s asleep + floating Zs, 90s auto-pause)
       const hasPlayerActivity = Boolean(
@@ -8105,7 +8323,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           joyUpNow ||
           touchJumpNow ||
           arMoveActive ||
-          arJumpNow
+          arJumpTriggered ||
+          anyExtraArActivity
       );
       if (player.dead) {
         idleSecondsRef.current = 0;
@@ -8278,8 +8497,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           inputRef.current.jumpPressed ||
           ctrlJumpHeld ||
           joyUpNow ||
-          touchJumpNow ||
-          arJumpNow;
+          touchJumpNow;
         if (holdingSwim) {
           const swimLift = inputRef.current.jumpPressed ? -5.0 : -4.2;
           if (gravityDir === 1) {
@@ -8357,8 +8575,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             inputRef.current.jumpPressed ||
             ctrlJumpHeld ||
             joyUpNow ||
-            touchJumpNow ||
-            arJumpNow;
+            touchJumpNow;
           if (holdingZeroGUp) {
             if (gravityDir === 1) {
               player.vy = Math.max(-5.2, player.vy - 0.42);
@@ -8407,7 +8624,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const holdingAirGlide = Boolean(
           activeMorphKind === 'flyer' &&
             !player.isGrounded &&
-            (inputRef.current.up || ctrlJumpHeld || joyUpNow || touchJumpNow || arJumpNow)
+            (inputRef.current.up || ctrlJumpHeld || joyUpNow || touchJumpNow)
         );
         if (holdingAirGlide) {
           player.vy = gravityDir === 1 ? Math.min(player.vy, 1.4) : Math.max(player.vy, -1.4);
@@ -14221,17 +14438,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           currentPartyCam.hostId === myId &&
           currentPartyCam.players?.[myId]?.deviceRole === 'tv_host'
       );
-      if (isTvSharedCamera && currentPartyCam) {
+      const isArMultiSharedCamera =
+        arModeEnabledRef.current && arPlayerCountRef.current > 1;
+      if ((isTvSharedCamera && currentPartyCam) || isArMultiSharedCamera) {
         const points: Array<{ x: number; y: number }> = [];
         if (!player.dead) {
           points.push({ x: player.x + player.width * 0.5, y: player.y + player.height * 0.5 });
         }
-        for (const p of Object.values(currentPartyCam.players || {})) {
-          if (!p || p.id === myId || p.disconnectedAt) continue;
-          const peer =
-            peerRenderMapRef.current[p.id] || peerPositionsRef.current[p.id] || p.pos;
-          if (peer && !peer.isDead) {
-            points.push({ x: peer.x + 15, y: peer.y + 15 });
+        if (isTvSharedCamera && currentPartyCam) {
+          for (const p of Object.values(currentPartyCam.players || {})) {
+            if (!p || p.id === myId || p.disconnectedAt) continue;
+            const peer =
+              peerRenderMapRef.current[p.id] || peerPositionsRef.current[p.id] || p.pos;
+            if (peer && !peer.isDead) {
+              points.push({ x: peer.x + 15, y: peer.y + 15 });
+            }
+          }
+        }
+        if (isArMultiSharedCamera) {
+          const extraCount = Math.max(0, Math.min(5, arPlayerCountRef.current - 1));
+          for (let ei = 0; ei < extraCount; ei += 1) {
+            const ep = arExtraPlayersRef.current[ei];
+            if (ep.initialized) {
+              points.push({ x: ep.x + ep.width * 0.5, y: ep.y + ep.height * 0.5 });
+            }
           }
         }
         if (points.length >= 2) {
@@ -14245,18 +14475,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             if (pt.y < minY) minY = pt.y;
             if (pt.y > maxY) maxY = pt.y;
           }
-          const spanW = Math.max(360, maxX - minX + 260);
+          const spanW = Math.max(380, maxX - minX + 260);
           const spanH = Math.max(240, maxY - minY + 200);
           const fitScale = Math.min(
-            (canvas.width * 0.78) / spanW,
-            (canvas.height * 0.74) / spanH
+            (canvas.width * 0.8) / spanW,
+            (canvas.height * 0.72) / spanH
           );
-          const targetTvScale = Math.max(0.32, Math.min(baseWorldScale, fitScale));
+          const targetTvScale = Math.max(0.26, Math.min(baseWorldScale, fitScale));
           dynamicTvScale += (targetTvScale - dynamicTvScale) * 0.08;
           const midX = (minX + maxX) * 0.5;
           const midY = (minY + maxY) * 0.5;
           const targetCamX = midX - (canvas.width / dynamicTvScale) * 0.5;
-          const targetCamY = midY - (canvas.height / dynamicTvScale) * 0.52;
+          const targetCamY = midY - (canvas.height / dynamicTvScale) * 0.48;
           camera.x += (targetCamX - camera.x) * 0.12;
           camera.y += (targetCamY - camera.y) * 0.12;
         } else {
@@ -14302,9 +14532,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const beatSec = Math.max(0, simElapsedMs * 0.001);
       const currentPartyForScale = partyRef.current;
       const isTvRender = Boolean(
-        currentPartyForScale &&
+        (currentPartyForScale &&
           currentPartyForScale.hostId === myId &&
-          currentPartyForScale.players?.[myId]?.deviceRole === 'tv_host'
+          currentPartyForScale.players?.[myId]?.deviceRole === 'tv_host') ||
+          (arModeEnabledRef.current && arPlayerCountRef.current > 1)
       );
       const renderWorldScale = isTvRender ? dynamicTvScale : getWorldScale();
       const lowRamActive = lowRamRef.current;
@@ -17520,6 +17751,78 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
+      // 5a-AR. Render assigned P1 badge & extra AR players (P2..P6) on the same shared screen
+      if (arModeEnabledRef.current && arPlayerCountRef.current > 1) {
+        if (!player.dead) {
+          ctx.save();
+          ctx.font = '900 10px ui-sans-serif, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          const px = player.x + player.width * 0.5;
+          const py = gravityDir === 1 ? player.y - 12 : player.y + player.height + 12;
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.8)';
+          ctx.beginPath();
+          ctx.roundRect(px - 13, py - 7, 26, 14, 5);
+          ctx.fill();
+          ctx.strokeStyle = avatar.color || '#38bdf8';
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText('P1', px, py + 0.5);
+          ctx.restore();
+        }
+
+        const extraCount = Math.max(0, Math.min(5, arPlayerCountRef.current - 1));
+        for (let ei = 0; ei < extraCount; ei += 1) {
+          const ep = arExtraPlayersRef.current[ei];
+          if (!ep.initialized) continue;
+          const drawW = ep.width * ep.squashX;
+          const drawH = ep.height * ep.squashY;
+          const drawX = ep.x + (ep.width - drawW) * 0.5;
+          const drawY = ep.y + ep.height - drawH;
+
+          ctx.save();
+          ctx.fillStyle = ep.color;
+          ctx.strokeStyle = 'rgba(15, 23, 42, 0.88)';
+          ctx.lineWidth = 2;
+          ctx.beginPath();
+          ctx.roundRect(drawX, drawY, drawW, drawH, 7);
+          ctx.fill();
+          ctx.stroke();
+
+          // Cute directional eyes
+          const eyeShift = ep.facing === 'right' ? drawW * 0.1 : -drawW * 0.1;
+          const eyeY = drawY + drawH * 0.42;
+          ctx.fillStyle = '#ffffff';
+          ctx.beginPath();
+          ctx.arc(drawX + drawW * 0.36 + eyeShift, eyeY, 3.2, 0, Math.PI * 2);
+          ctx.arc(drawX + drawW * 0.64 + eyeShift, eyeY, 3.2, 0, Math.PI * 2);
+          ctx.fill();
+          ctx.fillStyle = '#0f172a';
+          ctx.beginPath();
+          ctx.arc(drawX + drawW * 0.36 + eyeShift * 1.2, eyeY, 1.7, 0, Math.PI * 2);
+          ctx.arc(drawX + drawW * 0.64 + eyeShift * 1.2, eyeY, 1.7, 0, Math.PI * 2);
+          ctx.fill();
+
+          // Floating P2..P6 tag matching camera zone color
+          const lx = ep.x + ep.width * 0.5;
+          const ly = drawY - 12;
+          ctx.font = '900 10px ui-sans-serif, system-ui, sans-serif';
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'middle';
+          ctx.fillStyle = 'rgba(15, 23, 42, 0.82)';
+          ctx.beginPath();
+          ctx.roundRect(lx - 13, ly - 7, 26, 14, 5);
+          ctx.fill();
+          ctx.strokeStyle = ep.color;
+          ctx.lineWidth = 1.4;
+          ctx.stroke();
+          ctx.fillStyle = '#ffffff';
+          ctx.fillText(ep.label, lx, ly + 0.5);
+          ctx.restore();
+        }
+      }
+
       // 5b. Render Equipped Pets & Combat Damage Popups
       for (const pet of runtimePets) {
         const pcx = pet.x + pet.width / 2;
@@ -18314,7 +18617,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           petInputRef.current.attackPressed = false;
           resetMobileJoystick();
           resetTouchJump();
-          prevArJumpHeldRef.current = false;
+          prevArJumpSeqRef.current = arInputRef.current.jumpSeq;
+          for (let ei = 0; ei < arExtraPlayersRef.current.length; ei += 1) {
+            arExtraPlayersRef.current[ei].prevJumpSeq = arAllInputRefs.current[ei + 1].current.jumpSeq;
+          }
         }
         accumulator = FIXED_STEP * 0.5;
       } else {
@@ -20512,7 +20818,11 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         </div>
       )}
       {arModeEnabled && !localFinished && (
-        <ArHandController inputRef={arInputRef} playerColor={avatar.color} />
+        <ArHandController
+          players={arPlayerSlots}
+          onPlayerCountChange={setArPlayerCount}
+          maxSelectablePlayers={6}
+        />
       )}
     </div>
   );

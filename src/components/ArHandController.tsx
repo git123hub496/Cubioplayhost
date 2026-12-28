@@ -1,23 +1,67 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FilesetResolver, HandLandmarker, NormalizedLandmark } from '@mediapipe/tasks-vision';
-import { Camera, Hand, Minimize2, Maximize2, RefreshCw, X } from 'lucide-react';
+import { Camera, Hand, Minimize2, Maximize2, RefreshCw, Users, X } from 'lucide-react';
 import { setArModeEnabled } from '../services/experimentalService';
 
-export type ArGestureMode = 'idle' | 'hold' | 'cube' | 'jump';
+export type ArGestureMode = 'idle' | 'ready' | 'left' | 'right' | 'both' | 'jump';
 
 export interface ArHandInputState {
   active: boolean;
   moveX: number; // -1 (left) to +1 (right)
-  jumpHeld: boolean;
-  fingerCount: number;
+  jumpSeq: number; // increments strictly ONCE per jump raise ("boom boom")
+  leftActive: boolean;
+  rightActive: boolean;
+  leftUp: boolean;
+  rightUp: boolean;
+  jumpLatched: boolean;
+  handCount: number;
   mode: ArGestureMode;
-  handX: number; // mirrored 0..1
-  handY: number; // 0..1
+}
+
+export interface ArPlayerSlotConfig {
+  label: string;
+  color: string;
+  inputRef: React.MutableRefObject<ArHandInputState>;
+}
+
+export function createEmptyArHandInput(): ArHandInputState {
+  return {
+    active: false,
+    moveX: 0,
+    jumpSeq: 0,
+    leftActive: false,
+    rightActive: false,
+    leftUp: false,
+    rightUp: false,
+    jumpLatched: false,
+    handCount: 0,
+    mode: 'idle',
+  };
 }
 
 interface ArHandControllerProps {
-  inputRef: React.MutableRefObject<ArHandInputState>;
-  playerColor?: string;
+  players: ArPlayerSlotConfig[];
+  onPlayerCountChange?: (count: number) => void;
+  maxSelectablePlayers?: number;
+  positionClassName?: string;
+}
+
+interface SlotTrackerState {
+  leftWasUp: boolean;
+  rightWasUp: boolean;
+  jumpLatched: boolean;
+  loweredFrames: number;
+  missingFrames: number;
+  jumpFlashUntilMs: number;
+  lastMode: ArGestureMode;
+  lastHandCount: number;
+}
+
+interface DetectedHand {
+  landmarks: NormalizedLandmark[];
+  centerX: number; // mirrored 0..1 across full frame
+  centerY: number; // 0..1 top to bottom
+  zoneX: number;   // normalized 0..1 inside player's vertical zone
 }
 
 const HAND_CONNECTIONS: Array<[number, number]> = [
@@ -34,76 +78,81 @@ const MEDIAPIPE_WASM_URL =
 const HAND_MODEL_URL =
   'https://storage.googleapis.com/mediapipe-models/hand_landmarker/hand_landmarker/float16/1/hand_landmarker.task';
 
-function dist2D(a: NormalizedLandmark, b: NormalizedLandmark): number {
-  return Math.hypot(a.x - b.x, a.y - b.y);
+// Normalized thresholds inside each player's vertical zone
+const LEFT_ACTIVATE_X = 0.36;   // Left hand moves left of this to go LEFT (moving back to center gives 0, never RIGHT)
+const RIGHT_ACTIVATE_X = 0.64;  // Right hand moves right of this to go RIGHT (moving back to center gives 0, never LEFT)
+const STEER_FULL_SPAN = 0.24;
+
+// Vertical jump line with hysteresis (0 = top of frame, 1 = bottom)
+const JUMP_ENTER_Y = 0.42;
+const JUMP_EXIT_Y = 0.50;
+
+function resetSlotInput(slot: ArPlayerSlotConfig) {
+  const ref = slot.inputRef.current;
+  ref.active = false;
+  ref.moveX = 0;
+  ref.leftActive = false;
+  ref.rightActive = false;
+  ref.leftUp = false;
+  ref.rightUp = false;
+  ref.jumpLatched = false;
+  ref.handCount = 0;
+  ref.mode = 'idle';
 }
 
-function classifyHand(landmarks: NormalizedLandmark[]): {
-  fingerCount: number;
-  indexUp: boolean;
-  centerX: number;
-  centerY: number;
-} {
+function getPalmCenter(landmarks: NormalizedLandmark[]): { centerX: number; centerY: number } {
   const wrist = landmarks[0];
   const indexMcp = landmarks[5];
   const middleMcp = landmarks[9];
   const ringMcp = landmarks[13];
   const pinkyMcp = landmarks[17];
+  const rawX = (wrist.x + indexMcp.x + middleMcp.x + ringMcp.x + pinkyMcp.x) / 5;
+  const rawY = (wrist.y + indexMcp.y + middleMcp.y + ringMcp.y + pinkyMcp.y) / 5;
+  // Mirror X so moving your real left hand shows on the left side
+  return { centerX: 1 - rawX, centerY: rawY };
+}
 
-  // Handedness-independent thumb check: tip farther from pinky MCP than IP joint
-  const thumbExtended =
-    dist2D(landmarks[4], pinkyMcp) > dist2D(landmarks[3], pinkyMcp) * 1.12;
-
-  const isFingerExtended = (tipIdx: number, pipIdx: number, mcpIdx: number) => {
-    const tip = landmarks[tipIdx];
-    const pip = landmarks[pipIdx];
-    const mcp = landmarks[mcpIdx];
-    return tip.y < pip.y - 0.015 && dist2D(tip, wrist) > dist2D(mcp, wrist) * 1.15;
-  };
-
-  const indexExt = isFingerExtended(8, 6, 5);
-  const middleExt = isFingerExtended(12, 10, 9);
-  const ringExt = isFingerExtended(16, 14, 13);
-  const pinkyExt = isFingerExtended(20, 18, 17);
-
-  const fingerCount =
-    (thumbExtended ? 1 : 0) +
-    (indexExt ? 1 : 0) +
-    (middleExt ? 1 : 0) +
-    (ringExt ? 1 : 0) +
-    (pinkyExt ? 1 : 0);
-
-  const indexUp = indexExt && !middleExt && !ringExt && !pinkyExt;
-
-  // Mirror X so moving your real hand left moves the cube left
-  const rawCenterX = (wrist.x + indexMcp.x + middleMcp.x + ringMcp.x + pinkyMcp.x) / 5;
-  const rawCenterY = (wrist.y + indexMcp.y + middleMcp.y + ringMcp.y + pinkyMcp.y) / 5;
-
+function createSlotTracker(): SlotTrackerState {
   return {
-    fingerCount,
-    indexUp,
-    centerX: 1 - rawCenterX,
-    centerY: rawCenterY,
+    leftWasUp: false,
+    rightWasUp: false,
+    jumpLatched: false,
+    loweredFrames: 0,
+    missingFrames: 0,
+    jumpFlashUntilMs: 0,
+    lastMode: 'idle',
+    lastHandCount: 0,
   };
 }
 
 export const ArHandController: React.FC<ArHandControllerProps> = ({
-  inputRef,
-  playerColor = '#38bdf8',
+  players,
+  onPlayerCountChange,
+  maxSelectablePlayers = 6,
+  positionClassName,
 }) => {
+  const playerCount = Math.max(1, Math.min(6, players.length));
+  const playersRef = useRef<ArPlayerSlotConfig[]>(players);
+  playersRef.current = players;
+
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const overlayRef = useRef<HTMLCanvasElement | null>(null);
-  const anchorXRef = useRef<number>(0.5);
-  const hasAnchorRef = useRef<boolean>(false);
-  const lastModeRef = useRef<ArGestureMode>('idle');
-  const lastFingerRef = useRef<number>(0);
+  const trackersRef = useRef<SlotTrackerState[]>([]);
 
   const [status, setStatus] = useState<'loading' | 'ready' | 'error'>('loading');
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [minimized, setMinimized] = useState(false);
   const [retryCount, setRetryCount] = useState(0);
-  const [hudMode, setHudMode] = useState<ArGestureMode>('idle');
-  const [hudFingers, setHudFingers] = useState(0);
+  const [slotSummaries, setSlotSummaries] = useState<
+    Array<{ mode: ArGestureMode; hands: number; latched: boolean }>
+  >(() => players.map(() => ({ mode: 'idle', hands: 0, latched: false })));
+
+  useEffect(() => {
+    trackersRef.current = Array.from({ length: playerCount }, () => createSlotTracker());
+    setSlotSummaries(
+      Array.from({ length: playerCount }, () => ({ mode: 'idle', hands: 0, latched: false }))
+    );
+  }, [playerCount]);
 
   useEffect(() => {
     let cancelled = false;
@@ -112,18 +161,18 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
     let rafId: number | null = null;
     let lastVideoTime = -1;
 
-    const resetInput = () => {
-      inputRef.current.active = false;
-      inputRef.current.moveX = 0;
-      inputRef.current.jumpHeld = false;
-      inputRef.current.fingerCount = 0;
-      inputRef.current.mode = 'idle';
+    const numHands = Math.min(12, Math.max(2, playerCount * 2));
+
+    const resetAllSlots = () => {
+      for (const slot of playersRef.current) {
+        resetSlotInput(slot);
+      }
     };
 
     const start = async () => {
       setStatus('loading');
       setErrorMsg(null);
-      resetInput();
+      resetAllSlots();
 
       if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
         if (!cancelled) {
@@ -135,7 +184,11 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
 
       try {
         stream = await navigator.mediaDevices.getUserMedia({
-          video: { facingMode: 'user', width: { ideal: 320 }, height: { ideal: 240 } },
+          video: {
+            facingMode: 'user',
+            width: { ideal: playerCount >= 4 ? 960 : playerCount > 1 ? 640 : 480 },
+            height: { ideal: playerCount >= 4 ? 360 : 360 },
+          },
           audio: false,
         });
       } catch {
@@ -171,13 +224,13 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
             delegate: 'GPU',
           },
           runningMode: 'VIDEO',
-          numHands: 1,
-          minHandDetectionConfidence: 0.45,
-          minHandPresenceConfidence: 0.45,
-          minTrackingConfidence: 0.45,
+          numHands,
+          minHandDetectionConfidence: 0.42,
+          minHandPresenceConfidence: 0.42,
+          minTrackingConfidence: 0.42,
         });
       } catch {
-        // Fallback to CPU delegate if WebGL/GPU delegate is unsupported
+        // Fallback to CPU delegate when GPU delegate is unsupported
         try {
           const vision = await FilesetResolver.forVisionTasks(MEDIAPIPE_WASM_URL);
           if (cancelled) return;
@@ -187,7 +240,10 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
               delegate: 'CPU',
             },
             runningMode: 'VIDEO',
-            numHands: 1,
+            numHands,
+            minHandDetectionConfidence: 0.42,
+            minHandPresenceConfidence: 0.42,
+            minTrackingConfidence: 0.42,
           });
         } catch {
           if (!cancelled) {
@@ -213,6 +269,12 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
         const vid = videoRef.current;
         const cvs = overlayRef.current;
         const ctx = cvs ? cvs.getContext('2d') : null;
+        const activePlayers = playersRef.current;
+        const count = Math.max(1, activePlayers.length);
+
+        while (trackersRef.current.length < count) {
+          trackersRef.current.push(createSlotTracker());
+        }
 
         if (vid && landmarker && vid.readyState >= 2) {
           const nowMs = performance.now();
@@ -225,157 +287,331 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
               result = null;
             }
 
-            if (cvs && ctx) {
-              const w = cvs.width;
-              const h = cvs.height;
-              ctx.clearRect(0, 0, w, h);
+            const w = cvs ? cvs.width : 320;
+            const h = cvs ? cvs.height : 200;
 
-              // Draw mirrored camera frame
+            if (cvs && ctx) {
+              ctx.clearRect(0, 0, w, h);
               ctx.save();
               ctx.scale(-1, 1);
               ctx.drawImage(vid, -w, 0, w, h);
               ctx.restore();
             }
 
-            const hand = result?.landmarks?.[0];
-            if (hand && hand.length >= 21) {
-              const { fingerCount, indexUp, centerX, centerY } = classifyHand(hand);
+            // Bucket detected hands into each player's vertical zone
+            const buckets: DetectedHand[][] = Array.from({ length: count }, () => []);
+            const allHands = result?.landmarks || [];
+            for (const lm of allHands) {
+              if (!lm || lm.length < 21) continue;
+              const { centerX, centerY } = getPalmCenter(lm);
+              const clampedX = Math.max(0, Math.min(0.9999, centerX));
+              const slotIdx = Math.min(count - 1, Math.floor(clampedX * count));
+              const zoneX = (clampedX - slotIdx / count) * count;
+              buckets[slotIdx].push({
+                landmarks: lm,
+                centerX: clampedX,
+                centerY,
+                zoneX,
+              });
+            }
 
-              let mode: ArGestureMode = 'cube';
-              let moveX = 0;
-              let jumpHeld = false;
+            let summariesDirty = false;
+            const nextSummaries: Array<{ mode: ArGestureMode; hands: number; latched: boolean }> = [];
 
-              if (fingerCount >= 5) {
-                // All 5 fingers up: hold still and recalibrate center
-                mode = 'hold';
-                moveX = 0;
-                jumpHeld = false;
-                anchorXRef.current = centerX;
-                hasAnchorRef.current = true;
-              } else {
-                if (!hasAnchorRef.current) {
-                  anchorXRef.current = 0.5;
-                  hasAnchorRef.current = true;
-                }
-                const deltaX = centerX - anchorXRef.current;
-                const absDelta = Math.abs(deltaX);
-                const deadzone = 0.065;
-                if (absDelta > deadzone) {
-                  const normalized = Math.min(1, (absDelta - deadzone) / 0.2);
-                  moveX = deltaX > 0 ? normalized : -normalized;
+            // Draw global jump line across preview
+            if (cvs && ctx) {
+              const jumpY = JUMP_ENTER_Y * h;
+              ctx.save();
+              ctx.strokeStyle = 'rgba(52, 211, 153, 0.72)';
+              ctx.setLineDash([6, 4]);
+              ctx.lineWidth = 1.5;
+              ctx.beginPath();
+              ctx.moveTo(0, jumpY);
+              ctx.lineTo(w, jumpY);
+              ctx.stroke();
+              ctx.fillStyle = 'rgba(6, 78, 59, 0.78)';
+              ctx.fillRect(4, Math.max(2, jumpY - 14), 56, 13);
+              ctx.fillStyle = '#a7f3d0';
+              ctx.font = '800 8px ui-sans-serif, system-ui, sans-serif';
+              ctx.textAlign = 'left';
+              ctx.textBaseline = 'middle';
+              ctx.fillText('JUMP LINE', 8, Math.max(8, jumpY - 7));
+              ctx.restore();
+            }
+
+            for (let i = 0; i < count; i += 1) {
+              const slot = activePlayers[i];
+              const tracker = trackersRef.current[i];
+              const zoneHands = buckets[i].sort((a, b) => a.zoneX - b.zoneX);
+              const zoneLeftPx = (i / count) * w;
+              const zoneWidthPx = w / count;
+
+              let leftHand: DetectedHand | null = null;
+              let rightHand: DetectedHand | null = null;
+              if (zoneHands.length >= 2) {
+                leftHand = zoneHands[0];
+                rightHand = zoneHands[zoneHands.length - 1];
+              } else if (zoneHands.length === 1) {
+                if (zoneHands[0].zoneX < 0.5) {
+                  leftHand = zoneHands[0];
                 } else {
-                  // Also allow direct left/right edge zone steering when holding 1 finger
-                  const rawOffset = centerX - 0.5;
-                  if (indexUp && Math.abs(rawOffset) > 0.1) {
-                    const edgeNorm = Math.min(1, (Math.abs(rawOffset) - 0.1) / 0.26);
-                    moveX = rawOffset > 0 ? edgeNorm : -edgeNorm;
+                  rightHand = zoneHands[0];
+                }
+              }
+
+              // Strictly one-way left and right steering:
+              // - Left hand moving left -> negative moveX; returning to center -> 0 (NEVER right)
+              // - Right hand moving right -> positive moveX; returning to center -> 0 (NEVER left)
+              let leftAmount = 0;
+              let rightAmount = 0;
+              if (leftHand && leftHand.zoneX < LEFT_ACTIVATE_X) {
+                const raw = Math.min(1, (LEFT_ACTIVATE_X - leftHand.zoneX) / STEER_FULL_SPAN);
+                leftAmount = 0.35 + raw * 0.65;
+              }
+              if (rightHand && rightHand.zoneX > RIGHT_ACTIVATE_X) {
+                const raw = Math.min(1, (rightHand.zoneX - RIGHT_ACTIVATE_X) / STEER_FULL_SPAN);
+                rightAmount = 0.35 + raw * 0.65;
+              }
+              const leftActive = leftAmount > 0;
+              const rightActive = rightAmount > 0;
+              const moveX = rightAmount - leftAmount;
+
+              // Single-jump detection ("boom boom"):
+              // Raising 1 hand OR both hands above the jump line triggers EXACTLY ONE jump.
+              // All raised hands must drop back below the reset line before jumping again.
+              const leftUp = Boolean(
+                leftHand &&
+                  (tracker.leftWasUp
+                    ? leftHand.centerY < JUMP_EXIT_Y
+                    : leftHand.centerY < JUMP_ENTER_Y)
+              );
+              const rightUp = Boolean(
+                rightHand &&
+                  (tracker.rightWasUp
+                    ? rightHand.centerY < JUMP_EXIT_Y
+                    : rightHand.centerY < JUMP_ENTER_Y)
+              );
+              tracker.leftWasUp = leftUp;
+              tracker.rightWasUp = rightUp;
+
+              const anyUp = leftUp || rightUp;
+              if (zoneHands.length === 0) {
+                tracker.missingFrames += 1;
+                if (tracker.missingFrames >= 5) {
+                  tracker.jumpLatched = false;
+                  tracker.loweredFrames = 0;
+                }
+              } else {
+                tracker.missingFrames = 0;
+                if (anyUp) {
+                  tracker.loweredFrames = 0;
+                  if (!tracker.jumpLatched) {
+                    tracker.jumpLatched = true;
+                    slot.inputRef.current.jumpSeq += 1;
+                    tracker.jumpFlashUntilMs = nowMs + 420;
+                  }
+                } else {
+                  tracker.loweredFrames += 1;
+                  if (tracker.loweredFrames >= 2) {
+                    tracker.jumpLatched = false;
                   }
                 }
+              }
 
-                if (indexUp || fingerCount === 1) {
+              let mode: ArGestureMode = 'idle';
+              if (zoneHands.length > 0) {
+                if (nowMs < tracker.jumpFlashUntilMs || anyUp) {
                   mode = 'jump';
-                  jumpHeld = true;
+                } else if (leftActive && rightActive) {
+                  mode = 'both';
+                } else if (leftActive) {
+                  mode = 'left';
+                } else if (rightActive) {
+                  mode = 'right';
                 } else {
-                  mode = 'cube';
-                  jumpHeld = false;
+                  mode = 'ready';
                 }
               }
 
-              inputRef.current.active = true;
-              inputRef.current.moveX = moveX;
-              inputRef.current.jumpHeld = jumpHeld;
-              inputRef.current.fingerCount = fingerCount;
-              inputRef.current.mode = mode;
-              inputRef.current.handX = centerX;
-              inputRef.current.handY = centerY;
+              const ref = slot.inputRef.current;
+              ref.active = zoneHands.length > 0;
+              ref.moveX = moveX;
+              ref.leftActive = leftActive;
+              ref.rightActive = rightActive;
+              ref.leftUp = leftUp;
+              ref.rightUp = rightUp;
+              ref.jumpLatched = tracker.jumpLatched;
+              ref.handCount = zoneHands.length;
+              ref.mode = mode;
 
-              if (mode !== lastModeRef.current || fingerCount !== lastFingerRef.current) {
-                lastModeRef.current = mode;
-                lastFingerRef.current = fingerCount;
-                setHudMode(mode);
-                setHudFingers(fingerCount);
+              if (mode !== tracker.lastMode || zoneHands.length !== tracker.lastHandCount) {
+                tracker.lastMode = mode;
+                tracker.lastHandCount = zoneHands.length;
+                summariesDirty = true;
               }
+              nextSummaries.push({
+                mode,
+                hands: zoneHands.length,
+                latched: tracker.jumpLatched,
+              });
 
+              // Draw player zone overlays
               if (cvs && ctx) {
-                const w = cvs.width;
-                const h = cvs.height;
+                // Shaded one-way steering activation strips
+                const leftStripW = LEFT_ACTIVATE_X * zoneWidthPx;
+                const rightStripStart = zoneLeftPx + RIGHT_ACTIVATE_X * zoneWidthPx;
+                const rightStripW = (1 - RIGHT_ACTIVATE_X) * zoneWidthPx;
 
-                // Subtle anchor center guide line
                 ctx.save();
-                ctx.strokeStyle = 'rgba(255,255,255,0.28)';
-                ctx.setLineDash([4, 4]);
+                ctx.fillStyle = leftActive
+                  ? 'rgba(56, 189, 248, 0.28)'
+                  : 'rgba(15, 23, 42, 0.14)';
+                ctx.fillRect(zoneLeftPx, 0, leftStripW, h);
+
+                ctx.fillStyle = rightActive
+                  ? 'rgba(56, 189, 248, 0.28)'
+                  : 'rgba(15, 23, 42, 0.14)';
+                ctx.fillRect(rightStripStart, 0, rightStripW, h);
+
+                // Subtle L | R center divider inside player's zone
+                const zoneMidPx = zoneLeftPx + zoneWidthPx * 0.5;
+                ctx.strokeStyle = 'rgba(255, 255, 255, 0.26)';
+                ctx.setLineDash([3, 3]);
                 ctx.lineWidth = 1;
                 ctx.beginPath();
-                const ax = anchorXRef.current * w;
-                ctx.moveTo(ax, 8);
-                ctx.lineTo(ax, h - 8);
-                ctx.stroke();
-                ctx.restore();
-
-                // Hand skeleton
-                ctx.save();
-                ctx.strokeStyle =
-                  mode === 'hold'
-                    ? 'rgba(250,204,21,0.75)'
-                    : mode === 'jump'
-                    ? 'rgba(52,211,153,0.85)'
-                    : 'rgba(56,189,248,0.8)';
-                ctx.lineWidth = 2;
-                ctx.beginPath();
-                for (const [a, b] of HAND_CONNECTIONS) {
-                  const p1 = hand[a];
-                  const p2 = hand[b];
-                  ctx.moveTo((1 - p1.x) * w, p1.y * h);
-                  ctx.lineTo((1 - p2.x) * w, p2.y * h);
-                }
-                ctx.stroke();
-                ctx.restore();
-
-                // Cube overlay centered on palm (hand acts as the player cube)
-                const cx = centerX * w;
-                const cy = centerY * h;
-                const cubeSize = mode === 'hold' ? 28 : mode === 'jump' ? 24 : 26;
-                ctx.save();
-                ctx.translate(cx, cy);
-                ctx.fillStyle = mode === 'hold' ? 'rgba(250,204,21,0.35)' : playerColor;
-                ctx.globalAlpha = mode === 'hold' ? 0.65 : 0.85;
-                ctx.strokeStyle = mode === 'jump' ? '#34d399' : '#ffffff';
-                ctx.lineWidth = 2;
-                ctx.beginPath();
-                ctx.roundRect(-cubeSize / 2, -cubeSize / 2, cubeSize, cubeSize, 6);
-                ctx.fill();
+                ctx.moveTo(zoneMidPx, 20);
+                ctx.lineTo(zoneMidPx, h - 16);
                 ctx.stroke();
 
-                // Tiny cube eyes so it feels like holding your Cubio character
-                ctx.globalAlpha = 1;
-                ctx.fillStyle = '#0f172a';
-                ctx.fillRect(-5, -3, 3, 4);
-                ctx.fillRect(2, -3, 3, 4);
-                ctx.restore();
+                // Tiny L / R hints at bottom of zone
+                ctx.setLineDash([]);
+                ctx.font = '800 8px ui-sans-serif, system-ui, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'bottom';
+                ctx.fillStyle = leftActive ? '#7dd3fc' : 'rgba(255,255,255,0.65)';
+                ctx.fillText('L <-', zoneLeftPx + leftStripW * 0.5, h - 3);
+                ctx.fillStyle = rightActive ? '#7dd3fc' : 'rgba(255,255,255,0.65)';
+                ctx.fillText('-> R', rightStripStart + rightStripW * 0.5, h - 3);
 
-                // Highlight index fingertip during 1-finger jump mode
-                if (mode === 'jump') {
-                  const tip = hand[8];
-                  ctx.save();
-                  ctx.fillStyle = '#34d399';
-                  ctx.strokeStyle = '#ffffff';
+                // Hard separator between multiple players
+                if (i > 0) {
+                  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
                   ctx.lineWidth = 2;
                   ctx.beginPath();
-                  ctx.arc((1 - tip.x) * w, tip.y * h, 6, 0, Math.PI * 2);
+                  ctx.moveTo(zoneLeftPx, 0);
+                  ctx.lineTo(zoneLeftPx, h);
+                  ctx.stroke();
+                }
+
+                // Player assignment badge at top of zone
+                ctx.fillStyle = 'rgba(15, 23, 42, 0.78)';
+                ctx.beginPath();
+                ctx.roundRect(zoneLeftPx + 4, 4, Math.max(40, zoneWidthPx - 8), 16, 5);
+                ctx.fill();
+                ctx.strokeStyle = slot.color;
+                ctx.lineWidth = 1.5;
+                ctx.stroke();
+
+                ctx.fillStyle = slot.color;
+                ctx.font =
+                  count >= 5
+                    ? '900 8px ui-sans-serif, system-ui, sans-serif'
+                    : '900 9px ui-sans-serif, system-ui, sans-serif';
+                ctx.textAlign = 'center';
+                ctx.textBaseline = 'middle';
+                const statusTag =
+                  nowMs < tracker.jumpFlashUntilMs
+                    ? 'JUMP!'
+                    : anyUp
+                    ? count >= 5
+                      ? 'LOW'
+                      : 'LOWER'
+                    : leftActive && !rightActive
+                    ? count >= 5
+                      ? 'L'
+                      : 'LEFT'
+                    : rightActive && !leftActive
+                    ? count >= 5
+                      ? 'R'
+                      : 'RIGHT'
+                    : zoneHands.length > 0
+                    ? count >= 5
+                      ? 'OK'
+                      : 'READY'
+                    : count >= 5
+                    ? '--'
+                    : 'SHOW';
+                ctx.fillText(`${slot.label} ${statusTag}`, zoneMidPx, 12);
+
+                // Draw each assigned hand skeleton + colored cube
+                const drawHand = (
+                  hand: DetectedHand,
+                  handSide: 'L' | 'R',
+                  isUp: boolean,
+                  isSteering: boolean
+                ) => {
+                  ctx.save();
+                  ctx.strokeStyle = isUp
+                    ? 'rgba(52, 211, 153, 0.9)'
+                    : isSteering
+                    ? 'rgba(56, 189, 248, 0.9)'
+                    : 'rgba(255, 255, 255, 0.65)';
+                  ctx.lineWidth = 1.75;
+                  ctx.beginPath();
+                  for (const [a, b] of HAND_CONNECTIONS) {
+                    const p1 = hand.landmarks[a];
+                    const p2 = hand.landmarks[b];
+                    ctx.moveTo((1 - p1.x) * w, p1.y * h);
+                    ctx.lineTo((1 - p2.x) * w, p2.y * h);
+                  }
+                  ctx.stroke();
+
+                  const cx = hand.centerX * w;
+                  const cy = hand.centerY * h;
+                  const size = isUp ? 22 : isSteering ? 20 : 18;
+                  ctx.translate(cx, cy);
+                  ctx.fillStyle = isUp ? '#10b981' : slot.color;
+                  ctx.globalAlpha = 0.9;
+                  ctx.strokeStyle = '#ffffff';
+                  ctx.lineWidth = 1.8;
+                  ctx.beginPath();
+                  ctx.roundRect(-size / 2, -size / 2, size, size, 5);
                   ctx.fill();
                   ctx.stroke();
+
+                  ctx.globalAlpha = 1;
+                  ctx.fillStyle = '#0f172a';
+                  ctx.font = '900 9px ui-sans-serif, system-ui, sans-serif';
+                  ctx.textAlign = 'center';
+                  ctx.textBaseline = 'middle';
+                  ctx.fillText(isUp ? '^' : handSide, 0, 0.5);
                   ctx.restore();
+                };
+
+                if (leftHand) drawHand(leftHand, 'L', leftUp, leftActive);
+                if (rightHand) drawHand(rightHand, 'R', rightUp, rightActive);
+
+                // Big crisp JUMP! flash inside this player's zone
+                if (nowMs < tracker.jumpFlashUntilMs) {
+                  const flashAlpha = Math.min(1, (tracker.jumpFlashUntilMs - nowMs) / 220);
+                  ctx.globalAlpha = flashAlpha;
+                  ctx.fillStyle = 'rgba(16, 185, 129, 0.92)';
+                  ctx.beginPath();
+                  ctx.roundRect(zoneMidPx - 28, h * 0.5 - 12, 56, 24, 8);
+                  ctx.fill();
+                  ctx.fillStyle = '#052e16';
+                  ctx.font = '900 11px ui-sans-serif, system-ui, sans-serif';
+                  ctx.textAlign = 'center';
+                  ctx.textBaseline = 'middle';
+                  ctx.fillText('JUMP!', zoneMidPx, h * 0.5);
                 }
+
+                ctx.restore();
               }
-            } else {
-              hasAnchorRef.current = false;
-              resetInput();
-              if (lastModeRef.current !== 'idle' || lastFingerRef.current !== 0) {
-                lastModeRef.current = 'idle';
-                lastFingerRef.current = 0;
-                setHudMode('idle');
-                setHudFingers(0);
-              }
+            }
+
+            if (summariesDirty) {
+              setSlotSummaries(nextSummaries);
             }
           }
         }
@@ -390,7 +626,7 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
 
     return () => {
       cancelled = true;
-      resetInput();
+      resetAllSlots();
       if (rafId !== null) cancelAnimationFrame(rafId);
       try {
         landmarker?.close();
@@ -399,35 +635,48 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
         stream.getTracks().forEach((t) => t.stop());
       }
     };
-  }, [inputRef, playerColor, retryCount]);
+  }, [playerCount, retryCount]);
 
-  const modeLabel =
-    hudMode === 'hold'
-      ? 'Hold (5 fingers)'
-      : hudMode === 'jump'
-      ? 'Jump + Steer (1 finger)'
-      : hudMode === 'cube'
-      ? `Cube Move (${hudFingers})`
-      : 'Show hand';
+  const panelWidthClass =
+    playerCount === 1
+      ? 'w-56 sm:w-64'
+      : playerCount === 2
+      ? 'w-[92vw] max-w-[420px]'
+      : playerCount === 3
+      ? 'w-[94vw] max-w-[520px]'
+      : 'w-[95vw] max-w-[660px]';
+  const canvasDims =
+    playerCount === 1
+      ? { w: 280, h: 185 }
+      : playerCount === 2
+      ? { w: 460, h: 185 }
+      : playerCount === 3
+      ? { w: 540, h: 185 }
+      : { w: 660, h: 180 };
 
-  const modeDot =
-    hudMode === 'hold'
-      ? 'bg-amber-400'
-      : hudMode === 'jump'
-      ? 'bg-emerald-400'
-      : hudMode === 'cube'
-      ? 'bg-sky-400'
-      : 'bg-slate-400';
+  const effectivePositionClass =
+    positionClassName ||
+    (playerCount > 1
+      ? 'fixed bottom-12 left-1/2 -translate-x-1/2 z-40'
+      : 'fixed bottom-16 right-3 sm:right-4 z-40');
+
+  const formatMode = (m: ArGestureMode, latched: boolean) => {
+    if (m === 'jump') return latched ? 'Lower' : 'Jump!';
+    if (m === 'left') return 'Left';
+    if (m === 'right') return 'Right';
+    if (m === 'both') return 'Hold';
+    if (m === 'ready') return 'Ready';
+    return 'Idle';
+  };
 
   return (
-    <div className="fixed bottom-16 right-3 sm:right-4 z-40 pointer-events-auto select-none">
-      {/* Hidden video element powering MediaPipe detection */}
+    <div className={`${effectivePositionClass} pointer-events-auto select-none`}>
       <video ref={videoRef} playsInline muted className="hidden" />
 
       {minimized ? (
         <div className="flex items-center gap-2 px-3 py-2 rounded-2xl backdrop-blur-2xl bg-slate-950/75 border border-white/20 text-white shadow-xl text-xs font-bold">
-          <span className={`w-2 h-2 rounded-full ${modeDot}`} />
-          <span>AR: {modeLabel}</span>
+          <Hand className="w-3.5 h-3.5 text-sky-300" />
+          <span>AR ({playerCount}P)</span>
           <button
             type="button"
             onClick={() => setMinimized(false)}
@@ -438,13 +687,43 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
           </button>
         </div>
       ) : (
-        <div className="w-52 sm:w-60 rounded-2xl backdrop-blur-2xl bg-slate-950/80 border border-white/20 shadow-2xl overflow-hidden text-white">
-          <div className="flex items-center justify-between px-2.5 py-1.5 border-b border-white/12 bg-white/5">
+        <div
+          className={`${panelWidthClass} rounded-2xl backdrop-blur-2xl bg-slate-950/85 border border-white/20 shadow-2xl overflow-hidden text-white`}
+        >
+          <div className="flex items-center justify-between gap-2 px-2.5 py-1.5 border-b border-white/12 bg-white/5">
             <div className="flex items-center gap-1.5 min-w-0">
               <Hand className="w-3.5 h-3.5 text-sky-300 shrink-0" />
-              <span className="text-[11px] font-black truncate">AR Hand Mode</span>
+              <span className="text-[11px] font-black truncate">
+                AR Mode · {playerCount}P
+              </span>
             </div>
+
             <div className="flex items-center gap-1 shrink-0">
+              {onPlayerCountChange && (
+                <div className="flex items-center gap-0.5 p-0.5 rounded-lg bg-white/10 border border-white/15 mr-0.5">
+                  <Users className="w-2.5 h-2.5 text-slate-300 mx-0.5" />
+                  {Array.from({ length: Math.min(6, maxSelectablePlayers) }, (_, idx) => {
+                    const n = idx + 1;
+                    const active = playerCount === n;
+                    return (
+                      <button
+                        key={n}
+                        type="button"
+                        onClick={() => onPlayerCountChange(n)}
+                        className={`px-1.5 py-0.5 rounded text-[9px] font-black transition cursor-pointer ${
+                          active
+                            ? 'bg-sky-500 text-slate-950'
+                            : 'text-slate-200 hover:bg-white/15'
+                        }`}
+                        title={`${n} ${n === 1 ? 'player' : 'players'} on this device`}
+                      >
+                        {n}P
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
+
               <button
                 type="button"
                 onClick={() => setMinimized(true)}
@@ -464,12 +743,19 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
             </div>
           </div>
 
-          <div className="relative w-full aspect-[4/3] bg-slate-900">
-            <canvas ref={overlayRef} width={240} height={180} className="w-full h-full object-cover" />
+          <div className="relative w-full bg-slate-900" style={{ aspectRatio: `${canvasDims.w} / ${canvasDims.h}` }}>
+            <canvas
+              ref={overlayRef}
+              width={canvasDims.w}
+              height={canvasDims.h}
+              className="w-full h-full object-cover"
+            />
             {status === 'loading' && (
               <div className="absolute inset-0 flex flex-col items-center justify-center gap-1.5 bg-slate-950/75 text-center px-3">
                 <Camera className="w-5 h-5 text-sky-300 animate-pulse" />
-                <span className="text-[11px] font-bold text-slate-200">Starting hand tracker...</span>
+                <span className="text-[11px] font-bold text-slate-200">
+                  Starting {playerCount}P hand tracker...
+                </span>
               </div>
             )}
             {status === 'error' && (
@@ -491,12 +777,23 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
           </div>
 
           <div className="px-2.5 py-1.5 space-y-1">
-            <div className="flex items-center gap-1.5 text-[11px] font-bold">
-              <span className={`w-2 h-2 rounded-full shrink-0 ${modeDot}`} />
-              <span className="truncate">{modeLabel}</span>
+            <div className="flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-[10px] font-bold">
+              {players.map((slot, idx) => {
+                const s = slotSummaries[idx] || { mode: 'idle' as ArGestureMode, hands: 0, latched: false };
+                return (
+                  <div key={slot.label} className="flex items-center gap-1 min-w-0">
+                    <span
+                      className="w-2 h-2 rounded-full shrink-0"
+                      style={{ backgroundColor: slot.color }}
+                    />
+                    <span className="text-white">{slot.label}:</span>
+                    <span className="text-slate-300 truncate">{formatMode(s.mode, s.latched)}</span>
+                  </div>
+                );
+              })}
             </div>
             <div className="text-[9px] text-slate-300 leading-tight">
-              Hand = move cube · 1 finger = jump + steer · 5 fingers = hold still
+              Left hand = Left only · Right hand = Right only · 1 or 2 hands up = Single Jump
             </div>
           </div>
         </div>
