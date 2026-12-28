@@ -90,6 +90,8 @@ import {
   CollabTransportStatus,
   MapCollabSession,
   createCollabOpId,
+  disableCollabLinkSharing,
+  enableCollabLinkSharing,
   getCollabPeerId,
   getCollabScope,
   joinCollabSession,
@@ -167,6 +169,7 @@ import {
   Maximize2,
   Crosshair,
   Puzzle,
+  Link2,
 } from 'lucide-react';
 import {
   drawDoorElement,
@@ -1050,6 +1053,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const [isSharingWithUser, setIsSharingWithUser] = useState(false);
   const [shareSuccessMsg, setShareSuccessMsg] = useState<string | null>(null);
   const [copiedCollabLink, setCopiedCollabLink] = useState(false);
+  const [isTogglingLinkShare, setIsTogglingLinkShare] = useState(false);
 
   // Collaborator locator, follow mode, hover info card & profile pop-up
   const [followingPeerId, setFollowingPeerId] = useState<string | null>(null);
@@ -1063,6 +1067,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const hoverCloseTimerRef = useRef<number | null>(null);
 
   const localRevisionRef = useRef<number>(0);
+  const localCloudUpdatedAtRef = useRef<number>(0);
+  const lastRemoteAppliedSigRef = useRef<string | null>(null);
   const isApplyingRemoteRef = useRef<boolean>(false);
   const lastCursorSentAtRef = useRef<number>(0);
   const lastMouseWorldRef = useRef<{ x: number; y: number } | null>(null);
@@ -1082,7 +1088,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
   const isSharedActive = Boolean(
     collabSession?.isShared ||
+      collabSession?.linkEditEnabled ||
       map.isSharedCollab ||
+      map.linkEditEnabled ||
       (map.collaborators && map.collaborators.length > 1) ||
       (map.collaboratorIds && map.collaboratorIds.length > 1)
   );
@@ -1603,7 +1611,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       const baseAuthorName = (source.authorName || myName || 'Creator').trim();
       const shared =
         Boolean(source.isSharedCollab) ||
+        Boolean(source.linkEditEnabled) ||
         Boolean(collabSession?.isShared) ||
+        Boolean(collabSession?.linkEditEnabled) ||
         (source.collaborators && source.collaborators.length > 1) ||
         baseAuthorId !== myCreatorId;
 
@@ -1662,6 +1672,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         collaborators: existingCollabs,
         collaboratorIds: collabIds,
         isSharedCollab: true,
+        ...(source.linkEditEnabled || collabSession?.linkEditEnabled ? { linkEditEnabled: true } : {}),
         requiredExtensionIds,
       };
     },
@@ -1749,22 +1760,25 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     [emitCollabOp]
   );
 
-  // Auto-save map to device and automatically sync shared 2+ player collaborative drafts to Cloud Firestore (only when real changes were made)
+  // Auto-save map to device and automatically sync shared collaborative drafts to Cloud Firestore (skipping echoes of remote edits)
   useEffect(() => {
     if (!map.id) return;
-    if (computeMapContentSignature(map) === initialContentSignatureRef.current) return;
+    const currentSig = computeMapContentSignature(map);
+    if (currentSig === initialContentSignatureRef.current) return;
+    const isRemoteEcho = lastRemoteAppliedSigRef.current === currentSig;
     const prepared = prepareMapWithCollaborators(map);
     const localTimer = setTimeout(() => {
       saveLocalMap(prepared);
     }, 400);
 
     let cloudTimer: number | null = null;
-    if (isSharedActive) {
+    if (isSharedActive && !isRemoteEcho) {
       cloudTimer = window.setTimeout(() => {
         saveCollabDraftToCloud(prepared, {
           revision: localRevisionRef.current || 1,
           updatedById: myCreatorId,
           updatedByName: avatarRef.current.name || 'Creator',
+          updatedByPeerId: getCollabPeerId(),
         }).catch(() => {});
       }, 1100);
     }
@@ -1780,9 +1794,12 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     const flushCloudDraft = () => {
       const curr = mapRef.current;
       if (!curr?.id) return;
-      if (computeMapContentSignature(curr) === initialContentSignatureRef.current) return;
+      const currentSig = computeMapContentSignature(curr);
+      if (currentSig === initialContentSignatureRef.current) return;
+      if (lastRemoteAppliedSigRef.current === currentSig) return;
       const shared = Boolean(
         curr.isSharedCollab ||
+          curr.linkEditEnabled ||
           (curr.collaborators && curr.collaborators.length > 1) ||
           (curr.collaboratorIds && curr.collaboratorIds.length > 1)
       );
@@ -1791,6 +1808,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
           revision: localRevisionRef.current || 1,
           updatedById: myCreatorId,
           updatedByName: avatarRef.current.name || 'Creator',
+          updatedByPeerId: getCollabPeerId(),
         }).catch(() => {});
       }
     };
@@ -1799,9 +1817,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       window.removeEventListener('beforeunload', flushCloudDraft);
       flushCloudDraft();
     };
-  }, [myCreatorId, prepareMapWithCollaborators]);
+  }, [myCreatorId, prepareMapWithCollaborators, computeMapContentSignature]);
 
-  // Connect real-time Wi-Fi WebSocket + Online WebRTC P2P collaborative editing session
+  // Connect real-time Wi-Fi WebSocket + Online WebRTC P2P + Cloud Firestore collaborative editing session
   useEffect(() => {
     if (!map.id || !isSharedActive) {
       leaveCollabSession();
@@ -1820,6 +1838,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         avatar: avatarRef.current,
         scope: collabScope,
         initialMap: initialPrepared,
+        getLatestMap: () => prepareMapWithCollaborators(mapRef.current),
       },
       {
         onSession: (session) => {
@@ -1829,13 +1848,25 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             setCollabScopeState(session.scope);
           }
 
-          if (session.revision > localRevisionRef.current) {
-            localRevisionRef.current = session.revision;
+          const isCloudSession = session.source === 'cloud';
+          const cloudTs = typeof session.elementsUpdatedAtMs === 'number' ? session.elementsUpdatedAtMs : 0;
+          const wsRev = typeof session.revision === 'number' && session.revision < 1_000_000_000 ? session.revision : 0;
+
+          const shouldApplyState = isCloudSession
+            ? cloudTs > localCloudUpdatedAtRef.current
+            : wsRev > localRevisionRef.current;
+
+          if (shouldApplyState) {
+            if (isCloudSession) {
+              localCloudUpdatedAtRef.current = cloudTs;
+            } else {
+              localRevisionRef.current = wsRev;
+            }
             const activeDragId = activeDragElemIdRef.current;
             isApplyingRemoteRef.current = true;
             setMap((prev) => {
               let mergedElements = prev.elements;
-              if (Array.isArray(session.elements) && session.elements.length > 0) {
+              if (Array.isArray(session.elements) && (session.elements.length > 0 || isCloudSession)) {
                 const draggedLocal = activeDragId
                   ? prev.elements.find((e) => e.id === activeDragId)
                   : undefined;
@@ -1846,7 +1877,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   mergedElements = [...mergedElements, draggedLocal];
                 }
               }
-              return {
+              const nextMap: GameMap = {
                 ...prev,
                 title: session.title || prev.title,
                 description: session.description ?? prev.description,
@@ -1866,24 +1897,38 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     ? session.collaboratorIds
                     : prev.collaboratorIds,
                 isSharedCollab: true,
+                ...(typeof session.linkEditEnabled === 'boolean'
+                  ? { linkEditEnabled: session.linkEditEnabled }
+                  : {}),
               };
+              lastRemoteAppliedSigRef.current = computeMapContentSignature(nextMap);
+              return nextMap;
             });
             isApplyingRemoteRef.current = false;
           } else if (
             session.collaborators.length > 0 &&
-            session.collaborators.length !== (mapRef.current.collaborators?.length || 0)
+            (session.collaborators.length !== (mapRef.current.collaborators?.length || 0) ||
+              (typeof session.linkEditEnabled === 'boolean' &&
+                session.linkEditEnabled !== Boolean(mapRef.current.linkEditEnabled)))
           ) {
             setMap((prev) => ({
               ...prev,
               collaborators: session.collaborators,
               collaboratorIds: session.collaboratorIds,
               isSharedCollab: true,
+              ...(typeof session.linkEditEnabled === 'boolean'
+                ? { linkEditEnabled: session.linkEditEnabled }
+                : {}),
             }));
           }
         },
         onRemoteOp: (op, _fromPeerId, revision) => {
           if (unmounted) return;
-          if (typeof revision === 'number' && revision > localRevisionRef.current) {
+          if (
+            typeof revision === 'number' &&
+            revision < 1_000_000_000 &&
+            revision > localRevisionRef.current
+          ) {
             localRevisionRef.current = revision;
           }
           const activeDragId = activeDragElemIdRef.current;
@@ -1919,37 +1964,51 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     nextElements.push(el);
                   }
                 }
-                return {
+                const nextMap: GameMap = {
                   ...prev,
                   verified: false,
                   elements: nextElements,
                 };
+                lastRemoteAppliedSigRef.current = computeMapContentSignature(nextMap);
+                return nextMap;
               });
             }
           } else if (op.kind === 'delete_elements') {
             const delSet = new Set(op.elementIds || []);
             if (activeDragId) delSet.delete(activeDragId);
             if (delSet.size > 0) {
-              setMap((prev) => ({
-                ...prev,
-                verified: false,
-                elements: prev.elements.filter((el) => !delSet.has(el.id)),
-              }));
+              setMap((prev) => {
+                const nextMap: GameMap = {
+                  ...prev,
+                  verified: false,
+                  elements: prev.elements.filter((el) => !delSet.has(el.id)),
+                };
+                lastRemoteAppliedSigRef.current = computeMapContentSignature(nextMap);
+                return nextMap;
+              });
               if (selectedElemIdRef.current && delSet.has(selectedElemIdRef.current)) {
                 setSelectedElemId(null);
               }
             }
           } else if (op.kind === 'update_meta') {
-            setMap((prev) => ({
-              ...prev,
-              ...op.patch,
-            }));
+            setMap((prev) => {
+              const nextMap: GameMap = {
+                ...prev,
+                ...op.patch,
+              };
+              lastRemoteAppliedSigRef.current = computeMapContentSignature(nextMap);
+              return nextMap;
+            });
           } else if (op.kind === 'sync_full') {
-            setMap((prev) => ({
-              ...prev,
-              ...op.map,
-              elements: Array.isArray(op.map.elements) ? op.map.elements : prev.elements,
-            }));
+            setMap((prev) => {
+              const nextMap: GameMap = {
+                ...prev,
+                ...op.map,
+                elements: Array.isArray(op.map.elements) ? op.map.elements : prev.elements,
+              };
+              lastRemoteAppliedSigRef.current = computeMapContentSignature(nextMap);
+              return nextMap;
+            });
           }
 
           isApplyingRemoteRef.current = false;
@@ -1971,7 +2030,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       unmounted = true;
       leaveCollabSession();
     };
-  }, [map.id, isSharedActive, myCreatorId]);
+  }, [map.id, isSharedActive, myCreatorId, computeMapContentSignature]);
 
   // Snap helper
   const snap = useCallback((val: number) => {
@@ -5998,10 +6057,120 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       setShareSuccessMsg(`Shared with ${shareFoundUser.name}`);
       setShareFoundUser(null);
       setShareUsernameInput('');
-    } catch {
-      setShareLookupError('Could not share right now. Check connection and try again.');
+    } catch (err: any) {
+      setShareLookupError(
+        err?.message || 'Could not share right now. Check connection and try again.'
+      );
     } finally {
       setIsSharingWithUser(false);
+    }
+  };
+
+  const copyTextSafely = async (text: string): Promise<boolean> => {
+    try {
+      if (navigator.clipboard && window.isSecureContext) {
+        await navigator.clipboard.writeText(text);
+        return true;
+      }
+    } catch {}
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = text;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.focus();
+      ta.select();
+      const ok = document.execCommand('copy');
+      document.body.removeChild(ta);
+      return ok;
+    } catch {
+      return false;
+    }
+  };
+
+  const handleEnableAndCopyCollabLink = async () => {
+    if (isLocalAccountMode() || map.localOnly) {
+      setShareLookupError('Local accounts cannot share maps. Make your account public in Settings first.');
+      sounds.playSpikeDeath();
+      return;
+    }
+    setIsTogglingLinkShare(true);
+    setShareLookupError(null);
+    sounds.playClick();
+    try {
+      const prepared = prepareMapWithCollaborators({
+        ...map,
+        isSharedCollab: true,
+        linkEditEnabled: true,
+      });
+      const { collaborators, collaboratorIds, session } = await enableCollabLinkSharing(
+        prepared,
+        avatar
+      );
+      const nextRev = Math.max(localRevisionRef.current + 1, session?.revision || 1);
+      localRevisionRef.current = nextRev;
+      const updated: GameMap = {
+        ...prepared,
+        collaborators,
+        collaboratorIds,
+        isSharedCollab: true,
+        linkEditEnabled: true,
+      };
+      setMap(updated);
+      saveLocalMap(updated);
+      emitMetaPatch({ collaborators, collaboratorIds, isSharedCollab: true, linkEditEnabled: true });
+      setCollabSession(
+        session || {
+          mapId: updated.id,
+          scope: collabScope,
+          ownerId: updated.authorId || myCreatorId,
+          ownerName: updated.authorName || avatar.name || 'Creator',
+          isShared: true,
+          linkEditEnabled: true,
+          collaborators,
+          collaboratorIds,
+          title: updated.title,
+          description: updated.description,
+          difficulty: updated.difficulty,
+          theme: updated.theme,
+          gameMode: updated.gameMode || 'classic',
+          disableBottomDeathLine: Boolean(updated.disableBottomDeathLine),
+          elements: updated.elements,
+          cursors: {},
+          revision: nextRev,
+          updatedById: myCreatorId,
+          updatedByName: avatar.name || 'Creator',
+          updatedAt: new Date().toISOString(),
+        }
+      );
+      await copyTextSafely(getCollabEditLink());
+      sounds.playVictory();
+      setCopiedCollabLink(true);
+      setShareSuccessMsg('Live edit link enabled and copied!');
+      window.setTimeout(() => setCopiedCollabLink(false), 2500);
+    } catch (err: any) {
+      setShareLookupError(
+        err?.message || 'Could not enable live edit link. Check connection and try again.'
+      );
+    } finally {
+      setIsTogglingLinkShare(false);
+    }
+  };
+
+  const handleDisableLinkSharing = async () => {
+    setIsTogglingLinkShare(true);
+    setShareLookupError(null);
+    try {
+      await disableCollabLinkSharing(map);
+      setMap((prev) => ({ ...prev, linkEditEnabled: false }));
+      emitMetaPatch({ linkEditEnabled: false });
+      setCollabSession((prev) => (prev ? { ...prev, linkEditEnabled: false } : prev));
+      setShareSuccessMsg('Link editing turned off. Only invited collaborators can edit.');
+    } catch {
+      setShareLookupError('Could not update link sharing setting.');
+    } finally {
+      setIsTogglingLinkShare(false);
     }
   };
 
@@ -12774,7 +12943,9 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
               </button>
 
               <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl backdrop-blur-xl bg-slate-900/65 border border-white/20 shadow-lg text-[11px] font-bold text-white">
-                {collabScope === 'online' ? (
+                {collabTransport.mode === 'cloud-sync' ? (
+                  <Cloud className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                ) : collabScope === 'online' ? (
                   <Globe className="w-3.5 h-3.5 text-indigo-300 shrink-0" />
                 ) : (
                   <Wifi className="w-3.5 h-3.5 text-sky-300 shrink-0" />
@@ -12785,6 +12956,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     ? `Online P2P (${collabTransport.p2pPeers})`
                     : collabTransport.mode === 'webrtc-serverless'
                     ? 'P2P Direct'
+                    : collabTransport.mode === 'cloud-sync'
+                    ? 'Cloud Sync'
                     : collabScope === 'online'
                     ? 'Online Relay'
                     : 'Wi-Fi'}
@@ -13317,27 +13490,115 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                 </p>
               </div>
             ) : shareStep === 'private' ? (
-              <div className="p-5 rounded-2xl backdrop-blur-xl bg-white/60 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 text-center space-y-4">
+              <div className="p-5 rounded-2xl backdrop-blur-xl bg-white/60 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 text-center space-y-3">
                 <div className="w-12 h-12 mx-auto rounded-2xl backdrop-blur-md bg-slate-500/15 border border-white/60 dark:border-white/20 flex items-center justify-center text-slate-700 dark:text-slate-200">
                   <Lock className="w-6 h-6" />
                 </div>
                 <div className="text-sm font-black text-slate-900 dark:text-white">
                   This is a private map
                 </div>
+                <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                  Turn on live editing to collaborate in real time via a shared link or by inviting a username.
+                </p>
+                {shareLookupError && (
+                  <div className="p-2.5 rounded-xl bg-rose-500/15 border border-rose-400/40 text-xs font-bold text-rose-700 dark:text-rose-200">
+                    {shareLookupError}
+                  </div>
+                )}
+                <button
+                  type="button"
+                  disabled={isTogglingLinkShare}
+                  onClick={async () => {
+                    await handleEnableAndCopyCollabLink();
+                    setShareStep('lookup');
+                  }}
+                  className="w-full py-2.5 rounded-2xl backdrop-blur-xl bg-sky-600/90 hover:bg-sky-500 border border-sky-300/60 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-md transition cursor-pointer disabled:opacity-60"
+                >
+                  {isTogglingLinkShare ? (
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                  ) : (
+                    <Link2 className="w-3.5 h-3.5" />
+                  )}
+                  <span>Enable &amp; Copy Live Edit Link</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => {
                     sounds.playClick();
                     setShareStep('lookup');
                   }}
-                  className="w-full py-2.5 rounded-2xl backdrop-blur-xl bg-sky-600/85 hover:bg-sky-500 border border-sky-300/60 text-white text-xs font-black flex items-center justify-center gap-1.5 shadow-md transition cursor-pointer"
+                  className="w-full py-2 rounded-2xl backdrop-blur-md bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/80 dark:border-white/20 text-slate-800 dark:text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
                 >
                   <Share2 className="w-3.5 h-3.5" />
-                  <span>Share</span>
+                  <span>Invite by Username Instead</span>
                 </button>
               </div>
             ) : (
               <div className="space-y-4">
+                {/* One-click Live Edit Link Card */}
+                <div className="p-3.5 rounded-2xl backdrop-blur-xl bg-white/60 dark:bg-white/[0.08] border border-white/85 dark:border-white/20 space-y-2.5">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-black text-slate-900 dark:text-white flex items-center gap-1.5">
+                      <Link2 className="w-3.5 h-3.5 text-sky-500 dark:text-sky-300" />
+                      <span>Live Edit Link</span>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        map.linkEditEnabled
+                          ? 'bg-emerald-500/20 border-emerald-400/50 text-emerald-700 dark:text-emerald-200'
+                          : 'bg-slate-500/15 border-slate-400/30 text-slate-600 dark:text-slate-300'
+                      }`}
+                    >
+                      {map.linkEditEnabled ? 'Anyone with link' : 'Invite only'}
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <input
+                      type="text"
+                      readOnly
+                      value={getCollabEditLink()}
+                      onFocus={(e) => e.currentTarget.select()}
+                      className="flex-1 min-w-0 px-3 py-2 rounded-xl bg-white/80 dark:bg-slate-950/50 border border-white/80 dark:border-white/15 text-[11px] font-mono text-slate-700 dark:text-slate-200"
+                    />
+                    <button
+                      type="button"
+                      disabled={isTogglingLinkShare}
+                      onClick={() => {
+                        if (map.linkEditEnabled) {
+                          copyTextSafely(getCollabEditLink()).then(() => {
+                            sounds.playCoin();
+                            setCopiedCollabLink(true);
+                            setShareSuccessMsg('Live edit link copied!');
+                            window.setTimeout(() => setCopiedCollabLink(false), 2000);
+                          });
+                        } else {
+                          handleEnableAndCopyCollabLink();
+                        }
+                      }}
+                      className="px-3 py-2 rounded-xl bg-sky-600/90 hover:bg-sky-500 border border-sky-300/60 text-white text-xs font-black flex items-center gap-1.5 shadow-sm transition cursor-pointer shrink-0 disabled:opacity-60"
+                    >
+                      {isTogglingLinkShare ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : copiedCollabLink ? (
+                        <Check className="w-3.5 h-3.5" />
+                      ) : (
+                        <Copy className="w-3.5 h-3.5" />
+                      )}
+                      <span>{copiedCollabLink ? 'Copied' : map.linkEditEnabled ? 'Copy' : 'Enable'}</span>
+                    </button>
+                  </div>
+                  {map.linkEditEnabled && (
+                    <button
+                      type="button"
+                      disabled={isTogglingLinkShare}
+                      onClick={handleDisableLinkSharing}
+                      className="text-[11px] font-bold text-slate-600 hover:text-rose-600 dark:text-slate-300 dark:hover:text-rose-300 transition cursor-pointer"
+                    >
+                      Turn off link editing (switch to invite-only)
+                    </button>
+                  )}
+                </div>
+
                 <div className="grid grid-cols-2 gap-2 p-1 rounded-2xl backdrop-blur-xl bg-white/55 dark:bg-white/[0.07] border border-white/80 dark:border-white/20">
                   <button
                     type="button"
@@ -13387,7 +13648,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                           setShareLookupError(null);
                           setShareSuccessMsg(null);
                         }}
-                        placeholder="Type any username..."
+                        placeholder="Invite by username..."
                         className="w-full pl-9 pr-3 py-2.5 rounded-2xl backdrop-blur-xl bg-white/80 dark:bg-white/10 border border-white/85 dark:border-white/20 text-xs sm:text-sm text-slate-900 dark:text-white placeholder-slate-500 dark:placeholder-slate-400 focus:outline-none focus:border-sky-400"
                       />
                     </div>
@@ -13441,39 +13702,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                       <CheckCircle2 className="w-4 h-4 shrink-0" />
                       <span className="truncate">{shareSuccessMsg}</span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText(getCollabEditLink());
-                        sounds.playCoin();
-                        setCopiedCollabLink(true);
-                        window.setTimeout(() => setCopiedCollabLink(false), 2000);
-                      }}
-                      className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-white/75 dark:bg-white/15 border border-white/80 dark:border-white/20 text-[11px] font-bold text-slate-900 dark:text-white shrink-0 cursor-pointer"
-                    >
-                      {copiedCollabLink ? 'Copied' : 'Copy Edit Link'}
-                    </button>
                   </div>
                 )}
 
                 {isSharedActive && (
-                  <div className="pt-2 border-t border-white/50 dark:border-white/15 space-y-2">
+                  <div className="pt-2 border-t border-white/50 dark:border-white/15 space-y-1.5">
                     <div className="text-[11px] font-bold text-slate-700 dark:text-slate-300">
                       Made by {formatMapAuthors(map)}
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        navigator.clipboard.writeText(getCollabEditLink());
-                        sounds.playCoin();
-                        setCopiedCollabLink(true);
-                        window.setTimeout(() => setCopiedCollabLink(false), 2000);
-                      }}
-                      className="w-full py-2 rounded-xl backdrop-blur-md bg-white/70 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-white/80 dark:border-white/20 text-xs font-bold text-slate-800 dark:text-white flex items-center justify-center gap-1.5 transition cursor-pointer"
-                    >
-                      {copiedCollabLink ? <Check className="w-3.5 h-3.5 text-emerald-500" /> : <Copy className="w-3.5 h-3.5" />}
-                      <span>{copiedCollabLink ? 'Edit Link Copied' : 'Copy Live Editor Link'}</span>
-                    </button>
                   </div>
                 )}
               </div>

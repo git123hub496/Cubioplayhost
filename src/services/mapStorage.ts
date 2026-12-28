@@ -216,6 +216,7 @@ function hydrateFirestoreMap(id: string, data: Record<string, any>, fallbackAuth
     : undefined;
   const isSharedCollab =
     Boolean(data.isSharedCollab) ||
+    Boolean(data.linkEditEnabled) ||
     Boolean(collaborators && collaborators.length > 1) ||
     Boolean(collaboratorIds && collaboratorIds.length > 1);
 
@@ -229,6 +230,7 @@ function hydrateFirestoreMap(id: string, data: Record<string, any>, fallbackAuth
     ...(collaboratorIds ? { collaboratorIds } : {}),
     ...(data.disableBottomDeathLine ? { disableBottomDeathLine: true } : {}),
     ...(isSharedCollab ? { isSharedCollab: true } : {}),
+    ...(data.linkEditEnabled ? { linkEditEnabled: true } : {}),
     elements,
     ...(music ? { music } : {}),
     verified: data.verified === true,
@@ -1018,6 +1020,10 @@ export function canUserEditMap(mapData: Partial<GameMap> | null | undefined): bo
     return true;
   }
 
+  if (mapData.linkEditEnabled === true && !mapData.localOnly) {
+    return true;
+  }
+
   return false;
 }
 
@@ -1093,20 +1099,34 @@ export async function fetchMapForEdit(id: string): Promise<EditAccessResult> {
     }
   }
 
-  // Prefer live in-memory collab room -> newest cloud collab draft / local match -> published map
+  // Prefer the freshest draft across live in-memory WS room, cloud collab doc, and local device copy
   let primary: GameMap = candidates[0];
-  if (cloudCollabMap && localMatch) {
+  if (liveRoomMap && cloudCollabMap) {
+    const roomTs = new Date(liveRoomMap.createdAt || 0).getTime();
+    const cloudTs = new Date(cloudCollabMap.createdAt || 0).getTime();
+    primary = cloudTs >= roomTs ? cloudCollabMap : liveRoomMap;
+  }
+  if (localMatch && (primary === cloudCollabMap || primary === liveRoomMap)) {
+    const primaryTs = new Date(primary.createdAt || 0).getTime();
+    const localTs = new Date(localMatch.createdAt || 0).getTime();
+    if (localTs > primaryTs && primary.elements.length === 0 && localMatch.elements.length > 0) {
+      primary = localMatch;
+    }
+  } else if (cloudCollabMap && localMatch && !liveRoomMap) {
     const cloudTs = new Date(cloudCollabMap.createdAt || 0).getTime();
     const localTs = new Date(localMatch.createdAt || 0).getTime();
-    if (!liveRoomMap) {
-      primary = cloudTs >= localTs ? cloudCollabMap : localMatch;
-    }
+    primary = cloudTs >= localTs ? cloudCollabMap : localMatch;
   } else if (localMatch && cloudPublishedMap && !liveRoomMap && !cloudCollabMap) {
     primary = localMatch.elements.length >= cloudPublishedMap.elements.length ? localMatch : cloudPublishedMap;
   }
 
+  const anyLinkEditEnabled = candidates.some((c) => Boolean(c.linkEditEnabled));
+  const anySharedCollab = candidates.some((c) => Boolean(c.isSharedCollab)) || anyLinkEditEnabled;
+
   const enriched: GameMap = {
     ...primary,
+    ...(anySharedCollab ? { isSharedCollab: true } : {}),
+    ...(anyLinkEditEnabled ? { linkEditEnabled: true } : {}),
     ...(mergedCollabs.size > 0 ? { collaborators: Array.from(mergedCollabs.values()) } : {}),
     ...(mergedCollabIds.size > 0 ? { collaboratorIds: Array.from(mergedCollabIds) } : {}),
     ...(cloudPublishedMap

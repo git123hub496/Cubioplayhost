@@ -3310,6 +3310,7 @@ async function startServer() {
     ownerId: string;
     ownerName: string;
     isShared: boolean;
+    linkEditEnabled: boolean;
     collaborators: Array<{ id: string; name: string; avatar?: Record<string, any> }>;
     collaboratorIds: string[];
     title: string;
@@ -3335,6 +3336,22 @@ async function startServer() {
   const collabRooms = new Map<string, CollabRoom>();
   const collabSockets = new Map<string, Map<string, WebSocket>>();
   const collabSocketToRoom = new Map<WebSocket, { mapId: string; peerId: string }>();
+
+  function resolveCollabRoomKey(rawId: string): string {
+    const clean = String(rawId || '').trim().replace(/^\/+|\/+$/g, '');
+    if (!clean) return '';
+    if (collabRooms.has(clean)) return clean;
+    const normCode = clean.replace(/^cag-/i, '').toLowerCase();
+    for (const key of collabRooms.keys()) {
+      if (
+        key.toLowerCase() === clean.toLowerCase() ||
+        (normCode && key.replace(/^cag-/i, '').toLowerCase() === normCode)
+      ) {
+        return key;
+      }
+    }
+    return /^cag-/i.test(clean) ? `CAG-${clean.replace(/^cag-/i, '').toUpperCase()}` : clean;
+  }
 
   function mergeCollaboratorList(
     existing: Array<{ id: string; name: string; avatar?: Record<string, any> }>,
@@ -3362,17 +3379,19 @@ async function startServer() {
   }
 
   function createOrUpdateCollabRoomFromMap(
-    mapId: string,
+    rawMapId: string,
     rawMap: Record<string, any> | null | undefined,
     netKey: string,
     opts?: {
       scope?: 'wifi' | 'online';
       isShared?: boolean;
+      linkEditEnabled?: boolean;
       extraCollaborators?: Array<{ id: string; name: string; avatar?: Record<string, any> }>;
       fallbackOwnerId?: string;
       fallbackOwnerName?: string;
     }
   ): CollabRoom {
+    const mapId = resolveCollabRoomKey(rawMapId);
     const existing = collabRooms.get(mapId);
     const nowIso = new Date().toISOString();
     const incomingScope: 'wifi' | 'online' | undefined =
@@ -3414,7 +3433,14 @@ async function startServer() {
         networkKey: netKey,
         ownerId,
         ownerName,
-        isShared: Boolean(opts?.isShared || rawMap?.isSharedCollab || initialCollabs.length > 1),
+        isShared: Boolean(
+          opts?.isShared ||
+            opts?.linkEditEnabled ||
+            rawMap?.isSharedCollab ||
+            rawMap?.linkEditEnabled ||
+            initialCollabs.length > 1
+        ),
+        linkEditEnabled: Boolean(opts?.linkEditEnabled ?? rawMap?.linkEditEnabled),
         collaborators: initialCollabs,
         collaboratorIds: collabIds,
         title:
@@ -3449,8 +3475,13 @@ async function startServer() {
     if (incomingScope) {
       existing.scope = incomingScope;
     }
-    if (opts?.isShared) {
+    if (opts?.isShared || opts?.linkEditEnabled || rawMap?.linkEditEnabled) {
       existing.isShared = true;
+    }
+    if (typeof opts?.linkEditEnabled === 'boolean') {
+      existing.linkEditEnabled = opts.linkEditEnabled;
+    } else if (typeof rawMap?.linkEditEnabled === 'boolean' && rawMap.linkEditEnabled) {
+      existing.linkEditEnabled = true;
     }
     if (rawMap && Array.isArray(rawMap.collaborators)) {
       existing.collaborators = mergeCollaboratorList(existing.collaborators, rawMap.collaborators);
@@ -3495,6 +3526,7 @@ async function startServer() {
       ownerId: room.ownerId,
       ownerName: room.ownerName,
       isShared: room.isShared,
+      linkEditEnabled: Boolean(room.linkEditEnabled),
       collaborators: room.collaborators,
       collaboratorIds: room.collaboratorIds,
       title: room.title,
@@ -3529,6 +3561,7 @@ async function startServer() {
       collaboratorIds: room.collaboratorIds,
       disableBottomDeathLine: Boolean(room.disableBottomDeathLine),
       isSharedCollab: Boolean(room.isShared),
+      linkEditEnabled: Boolean(room.linkEditEnabled),
       elements: Array.from(room.elementsMap.values()),
       verified: Boolean(room.verified),
       playCount: 0,
@@ -3653,6 +3686,10 @@ async function startServer() {
       }
       if (typeof p.verified === 'boolean') room.verified = p.verified;
       if (typeof p.isSharedCollab === 'boolean' && p.isSharedCollab) room.isShared = true;
+      if (typeof p.linkEditEnabled === 'boolean') {
+        room.linkEditEnabled = p.linkEditEnabled;
+        if (p.linkEditEnabled) room.isShared = true;
+      }
       if (Array.isArray(p.collaborators)) {
         room.collaborators = mergeCollaboratorList(room.collaborators, p.collaborators);
       }
@@ -3732,6 +3769,7 @@ async function startServer() {
     const room = createOrUpdateCollabRoomFromMap(mapId, map, netKey, {
       scope: scope === 'online' ? 'online' : scope === 'wifi' ? 'wifi' : undefined,
       isShared: true,
+      ...(typeof map?.linkEditEnabled === 'boolean' ? { linkEditEnabled: map.linkEditEnabled } : {}),
       extraCollaborators: extraCollabs,
       fallbackOwnerId: ownerId,
       fallbackOwnerName: ownerName,
@@ -3739,7 +3777,7 @@ async function startServer() {
     room.revision += 1;
     room.updatedAt = new Date().toISOString();
 
-    broadcastToCollabRoom(mapId, {
+    broadcastToCollabRoom(room.mapId, {
       type: 'collab_state',
       session: serializeCollabRoom(room),
     });
@@ -4758,7 +4796,8 @@ async function startServer() {
       }
 
       if (msg.type === 'join_collab') {
-        const mapId = String(msg.mapId || '').trim();
+        const rawMapId = String(msg.mapId || '').trim();
+        const mapId = resolveCollabRoomKey(rawMapId);
         const peerId = String(msg.peerId || '').trim();
         if (!mapId || !peerId) {
           sendWsJson(ws, { type: 'error', message: 'Missing map ID or peer ID.' });
@@ -4780,12 +4819,15 @@ async function startServer() {
 
         const room = createOrUpdateCollabRoomFromMap(mapId, msg.initialMap, clientNetKey, {
           scope: reqScope,
-          isShared: Boolean(msg.initialMap?.isSharedCollab),
+          isShared: Boolean(msg.initialMap?.isSharedCollab || msg.initialMap?.linkEditEnabled),
+          ...(typeof msg.initialMap?.linkEditEnabled === 'boolean'
+            ? { linkEditEnabled: msg.initialMap.linkEditEnabled }
+            : {}),
           fallbackOwnerId: creatorId,
           fallbackOwnerName: name,
         });
 
-        attachCollabSocket(mapId, peerId, ws);
+        attachCollabSocket(room.mapId, peerId, ws);
         const prevPeer = room.peers.get(peerId);
         const preservedCursor = prevPeer?.cursor
           ? {
@@ -4805,10 +4847,10 @@ async function startServer() {
         const serialized = serializeCollabRoom(room);
         sendWsJson(ws, { type: 'collab_state', session: serialized });
         broadcastToCollabRoom(
-          mapId,
+          room.mapId,
           {
             type: 'collab_peers',
-            mapId,
+            mapId: room.mapId,
             peerIds: serialized.peerIds,
             cursors: serialized.cursors,
             scope: room.scope,
@@ -4824,7 +4866,7 @@ async function startServer() {
       }
 
       if (msg.type === 'set_transport') {
-        const mapId = String(msg.mapId || '').trim();
+        const mapId = resolveCollabRoomKey(String(msg.mapId || '').trim());
         const room = collabRooms.get(mapId);
         if (!room) return;
         const nextScope: 'wifi' | 'online' = msg.scope === 'online' ? 'online' : 'wifi';
@@ -4840,7 +4882,7 @@ async function startServer() {
       }
 
       if (msg.type === 'cursor_move') {
-        const mapId = String(msg.mapId || '').trim();
+        const mapId = resolveCollabRoomKey(String(msg.mapId || '').trim());
         const peerId = String(msg.peerId || '').trim();
         const room = collabRooms.get(mapId);
         if (!room || !peerId) return;
@@ -4883,7 +4925,7 @@ async function startServer() {
       }
 
       if (msg.type === 'collab_op') {
-        const mapId = String(msg.mapId || '').trim();
+        const mapId = resolveCollabRoomKey(String(msg.mapId || '').trim());
         const peerId = String(msg.peerId || '').trim();
         const room = collabRooms.get(mapId);
         if (!room || !peerId || !msg.op) return;
@@ -4910,7 +4952,7 @@ async function startServer() {
       }
 
       if (msg.type === 'rtc_signal') {
-        const mapId = String(msg.mapId || '').trim();
+        const mapId = resolveCollabRoomKey(String(msg.mapId || '').trim());
         const fromId = String(msg.fromId || '').trim();
         const targetId = String(msg.targetId || '').trim();
         if (!mapId || !fromId || !targetId) return;

@@ -319,6 +319,7 @@ export interface GameMap {
   collaboratorIds?: string[];
   disableBottomDeathLine?: boolean;
   isSharedCollab?: boolean;
+  linkEditEnabled?: boolean;
   elements: LevelElement[];
   music?: MapMusicConfig;
   verified: boolean;

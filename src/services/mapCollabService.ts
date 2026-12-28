@@ -1,9 +1,11 @@
 // Real-time collaborative editor service: Wi-Fi LAN WebSocket + Online WebRTC P2P DataChannels + Cloud sync for shared collab maps
 import {
   collection,
+  deleteField,
   doc,
   getDoc,
   getDocs,
+  onSnapshot,
   query,
   setDoc,
   where,
@@ -29,7 +31,8 @@ export type CollabTransportMode =
   | 'wifi-ws'
   | 'online-ws'
   | 'webrtc-p2p'
-  | 'webrtc-serverless';
+  | 'webrtc-serverless'
+  | 'cloud-sync';
 
 export interface CollabTransportStatus {
   mode: CollabTransportMode;
@@ -69,6 +72,7 @@ export type CollabMetaPatch = Partial<
     | 'collaborators'
     | 'collaboratorIds'
     | 'isSharedCollab'
+    | 'linkEditEnabled'
   >
 >;
 
@@ -101,9 +105,11 @@ export type CollabOp =
 export interface MapCollabSession {
   mapId: string;
   scope?: CollabScope;
+  source?: 'ws' | 'cloud';
   ownerId: string;
   ownerName: string;
   isShared: boolean;
+  linkEditEnabled?: boolean;
   collaborators: MapCollaborator[];
   collaboratorIds: string[];
   title: string;
@@ -121,6 +127,8 @@ export interface MapCollabSession {
   cursors: Record<string, CollabCursor>;
   peerIds?: string[];
   revision: number;
+  elementsUpdatedAtMs?: number;
+  updatedByPeerId?: string;
   updatedById: string;
   updatedByName: string;
   updatedAt: string;
@@ -169,16 +177,59 @@ let reconnectAttempts = 0;
 let intentionalLeave = false;
 
 let activeMapId: string | null = null;
-let activeScope: CollabScope = 'wifi';
+let activeScope: CollabScope = 'online';
 let activeJoinMeta: {
   mapId: string;
   creatorId: string;
   name: string;
   avatar: AvatarConfig;
   initialMap?: Partial<GameMap>;
+  getLatestMap?: () => GameMap;
 } | null = null;
 let activeSession: MapCollabSession | null = null;
 const liveCursors = new Map<string, CollabCursor>();
+
+// Real-time Firestore Cloud Sync state (guarantees cross-link / cross-device sync)
+let cloudUnsub: (() => void) | null = null;
+let cloudConnected = false;
+let activeCloudDocId: string | null = null;
+let activeCloudDocExists = false;
+let lastCloudElementsUpdatedAtMs = 0;
+let lastCloudCursorSentAt = 0;
+let pendingCloudPushTimer: number | null = null;
+let pendingCloudMaxTimer: number | null = null;
+let lastQueuedCloudOp: CollabOp | null = null;
+let cloudDocResolveSeq = 0;
+const resolvedCloudDocIdCache = new Map<string, string>();
+
+export function normalizeCollabDocId(rawId: string): string {
+  const clean = String(rawId || '').trim().replace(/^\/+|\/+$/g, '');
+  if (!clean) return '';
+  if (/^cag-/i.test(clean)) {
+    return `CAG-${clean.replace(/^cag-/i, '').toUpperCase()}`;
+  }
+  return clean;
+}
+
+async function resolveCloudCollabDocId(mapId: string): Promise<string> {
+  const normFallback = normalizeCollabDocId(mapId);
+  if (!normFallback) return '';
+  const cached = resolvedCloudDocIdCache.get(normFallback.toLowerCase());
+  if (cached) return cached;
+
+  const candidates = getMapIdCandidates(mapId);
+  for (const candidateId of candidates) {
+    try {
+      const snap = await getDoc(doc(db, 'map_collab', candidateId));
+      if (snap.exists()) {
+        resolvedCloudDocIdCache.set(normFallback.toLowerCase(), snap.id);
+        return snap.id;
+      }
+    } catch {}
+  }
+  resolvedCloudDocIdCache.set(normFallback.toLowerCase(), normFallback);
+  return normFallback;
+}
 
 // Op deduplication ring set
 const seenOpIds = new Set<string>();
@@ -234,16 +285,30 @@ export function getCollabTransportStatus(): CollabTransportStatus {
     }
   }
   const wsOpen = Boolean(ws && ws.readyState === WebSocket.OPEN);
-  if (serverlessMode) {
-    return { mode: 'webrtc-serverless', p2pPeers: openP2p, connected: openP2p > 0 || wsOpen };
+  if (serverlessMode && openP2p > 0) {
+    return { mode: 'webrtc-serverless', p2pPeers: openP2p, connected: true };
   }
   if (activeScope === 'online' && openP2p > 0) {
     return { mode: 'webrtc-p2p', p2pPeers: openP2p, connected: true };
   }
+  if (wsOpen) {
+    return {
+      mode: activeScope === 'online' ? 'online-ws' : 'wifi-ws',
+      p2pPeers: openP2p,
+      connected: true,
+    };
+  }
+  if (cloudConnected) {
+    return {
+      mode: 'cloud-sync',
+      p2pPeers: openP2p,
+      connected: true,
+    };
+  }
   return {
     mode: activeScope === 'online' ? 'online-ws' : 'wifi-ws',
     p2pPeers: openP2p,
-    connected: wsOpen,
+    connected: false,
   };
 }
 
@@ -846,7 +911,213 @@ if (typeof window !== 'undefined') {
   });
 }
 
-// Join real-time collaboration for a map (Wi-Fi WS + Online WebRTC P2P)
+function clearCloudPushTimers() {
+  if (pendingCloudPushTimer !== null) {
+    window.clearTimeout(pendingCloudPushTimer);
+    pendingCloudPushTimer = null;
+  }
+  if (pendingCloudMaxTimer !== null) {
+    window.clearTimeout(pendingCloudMaxTimer);
+    pendingCloudMaxTimer = null;
+  }
+}
+
+function stopCloudCollabListener(removeCursor = false) {
+  cloudDocResolveSeq += 1;
+  clearCloudPushTimers();
+  if (cloudUnsub) {
+    try {
+      cloudUnsub();
+    } catch {}
+    cloudUnsub = null;
+  }
+  const prevDocId = activeCloudDocId;
+  const hadDoc = activeCloudDocExists;
+  activeCloudDocId = null;
+  activeCloudDocExists = false;
+  cloudConnected = false;
+  if (removeCursor && prevDocId && hadDoc && !isLocalAccountMode()) {
+    const myPeer = getCollabPeerId();
+    setDoc(
+      doc(db, 'map_collab', prevDocId),
+      { cursors: { [myPeer]: deleteField() } },
+      { merge: true }
+    ).catch(() => {});
+  }
+}
+
+function flushQueuedCloudPush() {
+  clearCloudPushTimers();
+  const getter = activeJoinMeta?.getLatestMap;
+  if (!getter || isLocalAccountMode()) {
+    lastQueuedCloudOp = null;
+    return;
+  }
+  const latestMap = getter();
+  if (!latestMap || !latestMap.id || latestMap.localOnly) {
+    lastQueuedCloudOp = null;
+    return;
+  }
+  const opToSend = lastQueuedCloudOp;
+  lastQueuedCloudOp = null;
+  const nowMs = Date.now();
+  lastCloudElementsUpdatedAtMs = Math.max(lastCloudElementsUpdatedAtMs, nowMs);
+  saveCollabDraftToCloud(latestMap, {
+    updatedById: activeJoinMeta?.creatorId || getMyCreatorId(),
+    updatedByName: activeJoinMeta?.name || getCurrentUsername().trim() || 'Creator',
+    updatedByPeerId: getCollabPeerId(),
+    elementsUpdatedAtMs: nowMs,
+    ...(opToSend ? { lastOp: opToSend } : {}),
+  }).catch(() => {});
+}
+
+function queueCloudCollabPush(op?: CollabOp) {
+  if (!activeJoinMeta?.getLatestMap || isLocalAccountMode()) return;
+  if (op) lastQueuedCloudOp = op;
+  if (pendingCloudPushTimer !== null) {
+    window.clearTimeout(pendingCloudPushTimer);
+  }
+  pendingCloudPushTimer = window.setTimeout(() => {
+    flushQueuedCloudPush();
+  }, 240);
+  if (pendingCloudMaxTimer === null) {
+    pendingCloudMaxTimer = window.setTimeout(() => {
+      flushQueuedCloudPush();
+    }, 650);
+  }
+}
+
+function buildCloudSessionFromDoc(docId: string, data: Record<string, any>): MapCollabSession {
+  const hydrated = hydrateCloudCollabDoc(docId, data);
+  const rawCursors =
+    data.cursors && typeof data.cursors === 'object' ? (data.cursors as Record<string, CollabCursor>) : {};
+  const elementsUpdatedAtMs =
+    typeof data.elementsUpdatedAtMs === 'number' && Number.isFinite(data.elementsUpdatedAtMs)
+      ? data.elementsUpdatedAtMs
+      : Date.parse(String(data.updatedAt || data.createdAt || '')) || 0;
+  return {
+    mapId: hydrated.id,
+    scope: activeScope,
+    source: 'cloud',
+    ownerId: hydrated.authorId,
+    ownerName: hydrated.authorName,
+    isShared: Boolean(hydrated.isSharedCollab || hydrated.linkEditEnabled || data.isShared),
+    linkEditEnabled: Boolean(data.linkEditEnabled),
+    collaborators: hydrated.collaborators || [],
+    collaboratorIds: hydrated.collaboratorIds || [],
+    title: hydrated.title,
+    description: hydrated.description,
+    difficulty: hydrated.difficulty,
+    theme: hydrated.theme,
+    gameMode: hydrated.gameMode || 'classic',
+    ...(hydrated.timeLimitSec ? { timeLimitSec: hydrated.timeLimitSec } : {}),
+    disableBottomDeathLine: Boolean(hydrated.disableBottomDeathLine),
+    ...(hydrated.customTheme ? { customTheme: hydrated.customTheme } : {}),
+    ...(hydrated.themeZones ? { themeZones: hydrated.themeZones } : {}),
+    ...(hydrated.music ? { music: hydrated.music } : {}),
+    verified: Boolean(hydrated.verified),
+    elements: hydrated.elements || [],
+    cursors: rawCursors,
+    peerIds: Object.keys(rawCursors),
+    revision: typeof data.revision === 'number' && data.revision < 1_000_000_000 ? data.revision : 1,
+    elementsUpdatedAtMs,
+    ...(typeof data.updatedByPeerId === 'string' ? { updatedByPeerId: data.updatedByPeerId } : {}),
+    updatedById: String(data.updatedById || hydrated.authorId),
+    updatedByName: String(data.updatedByName || hydrated.authorName),
+    updatedAt: String(data.updatedAt || hydrated.createdAt || new Date().toISOString()),
+  };
+}
+
+async function attachCloudCollabListener(mapId: string): Promise<void> {
+  if (isLocalAccountMode()) return;
+  const seq = ++cloudDocResolveSeq;
+  if (cloudUnsub) {
+    try {
+      cloudUnsub();
+    } catch {}
+    cloudUnsub = null;
+  }
+  const resolvedDocId = await resolveCloudCollabDocId(mapId);
+  if (seq !== cloudDocResolveSeq || intentionalLeave || !resolvedDocId) return;
+  activeCloudDocId = resolvedDocId;
+  const myPeer = getCollabPeerId();
+
+  cloudUnsub = onSnapshot(
+    doc(db, 'map_collab', resolvedDocId),
+    (snap) => {
+      if (seq !== cloudDocResolveSeq || intentionalLeave) return;
+      if (!cloudConnected) {
+        cloudConnected = true;
+        notifyTransport();
+      }
+      if (!snap.exists()) {
+        activeCloudDocExists = false;
+        return;
+      }
+      activeCloudDocExists = true;
+      const data = snap.data() as Record<string, any>;
+
+      // Merge remote cursors without overwriting fresher WS/P2P cursors
+      if (data.cursors && typeof data.cursors === 'object') {
+        const now = Date.now();
+        let cursorChanged = false;
+        for (const [pid, rawC] of Object.entries(data.cursors as Record<string, any>)) {
+          if (!rawC || typeof rawC !== 'object' || pid === myPeer) continue;
+          const updatedAt = Number(rawC.updatedAt || 0);
+          if (now - updatedAt > 35_000) continue;
+          const existing = liveCursors.get(pid);
+          if (!existing || updatedAt >= (existing.updatedAt || 0) || now - (existing.updatedAt || 0) > 4000) {
+            liveCursors.set(pid, {
+              ...(rawC as CollabCursor),
+              id: String(rawC.id || pid),
+              peerId: String(rawC.peerId || pid),
+              updatedAt,
+            });
+            cursorChanged = true;
+          }
+        }
+        if (cursorChanged) emitCursors();
+      }
+
+      const incomingUpdatedAtMs =
+        typeof data.elementsUpdatedAtMs === 'number' && Number.isFinite(data.elementsUpdatedAtMs)
+          ? data.elementsUpdatedAtMs
+          : Date.parse(String(data.updatedAt || data.createdAt || '')) || 0;
+      const remotePeerId = typeof data.updatedByPeerId === 'string' ? data.updatedByPeerId : '';
+
+      // Skip element/meta echoes from this tab
+      if (remotePeerId && remotePeerId === myPeer) {
+        if (incomingUpdatedAtMs > lastCloudElementsUpdatedAtMs) {
+          lastCloudElementsUpdatedAtMs = incomingUpdatedAtMs;
+        }
+        return;
+      }
+
+      if (incomingUpdatedAtMs > lastCloudElementsUpdatedAtMs) {
+        lastCloudElementsUpdatedAtMs = incomingUpdatedAtMs;
+        if (typeof data.lastOpJson === 'string' && data.lastOpJson) {
+          try {
+            const parsedOp = JSON.parse(data.lastOpJson) as CollabOp;
+            if (parsedOp && parsedOp.kind) {
+              handleIncomingRemoteOp(remotePeerId || 'cloud', parsedOp);
+            }
+          } catch {}
+        }
+        const cloudSession = buildCloudSessionFromDoc(snap.id, data);
+        activeSession = cloudSession;
+        activeCallbacks.onSession?.(cloudSession);
+      }
+    },
+    (err) => {
+      if (seq !== cloudDocResolveSeq) return;
+      cloudConnected = false;
+      notifyTransport();
+      handleFirestoreError(err, OperationType.GET, `map_collab/${resolvedDocId}`);
+    }
+  );
+}
+
+// Join real-time collaboration for a map (Wi-Fi WS + Online WebRTC P2P + Cloud Firestore onSnapshot)
 export async function joinCollabSession(
   params: {
     mapId: string;
@@ -855,30 +1126,36 @@ export async function joinCollabSession(
     avatar: AvatarConfig;
     scope?: CollabScope;
     initialMap?: Partial<GameMap>;
+    getLatestMap?: () => GameMap;
   },
   callbacks: CollabCallbacks
 ): Promise<void> {
   if (!params.mapId) return;
   intentionalLeave = false;
-  activeMapId = params.mapId;
+  activeMapId = normalizeCollabDocId(params.mapId) || params.mapId;
+  lastCloudElementsUpdatedAtMs = 0;
   if (params.scope === 'wifi' || params.scope === 'online') {
     activeScope = params.scope;
   }
   activeJoinMeta = {
-    mapId: params.mapId,
+    mapId: activeMapId,
     creatorId: params.creatorId,
     name: params.name,
     avatar: stripLocalSkinFromAvatar(params.avatar),
     initialMap: params.initialMap,
+    getLatestMap: params.getLatestMap,
   };
   activeCallbacks = callbacks;
+
+  // Start real-time Firestore cloud sync immediately (works across all links, origins, devices, and APKs)
+  attachCloudCollabListener(activeMapId).catch(() => {});
 
   try {
     const socket = await ensureSocket();
     sendJoinPayload(socket);
   } catch {
     if (activeScope === 'online') {
-      await connectServerlessFallback(params.mapId);
+      await connectServerlessFallback(activeMapId);
     }
     scheduleReconnect();
   }
@@ -887,6 +1164,7 @@ export async function joinCollabSession(
 export function leaveCollabSession(): void {
   intentionalLeave = true;
   clearReconnectTimer();
+  stopCloudCollabListener(true);
   if (ws && ws.readyState === WebSocket.OPEN && activeMapId) {
     try {
       ws.send(JSON.stringify({ type: 'leave_collab', mapId: activeMapId, peerId: getCollabPeerId() }));
@@ -953,7 +1231,7 @@ export function sendCollabOp(
       ws.send(
         JSON.stringify({
           type: 'collab_op',
-          mapId,
+          mapId: normalizeCollabDocId(mapId) || mapId,
           peerId: myPeer,
           creatorId,
           creatorName,
@@ -962,6 +1240,9 @@ export function sendCollabOp(
       );
     } catch {}
   }
+
+  // 3. Fast debounced Firestore Cloud Sync so cross-link / cross-device collaborators stay live
+  queueCloudCollabPush(op);
 }
 
 export function sendCollabCursor(
@@ -1012,7 +1293,7 @@ export function sendCollabCursor(
       ws.send(
         JSON.stringify({
           type: 'cursor_move',
-          mapId,
+          mapId: normalizeCollabDocId(mapId) || mapId,
           peerId: myPeer,
           ...(creatorId ? { creatorId } : {}),
           name: cleanAvatar.name || 'Creator',
@@ -1027,20 +1308,44 @@ export function sendCollabCursor(
       );
     } catch {}
   }
+
+  // Throttled Firestore cursor heartbeat so peers on different links/instances see live cursors
+  if (activeCloudDocId && activeCloudDocExists && !isLocalAccountMode()) {
+    const now = Date.now();
+    if (now - lastCloudCursorSentAt >= 1400) {
+      lastCloudCursorSentAt = now;
+      setDoc(
+        doc(db, 'map_collab', activeCloudDocId),
+        { cursors: { [myPeer]: cursor } },
+        { merge: true }
+      ).catch(() => {});
+    }
+  }
 }
 
 export async function saveCollabDraftToCloud(
   map: GameMap,
-  opts?: { revision?: number; updatedById?: string; updatedByName?: string }
+  opts?: {
+    revision?: number;
+    updatedById?: string;
+    updatedByName?: string;
+    updatedByPeerId?: string;
+    elementsUpdatedAtMs?: number;
+    lastOp?: CollabOp;
+  }
 ): Promise<boolean> {
   if (!map || !map.id) return false;
   if (isLocalAccountMode() || map.localOnly) return false;
   const isShared = Boolean(
     map.isSharedCollab ||
+      map.linkEditEnabled ||
       (map.collaborators && map.collaborators.length > 1) ||
       (map.collaboratorIds && map.collaboratorIds.length > 1)
   );
   if (!isShared) return false;
+
+  const docId = await resolveCloudCollabDocId(map.id);
+  if (!docId) return false;
 
   const myCreatorId = getMyCreatorId();
   const myName = getCurrentUsername().trim() || 'Creator';
@@ -1066,17 +1371,45 @@ export async function saveCollabDraftToCloud(
   );
 
   const elementsJson = JSON.stringify(Array.isArray(map.elements) ? map.elements : []);
-  if (elementsJson.length > 200000) {
-    console.warn('Collaborative draft elementsJson exceeds blueprint 200KB limit; skipping cloud draft write.');
+  if (elementsJson.length > 700000) {
+    console.warn('Collaborative draft elementsJson exceeds Firestore safe limit; skipping cloud draft write.');
     return false;
   }
 
-  const nowIso = new Date().toISOString();
+  let musicJson =
+    map.music && map.music.source !== 'none'
+      ? JSON.stringify(map.music).slice(0, 600000)
+      : '';
+  if (musicJson && elementsJson.length + musicJson.length > 880000) {
+    musicJson = '';
+  }
+
+  let lastOpJson = '';
+  if (opts?.lastOp) {
+    try {
+      const encoded = JSON.stringify(opts.lastOp);
+      if (encoded.length <= 32000) {
+        lastOpJson = encoded;
+      }
+    } catch {}
+  }
+
+  const nowMs =
+    typeof opts?.elementsUpdatedAtMs === 'number' && Number.isFinite(opts.elementsUpdatedAtMs)
+      ? opts.elementsUpdatedAtMs
+      : Date.now();
+  const nowIso = new Date(nowMs).toISOString();
+  const safeWsRevision =
+    typeof opts?.revision === 'number' && Number.isFinite(opts.revision) && opts.revision < 1_000_000_000
+      ? Math.max(1, Math.floor(opts.revision))
+      : undefined;
+
   const payload: Record<string, any> = {
-    mapId: String(map.id).slice(0, 64),
+    mapId: String(docId).slice(0, 64),
     ownerId: String(ownerId).slice(0, 128),
     ownerName,
     isShared: true,
+    linkEditEnabled: Boolean(map.linkEditEnabled),
     collaboratorsJson: JSON.stringify(collabList).slice(0, 16000),
     collaboratorIds: collabIds,
     title:
@@ -1093,25 +1426,27 @@ export async function saveCollabDraftToCloud(
       map.themeZones && map.themeZones.length > 0
         ? JSON.stringify(map.themeZones).slice(0, 12000)
         : '',
-    musicJson:
-      map.music && map.music.source !== 'none'
-        ? JSON.stringify(map.music).slice(0, 650000)
-        : '',
+    musicJson,
     elementsJson,
     verified: Boolean(map.verified),
     ...(typeof map.verifiedTimeMs === 'number' ? { verifiedTimeMs: map.verifiedTimeMs } : {}),
-    revision: typeof opts?.revision === 'number' ? opts.revision : Date.now(),
+    ...(safeWsRevision !== undefined ? { revision: safeWsRevision } : {}),
+    elementsUpdatedAtMs: nowMs,
+    updatedByPeerId: (opts?.updatedByPeerId || getCollabPeerId()).slice(0, 80),
     updatedById: (opts?.updatedById || myCreatorId).slice(0, 128),
     updatedByName: (opts?.updatedByName || myName).slice(0, 32),
+    lastOpJson,
     createdAt: map.createdAt || nowIso,
     updatedAt: nowIso,
   };
 
   try {
-    await setDoc(doc(db, 'map_collab', map.id), payload, { merge: true });
+    await setDoc(doc(db, 'map_collab', docId), payload, { merge: true });
+    if (activeCloudDocId === docId) activeCloudDocExists = true;
+    lastCloudElementsUpdatedAtMs = Math.max(lastCloudElementsUpdatedAtMs, nowMs);
     return true;
   } catch (err) {
-    handleFirestoreError(err, OperationType.WRITE, `map_collab/${map.id}`);
+    handleFirestoreError(err, OperationType.WRITE, `map_collab/${docId}`);
     return false;
   }
 }
@@ -1176,7 +1511,8 @@ function hydrateCloudCollabDoc(docId: string, data: Record<string, any>): GameMa
     authorId: ownerId,
     collaborators: collaborators.length > 0 ? collaborators : [{ id: ownerId, name: ownerName }],
     collaboratorIds: collabIds,
-    isSharedCollab: Boolean(data.isShared ?? true),
+    isSharedCollab: Boolean(data.isShared ?? (data.linkEditEnabled ? true : true)),
+    ...(data.linkEditEnabled ? { linkEditEnabled: true } : {}),
     disableBottomDeathLine: Boolean(data.disableBottomDeathLine),
     elements,
     ...(music ? { music } : {}),
@@ -1249,6 +1585,73 @@ export async function fetchMyCollabDraftsFromCloud(
   );
 }
 
+export async function enableCollabLinkSharing(
+  map: GameMap,
+  ownerAvatar: AvatarConfig
+): Promise<{ collaborators: MapCollaborator[]; collaboratorIds: string[]; session?: MapCollabSession }> {
+  if (isLocalAccountMode() || map.localOnly) {
+    throw new Error(
+      'Local accounts cannot share maps with other players. Make your account public in Settings first.'
+    );
+  }
+  const cleanOwnerAvatar = stripLocalSkinFromAvatar(ownerAvatar);
+  const myId = getMyCreatorId();
+  const ownerId =
+    map.authorId && map.authorId !== 'unknown' && map.authorId !== 'imported'
+      ? map.authorId
+      : myId;
+  const ownerName = (map.authorName || cleanOwnerAvatar.name || 'Creator').trim();
+  const collaborators: MapCollaborator[] = map.collaborators?.length
+    ? [...map.collaborators]
+    : [{ id: ownerId, name: ownerName, avatar: cleanOwnerAvatar }];
+  const collaboratorIds = Array.from(new Set([...(map.collaboratorIds || []), ...collaborators.map((c) => c.id), ownerId].filter(Boolean)));
+
+  const nextMap: GameMap = {
+    ...map,
+    collaborators,
+    collaboratorIds,
+    isSharedCollab: true,
+    linkEditEnabled: true,
+  };
+
+  let session: MapCollabSession | undefined;
+  try {
+    const res = await fetch('/api/map-collab/share', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ map: nextMap, ownerAvatar: cleanOwnerAvatar, scope: activeScope }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (data?.session) session = data.session as MapCollabSession;
+    }
+  } catch {
+    // Proceed directly to Firestore cloud sharing when server endpoint is unreachable
+  }
+
+  const saved = await saveCollabDraftToCloud(nextMap, {
+    ...(session?.revision ? { revision: session.revision } : {}),
+    updatedByPeerId: getCollabPeerId(),
+  });
+  if (!saved) {
+    throw new Error('Could not save live collab map to cloud. Please check your connection and try again.');
+  }
+
+  return { collaborators, collaboratorIds, session };
+}
+
+export async function disableCollabLinkSharing(map: GameMap): Promise<boolean> {
+  if (!map?.id || isLocalAccountMode() || map.localOnly) return false;
+  return saveCollabDraftToCloud(
+    {
+      ...map,
+      isSharedCollab: true,
+      linkEditEnabled: false,
+    },
+    { updatedByPeerId: getCollabPeerId() }
+  );
+}
+
 export async function shareMapWithUser(
   map: GameMap,
   ownerAvatar: AvatarConfig,
@@ -1265,57 +1668,75 @@ export async function shareMapWithUser(
     ...targetUser,
     avatar: stripLocalSkinFromAvatar(targetUser.avatar),
   };
-  const res = await fetch('/api/map-collab/share', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ map, ownerAvatar: cleanOwnerAvatar, targetUser: cleanTargetUser, scope }),
-  });
 
-  if (res.ok) {
-    const data = await res.json();
-    const collaborators = Array.isArray(data.collaborators) ? data.collaborators : [];
-    const collaboratorIds = Array.isArray(data.collaboratorIds) ? data.collaboratorIds : [];
-    const session = data.session as MapCollabSession | undefined;
-    await saveCollabDraftToCloud(
-      {
-        ...map,
-        collaborators,
-        collaboratorIds,
-        isSharedCollab: true,
-      },
-      { revision: session?.revision || 1 }
-    );
-    return {
-      collaborators,
-      collaboratorIds,
-      session,
-    };
-  }
-
-  // Fallback local collaborator merge if server is temporarily offline
   const myId = getMyCreatorId();
   const ownerId =
     map.authorId && map.authorId !== 'unknown' && map.authorId !== 'imported'
       ? map.authorId
       : myId;
   const ownerName = (map.authorName || cleanOwnerAvatar.name || 'Creator').trim();
-  const list: MapCollaborator[] = map.collaborators?.length
+
+  let collaborators: MapCollaborator[] = map.collaborators?.length
     ? [...map.collaborators]
     : [{ id: ownerId, name: ownerName, avatar: cleanOwnerAvatar }];
-
-  if (!list.some((c) => c.id === cleanTargetUser.id || c.name.trim().toLowerCase() === cleanTargetUser.name.trim().toLowerCase())) {
-    list.push({ id: cleanTargetUser.id, name: cleanTargetUser.name, avatar: cleanTargetUser.avatar });
+  if (
+    !collaborators.some(
+      (c) =>
+        c.id === cleanTargetUser.id ||
+        c.name.trim().toLowerCase() === cleanTargetUser.name.trim().toLowerCase()
+    )
+  ) {
+    collaborators.push({
+      id: cleanTargetUser.id,
+      name: cleanTargetUser.name,
+      avatar: cleanTargetUser.avatar,
+    });
   }
-  const collaboratorIds = Array.from(new Set(list.map((c) => c.id).filter(Boolean)));
-  await saveCollabDraftToCloud({
-    ...map,
-    collaborators: list,
-    collaboratorIds,
-    isSharedCollab: true,
-  });
+  let collaboratorIds = Array.from(
+    new Set([...(map.collaboratorIds || []), ...collaborators.map((c) => c.id), ownerId].filter(Boolean))
+  );
+  let session: MapCollabSession | undefined;
+
+  try {
+    const res = await fetch('/api/map-collab/share', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ map, ownerAvatar: cleanOwnerAvatar, targetUser: cleanTargetUser, scope }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      if (Array.isArray(data.collaborators) && data.collaborators.length > 0) {
+        collaborators = data.collaborators;
+      }
+      if (Array.isArray(data.collaboratorIds) && data.collaboratorIds.length > 0) {
+        collaboratorIds = data.collaboratorIds;
+      }
+      session = data.session as MapCollabSession | undefined;
+    }
+  } catch {
+    // Fallback cleanly to Firestore cloud collab when server route is unreachable (e.g. cross-origin / APK)
+  }
+
+  const saved = await saveCollabDraftToCloud(
+    {
+      ...map,
+      collaborators,
+      collaboratorIds,
+      isSharedCollab: true,
+    },
+    {
+      ...(session?.revision ? { revision: session.revision } : {}),
+      updatedByPeerId: getCollabPeerId(),
+    }
+  );
+  if (!saved) {
+    throw new Error('Could not save shared map to cloud. Please check your connection and try again.');
+  }
+
   return {
-    collaborators: list,
+    collaborators,
     collaboratorIds,
+    session,
   };
 }
 
