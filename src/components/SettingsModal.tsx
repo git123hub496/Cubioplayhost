@@ -55,6 +55,10 @@ import {
   setArPlayerCount,
   useExperimentalSettings,
 } from '../services/experimentalService';
+import {
+  setEventDisabledByUser,
+  useEventSchedule,
+} from '../services/eventScheduleService';
 import { sounds } from '../services/sound';
 import {
   SlidersHorizontal,
@@ -83,6 +87,7 @@ import {
   AlertCircle,
   FlaskConical,
   Hand,
+  Calendar,
 } from 'lucide-react';
 
 interface SettingsModalProps {
@@ -123,6 +128,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const gameplayScale = useGameplayScale();
   const gameplayPrefs = useGameplayPreferences();
   const experimental = useExperimentalSettings();
+  const eventScheduleEntries = useEventSchedule();
   const [joystickSide, setJoystickSide] = useState<'left' | 'right'>(() => {
     try {
       return localStorage.getItem('cag_joystick_side') === 'right' ? 'right' : 'left';
@@ -1421,6 +1427,78 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </a>
                     </div>
                   </div>
+                </div>
+              </div>
+
+              {/* Category: Event Schedule */}
+              <div className="rounded-3xl backdrop-blur-2xl bg-white/60 dark:bg-white/[0.06] border border-white/75 dark:border-white/15 shadow-lg overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-black/5 dark:border-white/10 bg-white/40 dark:bg-white/[0.04] flex items-center justify-between gap-2.5">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <Calendar className="w-4 h-4 text-amber-600 dark:text-amber-300 shrink-0" />
+                    <div className="min-w-0">
+                      <div className="text-xs font-black uppercase tracking-wider text-slate-900 dark:text-white">
+                        Event Schedule
+                      </div>
+                      <div className="text-[11px] text-slate-600 dark:text-slate-300">
+                        Seasonal events turn on during their dates. Disable any event here.
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      sounds.playClick();
+                      onClose();
+                      window.dispatchEvent(new CustomEvent('cag_open_schedule'));
+                    }}
+                    className="px-3 py-1.5 rounded-xl bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border border-slate-300/70 dark:border-white/20 text-[11px] font-bold text-slate-800 dark:text-slate-100 shrink-0 transition cursor-pointer"
+                  >
+                    Open /Schedule
+                  </button>
+                </div>
+
+                <div className="divide-y divide-black/5 dark:divide-white/10">
+                  {eventScheduleEntries.map((entry) => (
+                    <div
+                      key={entry.id}
+                      className="px-5 py-3 flex items-center justify-between gap-3"
+                    >
+                      <div className="flex items-center gap-3 min-w-0">
+                        <span
+                          className="w-3 h-3 rounded-full shrink-0 border border-black/15 dark:border-white/30"
+                          style={{ backgroundColor: entry.accentColor }}
+                        />
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-slate-900 dark:text-white truncate">
+                            {entry.name}
+                          </div>
+                          <div className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
+                            {entry.dateRangeLabel}
+                            {entry.isInWindow
+                              ? entry.isDisabledByUser
+                                ? ' · Disabled by you'
+                                : ' · Live now'
+                              : ' · Closed'}
+                          </div>
+                        </div>
+                      </div>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setEventDisabledByUser(entry.id, !entry.isDisabledByUser);
+                        }}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer shrink-0 ${
+                          entry.isDisabledByUser
+                            ? 'bg-slate-500/15 border-slate-400/35 text-slate-700 dark:text-slate-300'
+                            : 'bg-emerald-500/20 border-emerald-500/40 text-emerald-800 dark:text-emerald-200'
+                        }`}
+                      >
+                        {entry.isDisabledByUser ? 'Off' : 'Auto On'}
+                      </button>
+                    </div>
+                  ))}
                 </div>
               </div>
 

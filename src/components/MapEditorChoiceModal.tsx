@@ -220,16 +220,12 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
   const [availableAddons, setAvailableAddons] = useState<PublishedAddon[]>(() => {
     const installed = getInstalledAddons();
     const byId = new Map<string, PublishedAddon>();
-    byId.set(BUILTIN_CHRISTMAS_ADDON.id, BUILTIN_CHRISTMAS_ADDON);
-    byId.set(BUILTIN_HALLOWEEN_ADDON.id, BUILTIN_HALLOWEEN_ADDON);
     installed.forEach((a) => byId.set(a.id, a));
     return Array.from(byId.values());
   });
   const [selectedAddonIds, setSelectedAddonIds] = useState<string[]>(() => {
     const installed = getInstalledAddons();
     const defaults: string[] = [];
-    if (isAddonEnabled(BUILTIN_CHRISTMAS_ADDON.id)) defaults.push(BUILTIN_CHRISTMAS_ADDON.id);
-    if (isAddonEnabled(BUILTIN_HALLOWEEN_ADDON.id)) defaults.push(BUILTIN_HALLOWEEN_ADDON.id);
     installed.forEach((a) => {
       if (isAddonEnabled(a.id) && !defaults.includes(a.id)) {
         defaults.push(a.id);
@@ -286,8 +282,6 @@ export const MapEditorChoiceModal: React.FC<MapEditorChoiceModalProps> = ({
         if (!active) return;
         const installed = getInstalledAddons();
         const byId = new Map<string, PublishedAddon>();
-        byId.set(BUILTIN_CHRISTMAS_ADDON.id, BUILTIN_CHRISTMAS_ADDON);
-        byId.set(BUILTIN_HALLOWEEN_ADDON.id, BUILTIN_HALLOWEEN_ADDON);
         installed.forEach((a) => byId.set(a.id, a));
         community.forEach((a) => byId.set(a.id, a));
         const list = Array.from(byId.values()).sort((a, b) => {

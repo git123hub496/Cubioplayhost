@@ -107,7 +107,7 @@ export function resolveSingleThemePalette(
 ): ResolvedThemePalette {
   const effectiveTheme = isMoonLightHillsTheme(theme) ? MOON_LIGHT_HILLS_THEME : theme;
   const matchedAddon =
-    customTheme && (customTheme.name === effectiveTheme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Cosmic', 'New World', 'Paper', 'Retro', MOON_LIGHT_HILLS_THEME].includes(effectiveTheme))
+    customTheme && (customTheme.name === effectiveTheme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Spring', 'Fall', 'Cosmic', 'New World', 'Paper', 'Retro', MOON_LIGHT_HILLS_THEME].includes(effectiveTheme))
       ? customTheme
       : addonThemes.find((at) => at.name === effectiveTheme);
 
@@ -283,6 +283,48 @@ export function resolveSingleThemePalette(
         silhouetteColor: 'rgba(67, 20, 7, 0.55)',
         particleType: 'leaves',
         particleColor: '#f97316',
+      };
+    case 'Spring':
+      return {
+        name: 'Spring',
+        skyTop: '#38bdf8',
+        skyMid: '#e0f2fe',
+        skyBottom: '#fce7f3',
+        cloudColor: 'rgba(255, 255, 255, 0.85)',
+        hasClouds: true,
+        groundColor: '#15803d',
+        grassTopColor: '#4ade80',
+        grassHighlight: '#bbf7d0',
+        platformColor: '#166534',
+        platformHighlight: '#86efac',
+        accentColor: '#ec4899',
+        celestialType: 'sun',
+        celestialColor: '#fef08a',
+        silhouetteType: 'hills',
+        silhouetteColor: 'rgba(22, 163, 74, 0.28)',
+        particleType: 'spores',
+        particleColor: '#fbcfe8',
+      };
+    case 'Fall':
+      return {
+        name: 'Fall',
+        skyTop: '#7c2d12',
+        skyMid: '#ea580c',
+        skyBottom: '#fde68a',
+        cloudColor: 'rgba(254, 243, 199, 0.35)',
+        hasClouds: true,
+        groundColor: '#78350f',
+        grassTopColor: '#d97706',
+        grassHighlight: '#fbbf24',
+        platformColor: '#92400e',
+        platformHighlight: '#f59e0b',
+        accentColor: '#f59e0b',
+        celestialType: 'sun',
+        celestialColor: '#fef08a',
+        silhouetteType: 'hills',
+        silhouetteColor: 'rgba(120, 53, 15, 0.45)',
+        particleType: 'leaves',
+        particleColor: '#ea580c',
       };
     case 'Cosmic':
       return {

@@ -208,6 +208,7 @@ interface CubioHomeScreenProps {
   onOpenFeedback?: () => void;
   onOpenForums?: () => void;
   onOpenClubs?: () => void;
+  onOpenSchedule?: () => void;
   onOpenServers?: () => void;
   onOpenZubio?: () => void;
   onOpenPassport?: () => void;
@@ -247,6 +248,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenFeedback,
   onOpenForums,
   onOpenClubs,
+  onOpenSchedule,
   onOpenServers,
   onOpenZubio,
   onOpenPassport,
@@ -895,6 +897,22 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       },
     },
     {
+      id: 'event-schedule',
+      title: 'Event Schedule',
+      subtitle: 'Seasonal dates, themes & props',
+      icon: Calendar,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        if (onOpenSchedule) {
+          onOpenSchedule();
+        } else {
+          window.dispatchEvent(new CustomEvent('cag_open_schedule'));
+        }
+      },
+    },
+    {
       id: 'cubio-ai',
       title: 'Cubio.ai',
       subtitle: 'AI map & prop architect',
@@ -1500,12 +1518,22 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             </div>
           </div>
 
-          {theme.christmas && (
-            <span className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-2xl backdrop-blur-xl bg-[#ffa64d]/30 border border-[#ff9429]/50 text-xs font-semibold text-[#291002] dark:text-[#fff4e6]">
-              <Snowflake className="w-3.5 h-3.5" />
-              <span>Holiday Season</span>
-            </span>
-          )}
+          <button
+            type="button"
+            onClick={() => {
+              sounds.playClick();
+              if (onOpenSchedule) {
+                onOpenSchedule();
+              } else {
+                window.dispatchEvent(new CustomEvent('cag_open_schedule'));
+              }
+            }}
+            className="hidden md:inline-flex items-center gap-1.5 px-3 py-1 rounded-2xl backdrop-blur-xl bg-[#ffa64d]/30 hover:bg-[#ffa64d]/45 border border-[#ff9429]/50 text-xs font-semibold text-[#291002] dark:text-[#fff4e6] transition cursor-pointer"
+            title="View Event Schedule (/Schedule)"
+          >
+            <Calendar className="w-3.5 h-3.5" />
+            <span>Event Schedule</span>
+          </button>
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">

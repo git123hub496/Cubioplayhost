@@ -94,6 +94,18 @@ import {
 import { drawPumpkin, drawJackOLantern, getGrassHalloweenDecorations } from '../services/halloweenDecorations';
 import { drawSnowman, drawChristmasPresent, drawChristmasTree, drawCandyCane } from '../services/christmasDecorations';
 import { drawTurkey, drawCornucopia, drawPumpkinPie, drawHayBale } from '../services/thanksgivingDecorations';
+import {
+  drawGhostLantern,
+  drawCauldron,
+  drawCherryBlossom,
+  drawBunny,
+  drawRainbowEgg,
+  drawPicnicBasket,
+  drawMapleTree,
+  drawLeafPile,
+  drawAcorn,
+  drawScarecrow,
+} from '../services/seasonalDecorations';
 import { drawAdaptiveProp, isAdaptivePropType } from '../services/propRenderer';
 import { drawChaserEnemy } from '../services/chaserRenderer';
 import {
@@ -3195,7 +3207,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     // Level elements (cloned so coins can be collected and live edits mutate cleanly)
     const elements: LevelElement[] = JSON.parse(JSON.stringify(liveMap.elements));
     const isCoinElement = (e: LevelElement) =>
-      e.type === 'coin' || e.type === 'present' || e.type === 'pumpkinpie' || e.behavior === 'coin';
+      e.type === 'coin' ||
+      e.type === 'present' ||
+      e.type === 'pumpkinpie' ||
+      e.type === 'rainbowegg' ||
+      e.type === 'acorn' ||
+      e.behavior === 'coin';
     let coinCount = elements.filter(isCoinElement).length;
     setTotalCoins(coinCount);
     let coinsEarned = 0;
@@ -10376,6 +10393,42 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
+        // Spring Painted Egg & Fall Golden Acorn (Collectible Rewards)
+        if ((elem.type === 'rainbowegg' || elem.type === 'acorn') && !collectedCoins.has(elem.id)) {
+          if (
+            player.x < elem.x + elem.width &&
+            player.x + player.width > elem.x &&
+            player.y < elem.y + elem.height &&
+            player.y + player.height > elem.y
+          ) {
+            collectedCoins.add(elem.id);
+            if (localMpRef.current && partyRef.current?.gameMode !== 'race') {
+              mpSend({ k: 'coin', id: elem.id });
+            }
+            collectWalletCoin(elem.id);
+            coinsEarned += 1;
+            setCoinsCollected(coinsEarned);
+            sounds.playCoin();
+            const burstColors =
+              elem.type === 'rainbowegg'
+                ? ['#f472b6', '#7dd3fc', '#fde047', '#86efac', '#ffffff']
+                : ['#facc15', '#ea580c', '#b45309', '#fef08a', '#dc2626'];
+            for (let i = 0; i < 14; i++) {
+              particles.push({
+                x: elem.x + elem.width / 2,
+                y: elem.y + elem.height / 2,
+                vx: (Math.random() - 0.5) * 5,
+                vy: -Math.random() * 5,
+                color: burstColors[Math.floor(Math.random() * burstColors.length)],
+                size: 3 + Math.random() * 3,
+                alpha: 1,
+                life: 0,
+                maxLife: 24,
+              });
+            }
+          }
+        }
+
         // Checkpoint Flag (disabled in hardcore mode)
         if (elem.type === 'checkpoint' && activeGameMode !== 'hardcore' && !reachedCheckpoints.has(elem.id)) {
           if (
@@ -11825,7 +11878,12 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   sounds.playBounceWall();
                 }
               } else if (
-                (elem.type === 'coin' || elem.type === 'present' || elem.type === 'pumpkinpie' || elem.behavior === 'coin') &&
+                (elem.type === 'coin' ||
+                  elem.type === 'present' ||
+                  elem.type === 'pumpkinpie' ||
+                  elem.type === 'rainbowegg' ||
+                  elem.type === 'acorn' ||
+                  elem.behavior === 'coin') &&
                 !collectedCoins.has(elem.id) &&
                 sharedRoom
               ) {
@@ -16803,6 +16861,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         const isDecorOrHoliday =
           t === 'pumpkin' ||
           t === 'jackolantern' ||
+          t === 'ghostlantern' ||
+          t === 'cauldron' ||
           t === 'snowman' ||
           t === 'christmastree' ||
           t === 'candycane' ||
@@ -16810,9 +16870,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           t === 'turkey' ||
           t === 'cornucopia' ||
           t === 'haybale' ||
-          t === 'pumpkinpie';
+          t === 'pumpkinpie' ||
+          t === 'cherryblossom' ||
+          t === 'bunny' ||
+          t === 'rainbowegg' ||
+          t === 'picnicbasket' ||
+          t === 'mapletree' ||
+          t === 'leafpile' ||
+          t === 'acorn' ||
+          t === 'scarecrow';
         if (isDecorOrHoliday && isElemInViewport(elem)) {
-          if ((t === 'present' || t === 'pumpkinpie') && collectedCoins.has(elem.id)) continue;
+          if (
+            (t === 'present' || t === 'pumpkinpie' || t === 'rainbowegg' || t === 'acorn') &&
+            collectedCoins.has(elem.id)
+          ) {
+            continue;
+          }
           const propPaper = isPaperAtX(elem.x + elem.width * 0.5);
           const propRetro = isRetroAtX(elem.x + elem.width * 0.5);
           if (propRetro) {
@@ -16826,6 +16899,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             } else if (t === 'jackolantern') {
               drawJackOLantern(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
               if (elem.christmasVariant) drawSantaHatOverlay(tCtx, elem.x + elem.width / 2, elem.y, elem.width);
+            } else if (t === 'ghostlantern') {
+              drawGhostLantern(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
+            } else if (t === 'cauldron') {
+              drawCauldron(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
             } else if (t === 'snowman') {
               drawSnowman(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width);
               if (elem.christmasVariant) drawSantaHatOverlay(tCtx, elem.x + elem.width / 2, elem.y, elem.width);
@@ -16849,10 +16926,34 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               const py = elem.y + elem.height + Math.sin(decorPulse) * 2;
               drawPumpkinPie(tCtx, elem.x + elem.width / 2, py, elem.width);
               if (elem.christmasVariant) drawSantaHatOverlay(tCtx, elem.x + elem.width / 2, py - elem.height, elem.width);
+            } else if (t === 'cherryblossom') {
+              drawCherryBlossom(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+            } else if (t === 'bunny') {
+              drawBunny(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
+            } else if (t === 'rainbowegg') {
+              drawRainbowEgg(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
+            } else if (t === 'picnicbasket') {
+              drawPicnicBasket(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+            } else if (t === 'mapletree') {
+              drawMapleTree(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+            } else if (t === 'leafpile') {
+              drawLeafPile(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+            } else if (t === 'acorn') {
+              drawAcorn(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
+            } else if (t === 'scarecrow') {
+              drawScarecrow(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
             }
           };
           if (propPaper) {
-            const dAnim = t === 'jackolantern' || t === 'present' || t === 'pumpkinpie';
+            const dAnim =
+              t === 'jackolantern' ||
+              t === 'ghostlantern' ||
+              t === 'cauldron' ||
+              t === 'present' ||
+              t === 'pumpkinpie' ||
+              t === 'bunny' ||
+              t === 'rainbowegg' ||
+              t === 'acorn';
             const drewDecor = drawWithPaperMonoSprite(
               ctx,
               `decor:${elem.id}:${elem.christmasVariant ? 1 : 0}`,

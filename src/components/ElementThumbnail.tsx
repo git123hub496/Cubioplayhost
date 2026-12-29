@@ -424,6 +424,105 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
         </svg>
       )}
 
+      {type === 'ghostlantern' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <path d="M5 12a7 7 0 0 1 14 0v8l-2.5-2-2.5 2-2-2-2 2-2.5-2L5 20Z" fill="#f8fafc" stroke="#64748b" strokeWidth="1.2" />
+          <circle cx="9.5" cy="11" r="1.4" fill="#0f172a" />
+          <circle cx="14.5" cy="11" r="1.4" fill="#0f172a" />
+          <circle cx="9.5" cy="10.7" r="0.6" fill="#38bdf8" />
+          <circle cx="14.5" cy="10.7" r="0.6" fill="#38bdf8" />
+        </svg>
+      )}
+
+      {type === 'cauldron' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <ellipse cx="12" cy="14" rx="8" ry="6.5" fill="#1e293b" stroke="#0f172a" strokeWidth="1.2" />
+          <rect x="4" y="8" width="16" height="3" rx="1.5" fill="#334155" />
+          <ellipse cx="12" cy="8.5" rx="6" ry="1.6" fill="#84cc16" />
+          <circle cx="10" cy="5.5" r="1.4" fill="#bef264" />
+          <circle cx="14" cy="4.2" r="1.1" fill="#bef264" />
+        </svg>
+      )}
+
+      {type === 'cherryblossom' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="10" y="12" width="4" height="10" rx="1" fill="#5c3a21" />
+          <circle cx="8" cy="10" r="4.5" fill="#f9a8d4" />
+          <circle cx="16" cy="10" r="4.5" fill="#f472b6" />
+          <circle cx="12" cy="7" r="5" fill="#fbcfe8" />
+        </svg>
+      )}
+
+      {type === 'bunny' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <ellipse cx="9.5" cy="6" rx="1.8" ry="4.5" fill="#f8fafc" stroke="#94a3b8" strokeWidth="1" />
+          <ellipse cx="14.5" cy="6" rx="1.8" ry="4.5" fill="#f8fafc" stroke="#94a3b8" strokeWidth="1" />
+          <circle cx="12" cy="12" r="4.2" fill="#ffffff" stroke="#94a3b8" strokeWidth="1" />
+          <ellipse cx="12" cy="17.5" rx="4.8" ry="3.8" fill="#ffffff" stroke="#94a3b8" strokeWidth="1" />
+          <circle cx="10.6" cy="11.5" r="0.8" fill="#0f172a" />
+          <circle cx="13.4" cy="11.5" r="0.8" fill="#0f172a" />
+          <circle cx="12" cy="12.8" r="0.8" fill="#fb7185" />
+        </svg>
+      )}
+
+      {type === 'rainbowegg' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <ellipse cx="12" cy="12" rx="6.5" ry="8.5" fill="#fbcfe8" stroke="#9d174d" strokeWidth="1.2" />
+          <rect x="6" y="8" width="12" height="2.6" fill="#7dd3fc" />
+          <rect x="5.7" y="11" width="12.6" height="2.6" fill="#fde047" />
+          <rect x="6.5" y="14" width="11" height="2.6" fill="#86efac" />
+          <ellipse cx="12" cy="12" rx="6.5" ry="8.5" fill="none" stroke="#9d174d" strokeWidth="1.2" />
+        </svg>
+      )}
+
+      {type === 'picnicbasket' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <path d="M6 12a6 6 0 0 1 12 0" fill="none" stroke="#92400e" strokeWidth="2" />
+          <rect x="4" y="12" width="16" height="9" rx="2" fill="#d97706" stroke="#78350f" strokeWidth="1" />
+          <rect x="3" y="10" width="18" height="4" rx="1" fill="#ffffff" stroke="#991b1b" strokeWidth="0.9" />
+          <rect x="5" y="10" width="3" height="2" fill="#ef4444" />
+          <rect x="11" y="10" width="3" height="2" fill="#ef4444" />
+          <rect x="17" y="10" width="2" height="2" fill="#ef4444" />
+        </svg>
+      )}
+
+      {type === 'mapletree' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="10" y="12" width="4" height="10" rx="1" fill="#5c3a21" />
+          <circle cx="8" cy="10" r="4.5" fill="#ea580c" />
+          <circle cx="16" cy="10" r="4.5" fill="#b91c1c" />
+          <circle cx="12" cy="7" r="5" fill="#f59e0b" />
+        </svg>
+      )}
+
+      {type === 'leafpile' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <path d="M2 19a10 7 0 0 1 20 0Z" fill="#9a3412" />
+          <ellipse cx="7" cy="16" rx="3" ry="1.8" fill="#dc2626" />
+          <ellipse cx="12" cy="13" rx="3.4" ry="2" fill="#f59e0b" />
+          <ellipse cx="17" cy="16" rx="3" ry="1.8" fill="#ea580c" />
+        </svg>
+      )}
+
+      {type === 'acorn' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <path d="M12 4l1.5-2" stroke="#78350f" strokeWidth="2" strokeLinecap="round" />
+          <ellipse cx="12" cy="14" rx="5.5" ry="6.2" fill="#eab308" stroke="#713f12" strokeWidth="1.2" />
+          <path d="M5.5 11a6.5 4.2 0 0 1 13 0Z" fill="#78350f" />
+          <circle cx="10" cy="13" r="1.2" fill="#fef08a" />
+        </svg>
+      )}
+
+      {type === 'scarecrow' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <rect x="11" y="6" width="2" height="16" fill="#78350f" />
+          <rect x="4" y="10" width="16" height="2" fill="#78350f" />
+          <rect x="8" y="10" width="8" height="7" rx="1" fill="#b45309" stroke="#451a03" strokeWidth="0.9" />
+          <circle cx="12" cy="7.5" r="3" fill="#fde68a" stroke="#92400e" strokeWidth="0.9" />
+          <polygon points="7,6 17,6 12.5,1" fill="#451a03" />
+        </svg>
+      )}
+
       {type === 'chaser' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
           {/* Spikes */}

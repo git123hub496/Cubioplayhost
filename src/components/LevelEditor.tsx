@@ -192,6 +192,26 @@ import { useFoldableState } from '../services/foldableService';
 import { drawPumpkin, drawJackOLantern, getGrassHalloweenDecorations } from '../services/halloweenDecorations';
 import { drawSnowman, drawChristmasPresent, drawChristmasTree, drawCandyCane } from '../services/christmasDecorations';
 import { drawTurkey, drawCornucopia, drawPumpkinPie, drawHayBale } from '../services/thanksgivingDecorations';
+import {
+  drawGhostLantern,
+  drawCauldron,
+  drawCherryBlossom,
+  drawBunny,
+  drawRainbowEgg,
+  drawPicnicBasket,
+  drawMapleTree,
+  drawLeafPile,
+  drawAcorn,
+  drawScarecrow,
+} from '../services/seasonalDecorations';
+import {
+  getEventIdForElementType,
+  getEventIdForTheme,
+  getEventStatus,
+  isElementTypeAllowedInEditor,
+  isThemeAllowedInEditor,
+  useEventSchedule,
+} from '../services/eventScheduleService';
 import { drawChaserEnemy } from '../services/chaserRenderer';
 import {
   drawHopperEnemy,
@@ -476,6 +496,8 @@ const BUILTIN_THEME_NAMES = [
   'Halloween',
   'Christmas',
   'Thanksgiving',
+  'Spring',
+  'Fall',
   'Cosmic',
   'New World',
   'Paper',
@@ -761,6 +783,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const [pluginItems, setPluginItems] = useState<Array<{ plugin: PublishedPlugin; item: PluginItemDefinition }>>(() =>
     getAllActivePluginItems()
   );
+  const eventSchedule = useEventSchedule();
+  const activeScheduledEvents = eventSchedule.filter((e) => e.isActive);
   const [collapsedCategories, setCollapsedCategories] = useState<Record<string, boolean>>({});
   const [showAddonHub, setShowAddonHub] = useState(false);
 
@@ -846,6 +870,17 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       setPublishNotice('Enable the required Official Extension pack in the Extensions palette section first.');
       return;
     }
+    if (!isElementTypeAllowedInEditor(toolType)) {
+      const evId = getEventIdForElementType(toolType);
+      const ev = evId ? getEventStatus(evId) : null;
+      sounds.playSpikeDeath();
+      setPublishNotice(
+        ev
+          ? `${ev.name} objects are only available during ${ev.name} (${ev.dateRangeLabel}). Check /Schedule.`
+          : 'This seasonal event object is currently closed. Check /Schedule.'
+      );
+      return;
+    }
     sounds.playClick();
     setSelectedTool(toolType);
     recordRecentTool(toolType);
@@ -899,6 +934,17 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       customImg: ae.imageDataUrl,
       behavior: ae.behavior,
     })),
+    ...activeScheduledEvents.flatMap((ev) =>
+      ev.props.map((prop) => ({
+        type: prop.type,
+        label: prop.name,
+        defaultW: prop.defaultW,
+        defaultH: prop.defaultH,
+        color: ev.accentColor,
+        desc: `${prop.desc} (${ev.name} Event)`,
+        behavior: prop.behavior,
+      }))
+    ),
     ...(isAdvancedPluginsEnabled() || pluginItems.length > 0
       ? pluginItems.map(({ plugin, item }) => ({
           type: item.id,
@@ -4139,7 +4185,13 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
     const editorGameMode = map.gameMode || 'classic';
     const editorTotalCoins = map.elements.filter(
-      (e) => e.type === 'coin' || e.type === 'present' || e.type === 'pumpkinpie' || e.behavior === 'coin'
+      (e) =>
+        e.type === 'coin' ||
+        e.type === 'present' ||
+        e.type === 'pumpkinpie' ||
+        e.type === 'rainbowegg' ||
+        e.type === 'acorn' ||
+        e.behavior === 'coin'
     ).length;
     const orderedStarCoinIds = [...map.elements]
       .filter((e) => e.type === 'starcoin')
@@ -5031,6 +5083,26 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
       } else if (elem.type === 'haybale') {
         drawHayBale(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
         if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
+      } else if (elem.type === 'ghostlantern') {
+        drawGhostLantern(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, 0);
+      } else if (elem.type === 'cauldron') {
+        drawCauldron(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, 0);
+      } else if (elem.type === 'cherryblossom') {
+        drawCherryBlossom(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+      } else if (elem.type === 'bunny') {
+        drawBunny(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, 0);
+      } else if (elem.type === 'rainbowegg') {
+        drawRainbowEgg(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, 0);
+      } else if (elem.type === 'picnicbasket') {
+        drawPicnicBasket(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+      } else if (elem.type === 'mapletree') {
+        drawMapleTree(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+      } else if (elem.type === 'leafpile') {
+        drawLeafPile(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+      } else if (elem.type === 'acorn') {
+        drawAcorn(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, 0);
+      } else if (elem.type === 'scarecrow') {
+        drawScarecrow(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
       } else if (elem.type === 'chaser') {
         drawChaserEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 'right', false, false, 1, 0);
         if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
@@ -6191,6 +6263,8 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
   const BUILTIN_THEMES: { name: string; color: string }[] = [
     { name: 'Grassland', color: '#22c55e' },
+    { name: 'Spring', color: '#ec4899' },
+    { name: 'Fall', color: '#d97706' },
     { name: 'Thanksgiving', color: '#b45309' },
     { name: 'Christmas', color: '#dc2626' },
     { name: 'Halloween', color: '#f97316' },
@@ -6211,6 +6285,17 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
   const selectTheme = (chosen: string) => {
     if (isMoonLightHillsTheme(chosen) && !canUseMoonLightHills) {
       setPublishNotice('Moon Light Hills is a Developer Theme and can only be used by the game devs (Adrian_ and Cubio).');
+      setOpenMenu(null);
+      return;
+    }
+    if (!isThemeAllowedInEditor(chosen) && map.theme !== chosen) {
+      const evId = getEventIdForTheme(chosen);
+      const ev = evId ? getEventStatus(evId) : null;
+      setPublishNotice(
+        ev
+          ? `${ev.name} theme is closed right now (${ev.dateRangeLabel}). Check /Schedule.`
+          : 'This seasonal event theme is closed right now. Check /Schedule.'
+      );
       setOpenMenu(null);
       return;
     }
@@ -6726,9 +6811,11 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             </span>
           </div>
           <div className="max-h-64 overflow-y-auto space-y-1 pr-0.5">
-            {BUILTIN_THEMES.map((t) => {
+            {BUILTIN_THEMES.filter((t) => isThemeAllowedInEditor(t.name) || (map.theme || 'Grassland') === t.name).map((t) => {
               const isActive = (map.theme || 'Grassland') === t.name;
               const isMoonLightOption = t.name === 'Moon Light Hills';
+              const eventId = getEventIdForTheme(t.name);
+              const eventClosedButExisting = Boolean(eventId && !isThemeAllowedInEditor(t.name));
               const isLockedOption = isMoonLightOption && !canUseMoonLightHills;
               return (
                 <button
@@ -6752,6 +6839,16 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                       {isMoonLightOption && (
                         <span className="text-[9px] font-semibold text-sky-300/90">
                           Developer Theme · Devs only (Adrian_ &amp; Cubio)
+                        </span>
+                      )}
+                      {eventId && !eventClosedButExisting && (
+                        <span className="text-[9px] font-semibold text-amber-300/90">
+                          Live Event Theme
+                        </span>
+                      )}
+                      {eventClosedButExisting && (
+                        <span className="text-[9px] font-semibold text-neutral-400">
+                          Existing Map Theme (Event Ended)
                         </span>
                       )}
                     </span>
@@ -6851,7 +6948,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                       onChange={(e) => updateThemeZone(zone.id, { theme: e.target.value })}
                       className="w-full bg-slate-950/75 border border-white/15 rounded-lg px-2 py-1 text-[11px] font-bold text-white focus:outline-none focus:border-amber-400"
                     >
-                      {BUILTIN_THEMES.map((bt) => (
+                      {BUILTIN_THEMES.filter((bt) => isThemeAllowedInEditor(bt.name) || zone.theme === bt.name).map((bt) => (
                         <option
                           key={bt.name}
                           value={bt.name}
@@ -7337,6 +7434,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   { id: 'sq_nature', label: 'Nature', icon: Trees },
                   { id: 'sq_props', label: 'Props', icon: Eye },
                   { id: 'sq_extensions', label: 'Extensions', icon: Puzzle },
+                  ...(activeScheduledEvents.length > 0 ? [{ id: 'sq_events', label: 'Events', icon: Sparkles }] : []),
                   ...(addonGroups.length > 0 ? [{ id: 'sq_addons', label: 'Add-ons', icon: Package }] : []),
                   ...(pluginItems.length > 0 ? [{ id: 'sq_plugins', label: 'Plugins', icon: Wand2 }] : []),
                 ].map((cat) => {
@@ -7458,6 +7556,44 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     </div>
                   );
                 })}
+
+                {/* Active Scheduled Events Icon Squares */}
+                {activeScheduledEvents.length > 0 && (
+                  <div
+                    ref={(el) => {
+                      squareSectionRefs.current['sq_events'] = el;
+                    }}
+                  >
+                    <div className="text-[10px] font-bold text-amber-300 uppercase tracking-wider px-0.5 mb-1.5">
+                      Events
+                    </div>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-1.5">
+                      {activeScheduledEvents.flatMap((ev) =>
+                        ev.props
+                          .map((p) => combinedPalette.find((item) => item.type === p.type))
+                          .filter((item): item is PaletteItem => Boolean(item))
+                      ).map((item) => {
+                        const isSelected = selectedTool === item.type;
+                        return (
+                          <button
+                            key={item.type}
+                            type="button"
+                            onClick={() => selectPaletteTool(item.type)}
+                            title={item.label}
+                            aria-label={item.label}
+                            className={`aspect-square rounded-xl backdrop-blur-md border flex items-center justify-center p-1.5 transition cursor-pointer ${
+                              isSelected
+                                ? 'border-amber-400/90 bg-amber-500/25'
+                                : 'border-white/12 bg-white/[0.06] hover:bg-white/[0.14]'
+                            }`}
+                          >
+                            <ElementThumbnail type={item.type} size={26} themePalette={activeEditorThemePalette} />
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
 
                 {/* Add-ons Icon Squares */}
                 {addonGroups.length > 0 && (
@@ -7833,6 +7969,88 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                     </div>
                   )}
                 </div>
+
+                {/* Active Seasonal Events (managed by /Schedule, separate from Addons) */}
+                {activeScheduledEvents.length > 0 && (
+                  <div className="backdrop-blur-md bg-white/[0.05] border border-amber-400/25 rounded-xl overflow-hidden">
+                    <button
+                      type="button"
+                      onClick={() => toggleCategory('cat_events')}
+                      className="w-full flex items-center justify-between px-2.5 py-1.5 text-left hover:bg-white/[0.07] transition cursor-pointer"
+                    >
+                      <span className="flex items-center gap-1.5 text-[11px] font-bold text-amber-200 tracking-wide">
+                        {!collapsedCategories['cat_events'] ? (
+                          <ChevronDown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        ) : (
+                          <ChevronRight className="w-3.5 h-3.5 text-neutral-400 shrink-0" />
+                        )}
+                        <span>Events</span>
+                      </span>
+                      <span className="text-[10px] font-mono text-amber-200 px-1.5 py-0.5 rounded-md bg-black/30 border border-white/10">
+                        {activeScheduledEvents.length}
+                      </span>
+                    </button>
+                    {!collapsedCategories['cat_events'] && (
+                      <div className="px-1.5 pb-1.5 pt-1 flex flex-col gap-1.5 border-t border-white/10">
+                        {activeScheduledEvents.map((ev) => {
+                          const subKey = `event_grp_${ev.id}`;
+                          const isGroupOpen = !collapsedCategories[subKey];
+                          return (
+                            <div
+                              key={ev.id}
+                              className="ml-1.5 pl-1.5 border-l border-amber-400/35"
+                            >
+                              <div className="backdrop-blur-md bg-white/[0.04] border border-white/15 rounded-lg overflow-hidden">
+                                <button
+                                  type="button"
+                                  onClick={() => toggleCategory(subKey)}
+                                  className="w-full flex items-center justify-between px-2 py-1 text-left hover:bg-white/[0.08] transition cursor-pointer"
+                                >
+                                  <span className="flex items-center gap-1.5 min-w-0 text-[10px] font-bold text-white">
+                                    {isGroupOpen ? (
+                                      <ChevronDown className="w-3 h-3 text-amber-300 shrink-0" />
+                                    ) : (
+                                      <ChevronRight className="w-3 h-3 text-neutral-400 shrink-0" />
+                                    )}
+                                    <span className="truncate">{ev.name}</span>
+                                  </span>
+                                  <span className="text-[9px] font-mono text-neutral-300 px-1 py-0.5 rounded bg-black/30 border border-white/10 shrink-0">
+                                    {ev.props.length}
+                                  </span>
+                                </button>
+                                {isGroupOpen && (
+                                  <div className="px-1 pb-1 pt-0.5 flex flex-col gap-1 border-t border-white/10">
+                                    {ev.props.map((prop) => {
+                                      const isSelected = selectedTool === prop.type;
+                                      return (
+                                        <button
+                                          key={prop.type}
+                                          onClick={() => selectPaletteTool(prop.type)}
+                                          title={prop.desc}
+                                          className={`flex items-center gap-2 px-2 py-1.5 rounded-lg text-left transition border cursor-pointer backdrop-blur-sm ${
+                                            isSelected
+                                              ? 'border-amber-400/80 bg-amber-500/25 text-white'
+                                              : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.1] text-neutral-200'
+                                          }`}
+                                        >
+                                          <ElementThumbnail type={prop.type} size={22} themePalette={activeEditorThemePalette} />
+                                          <span className="min-w-0">
+                                            <span className="block text-[11px] font-bold truncate">{prop.name}</span>
+                                            <span className="block text-[9px] text-neutral-400 truncate">{prop.behavior}</span>
+                                          </span>
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {/* Nested Plugins > {Plugin Title} > {Items Inside} */}
                 {pluginItems.length > 0 && (() => {
@@ -11882,7 +12100,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                           onChange={(e) => updateThemeZone(zone.id, { theme: e.target.value })}
                           className="w-full bg-neutral-900 border border-neutral-700 rounded px-2 py-1 text-[11px] text-white focus:outline-none focus:border-amber-400"
                         >
-                          {BUILTIN_THEMES.map((bt) => (
+                          {BUILTIN_THEMES.filter((bt) => isThemeAllowedInEditor(bt.name) || zone.theme === bt.name).map((bt) => (
                             <option
                               key={bt.name}
                               value={bt.name}
@@ -11978,7 +12196,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                 {(map.gameMode || 'classic') === 'coin_hunt' && (
                   <div className="text-[11px] text-amber-200/90 leading-relaxed bg-amber-500/10 border border-amber-400/30 rounded-lg p-2">
                     Coin Vault automatically replaces the flag! Players must collect all coins, presents, pumpkin pies, and custom coin objects to unlock the vault and win.
-                    {map.elements.filter((e) => e.type === 'coin' || e.type === 'present' || e.type === 'pumpkinpie' || e.behavior === 'coin').length === 0 && (
+                    {map.elements.filter((e) => e.type === 'coin' || e.type === 'present' || e.type === 'pumpkinpie' || e.type === 'rainbowegg' || e.type === 'acorn' || e.behavior === 'coin').length === 0 && (
                       <div className="mt-1 text-rose-300 font-bold">
                         Tip: Place at least 1 Star Coin or custom coin object on your map!
                       </div>

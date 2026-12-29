@@ -114,6 +114,9 @@ const ForumsView = lazy(() =>
 const ClubsView = lazy(() =>
   import('./components/ClubsView').then((m) => ({ default: m.ClubsView }))
 );
+const EventScheduleView = lazy(() =>
+  import('./components/EventScheduleView').then((m) => ({ default: m.EventScheduleView }))
+);
 const ProfileModal = lazy(() =>
   import('./components/ProfileModal').then((m) => ({ default: m.ProfileModal }))
 );
@@ -530,6 +533,8 @@ export default function App() {
       activity = 'Browsing Cubio Servers';
     } else if (currentView === 'clubs') {
       activity = 'In Player Clubs';
+    } else if (currentView === 'schedule') {
+      activity = 'Viewing Event Schedule';
     } else if (currentView === 'user-profile') {
       activity = `Viewing ${viewedUsername || 'a profile'}`;
     } else if (currentView === 'wifi-party') {
@@ -1293,6 +1298,15 @@ export default function App() {
     }
 
     if (
+      cleanLowerPath === '/schedule' ||
+      cleanLowerHash === '#schedule' ||
+      cleanLowerHash === '#/schedule'
+    ) {
+      setCurrentView('schedule');
+      return;
+    }
+
+    if (
       cleanLowerPath === '/servers' ||
       cleanLowerHash === '#servers' ||
       cleanLowerHash === '#/servers'
@@ -1710,6 +1724,10 @@ export default function App() {
       navigateTo('chat', '/chat');
     };
     window.addEventListener('cag_open_chat_room', handleOpenRoomEvent);
+    const handleOpenScheduleEvent = () => {
+      navigateTo('schedule', '/Schedule');
+    };
+    window.addEventListener('cag_open_schedule', handleOpenScheduleEvent);
 
     return () => {
       stopMonitor();
@@ -1718,6 +1736,7 @@ export default function App() {
         window.clearTimeout(toastTimer);
       }
       window.removeEventListener('cag_open_chat_room', handleOpenRoomEvent);
+      window.removeEventListener('cag_open_schedule', handleOpenScheduleEvent);
     };
   }, [avatar.name, navigateTo]);
 
@@ -2299,6 +2318,7 @@ export default function App() {
     currentView === 'feedback' ||
     currentView === 'forums' ||
     currentView === 'clubs' ||
+    currentView === 'schedule' ||
     currentView === 'user-profile' ||
     currentView === 'servers' ||
     currentView === 'zubio' ||
@@ -2424,6 +2444,9 @@ export default function App() {
           }}
           onOpenClubs={() => {
             navigateTo('clubs', '/clubs');
+          }}
+          onOpenSchedule={() => {
+            navigateTo('schedule', '/Schedule');
           }}
           onOpenServers={() => {
             navigateTo('servers', '/servers');
@@ -2556,6 +2579,8 @@ export default function App() {
           onBack={goHomeScreen}
         />
       )}
+
+      {currentView === 'schedule' && <EventScheduleView onBack={goHomeScreen} />}
 
       {currentView === 'user-profile' && (
         <ProfileModal
@@ -3038,6 +3063,8 @@ export default function App() {
               navigateTo('forums', '/forums');
             } else if (p === '/clubs') {
               navigateTo('clubs', '/clubs');
+            } else if (p === '/schedule') {
+              navigateTo('schedule', '/Schedule');
             } else if (p === '/servers') {
               navigateTo('servers', '/servers');
             } else if (p === '/sound-editor') {
