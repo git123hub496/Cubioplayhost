@@ -694,7 +694,7 @@ export const CubiomasEventView: React.FC<CubiomasEventViewProps> = ({
       hat: 'santa',
       color: cubioAvatarRef.current.color,
       body:
-        'Splendid work! All 9 houses have gifts, every lantern shines warm, and our helpers are cozy with spiced cocoa. Accept your Cubiomas 2026 rewards!',
+        'Splendid work! All 9 houses have gifts, every lantern shines warm, and our helpers are cozy with spiced cocoa. Accept your Cubiofest 2026 rewards!',
       kind: 'clause_complete',
     });
     sounds.playVictory();
@@ -2597,10 +2597,10 @@ export const CubiomasEventView: React.FC<CubiomasEventViewProps> = ({
 
             <div className="space-y-2">
               <h1 className="text-4xl sm:text-5xl font-black tracking-tight text-white drop-shadow-sm">
-                Cubiomas 2026
+                Cubiofest 2026
               </h1>
               <p className="text-sm sm:text-base text-sky-100/85 max-w-xl mx-auto">
-                Explore 9 snowy houses, wooden bridges, cocoa stalls, snowmen, and friendly villagers while completing 3 festive missions for Cubio Clause.
+                Explore 9 cozy houses, wooden bridges, cocoa stalls, snowmen, and friendly villagers while completing 3 festive missions for Cubio Clause.
               </p>
             </div>
 
@@ -2625,7 +2625,7 @@ export const CubiomasEventView: React.FC<CubiomasEventViewProps> = ({
               className="px-9 py-4 rounded-2xl backdrop-blur-2xl bg-gradient-to-r from-rose-500/85 via-red-500/85 to-amber-500/85 hover:from-rose-400/95 hover:to-amber-400/95 border border-white/60 text-white text-base font-black flex items-center gap-3 shadow-2xl transition transform hover:scale-[1.03] active:scale-[0.98] cursor-pointer"
             >
               <Play className="w-5 h-5 fill-current" />
-              <span>{alreadyCompletedBefore ? 'Play Cubiomas Again' : 'Play Cubiomas'}</span>
+              <span>{alreadyCompletedBefore ? 'Play Cubiofest Again' : 'Play Cubiofest'}</span>
             </button>
 
             <div className="w-full pt-2">
@@ -2655,7 +2655,7 @@ export const CubiomasEventView: React.FC<CubiomasEventViewProps> = ({
                       <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                       <span>Special Hat</span>
                     </div>
-                    <div className="text-[11px] text-sky-100/80 truncate">Cubiomas 2026 Cap</div>
+                    <div className="text-[11px] text-sky-100/80 truncate">Cubiofest 2026 Cap</div>
                   </div>
                 </div>
 
@@ -2707,7 +2707,7 @@ export const CubiomasEventView: React.FC<CubiomasEventViewProps> = ({
             <div className="px-4 py-2 rounded-2xl backdrop-blur-2xl bg-slate-900/45 border border-white/35 shadow-lg flex items-center gap-2.5">
               <Snowflake className="w-4 h-4 text-sky-300 shrink-0" />
               <div>
-                <div className="text-xs font-black text-white">Cubiomas 2026 Village</div>
+                <div className="text-xs font-black text-white">Cubiofest 2026 Village</div>
                 <div className="text-[11px] text-sky-100/85">{objectiveLabel}</div>
               </div>
             </div>
@@ -2946,13 +2946,13 @@ export const CubiomasEventView: React.FC<CubiomasEventViewProps> = ({
             <div className="text-center space-y-2">
               <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-2xl backdrop-blur-xl bg-emerald-500/25 border border-emerald-300/50 text-emerald-100 text-xs font-black">
                 <CheckCircle2 className="w-4 h-4 text-emerald-300" />
-                <span>Cubiomas 2026 Complete</span>
+                <span>Cubiofest 2026 Complete</span>
               </div>
               <h2 className="text-2xl font-black tracking-tight">
-                Your Winter Rewards Are Unlocked
+                Your Cubiofest Rewards Are Unlocked
               </h2>
               <p className="text-xs text-sky-100/85">
-                All three Cubiomas 2026 exclusives have been saved to your account.
+                All three Cubiofest 2026 exclusives have been saved to your account.
               </p>
             </div>
 
@@ -2980,7 +2980,7 @@ export const CubiomasEventView: React.FC<CubiomasEventViewProps> = ({
                     <AvatarHatSvg hat="cubiomas2026" className="w-10 h-7" />
                   </div>
                   <div>
-                    <div className="text-xs font-black text-white">Cubiomas 2026 Hat</div>
+                    <div className="text-xs font-black text-white">Cubiofest 2026 Hat</div>
                     <div className="text-[11px] text-sky-100/80">
                       Unlocked in your Avatar Customizer
                     </div>
@@ -3005,7 +3005,7 @@ export const CubiomasEventView: React.FC<CubiomasEventViewProps> = ({
                     <Cubiomas2026Tag size="xs" />
                   </div>
                   <div>
-                    <div className="text-xs font-black text-white">Cubiomas 2026 Avatar Tag</div>
+                    <div className="text-xs font-black text-white">Cubiofest 2026 Avatar Tag</div>
                     <div className="text-[11px] text-sky-100/80">
                       Displayed on your avatar only when viewing your own profile
                     </div>

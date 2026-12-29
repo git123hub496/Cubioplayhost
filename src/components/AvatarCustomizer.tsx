@@ -297,7 +297,7 @@ export const AvatarCustomizer: React.FC<AvatarCustomizerProps> = ({
       }
     }
     if (isCosmeticKeyUnlocked('hat', 'cubiomas2026', wallet) && !byId.has('cubiomas2026')) {
-      byId.set('cubiomas2026', { id: 'cubiomas2026', label: 'Cubiomas 2026' });
+      byId.set('cubiomas2026', { id: 'cubiomas2026', label: 'Cubiofest 2026' });
     }
     for (const sh of SHOP_HATS) {
       if (isCosmeticKeyUnlocked('hat', sh.id, wallet) && !byId.has(sh.id)) {

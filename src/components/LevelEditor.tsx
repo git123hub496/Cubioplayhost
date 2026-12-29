@@ -203,6 +203,10 @@ import {
   drawLeafPile,
   drawAcorn,
   drawScarecrow,
+  drawBalloon,
+  drawBdayCake,
+  drawPartyStar,
+  drawGiftBanner,
 } from '../services/seasonalDecorations';
 import {
   getEventIdForElementType,
@@ -498,6 +502,7 @@ const BUILTIN_THEME_NAMES = [
   'Thanksgiving',
   'Spring',
   'Fall',
+  'Cubio',
   'Cosmic',
   'New World',
   'Paper',
@@ -4191,6 +4196,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         e.type === 'pumpkinpie' ||
         e.type === 'rainbowegg' ||
         e.type === 'acorn' ||
+        e.type === 'partystar' ||
         e.behavior === 'coin'
     ).length;
     const orderedStarCoinIds = [...map.elements]
@@ -5103,6 +5109,14 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         drawAcorn(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, 0);
       } else if (elem.type === 'scarecrow') {
         drawScarecrow(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+      } else if (elem.type === 'balloon') {
+        drawBalloon(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height, 0);
+      } else if (elem.type === 'bdaycake') {
+        drawBdayCake(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height, 0);
+      } else if (elem.type === 'partystar') {
+        drawPartyStar(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, 0);
+      } else if (elem.type === 'giftbanner') {
+        drawGiftBanner(ctx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
       } else if (elem.type === 'chaser') {
         drawChaserEnemy(ctx, elem.x, elem.y, elem.width, elem.height, 'right', false, false, 1, 0);
         if (elem.christmasVariant) drawSantaHatOverlay(ctx, elem.x + elem.width / 2, elem.y, elem.width);
@@ -6265,6 +6279,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
     { name: 'Grassland', color: '#22c55e' },
     { name: 'Spring', color: '#ec4899' },
     { name: 'Fall', color: '#d97706' },
+    { name: 'Cubio', color: '#a855f7' },
     { name: 'Thanksgiving', color: '#b45309' },
     { name: 'Christmas', color: '#dc2626' },
     { name: 'Halloween', color: '#f97316' },
@@ -12196,7 +12211,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                 {(map.gameMode || 'classic') === 'coin_hunt' && (
                   <div className="text-[11px] text-amber-200/90 leading-relaxed bg-amber-500/10 border border-amber-400/30 rounded-lg p-2">
                     Coin Vault automatically replaces the flag! Players must collect all coins, presents, pumpkin pies, and custom coin objects to unlock the vault and win.
-                    {map.elements.filter((e) => e.type === 'coin' || e.type === 'present' || e.type === 'pumpkinpie' || e.type === 'rainbowegg' || e.type === 'acorn' || e.behavior === 'coin').length === 0 && (
+                    {map.elements.filter((e) => e.type === 'coin' || e.type === 'present' || e.type === 'pumpkinpie' || e.type === 'rainbowegg' || e.type === 'acorn' || e.type === 'partystar' || e.behavior === 'coin').length === 0 && (
                       <div className="mt-1 text-rose-300 font-bold">
                         Tip: Place at least 1 Star Coin or custom coin object on your map!
                       </div>

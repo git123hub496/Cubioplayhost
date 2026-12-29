@@ -22,6 +22,10 @@ export type ElementType =
   | 'leafpile'
   | 'acorn'
   | 'scarecrow'
+  | 'balloon'
+  | 'bdaycake'
+  | 'partystar'
+  | 'giftbanner'
   | 'text'
   | 'arrow'
   | 'chaser'
@@ -270,6 +274,7 @@ export type BuiltinThemeType =
   | 'Thanksgiving'
   | 'Spring'
   | 'Fall'
+  | 'Cubio'
   | 'Cosmic'
   | 'New World'
   | 'Paper'
@@ -789,6 +794,8 @@ export interface PlayerProfile {
   partiesWon: number;
   addonsCreated: number;
   cubiomas2026Completed?: boolean;
+  cubiofestClaimedDays?: number[];
+  cubiofestClaimedYear?: number;
   isLocalAccount?: boolean;
   avatarUpdatedAt?: string;
   updatedAt: string;

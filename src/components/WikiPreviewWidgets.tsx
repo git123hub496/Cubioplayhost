@@ -1492,24 +1492,26 @@ export const WikiVisualExample: React.FC<{
     return (
       <div className={`${GLASS_CARD} p-5 space-y-3`}>
         <div className="text-base font-black text-slate-900 dark:text-white">
-          12 Days of Cubiofest Gift Calendar (Dec 14 – Dec 25)
+          12 Days of Cubiofest Mystery Calendar (Oct 13 – Oct 25)
         </div>
+        <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+          This is a time when the Devs will add lots of things. What is inside each box stays a mystery until you open it during the event, and your opens save to the cloud.
+        </p>
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
           {CUBIOFEST_DAYS.map((day) => (
             <div key={day.day} className={`${GLASS_SUBCARD} p-3.5 space-y-1.5`}>
               <div className="flex items-center justify-between gap-2">
-                <span className="text-xs font-black text-[#ff6b00] dark:text-[#ff8533]">
+                <span className="text-xs font-black text-purple-700 dark:text-yellow-300">
                   Day {day.day} · {day.dateLabel}
                 </span>
                 <span className="text-[10px] font-black px-2 py-0.5 rounded-lg bg-white/50 dark:bg-white/10">
-                  {day.rarityLabel}
+                  Mystery
                 </span>
               </div>
-              <div className="text-sm font-black text-slate-900 dark:text-white">{day.title}</div>
-              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">{day.subtitle}</p>
-              <div className="text-[11px] font-black text-amber-600 dark:text-amber-300">
-                +{day.coins} Coins
-              </div>
+              <div className="text-sm font-black text-slate-900 dark:text-white">Mystery Gift</div>
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Open on {day.dateLabel} (through Oct 25) to reveal what is inside.
+              </p>
             </div>
           ))}
         </div>

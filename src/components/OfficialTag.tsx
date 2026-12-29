@@ -100,11 +100,11 @@ export const Cubiomas2026Tag: React.FC<Cubiomas2026TagProps> = ({
 
   return (
     <span
-      title="Cubiomas 2026 Winter Event Champion"
+      title="Cubiofest 2026 Event Champion"
       className={`inline-flex items-center rounded-xl backdrop-blur-xl bg-gradient-to-r from-sky-400/30 via-cyan-300/25 to-rose-400/30 border border-white/65 dark:border-sky-300/45 text-slate-900 dark:text-sky-50 font-black tracking-wide shrink-0 shadow-sm ${sizeClasses} ${className}`}
     >
       <Snowflake className={`${iconClass} text-sky-600 dark:text-sky-300 shrink-0`} />
-      <span>Cubiomas 2026</span>
+      <span>Cubiofest 2026</span>
     </span>
   );
 };

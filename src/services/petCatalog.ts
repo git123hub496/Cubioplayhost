@@ -1567,7 +1567,7 @@ export const PET_CATALOG: PetDefinition[] = [
     primaryColor: '#38bdf8',
     secondaryColor: '#dc2626',
     accentColor: '#fef08a',
-    description: 'Exclusive Cubiomas 2026 companion gifted by Cubio Clause after delivering winter presents.',
+    description: 'Exclusive Cubiofest 2026 companion gifted by Cubio Clause after delivering winter presents.',
   }),
 ];
 

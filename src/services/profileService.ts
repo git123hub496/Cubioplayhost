@@ -173,6 +173,17 @@ export function getMyProfile(): PlayerProfile {
         partiesWon: Number(parsed.partiesWon || 0),
         addonsCreated: Number(parsed.addonsCreated || 0),
         cubiomas2026Completed: Boolean(parsed.cubiomas2026Completed),
+        ...(Array.isArray(parsed.cubiofestClaimedDays)
+          ? {
+              cubiofestClaimedDays: parsed.cubiofestClaimedDays
+                .map((n: unknown) => Number(n))
+                .filter((n: number) => Number.isInteger(n) && n >= 1 && n <= 12),
+            }
+          : {}),
+        ...(Number.isInteger(Number(parsed.cubiofestClaimedYear)) &&
+        Number(parsed.cubiofestClaimedYear) > 2000
+          ? { cubiofestClaimedYear: Number(parsed.cubiofestClaimedYear) }
+          : {}),
         ...(isLocal ? { isLocalAccount: true } : {}),
         avatarUpdatedAt: String(parsed.avatarUpdatedAt || parsed.updatedAt || ''),
         updatedAt: String(parsed.updatedAt || new Date().toISOString()),
@@ -331,6 +342,22 @@ export async function saveMyProfile(
         partiesWon: Number(updated.partiesWon || 0),
         addonsCreated: Number(updated.addonsCreated || 0),
         cubiomas2026Completed: Boolean(updated.cubiomas2026Completed),
+        ...(Array.isArray(updated.cubiofestClaimedDays)
+          ? {
+              cubiofestClaimedDays: Array.from(
+                new Set(
+                  updated.cubiofestClaimedDays
+                    .map((n) => Number(n))
+                    .filter((n) => Number.isInteger(n) && n >= 1 && n <= 12)
+                )
+              ).sort((a, b) => a - b),
+            }
+          : {}),
+        ...(typeof updated.cubiofestClaimedYear === 'number' &&
+        Number.isInteger(updated.cubiofestClaimedYear) &&
+        updated.cubiofestClaimedYear > 2000
+          ? { cubiofestClaimedYear: updated.cubiofestClaimedYear }
+          : {}),
         ...(isAvatarChange
           ? {
               avatarUpdatedAt,
@@ -442,6 +469,17 @@ function hydrateProfileDoc(fallbackId: string, data: Record<string, any>): Playe
     partiesWon: Number(data.partiesWon || 0),
     addonsCreated: Number(data.addonsCreated || 0),
     cubiomas2026Completed: Boolean(data.cubiomas2026Completed),
+    ...(Array.isArray(data.cubiofestClaimedDays)
+      ? {
+          cubiofestClaimedDays: data.cubiofestClaimedDays
+            .map((n: unknown) => Number(n))
+            .filter((n: number) => Number.isInteger(n) && n >= 1 && n <= 12),
+        }
+      : {}),
+    ...(Number.isInteger(Number(data.cubiofestClaimedYear)) &&
+    Number(data.cubiofestClaimedYear) > 2000
+      ? { cubiofestClaimedYear: Number(data.cubiofestClaimedYear) }
+      : {}),
     updatedAt: String(data.updatedAt || ''),
   };
 }
@@ -610,6 +648,45 @@ export function applyCloudProfileDataToLocal(
     cubiomas2026Completed: Boolean(
       current.cubiomas2026Completed || data.cubiomas2026Completed
     ),
+    ...(() => {
+      const localYear = Number(current.cubiofestClaimedYear || 0);
+      const cloudYear = Number(data.cubiofestClaimedYear || 0);
+      const localDays = Array.isArray(current.cubiofestClaimedDays)
+        ? current.cubiofestClaimedDays.filter((n) => Number.isInteger(n) && n >= 1 && n <= 12)
+        : [];
+      const cloudDays = Array.isArray(data.cubiofestClaimedDays)
+        ? data.cubiofestClaimedDays
+            .map((n: unknown) => Number(n))
+            .filter((n: number) => Number.isInteger(n) && n >= 1 && n <= 12)
+        : [];
+      if (cloudYear > localYear && cloudYear > 2000) {
+        return {
+          cubiofestClaimedYear: cloudYear,
+          cubiofestClaimedDays: Array.from(new Set(cloudDays)).sort((a, b) => a - b),
+        };
+      }
+      if (cloudYear === localYear && cloudYear > 2000) {
+        return {
+          cubiofestClaimedYear: cloudYear,
+          cubiofestClaimedDays: Array.from(new Set([...localDays, ...cloudDays])).sort(
+            (a, b) => a - b
+          ),
+        };
+      }
+      if (localYear > 2000) {
+        return {
+          cubiofestClaimedYear: localYear,
+          cubiofestClaimedDays: Array.from(new Set(localDays)).sort((a, b) => a - b),
+        };
+      }
+      if (cloudDays.length > 0) {
+        return {
+          cubiofestClaimedYear: cloudYear > 2000 ? cloudYear : new Date().getFullYear(),
+          cubiofestClaimedDays: Array.from(new Set(cloudDays)).sort((a, b) => a - b),
+        };
+      }
+      return {};
+    })(),
     isLocalAccount: false,
     avatarUpdatedAt: nextAvatarUpdatedAt,
     updatedAt:
@@ -625,7 +702,10 @@ export function applyCloudProfileDataToLocal(
     merged.partiesPlayed !== current.partiesPlayed ||
     merged.partiesWon !== current.partiesWon ||
     merged.addonsCreated !== current.addonsCreated ||
-    merged.cubiomas2026Completed !== current.cubiomas2026Completed;
+    merged.cubiomas2026Completed !== current.cubiomas2026Completed ||
+    merged.cubiofestClaimedYear !== current.cubiofestClaimedYear ||
+    JSON.stringify(merged.cubiofestClaimedDays || []) !==
+      JSON.stringify(current.cubiofestClaimedDays || []);
 
   if (shouldAdoptCloudAvatar) {
     clearAvatarLocalDirty(profileId);

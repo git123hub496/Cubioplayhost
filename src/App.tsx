@@ -1159,8 +1159,11 @@ export default function App() {
 
     if (
       path.toLowerCase() === '/cubiomas' ||
+      path.toLowerCase() === '/cubiofest' ||
       hash.toLowerCase() === '#cubiomas' ||
-      hash.toLowerCase() === '#/cubiomas'
+      hash.toLowerCase() === '#/cubiomas' ||
+      hash.toLowerCase() === '#cubiofest' ||
+      hash.toLowerCase() === '#/cubiofest'
     ) {
       setCurrentView('cubiomas');
       return;
@@ -2434,7 +2437,7 @@ export default function App() {
             navigateTo('mashups', '/mashups');
           }}
           onOpenCubiomas={() => {
-            navigateTo('cubiomas', '/cubiomas');
+            navigateTo('cubiomas', '/cubiofest');
           }}
           onOpenFeedback={() => {
             navigateTo('feedback', '/feedback');
@@ -3071,8 +3074,8 @@ export default function App() {
               setSoundEditorReturnMap(null);
               setSoundEditorInitialTrackId(null);
               navigateTo('sound-editor', '/sound-editor');
-            } else if (p === '/cubiomas') {
-              navigateTo('cubiomas', '/cubiomas');
+            } else if (p === '/cubiomas' || p === '/cubiofest') {
+              navigateTo('cubiomas', '/cubiofest');
             } else if (p === '/mashups') {
               navigateTo('mashups', '/mashups');
             } else if (p === '/passport') {

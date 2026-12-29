@@ -443,6 +443,14 @@
           "type": "string",
           "description": "ISO timestamp of last My Feed preference sync"
         },
+        "cubiofestClaimedDays": {
+          "type": "array",
+          "description": "List of opened 12 Days of Cubiofest gift day numbers (1-12) for the current year"
+        },
+        "cubiofestClaimedYear": {
+          "type": "number",
+          "description": "Calendar year corresponding to cubiofestClaimedDays"
+        },
         "updatedAt": {
           "type": "string",
           "description": "Last profile update timestamp"

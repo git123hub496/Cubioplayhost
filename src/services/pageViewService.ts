@@ -174,7 +174,7 @@ export function resolvePageViewDescriptor(
     case 'cubio':
       return { pageKey: 'cubio', pageLabel: 'Cubio Showcase', lastPath: '/cubio' };
     case 'cubiomas':
-      return { pageKey: 'cubiomas', pageLabel: 'Cubiomas', lastPath: '/cubiomas' };
+      return { pageKey: 'cubiomas', pageLabel: 'Cubiofest', lastPath: '/cubiofest' };
     case 'fetcher':
       return { pageKey: 'fetcher', pageLabel: 'Fetcher', lastPath: '/fetcher' };
     case 'mashups':

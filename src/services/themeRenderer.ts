@@ -107,7 +107,7 @@ export function resolveSingleThemePalette(
 ): ResolvedThemePalette {
   const effectiveTheme = isMoonLightHillsTheme(theme) ? MOON_LIGHT_HILLS_THEME : theme;
   const matchedAddon =
-    customTheme && (customTheme.name === effectiveTheme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Spring', 'Fall', 'Cosmic', 'New World', 'Paper', 'Retro', MOON_LIGHT_HILLS_THEME].includes(effectiveTheme))
+    customTheme && (customTheme.name === effectiveTheme || !['Grassland', 'Volcano', 'Cyber', 'Underground', 'Halloween', 'Christmas', 'Thanksgiving', 'Spring', 'Fall', 'Cubio', 'Cosmic', 'New World', 'Paper', 'Retro', MOON_LIGHT_HILLS_THEME].includes(effectiveTheme))
       ? customTheme
       : addonThemes.find((at) => at.name === effectiveTheme);
 
@@ -325,6 +325,27 @@ export function resolveSingleThemePalette(
         silhouetteColor: 'rgba(120, 53, 15, 0.45)',
         particleType: 'leaves',
         particleColor: '#ea580c',
+      };
+    case 'Cubio':
+      return {
+        name: 'Cubio',
+        skyTop: '#3b0764',
+        skyMid: '#7e22ce',
+        skyBottom: '#c084fc',
+        cloudColor: 'rgba(245, 208, 254, 0.25)',
+        hasClouds: false,
+        groundColor: '#a16207',
+        grassTopColor: '#facc15',
+        grassHighlight: '#fef08a',
+        platformColor: '#713f12',
+        platformHighlight: '#fde047',
+        accentColor: '#facc15',
+        celestialType: 'star',
+        celestialColor: '#fef08a',
+        silhouetteType: 'hills',
+        silhouetteColor: 'rgba(133, 77, 14, 0.45)',
+        particleType: 'stars',
+        particleColor: '#fef08a',
       };
     case 'Cosmic':
       return {
@@ -552,6 +573,54 @@ function drawSceneryForPalette(
       ctx.globalAlpha = (0.35 + ((i % 5) * 0.12)) * alpha;
       ctx.beginPath();
       ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+    ctx.globalAlpha = alpha;
+  }
+
+  if (pal.name === 'Cubio') {
+    // Twinkling stars across the purple birthday sky
+    for (let i = 0; i < 42; i++) {
+      const sx = (((parallaxX * 0.2 + i * 89) % (canvasWidth + 60)) + canvasWidth + 60) % (canvasWidth + 60) - 30;
+      const sy = 16 + ((i * 59) % Math.max(80, Math.floor(canvasHeight * 0.72)));
+      const sr = i % 5 === 0 ? 2.6 : i % 2 === 0 ? 1.7 : 1.1;
+      const twinkle = 0.5 + 0.5 * Math.sin(animSec * 2.4 + i * 1.3);
+      ctx.fillStyle = i % 3 === 0 ? '#fef08a' : i % 3 === 1 ? '#f9a8d4' : '#ffffff';
+      ctx.globalAlpha = (0.35 + twinkle * 0.55) * alpha;
+      ctx.beginPath();
+      ctx.arc(sx, sy, sr, 0, Math.PI * 2);
+      ctx.fill();
+    }
+
+    // Floating colorful birthday balloons rising gently
+    const balloonColors = ['#ec4899', '#facc15', '#38bdf8', '#4ade80', '#f472b6', '#fb923c'];
+    const wrapH = Math.max(360, canvasHeight + 120);
+    for (let i = 0; i < 10; i++) {
+      const speed = 12 + (i % 4) * 5;
+      const bx = (((parallaxX * 0.32 + i * 145) % (canvasWidth + 100)) + canvasWidth + 100) % (canvasWidth + 100) - 50
+        + Math.sin(animSec * 0.9 + i * 1.7) * 14;
+      const rawY = ((i * 97 - animSec * speed) % wrapH + wrapH) % wrapH - 60;
+      const rx = 11 + (i % 3) * 3;
+      const ry = rx * 1.24;
+      const color = balloonColors[i % balloonColors.length];
+
+      ctx.globalAlpha = 0.78 * alpha;
+      // Balloon string
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.55)';
+      ctx.lineWidth = 1.2;
+      ctx.beginPath();
+      ctx.moveTo(bx, rawY + ry);
+      ctx.quadraticCurveTo(bx - 5 + (i % 2) * 10, rawY + ry + 14, bx, rawY + ry + 26);
+      ctx.stroke();
+      // Balloon oval
+      ctx.fillStyle = color;
+      ctx.beginPath();
+      ctx.ellipse(bx, rawY, rx, ry, 0, 0, Math.PI * 2);
+      ctx.fill();
+      // Shine spot
+      ctx.fillStyle = 'rgba(255, 255, 255, 0.45)';
+      ctx.beginPath();
+      ctx.ellipse(bx - rx * 0.32, rawY - ry * 0.28, rx * 0.22, ry * 0.3, -0.4, 0, Math.PI * 2);
       ctx.fill();
     }
     ctx.globalAlpha = alpha;

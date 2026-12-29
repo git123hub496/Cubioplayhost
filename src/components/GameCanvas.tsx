@@ -105,6 +105,10 @@ import {
   drawLeafPile,
   drawAcorn,
   drawScarecrow,
+  drawBalloon,
+  drawBdayCake,
+  drawPartyStar,
+  drawGiftBanner,
 } from '../services/seasonalDecorations';
 import { drawAdaptiveProp, isAdaptivePropType } from '../services/propRenderer';
 import { drawChaserEnemy } from '../services/chaserRenderer';
@@ -3212,6 +3216,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       e.type === 'pumpkinpie' ||
       e.type === 'rainbowegg' ||
       e.type === 'acorn' ||
+      e.type === 'partystar' ||
       e.behavior === 'coin';
     let coinCount = elements.filter(isCoinElement).length;
     setTotalCoins(coinCount);
@@ -10393,8 +10398,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           }
         }
 
-        // Spring Painted Egg & Fall Golden Acorn (Collectible Rewards)
-        if ((elem.type === 'rainbowegg' || elem.type === 'acorn') && !collectedCoins.has(elem.id)) {
+        // Spring Painted Egg, Fall Golden Acorn & Cubio Birthday Star (Collectible Rewards)
+        if ((elem.type === 'rainbowegg' || elem.type === 'acorn' || elem.type === 'partystar') && !collectedCoins.has(elem.id)) {
           if (
             player.x < elem.x + elem.width &&
             player.x + player.width > elem.x &&
@@ -10412,6 +10417,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             const burstColors =
               elem.type === 'rainbowegg'
                 ? ['#f472b6', '#7dd3fc', '#fde047', '#86efac', '#ffffff']
+                : elem.type === 'partystar'
+                ? ['#facc15', '#ec4899', '#a855f7', '#38bdf8', '#ffffff']
                 : ['#facc15', '#ea580c', '#b45309', '#fef08a', '#dc2626'];
             for (let i = 0; i < 14; i++) {
               particles.push({
@@ -11883,6 +11890,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   elem.type === 'pumpkinpie' ||
                   elem.type === 'rainbowegg' ||
                   elem.type === 'acorn' ||
+                  elem.type === 'partystar' ||
                   elem.behavior === 'coin') &&
                 !collectedCoins.has(elem.id) &&
                 sharedRoom
@@ -16878,10 +16886,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           t === 'mapletree' ||
           t === 'leafpile' ||
           t === 'acorn' ||
-          t === 'scarecrow';
+          t === 'scarecrow' ||
+          t === 'balloon' ||
+          t === 'bdaycake' ||
+          t === 'partystar' ||
+          t === 'giftbanner';
         if (isDecorOrHoliday && isElemInViewport(elem)) {
           if (
-            (t === 'present' || t === 'pumpkinpie' || t === 'rainbowegg' || t === 'acorn') &&
+            (t === 'present' || t === 'pumpkinpie' || t === 'rainbowegg' || t === 'acorn' || t === 'partystar') &&
             collectedCoins.has(elem.id)
           ) {
             continue;
@@ -16942,6 +16954,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               drawAcorn(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
             } else if (t === 'scarecrow') {
               drawScarecrow(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
+            } else if (t === 'balloon') {
+              drawBalloon(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height, decorPulse);
+            } else if (t === 'bdaycake') {
+              drawBdayCake(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height, decorPulse);
+            } else if (t === 'partystar') {
+              drawPartyStar(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, decorPulse);
+            } else if (t === 'giftbanner') {
+              drawGiftBanner(tCtx, elem.x + elem.width / 2, elem.y + elem.height, elem.width, elem.height);
             }
           };
           if (propPaper) {
@@ -16953,7 +16973,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               t === 'pumpkinpie' ||
               t === 'bunny' ||
               t === 'rainbowegg' ||
-              t === 'acorn';
+              t === 'acorn' ||
+              t === 'balloon' ||
+              t === 'bdaycake' ||
+              t === 'partystar';
             const drewDecor = drawWithPaperMonoSprite(
               ctx,
               `decor:${elem.id}:${elem.christmasVariant ? 1 : 0}`,

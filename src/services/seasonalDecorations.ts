@@ -471,3 +471,223 @@ export function drawScarecrow(
   ctx.fill();
   ctx.restore();
 }
+
+export function drawBalloon(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  bottomY: number,
+  width: number,
+  height: number,
+  pulse: number = 0
+) {
+  const sway = Math.sin(pulse * 1.4) * 2.5;
+  const bob = Math.cos(pulse * 1.2) * 2.2;
+  const rx = Math.max(8, width * 0.42);
+  const ry = Math.max(10, height * 0.34);
+  const bx = cx + sway;
+  const by = bottomY - height * 0.66 + bob;
+
+  ctx.save();
+  // String hanging down
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.85)';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(bx, by + ry + 3);
+  ctx.quadraticCurveTo(bx - sway * 0.8, by + ry + (bottomY - (by + ry)) * 0.5, cx, bottomY);
+  ctx.stroke();
+
+  // Knot
+  ctx.fillStyle = '#db2777';
+  ctx.beginPath();
+  ctx.moveTo(bx - 3, by + ry + 4);
+  ctx.lineTo(bx + 3, by + ry + 4);
+  ctx.lineTo(bx, by + ry - 1);
+  ctx.closePath();
+  ctx.fill();
+
+  // Balloon body
+  const grad = ctx.createRadialGradient(bx - rx * 0.3, by - ry * 0.3, rx * 0.1, bx, by, ry * 1.15);
+  grad.addColorStop(0, '#fbcfe8');
+  grad.addColorStop(0.35, '#ec4899');
+  grad.addColorStop(1, '#9d174d');
+  ctx.fillStyle = grad;
+  ctx.strokeStyle = '#831843';
+  ctx.lineWidth = 1.4;
+  ctx.beginPath();
+  ctx.ellipse(bx, by, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Glossy shine
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  ctx.beginPath();
+  ctx.ellipse(bx - rx * 0.34, by - ry * 0.3, rx * 0.22, ry * 0.34, -0.45, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function drawBdayCake(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  bottomY: number,
+  width: number,
+  height: number,
+  pulse: number = 0
+) {
+  ctx.save();
+  const baseW = width * 0.9;
+  const baseH = height * 0.38;
+  const topW = width * 0.62;
+  const topH = height * 0.28;
+
+  // Plate
+  ctx.fillStyle = '#e2e8f0';
+  ctx.strokeStyle = '#64748b';
+  ctx.lineWidth = 1.2;
+  ctx.beginPath();
+  ctx.ellipse(cx, bottomY - 2, width * 0.5, 4, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.stroke();
+
+  // Bottom tier
+  ctx.fillStyle = '#9333ea';
+  ctx.strokeStyle = '#581c87';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.roundRect(cx - baseW / 2, bottomY - baseH - 2, baseW, baseH, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  // Bottom frosting drip
+  ctx.fillStyle = '#fef08a';
+  ctx.beginPath();
+  ctx.roundRect(cx - baseW / 2, bottomY - baseH - 2, baseW, baseH * 0.34, 4);
+  ctx.fill();
+
+  // Top tier
+  const tier2Bottom = bottomY - baseH - 2;
+  ctx.fillStyle = '#ec4899';
+  ctx.strokeStyle = '#9d174d';
+  ctx.beginPath();
+  ctx.roundRect(cx - topW / 2, tier2Bottom - topH, topW, topH, 4);
+  ctx.fill();
+  ctx.stroke();
+
+  // Top icing
+  ctx.fillStyle = '#fef9c3';
+  ctx.beginPath();
+  ctx.roundRect(cx - topW / 2, tier2Bottom - topH, topW, topH * 0.36, 4);
+  ctx.fill();
+
+  // Candle
+  const candleTop = tier2Bottom - topH - height * 0.2;
+  ctx.fillStyle = '#38bdf8';
+  ctx.strokeStyle = '#0369a1';
+  ctx.lineWidth = 1;
+  ctx.fillRect(cx - 2.5, candleTop, 5, height * 0.2);
+  ctx.strokeRect(cx - 2.5, candleTop, 5, height * 0.2);
+
+  // Flickering flame
+  const flicker = Math.sin(pulse * 5) * 1.1;
+  ctx.fillStyle = '#facc15';
+  ctx.beginPath();
+  ctx.ellipse(cx + flicker * 0.4, candleTop - 5, 3.4, 5.2, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.fillStyle = '#fff7ed';
+  ctx.beginPath();
+  ctx.ellipse(cx + flicker * 0.4, candleTop - 4.2, 1.5, 2.8, 0, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function drawPartyStar(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  bottomY: number,
+  size: number,
+  pulse: number = 0
+) {
+  const bob = Math.sin(pulse * 2) * 2.5;
+  const cy = bottomY - size * 0.52 + bob;
+  const outerR = size * 0.46;
+  const innerR = outerR * 0.46;
+
+  ctx.save();
+  // Glow aura
+  ctx.fillStyle = 'rgba(250, 204, 21, 0.32)';
+  ctx.beginPath();
+  ctx.arc(cx, cy, outerR * 1.38, 0, Math.PI * 2);
+  ctx.fill();
+
+  ctx.translate(cx, cy);
+  ctx.rotate(Math.sin(pulse * 1.3) * 0.14);
+  ctx.beginPath();
+  for (let i = 0; i < 10; i += 1) {
+    const angle = -Math.PI / 2 + (i * Math.PI) / 5;
+    const r = i % 2 === 0 ? outerR : innerR;
+    const px = Math.cos(angle) * r;
+    const py = Math.sin(angle) * r;
+    if (i === 0) ctx.moveTo(px, py);
+    else ctx.lineTo(px, py);
+  }
+  ctx.closePath();
+  ctx.fillStyle = '#facc15';
+  ctx.strokeStyle = '#a16207';
+  ctx.lineWidth = 1.6;
+  ctx.fill();
+  ctx.stroke();
+
+  // Inner sparkle
+  ctx.fillStyle = '#fef9c3';
+  ctx.beginPath();
+  ctx.arc(-outerR * 0.14, -outerR * 0.14, outerR * 0.18, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.restore();
+}
+
+export function drawGiftBanner(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  bottomY: number,
+  width: number,
+  height: number
+) {
+  const topY = bottomY - height * 0.85;
+  const leftX = cx - width * 0.48;
+  const rightX = cx + width * 0.48;
+  const colors = ['#facc15', '#ec4899', '#38bdf8', '#a855f7', '#4ade80'];
+
+  ctx.save();
+  // Rope curve
+  ctx.strokeStyle = '#fef9c3';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(leftX, topY);
+  ctx.quadraticCurveTo(cx, topY + height * 0.34, rightX, topY);
+  ctx.stroke();
+
+  // Pennants
+  const count = 5;
+  for (let i = 0; i < count; i += 1) {
+    const t0 = i / count;
+    const t1 = (i + 1) / count;
+    const tm = (t0 + t1) / 2;
+    const x0 = leftX + (rightX - leftX) * t0;
+    const x1 = leftX + (rightX - leftX) * t1;
+    const xm = (x0 + x1) / 2;
+    const sag = (t: number) => topY + 4 * t * (1 - t) * (height * 0.34);
+
+    ctx.fillStyle = colors[i % colors.length];
+    ctx.strokeStyle = '#3b0764';
+    ctx.lineWidth = 1;
+    ctx.beginPath();
+    ctx.moveTo(x0, sag(t0));
+    ctx.lineTo(x1, sag(t1));
+    ctx.lineTo(xm, sag(tm) + height * 0.56);
+    ctx.closePath();
+    ctx.fill();
+    ctx.stroke();
+  }
+  ctx.restore();
+}
+

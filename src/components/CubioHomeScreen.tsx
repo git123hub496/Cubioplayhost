@@ -166,7 +166,10 @@ import {
 } from '../services/pinService';
 import { subscribeChatUnreadState } from '../services/chatNotificationService';
 import { hasCompletedCubiomas2026 } from '../services/cubiomasService';
-import { getCubiofestStatus } from '../services/cubiofestService';
+import {
+  getCubiofestStatus,
+  syncCubiofestClaimsFromCloud,
+} from '../services/cubiofestService';
 import { CubiofestModal } from './CubiofestModal';
 import { sounds } from '../services/sound';
 import {
@@ -354,6 +357,9 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     window.addEventListener('cag_retro_progress_updated', syncRetro);
     window.addEventListener('cag_zubio_progress_updated', syncZubio);
     window.addEventListener(FEED_UPDATED_EVENT, syncFeed);
+    void syncCubiofestClaimsFromCloud().then(() => {
+      setCubiofestStatus(getCubiofestStatus());
+    });
     return () => {
       window.removeEventListener('cag_cubiomas_update', syncEvent);
       window.removeEventListener('cag_cubiofest_update', syncFest);
@@ -1164,8 +1170,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
     },
     {
       id: 'cubiomas-2026',
-      title: 'Cubiomas 2026',
-      subtitle: cubiomasCompleted ? 'Winter village completed' : 'Winter village event',
+      title: 'Cubiofest 2026',
+      subtitle: cubiomasCompleted ? 'Cubiofest village completed' : 'Cubiofest village event',
       icon: Snowflake,
       tint: softTileTint,
       iconColor: softIconTone,
@@ -1176,8 +1182,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       title: '12 Days of Cubiofest',
       subtitle:
         cubiofestStatus.unclaimedUnlockedCount > 0
-          ? `${cubiofestStatus.unclaimedUnlockedCount} ready to open`
-          : 'Daily holiday presents',
+          ? `${cubiofestStatus.unclaimedUnlockedCount} mystery ${cubiofestStatus.unclaimedUnlockedCount === 1 ? 'gift' : 'gifts'} ready`
+          : 'Mystery gifts (Oct 13 - 25)',
       icon: Gift,
       tint: softTileTint,
       iconColor: softIconTone,

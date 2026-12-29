@@ -523,6 +523,50 @@ export const ElementThumbnail: React.FC<ElementThumbnailProps> = ({
         </svg>
       )}
 
+      {type === 'balloon' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <path d="M12 14 Q10 18 12 22" fill="none" stroke="#e2e8f0" strokeWidth="1.2" />
+          <polygon points="10.5,15 13.5,15 12,13" fill="#db2777" />
+          <ellipse cx="12" cy="8.5" rx="5.5" ry="6.5" fill="#ec4899" stroke="#831843" strokeWidth="1" />
+          <ellipse cx="10" cy="6.5" rx="1.3" ry="2.1" transform="rotate(-25 10 6.5)" fill="#fbcfe8" />
+        </svg>
+      )}
+
+      {type === 'bdaycake' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <ellipse cx="12" cy="20" rx="10" ry="2" fill="#e2e8f0" />
+          <rect x="4" y="13" width="16" height="7" rx="1.5" fill="#9333ea" stroke="#581c87" strokeWidth="1" />
+          <rect x="4" y="13" width="16" height="2.6" rx="1" fill="#fef08a" />
+          <rect x="7" y="8" width="10" height="5.5" rx="1" fill="#ec4899" stroke="#9d174d" strokeWidth="0.9" />
+          <rect x="7" y="8" width="10" height="2" rx="0.8" fill="#fef9c3" />
+          <rect x="11" y="4" width="2" height="4" fill="#38bdf8" />
+          <ellipse cx="12" cy="2.6" rx="1.4" ry="2" fill="#facc15" />
+        </svg>
+      )}
+
+      {type === 'partystar' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <polygon
+            points="12,2 14.9,8.3 21.8,9 16.6,13.6 18.1,20.4 12,16.9 5.9,20.4 7.4,13.6 2.2,9 9.1,8.3"
+            fill="#facc15"
+            stroke="#a16207"
+            strokeWidth="1.2"
+          />
+          <circle cx="10.2" cy="9.5" r="1.4" fill="#fef9c3" />
+        </svg>
+      )}
+
+      {type === 'giftbanner' && (
+        <svg viewBox="0 0 24 24" className="w-full h-full">
+          <path d="M1 6 Q12 12 23 6" fill="none" stroke="#fef9c3" strokeWidth="1.6" />
+          <polygon points="2,7 6,8.5 4,15" fill="#facc15" stroke="#3b0764" strokeWidth="0.7" />
+          <polygon points="6.5,8.6 10.5,9.5 8.5,16" fill="#ec4899" stroke="#3b0764" strokeWidth="0.7" />
+          <polygon points="10.5,9.5 14.5,9.5 12.5,16.5" fill="#38bdf8" stroke="#3b0764" strokeWidth="0.7" />
+          <polygon points="14.5,9.5 18.5,8.6 16.5,16" fill="#a855f7" stroke="#3b0764" strokeWidth="0.7" />
+          <polygon points="18.5,8.5 22,7 20,15" fill="#4ade80" stroke="#3b0764" strokeWidth="0.7" />
+        </svg>
+      )}
+
       {type === 'chaser' && (
         <svg viewBox="0 0 24 24" className="w-full h-full">
           {/* Spikes */}

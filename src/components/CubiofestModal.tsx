@@ -3,11 +3,11 @@ import { createPortal } from 'react-dom';
 import {
   Calendar,
   Check,
+  Cloud,
   Coins,
   Gift,
   Lock,
   PawPrint,
-  Snowflake,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -17,6 +17,7 @@ import {
   CubiofestDayGift,
   getCubiofestStatus,
   isCubiofestDayUnlocked,
+  syncCubiofestClaimsFromCloud,
 } from '../services/cubiofestService';
 import { getPetById } from '../services/petCatalog';
 import { sounds } from '../services/sound';
@@ -39,10 +40,16 @@ interface ConfettiPiece {
   alpha: number;
 }
 
+const MYSTERY_BOX_COLOR = '#6b21a8';
+const MYSTERY_RIBBON_COLOR = '#facc15';
+const MYSTERY_GLOW_COLOR = '#c084fc';
+
 export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
   const [status, setStatus] = useState(() => getCubiofestStatus());
+  const [syncingCloud, setSyncingCloud] = useState(false);
+
   const initialDay = useMemo(() => {
-    if (status.currentEventDay >= 1) {
+    if (status.isActiveWindow && status.currentEventDay >= 1) {
       const firstUnclaimed = CUBIOFEST_DAYS.find(
         (d) => d.day <= status.currentEventDay && !status.claimedDays.includes(d.day)
       );
@@ -50,11 +57,10 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
       return Math.min(12, status.currentEventDay);
     }
     return 1;
-  }, [status]);
+  }, [status.isActiveWindow, status.currentEventDay, status.claimedDays]);
 
   const [selectedDay, setSelectedDay] = useState<number>(initialDay);
   const [phase, setPhase] = useState<UnwrapPhase>('idle');
-  const [isPreviewRun, setIsPreviewRun] = useState(false);
   const [claimMessage, setClaimMessage] = useState<string | null>(null);
   const [claiming, setClaiming] = useState(false);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -63,7 +69,19 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
   useEffect(() => {
     const sync = () => setStatus(getCubiofestStatus());
     window.addEventListener('cag_cubiofest_update', sync);
-    return () => window.removeEventListener('cag_cubiofest_update', sync);
+
+    let active = true;
+    setSyncingCloud(true);
+    void syncCubiofestClaimsFromCloud().finally(() => {
+      if (!active) return;
+      setStatus(getCubiofestStatus());
+      setSyncingCloud(false);
+    });
+
+    return () => {
+      active = false;
+      window.removeEventListener('cag_cubiofest_update', sync);
+    };
   }, []);
 
   const currentGift: CubiofestDayGift = useMemo(
@@ -73,13 +91,20 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
 
   const unlocked = isCubiofestDayUnlocked(currentGift.day);
   const alreadyClaimed = status.claimedDays.includes(currentGift.day);
-  const petDef = currentGift.petId ? getPetById(currentGift.petId) : undefined;
+  const isRevealed = alreadyClaimed && phase === 'opened';
+  const petDef = isRevealed && currentGift.petId ? getPetById(currentGift.petId) : undefined;
 
   useEffect(() => {
-    setPhase(alreadyClaimed ? 'opened' : 'idle');
-    setIsPreviewRun(false);
     setClaimMessage(null);
-  }, [selectedDay, alreadyClaimed]);
+    setPhase(status.claimedDays.includes(selectedDay) ? 'opened' : 'idle');
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selectedDay]);
+
+  useEffect(() => {
+    if (alreadyClaimed && phase === 'idle') {
+      setPhase('opened');
+    }
+  }, [alreadyClaimed, phase]);
 
   // Confetti particle animation loop
   useEffect(() => {
@@ -126,9 +151,9 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
     const colors = [
       gift.ribbonColor,
       gift.glowColor,
+      '#facc15',
+      '#c084fc',
       '#ffffff',
-      '#fde047',
-      '#38bdf8',
       '#fb7185',
     ];
     for (let i = 0; i < 64; i++) {
@@ -148,10 +173,16 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
     }
   };
 
-  const runUnwrapSequence = async (previewOnly: boolean) => {
-    if (phase === 'shaking' || phase === 'pop' || claiming) return;
+  const handleOpenPresent = async () => {
+    if (phase !== 'idle' || claiming || alreadyClaimed) return;
+    if (!unlocked) {
+      sounds.playClick();
+      setClaimMessage(`Opens on ${currentGift.dateLabel} (Cubio Event: Oct 13 - Oct 25).`);
+      return;
+    }
+
     setClaimMessage(null);
-    setIsPreviewRun(previewOnly);
+    setClaiming(true);
     sounds.playClick();
     setPhase('shaking');
 
@@ -162,39 +193,39 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
     }, 620);
 
     window.setTimeout(async () => {
-      setPhase('opened');
-      sounds.playVictory?.();
-      if (!previewOnly && unlocked && !alreadyClaimed) {
-        setClaiming(true);
-        const res = await claimCubiofestDay(currentGift.day);
-        setClaiming(false);
-        setStatus(getCubiofestStatus());
-        if (res.ok) {
-          setClaimMessage(
-            `Claimed Day ${currentGift.day}: +${currentGift.coins} Coins${
-              res.petName ? ` + ${res.petName}` : ''
-            }${currentGift.cosmeticKey ? ` + ${currentGift.title}` : ''}`
-          );
-        } else if (res.error) {
-          setClaimMessage(res.error);
-        }
-      } else if (previewOnly) {
+      const res = await claimCubiofestDay(currentGift.day);
+      setStatus(getCubiofestStatus());
+      setClaiming(false);
+      if (res.ok && res.gift) {
+        setPhase('opened');
+        sounds.playVictory?.();
         setClaimMessage(
-          `Preview mode only. Return on ${currentGift.dateLabel} to claim Day ${currentGift.day}.`
+          `Opened Day ${currentGift.day}: +${res.gift.coins} Coins${
+            res.petName ? ` + ${res.petName}` : ''
+          }${res.gift.cosmeticKey ? ` + ${res.gift.title}` : ''}${
+            res.cloudSaved ? ' · Saved to cloud' : ''
+          }`
         );
+      } else {
+        setPhase('idle');
+        if (res.error) setClaimMessage(res.error);
       }
     }, 1020);
   };
 
   const countdownLabel = status.isActiveWindow
-    ? `Day ${status.currentEventDay} of 12 Active (Dec 14 - Dec 25)`
-    : status.isPostChristmas
-    ? 'All 12 Days Unlocked (Dec 14 - Dec 25)'
-    : `Starts Dec 14 · ${status.daysUntilStart} ${status.daysUntilStart === 1 ? 'day' : 'days'} away`;
+    ? `Day ${status.currentEventDay} of 12 Active (Oct 13 - Oct 25)`
+    : status.isEventEnded
+    ? `Closed until next Oct 13 · ${status.daysUntilStart} ${status.daysUntilStart === 1 ? 'day' : 'days'} away`
+    : `Opens Oct 13 · ${status.daysUntilStart} ${status.daysUntilStart === 1 ? 'day' : 'days'} away`;
+
+  const displayBoxColor = isRevealed ? currentGift.boxColor : MYSTERY_BOX_COLOR;
+  const displayRibbonColor = isRevealed ? currentGift.ribbonColor : MYSTERY_RIBBON_COLOR;
+  const displayGlowColor = isRevealed ? currentGift.glowColor : MYSTERY_GLOW_COLOR;
 
   const modalContent = (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 backdrop-blur-2xl bg-slate-950/65"
+      className="fixed inset-0 z-50 flex items-center justify-center p-3 sm:p-5 backdrop-blur-2xl bg-slate-950/70"
       onClick={onClose}
     >
       <style>{`
@@ -218,26 +249,28 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
       `}</style>
 
       <div
-        className="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-3xl backdrop-blur-3xl bg-white/15 dark:bg-slate-950/60 border border-white/40 dark:border-white/20 shadow-2xl text-white p-5 sm:p-6 space-y-5"
+        className="w-full max-w-4xl max-h-[90vh] overflow-y-auto rounded-3xl backdrop-blur-3xl bg-purple-950/75 border border-yellow-300/35 shadow-2xl text-white p-5 sm:p-6 space-y-5"
         onClick={(e) => e.stopPropagation()}
       >
         {/* Top Bar */}
         <div className="flex flex-wrap items-center justify-between gap-3 pb-3 border-b border-white/20">
           <div className="flex items-center gap-3">
-            <div className="w-11 h-11 rounded-2xl backdrop-blur-xl bg-rose-500/35 border border-white/40 flex items-center justify-center shadow-lg">
-              <Gift className="w-5 h-5 text-white" />
+            <div className="w-11 h-11 rounded-2xl backdrop-blur-xl bg-yellow-400/25 border border-yellow-200/50 flex items-center justify-center shadow-lg">
+              <Gift className="w-5 h-5 text-yellow-200" />
             </div>
             <div>
               <div className="flex flex-wrap items-center gap-2">
                 <h2 className="text-xl font-black tracking-tight">12 Days of Cubiofest</h2>
-                <span className="px-2.5 py-0.5 rounded-xl backdrop-blur-xl bg-[#7dd3fc]/25 border border-[#7dd3fc]/50 text-[11px] font-bold text-[#e0f2fe] flex items-center gap-1">
-                  <Snowflake className="w-3 h-3" />
-                  <span>Dec 14 - Dec 25</span>
+                <span className="px-2.5 py-0.5 rounded-xl backdrop-blur-xl bg-yellow-400/20 border border-yellow-200/45 text-[11px] font-bold text-yellow-100">
+                  Oct 13 - Oct 25
                 </span>
               </div>
-              <p className="text-xs text-white/80 flex items-center gap-1.5 mt-0.5">
+              <p className="text-xs text-white/85 flex items-center gap-1.5 mt-0.5">
                 <Calendar className="w-3.5 h-3.5" />
                 <span>{countdownLabel}</span>
+              </p>
+              <p className="text-[11px] text-purple-200 mt-0.5">
+                This is a time when the Devs will add lots of things.
               </p>
             </div>
           </div>
@@ -248,15 +281,16 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
               sounds.playClick();
               onClose();
             }}
+            aria-label="Close"
             className="p-2.5 rounded-2xl backdrop-blur-xl bg-white/15 hover:bg-white/25 border border-white/30 transition cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        {/* Main 2-column layout: Gift Stage + Calendar Grid */}
+        {/* Main 2-column layout: Mystery Gift Stage + Calendar Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-stretch">
-          {/* Interactive Present Box Unwrapping Stage */}
+          {/* Interactive Mystery Box Stage */}
           <div className="lg:col-span-6 rounded-3xl backdrop-blur-2xl bg-white/10 border border-white/25 p-5 flex flex-col items-center justify-between relative overflow-hidden min-h-[340px]">
             <canvas
               ref={canvasRef}
@@ -269,32 +303,37 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
               <span className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/15 border border-white/25 text-xs font-bold">
                 Day {currentGift.day} · {currentGift.dateLabel}
               </span>
-              <span className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-amber-400/25 border border-amber-200/40 text-xs font-bold text-amber-100">
-                {currentGift.rarityLabel}
+              <span className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-yellow-400/20 border border-yellow-200/40 text-xs font-bold text-yellow-100">
+                {isRevealed ? currentGift.rarityLabel : 'Mystery'}
               </span>
             </div>
 
             {/* Interactive Gift Box */}
             <div className="relative flex flex-col items-center justify-center my-4 z-10 w-full">
-              {/* Glow aura */}
               <div
                 className="w-44 h-44 rounded-full blur-2xl opacity-45 transition-all duration-500 absolute"
                 style={{
-                  backgroundColor: currentGift.glowColor,
-                  transform: phase === 'opened' ? 'scale(1.35)' : phase === 'pop' ? 'scale(1.5)' : 'scale(0.95)',
+                  backgroundColor: displayGlowColor,
+                  transform:
+                    phase === 'opened'
+                      ? 'scale(1.35)'
+                      : phase === 'pop'
+                      ? 'scale(1.5)'
+                      : 'scale(0.95)',
                 }}
               />
 
-              {phase !== 'opened' ? (
+              {!isRevealed ? (
                 <button
                   type="button"
-                  onClick={() => runUnwrapSequence(!unlocked)}
-                  className="relative group cursor-pointer focus:outline-none my-2"
+                  onClick={handleOpenPresent}
+                  disabled={claiming || phase !== 'idle'}
+                  className="relative group cursor-pointer focus:outline-none my-2 disabled:cursor-default"
                   style={{
                     animation:
                       phase === 'shaking'
                         ? 'cubiofestShake 0.58s ease-in-out infinite'
-                        : phase === 'idle'
+                        : phase === 'idle' && unlocked
                         ? 'cubiofestFloat 3s ease-in-out infinite'
                         : undefined,
                   }}
@@ -308,30 +347,34 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
                         : undefined
                     }
                   >
-                    {/* Bow loops */}
                     <div className="flex items-center justify-center -mb-1">
                       <div
                         className="w-8 h-5 rounded-full border-4 -mr-1.5 rotate-[-18deg]"
-                        style={{ borderColor: currentGift.ribbonColor, backgroundColor: 'rgba(255,255,255,0.18)' }}
+                        style={{
+                          borderColor: displayRibbonColor,
+                          backgroundColor: 'rgba(255,255,255,0.18)',
+                        }}
                       />
                       <div
                         className="w-4 h-4 rounded-full z-10 shadow"
-                        style={{ backgroundColor: currentGift.ribbonColor }}
+                        style={{ backgroundColor: displayRibbonColor }}
                       />
                       <div
                         className="w-8 h-5 rounded-full border-4 -ml-1.5 rotate-[18deg]"
-                        style={{ borderColor: currentGift.ribbonColor, backgroundColor: 'rgba(255,255,255,0.18)' }}
+                        style={{
+                          borderColor: displayRibbonColor,
+                          backgroundColor: 'rgba(255,255,255,0.18)',
+                        }}
                       />
                     </div>
-                    {/* Lid Bar */}
                     <div
                       className="w-36 h-8 rounded-2xl border border-white/60 shadow-xl relative overflow-hidden"
-                      style={{ backgroundColor: currentGift.boxColor }}
+                      style={{ backgroundColor: displayBoxColor }}
                     >
                       <div className="absolute inset-0 bg-gradient-to-b from-white/30 to-transparent" />
                       <div
                         className="w-6 h-full mx-auto opacity-95"
-                        style={{ backgroundColor: currentGift.ribbonColor }}
+                        style={{ backgroundColor: displayRibbonColor }}
                       />
                     </div>
                   </div>
@@ -339,25 +382,28 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
                   {/* Base Cube */}
                   <div
                     className="w-32 h-28 mx-auto -mt-1 rounded-b-2xl border border-white/55 shadow-2xl relative overflow-hidden flex items-center justify-center"
-                    style={{ backgroundColor: currentGift.boxColor }}
+                    style={{ backgroundColor: displayBoxColor }}
                   >
                     <div className="absolute inset-0 bg-gradient-to-br from-white/25 via-transparent to-black/35" />
                     <div
                       className="w-6 h-full absolute inset-y-0 left-1/2 -translate-x-1/2 opacity-95"
-                      style={{ backgroundColor: currentGift.ribbonColor }}
+                      style={{ backgroundColor: displayRibbonColor }}
                     />
                     <div
                       className="h-5 w-full absolute inset-x-0 top-1/2 -translate-y-1/2 opacity-90"
-                      style={{ backgroundColor: currentGift.ribbonColor }}
+                      style={{ backgroundColor: displayRibbonColor }}
                     />
-                    <div className="relative z-10 w-10 h-10 rounded-xl backdrop-blur-md bg-black/30 border border-white/45 flex items-center justify-center shadow">
+                    <div className="relative z-10 w-10 h-10 rounded-xl backdrop-blur-md bg-black/35 border border-white/45 flex items-center justify-center shadow">
                       {unlocked ? (
-                        <Sparkles className="w-5 h-5 text-white" />
+                        <Sparkles className="w-5 h-5 text-yellow-200" />
                       ) : (
                         <Lock className="w-4 h-4 text-white/90" />
                       )}
                     </div>
                   </div>
+                  <p className="mt-3 text-xs font-bold text-white/85">
+                    {unlocked ? 'Mystery Present — Tap to open' : 'Locked Mystery Present'}
+                  </p>
                 </button>
               ) : (
                 <div className="relative w-full max-w-xs rounded-3xl backdrop-blur-2xl bg-white/20 border border-white/50 p-5 text-center space-y-3 shadow-2xl">
@@ -365,9 +411,9 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
                     {petDef ? (
                       <PawPrint className="w-7 h-7 text-white" />
                     ) : currentGift.cosmeticKey ? (
-                      <Sparkles className="w-7 h-7 text-amber-200" />
+                      <Sparkles className="w-7 h-7 text-yellow-200" />
                     ) : (
-                      <Coins className="w-7 h-7 text-amber-200" />
+                      <Coins className="w-7 h-7 text-yellow-200" />
                     )}
                   </div>
                   <div>
@@ -386,7 +432,7 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
                       </span>
                     )}
                     {currentGift.cosmeticKey && (
-                      <span className="px-2.5 py-1 rounded-xl bg-[#7dd3fc]/30 border border-[#7dd3fc]/55 text-xs font-bold">
+                      <span className="px-2.5 py-1 rounded-xl bg-purple-400/30 border border-purple-200/55 text-xs font-bold">
                         {currentGift.cosmeticKind === 'hat' ? 'Hat Unlocked' : 'Trail Unlocked'}
                       </span>
                     )}
@@ -403,46 +449,30 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
                 </div>
               )}
 
-              {phase !== 'opened' ? (
+              {!isRevealed ? (
                 unlocked ? (
                   <button
                     type="button"
                     disabled={claiming || phase !== 'idle'}
-                    onClick={() => runUnwrapSequence(false)}
-                    className="w-full py-3 rounded-2xl backdrop-blur-xl bg-rose-500/80 hover:bg-rose-500 border border-white/50 text-sm font-black shadow-lg transition cursor-pointer disabled:opacity-60"
+                    onClick={handleOpenPresent}
+                    className="w-full py-3 rounded-2xl backdrop-blur-xl bg-yellow-400 hover:bg-yellow-300 text-purple-950 border border-yellow-200 text-sm font-black shadow-lg transition cursor-pointer disabled:opacity-60"
                   >
                     {phase === 'shaking'
                       ? 'Unwrapping Ribbon...'
                       : phase === 'pop'
                       ? 'Opening Present...'
-                      : 'Open Day ' + currentGift.day + ' Present'}
+                      : `Open Day ${currentGift.day} Mystery Gift`}
                   </button>
                 ) : (
-                  <button
-                    type="button"
-                    disabled={phase !== 'idle'}
-                    onClick={() => runUnwrapSequence(true)}
-                    className="w-full py-3 rounded-2xl backdrop-blur-xl bg-white/20 hover:bg-white/30 border border-white/40 text-xs font-bold shadow transition cursor-pointer disabled:opacity-60"
-                  >
-                    {phase === 'shaking'
-                      ? 'Unwrapping Preview...'
-                      : `Unlocks ${currentGift.dateLabel} — Preview Animation`}
-                  </button>
+                  <div className="w-full py-3 rounded-2xl backdrop-blur-xl bg-white/10 border border-white/25 text-xs font-bold text-center text-white/80 flex items-center justify-center gap-2">
+                    <Lock className="w-3.5 h-3.5" />
+                    <span>Opens on {currentGift.dateLabel} (Oct 13 - Oct 25)</span>
+                  </div>
                 )
               ) : (
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 py-2.5 rounded-2xl backdrop-blur-xl bg-white/15 border border-white/30 text-xs font-bold text-center">
-                    {isPreviewRun
-                      ? `Preview Finished · Unlocks ${currentGift.dateLabel}`
-                      : 'Gift Claimed'}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => runUnwrapSequence(!unlocked || alreadyClaimed)}
-                    className="px-3.5 py-2.5 rounded-2xl backdrop-blur-xl bg-white/20 hover:bg-white/30 border border-white/40 text-xs font-bold transition cursor-pointer"
-                  >
-                    Replay
-                  </button>
+                <div className="w-full py-2.5 rounded-2xl backdrop-blur-xl bg-emerald-500/25 border border-emerald-200/40 text-xs font-bold text-center flex items-center justify-center gap-1.5">
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Opened and saved to your account</span>
                 </div>
               )}
             </div>
@@ -451,11 +481,14 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
           {/* 12 Days Grid */}
           <div className="lg:col-span-6 space-y-2.5">
             <div className="flex items-center justify-between px-1">
-              <span className="text-xs font-bold uppercase tracking-wider text-white/75">
-                Daily Countdown Presents
+              <span className="text-xs font-bold uppercase tracking-wider text-white/80">
+                12 Mystery Gifts
               </span>
-              <span className="text-xs text-white/75">
-                {status.claimedDays.length} / 12 Claimed
+              <span className="text-xs text-white/80 flex items-center gap-1.5">
+                <Cloud className="w-3.5 h-3.5" />
+                <span>
+                  {syncingCloud ? 'Syncing...' : `${status.claimedDays.length} / 12 Opened`}
+                </span>
               </span>
             </div>
 
@@ -474,23 +507,23 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
                     }}
                     className={`rounded-2xl backdrop-blur-xl p-3 text-left transition cursor-pointer border flex flex-col justify-between gap-2 ${
                       isSelected
-                        ? 'bg-white/30 border-white shadow-lg'
+                        ? 'bg-white/30 border-yellow-200 shadow-lg'
                         : isClaimed
                         ? 'bg-emerald-500/20 hover:bg-emerald-500/30 border-emerald-200/40'
                         : isUnlocked
-                        ? 'bg-rose-500/25 hover:bg-rose-500/35 border-rose-200/45'
+                        ? 'bg-purple-500/35 hover:bg-purple-500/45 border-yellow-200/50'
                         : 'bg-white/10 hover:bg-white/20 border-white/20'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-1">
                       <span className="text-xs font-black">Day {item.day}</span>
                       {isClaimed ? (
-                        <span className="w-5 h-5 rounded-full bg-emerald-500/75 flex items-center justify-center">
+                        <span className="w-5 h-5 rounded-full bg-emerald-500/80 flex items-center justify-center">
                           <Check className="w-3 h-3 text-white" />
                         </span>
                       ) : isUnlocked ? (
-                        <span className="w-5 h-5 rounded-full bg-rose-500/75 flex items-center justify-center">
-                          <Gift className="w-3 h-3 text-white" />
+                        <span className="w-5 h-5 rounded-full bg-yellow-400/90 flex items-center justify-center">
+                          <Gift className="w-3 h-3 text-purple-950" />
                         </span>
                       ) : (
                         <span className="w-5 h-5 rounded-full bg-white/15 flex items-center justify-center">
@@ -501,7 +534,9 @@ export const CubiofestModal: React.FC<CubiofestModalProps> = ({ onClose }) => {
 
                     <div>
                       <p className="text-[11px] font-bold truncate">{item.dateLabel}</p>
-                      <p className="text-[10px] text-white/75 truncate">{item.title}</p>
+                      <p className="text-[10px] text-white/75 truncate">
+                        {isClaimed ? item.title : isUnlocked ? 'Mystery' : 'Locked'}
+                      </p>
                     </div>
                   </button>
                 );

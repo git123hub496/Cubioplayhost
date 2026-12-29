@@ -4,6 +4,7 @@ import { ElementType } from '../types';
 export type ScheduledEventId =
   | 'spring'
   | 'fall'
+  | 'cubio'
   | 'halloween'
   | 'thanksgiving'
   | 'christmas';
@@ -123,6 +124,48 @@ export const SCHEDULED_EVENT_DEFS: ScheduledEventDef[] = [
         behavior: 'decor',
         defaultW: 34,
         defaultH: 50,
+      },
+    ],
+  },
+  {
+    id: 'cubio',
+    name: 'Cubio Event',
+    themeName: 'Cubio',
+    description: 'Birthday theme with yellow grass, purple sky, balloons, and stars. This is a time when the Devs will add lots of things.',
+    accentColor: '#a855f7',
+    ruleSummary: 'Oct 13 to Oct 25',
+    props: [
+      {
+        type: 'balloon',
+        name: 'Party Balloon',
+        desc: 'Floating pink birthday balloon decoration',
+        behavior: 'decor',
+        defaultW: 28,
+        defaultH: 48,
+      },
+      {
+        type: 'bdaycake',
+        name: 'Birthday Cake',
+        desc: 'Two-tier purple and pink cake with a lit candle',
+        behavior: 'decor',
+        defaultW: 36,
+        defaultH: 40,
+      },
+      {
+        type: 'partystar',
+        name: 'Birthday Star',
+        desc: 'Collectible glowing golden birthday star (counts as coin)',
+        behavior: 'coin',
+        defaultW: 26,
+        defaultH: 26,
+      },
+      {
+        type: 'giftbanner',
+        name: 'Party Banner',
+        desc: 'Colorful birthday pennant banner for celebrations',
+        behavior: 'decor',
+        defaultW: 56,
+        defaultH: 26,
       },
     ],
   },
@@ -292,6 +335,12 @@ function getEventWindowForYear(id: ScheduledEventId, year: number): { start: Dat
         start: startOfLocalDay(new Date(year, 8, 22)),
         end: endOfLocalDay(new Date(year, 11, 20)),
       };
+    case 'cubio':
+      // Oct 13 to Oct 25
+      return {
+        start: startOfLocalDay(new Date(year, 9, 13)),
+        end: endOfLocalDay(new Date(year, 9, 25)),
+      };
     case 'halloween': {
       const oct31 = new Date(year, 9, 31);
       return {
@@ -412,6 +461,7 @@ export function getInWindowScheduledEvents(now: Date = new Date()): ScheduledEve
 const THEME_TO_EVENT_ID: Record<string, ScheduledEventId> = {
   spring: 'spring',
   fall: 'fall',
+  cubio: 'cubio',
   halloween: 'halloween',
   thanksgiving: 'thanksgiving',
   christmas: 'christmas',
@@ -449,7 +499,8 @@ export function isSeasonalCoinElementType(type: string): boolean {
     type === 'present' ||
     type === 'pumpkinpie' ||
     type === 'rainbowegg' ||
-    type === 'acorn'
+    type === 'acorn' ||
+    type === 'partystar'
   );
 }
 

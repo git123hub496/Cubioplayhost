@@ -32,6 +32,10 @@ import {
   drawLeafPile,
   drawAcorn,
   drawScarecrow,
+  drawBalloon,
+  drawBdayCake,
+  drawPartyStar,
+  drawGiftBanner,
 } from '../services/seasonalDecorations';
 
 interface EventScheduleViewProps {
@@ -114,6 +118,18 @@ const PropCanvasPreview: React.FC<{ prop: ScheduledEventProp }> = ({ prop }) => 
         break;
       case 'scarecrow':
         drawScarecrow(ctx, cx, bottomY, 34, 44);
+        break;
+      case 'balloon':
+        drawBalloon(ctx, cx, bottomY, 28, 46, 0.3);
+        break;
+      case 'bdaycake':
+        drawBdayCake(ctx, cx, bottomY, 38, 40, 0.6);
+        break;
+      case 'partystar':
+        drawPartyStar(ctx, cx, bottomY, 32, 0.4);
+        break;
+      case 'giftbanner':
+        drawGiftBanner(ctx, cx, bottomY, 48, 28);
         break;
       default:
         break;
@@ -232,6 +248,51 @@ export const EventScheduleView: React.FC<EventScheduleViewProps> = ({ onBack }) 
                       </div>
                     </div>
                   </div>
+
+                  {entry.id === 'cubio' && (
+                    <div className="w-full rounded-2xl overflow-hidden border border-purple-400/50 relative h-20 flex items-center justify-between px-4 bg-gradient-to-b from-[#3b0764] via-[#7e22ce] to-[#c084fc]">
+                      {/* Yellow grass ground strip */}
+                      <div className="absolute inset-x-0 bottom-0 h-4 bg-gradient-to-b from-[#facc15] to-[#a16207] border-t border-[#fef08a]" />
+                      {/* Stars */}
+                      <svg
+                        className="absolute inset-0 w-full h-full pointer-events-none"
+                        viewBox="0 0 400 80"
+                        preserveAspectRatio="none"
+                        aria-hidden="true"
+                      >
+                        <circle cx="32" cy="18" r="2.2" fill="#fef08a" />
+                        <circle cx="95" cy="12" r="1.6" fill="#ffffff" />
+                        <circle cx="165" cy="24" r="2" fill="#f9a8d4" />
+                        <circle cx="240" cy="14" r="2.4" fill="#fef08a" />
+                        <circle cx="310" cy="20" r="1.5" fill="#ffffff" />
+                        <circle cx="370" cy="12" r="2" fill="#fef08a" />
+                      </svg>
+                      <div className="relative z-10 text-left">
+                        <div className="text-xs font-black text-white drop-shadow">
+                          Cubio Birthday Celebration · 12 Days of Cubiofest
+                        </div>
+                        <div className="text-[11px] font-semibold text-yellow-100 drop-shadow">
+                          This is a time when the Devs will add lots of things.
+                        </div>
+                      </div>
+                      {/* Balloons cluster */}
+                      <svg
+                        className="relative z-10 w-24 h-16 shrink-0"
+                        viewBox="0 0 96 64"
+                        aria-hidden="true"
+                      >
+                        <line x1="20" y1="30" x2="26" y2="58" stroke="#ffffff" strokeOpacity="0.8" strokeWidth="1.2" />
+                        <ellipse cx="20" cy="20" rx="9" ry="11" fill="#ec4899" />
+                        <ellipse cx="17" cy="16" rx="2" ry="3.2" fill="#fbcfe8" />
+                        <line x1="48" y1="24" x2="48" y2="58" stroke="#ffffff" strokeOpacity="0.8" strokeWidth="1.2" />
+                        <ellipse cx="48" cy="14" rx="10" ry="12" fill="#facc15" />
+                        <ellipse cx="44" cy="10" rx="2.2" ry="3.4" fill="#fef9c3" />
+                        <line x1="76" y1="32" x2="68" y2="58" stroke="#ffffff" strokeOpacity="0.8" strokeWidth="1.2" />
+                        <ellipse cx="76" cy="22" rx="9" ry="11" fill="#38bdf8" />
+                        <ellipse cx="73" cy="18" rx="2" ry="3.2" fill="#e0f2fe" />
+                      </svg>
+                    </div>
+                  )}
 
                   {entry.isInWindow && (
                     <button
