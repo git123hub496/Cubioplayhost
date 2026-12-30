@@ -3460,6 +3460,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       if (kind === 'spider') return 16;
       return 14;
     };
+    const toPosEnemyNum = (v: unknown, fallback: number): number => {
+      const n = Number(v);
+      return Number.isFinite(n) && n > 0 ? n : fallback;
+    };
     const enemyTypesSet = new Set(['chaser', 'hopper', 'flyer', 'turret', 'shieldguard', 'spider', 'spikeball', 'boss', 'dragonegg', 'dragon']);
     const runtimeEnemies: RuntimeEnemy[] = elements
       .filter((e) => enemyTypesSet.has(e.type))
@@ -3492,6 +3496,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             : kind === 'turret' || kind === 'shieldguard'
             ? 34
             : 30);
+        const chaseSpd = toPosEnemyNum(
+          e.chaseSpeed,
+          kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : kind === 'shieldguard' ? 1.9 : 2.4
+        );
         return {
           id: e.id,
           kind,
@@ -3506,13 +3514,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           baseHeight: h,
           scaleFactor: 1,
           scaleCooldownMs: 0,
-          vx: kind === 'spikeball' ? (e.chaseSpeed || 2.8) : 0,
+          vx: kind === 'spikeball' ? chaseSpd : 0,
           vy: 0,
           facing: 'left' as const,
-          chaseSpeed: e.chaseSpeed || (kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : kind === 'shieldguard' ? 1.9 : 2.4),
-          patrolRange: e.patrolRange || (kind === 'boss' ? 200 : 140),
-          detectionRange: e.detectionRange || (kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : kind === 'spider' ? 320 : 380),
-          fireIntervalMs: e.fireIntervalMs || (kind === 'boss' ? 2200 : kind === 'dragonegg' || kind === 'dragon' ? 2000 : 1800),
+          chaseSpeed: chaseSpd,
+          patrolRange: toPosEnemyNum(e.patrolRange, kind === 'boss' ? 200 : 140),
+          detectionRange: toPosEnemyNum(
+            e.detectionRange,
+            kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : kind === 'spider' ? 320 : 380
+          ),
+          fireIntervalMs: Math.max(
+            250,
+            toPosEnemyNum(e.fireIntervalMs, kind === 'boss' ? 2200 : kind === 'dragonegg' || kind === 'dragon' ? 2000 : 1800)
+          ),
           fireCooldownMs: 900,
           hopCooldownMs: 450,
           aimAngle: Math.PI,
@@ -3534,7 +3548,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           spiderLatchedTimerSec: 0,
           spiderEscapePresses: 0,
           spiderAnchorResolved: false,
-          dragonHatchSec: Math.max(0.5, Number(e.dragonHatchSec ?? 4)),
+          dragonHatchSec: Math.max(0.5, Number(e.dragonHatchSec ?? 4) || 4),
           dragonTimerSec: 0,
           dragonPreferredBreath: e.dragonBreath || 'random',
           dragonBreath: e.dragonBreath && e.dragonBreath !== 'random' ? e.dragonBreath : undefined,
@@ -3915,7 +3929,10 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     const resetEnemiesState = () => {
       enemyProjectiles.length = 0;
       for (let i = runtimeEnemies.length - 1; i >= 0; i--) {
-        if (runtimeEnemies[i].id.startsWith('spawned_')) {
+        if (
+          runtimeEnemies[i].id.startsWith('spawned_') ||
+          runtimeEnemies[i].id.startsWith('bsum_')
+        ) {
           runtimeEnemies.splice(i, 1);
         }
       }
@@ -3960,9 +3977,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         c.guardShieldFlashMs = 0;
         if (c.kind === 'spider') {
           c.spiderState = 'ceiling_hidden';
+          c.spiderCeilingY = c.initialY;
           c.spiderLatchedTimerSec = 0;
           c.spiderEscapePresses = 0;
           c.spiderAnchorResolved = false;
+        }
+        if (c.kind === 'boss') {
+          c.bossSlamPhase = 'none';
+          c.bossSlamTimerMs = 0;
+          c.bossSlamCooldownMs = 4600;
+          c.bossSlamSummonToggle = false;
         }
       });
       if (spiderStruggleHudRef.current !== null) {
@@ -6434,39 +6458,99 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const enemyIdx = runtimeEnemies.findIndex((en) => en.id === el.id);
       if (enemyTypesSet.has(storedEl.type)) {
         const kind = storedEl.type as RuntimeEnemy['kind'];
+        const defaultW =
+          kind === 'boss'
+            ? 64
+            : kind === 'dragon'
+            ? 44
+            : kind === 'dragonegg'
+            ? 38
+            : kind === 'flyer' || kind === 'shieldguard'
+            ? 34
+            : kind === 'turret'
+            ? 32
+            : 30;
+        const defaultH =
+          kind === 'boss'
+            ? 64
+            : kind === 'dragon'
+            ? 38
+            : kind === 'dragonegg'
+            ? 44
+            : kind === 'flyer'
+            ? 26
+            : kind === 'turret' || kind === 'shieldguard'
+            ? 34
+            : 30;
+        const chaseSpd = toPosEnemyNum(
+          storedEl.chaseSpeed,
+          kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : kind === 'shieldguard' ? 1.9 : 2.4
+        );
+        const patrolRng = toPosEnemyNum(storedEl.patrolRange, kind === 'boss' ? 200 : 140);
+        const detectRng = toPosEnemyNum(
+          storedEl.detectionRange,
+          kind === 'boss' ? 460 : kind === 'dragonegg' || kind === 'dragon' ? 440 : kind === 'spider' ? 320 : 380
+        );
+        const fireInt = Math.max(
+          250,
+          toPosEnemyNum(
+            storedEl.fireIntervalMs,
+            kind === 'boss' ? 2200 : kind === 'dragonegg' || kind === 'dragon' ? 2000 : 1800
+          )
+        );
         if (enemyIdx >= 0) {
           const en = runtimeEnemies[enemyIdx];
           en.kind = kind;
+          en.initialKind = kind;
           en.initialX = storedEl.x;
           en.initialY = storedEl.y;
           en.x = storedEl.x;
           en.y = storedEl.y;
-          en.baseWidth = storedEl.width || en.baseWidth;
-          en.baseHeight = storedEl.height || en.baseHeight;
+          en.baseWidth = storedEl.width || defaultW;
+          en.baseHeight = storedEl.height || defaultH;
           en.width = en.baseWidth;
           en.height = en.baseHeight;
           en.scaleFactor = 1;
           en.scaleCooldownMs = 0;
-          en.chaseSpeed = storedEl.chaseSpeed || (kind === 'spikeball' ? 2.8 : 2.4);
-          en.patrolRange = storedEl.patrolRange || 140;
-          en.detectionRange = storedEl.detectionRange || 380;
-          en.fireIntervalMs = storedEl.fireIntervalMs || 1800;
+          en.vx = kind === 'spikeball' ? chaseSpd : 0;
+          en.vy = 0;
+          en.chaseSpeed = chaseSpd;
+          en.patrolRange = patrolRng;
+          en.detectionRange = detectRng;
+          en.fireIntervalMs = fireInt;
           en.patrolStartX = storedEl.x;
           en.isSquished = false;
           en.hasKey = Boolean(storedEl.hasKey);
           en.bossVariant = storedEl.bossVariant;
           en.bossTitle = storedEl.bossTitle;
+          en.guardTurnLockMs = 0;
+          en.guardShieldFlashMs = 0;
+          en.spiderState = kind === 'spider' ? 'ceiling_hidden' : undefined;
+          en.spiderCeilingY = storedEl.y;
+          en.spiderLatchedTimerSec = 0;
+          en.spiderEscapePresses = 0;
+          en.spiderAnchorResolved = false;
+          en.dragonHatchSec = Math.max(0.5, Number(storedEl.dragonHatchSec ?? 4) || 4);
+          en.dragonTimerSec = 0;
+          en.dragonPreferredBreath = storedEl.dragonBreath || 'random';
+          en.dragonBreath =
+            storedEl.dragonBreath && storedEl.dragonBreath !== 'random' ? storedEl.dragonBreath : undefined;
+          en.bossSlamPhase = kind === 'boss' ? 'none' : undefined;
+          en.bossSlamTimerMs = 0;
+          en.bossSlamCooldownMs = kind === 'boss' ? 4600 : undefined;
+          en.bossSlamSummonToggle = false;
           const baseHp = getEnemyBaseHp(kind, storedEl.bossHp);
           en.hp = baseHp;
           en.maxHp = baseHp;
           en.hitFlashTimer = 0;
         } else {
           const baseHp = getEnemyBaseHp(kind, storedEl.bossHp);
-          const w = storedEl.width || (kind === 'boss' ? 64 : kind === 'flyer' ? 34 : kind === 'turret' ? 32 : 30);
-          const h = storedEl.height || (kind === 'boss' ? 64 : kind === 'flyer' ? 26 : kind === 'turret' ? 34 : 30);
+          const w = storedEl.width || defaultW;
+          const h = storedEl.height || defaultH;
           runtimeEnemies.push({
             id: storedEl.id,
             kind,
+            initialKind: kind,
             initialX: storedEl.x,
             initialY: storedEl.y,
             x: storedEl.x,
@@ -6477,13 +6561,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             baseHeight: h,
             scaleFactor: 1,
             scaleCooldownMs: 0,
-            vx: kind === 'spikeball' ? (storedEl.chaseSpeed || 2.8) : 0,
+            vx: kind === 'spikeball' ? chaseSpd : 0,
             vy: 0,
             facing: 'left',
-            chaseSpeed: storedEl.chaseSpeed || (kind === 'spikeball' ? 2.8 : kind === 'boss' ? 2.2 : 2.4),
-            patrolRange: storedEl.patrolRange || (kind === 'boss' ? 200 : 140),
-            detectionRange: storedEl.detectionRange || (kind === 'boss' ? 460 : 380),
-            fireIntervalMs: storedEl.fireIntervalMs || (kind === 'boss' ? 2200 : 1800),
+            chaseSpeed: chaseSpd,
+            patrolRange: patrolRng,
+            detectionRange: detectRng,
+            fireIntervalMs: fireInt,
             fireCooldownMs: 900,
             hopCooldownMs: 450,
             aimAngle: Math.PI,
@@ -6498,6 +6582,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             maxHp: baseHp,
             hitFlashTimer: 0,
             hasKey: Boolean(storedEl.hasKey),
+            guardTurnLockMs: 0,
+            guardShieldFlashMs: 0,
+            spiderState: kind === 'spider' ? 'ceiling_hidden' : undefined,
+            spiderCeilingY: storedEl.y,
+            spiderLatchedTimerSec: 0,
+            spiderEscapePresses: 0,
+            spiderAnchorResolved: false,
+            dragonHatchSec: Math.max(0.5, Number(storedEl.dragonHatchSec ?? 4) || 4),
+            dragonTimerSec: 0,
+            dragonPreferredBreath: storedEl.dragonBreath || 'random',
+            dragonBreath:
+              storedEl.dragonBreath && storedEl.dragonBreath !== 'random' ? storedEl.dragonBreath : undefined,
             bossVariant: storedEl.bossVariant,
             bossTitle: storedEl.bossTitle,
           });
@@ -11669,6 +11765,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 e.type === 'haybale' ||
                 e.type === 'bouncewall' ||
                 e.type === 'windfan' ||
+                e.type === 'conveyor' ||
+                e.type === 'glassblock' ||
                 e.type === 'metal' ||
                 e.type === 'brick' ||
                 e.type === 'wood' ||
@@ -11699,6 +11797,18 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           .filter((c) => !c.broken && !hiddenElementIds.has(c.id))
           .map((c) => ({ ...c.elem, x: c.x, y: c.y, width: c.width, height: c.height })),
       ];
+      // One-way standable platforms for enemies (kept separate from solidBlocks so projectiles pass through)
+      const enemyOneWayPlatforms: LevelElement[] = elements.filter((e) => {
+        if (hiddenElementIds.has(e.id)) return false;
+        if (e.type === 'platform' || e.type === 'movingplatform' || e.type === 'scaffold') {
+          return true;
+        }
+        if (e.type === 'fallingplatform') {
+          const dp = dynamicPlatformById.get(e.id);
+          return !dp || (dp.collapseState !== 'broken' && dp.collapseState !== 'falling');
+        }
+        return false;
+      });
 
       // Update Cubio NPCs, AI Vehicles, Trains, and Nearest [E] Interaction
       const pCxV5 = player.x + player.width / 2;
@@ -13355,6 +13465,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   maxHp: baseHp,
                   hitFlashTimer: 0,
                   hasKey: false,
+                  guardTurnLockMs: 0,
+                  guardShieldFlashMs: 0,
+                  spiderState: kind === 'spider' ? 'ceiling_hidden' : undefined,
+                  spiderCeilingY: sy,
+                  spiderLatchedTimerSec: 0,
+                  spiderEscapePresses: 0,
+                  spiderAnchorResolved: false,
                   sourceSpawnerId: ev.sid ? String(ev.sid) : undefined,
                   dragonHatchSec: kind === 'dragonegg' ? 4 : undefined,
                   dragonTimerSec: 0,
@@ -13576,8 +13693,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         if (labTargets && labTargets.length > 0) {
           for (let ti = 0; ti < labTargets.length; ti++) {
             const lt = labTargets[ti];
-            const tx = lt.x + 15;
-            const ty = lt.y + 15;
+            const tx = lt.x + (lt.width ?? 30) / 2;
+            const ty = lt.y + (lt.height ?? 30) / 2;
             const d = Math.hypot(tx - ecx, ty - ecy);
             if (d < bestD) {
               bestD = d;
@@ -13604,6 +13721,91 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       };
 
       const isEnemyAuthoritative = !localMpRef.current || isHostRef.current;
+
+      const resolveEnemyHorizontal = (enemy: RuntimeEnemy, dxStep: number): -1 | 0 | 1 => {
+        enemy.x += dxStep;
+        if (dxStep === 0) return 0;
+        for (const block of solidBlocks) {
+          if (
+            enemy.x < block.x + block.width &&
+            enemy.x + enemy.width > block.x &&
+            enemy.y + 4 < block.y + block.height &&
+            enemy.y + enemy.height - 4 > block.y
+          ) {
+            if (dxStep > 0) {
+              enemy.x = block.x - enemy.width;
+              return 1;
+            }
+            enemy.x = block.x + block.width;
+            return -1;
+          }
+        }
+        return 0;
+      };
+
+      const resolveEnemyVertical = (enemy: RuntimeEnemy, dyStep: number, checkCeiling: boolean) => {
+        const prevBottom = enemy.y + enemy.height;
+        const prevTop = enemy.y;
+        enemy.y += dyStep;
+        enemy.isGrounded = false;
+        let landedOn: LevelElement | null = null;
+        for (const block of solidBlocks) {
+          if (
+            enemy.x + 1 < block.x + block.width &&
+            enemy.x + enemy.width - 1 > block.x &&
+            enemy.y < block.y + block.height &&
+            enemy.y + enemy.height > block.y
+          ) {
+            if (enemy.vy >= 0 && prevBottom <= block.y + Math.max(12, Math.abs(dyStep) + 6)) {
+              enemy.y = block.y - enemy.height;
+              enemy.vy = 0;
+              enemy.isGrounded = true;
+              landedOn = block;
+            } else if (checkCeiling && enemy.vy < 0 && prevTop >= block.y + block.height - Math.max(12, Math.abs(dyStep) + 6)) {
+              enemy.y = block.y + block.height;
+              enemy.vy = 0;
+            }
+          }
+        }
+        if (enemy.vy >= 0) {
+          for (const plat of enemyOneWayPlatforms) {
+            const dp = dynamicPlatformById.get(plat.id);
+            const platDy = dp ? dp.elem.y - dp.prevY : 0;
+            const landTol = Math.max(12, Math.abs(dyStep) + Math.abs(platDy) + 8);
+            if (
+              enemy.x + 2 < plat.x + plat.width &&
+              enemy.x + enemy.width - 2 > plat.x &&
+              enemy.y + enemy.height >= plat.y &&
+              enemy.y + enemy.height <= plat.y + plat.height + landTol &&
+              prevBottom <= plat.y + landTol
+            ) {
+              enemy.y = plat.y - enemy.height;
+              enemy.vy = 0;
+              enemy.isGrounded = true;
+              landedOn = plat;
+            }
+          }
+        }
+        if (landedOn) {
+          if (landedOn.type === 'conveyor') {
+            const beltDir = landedOn.boostDir === 'left' ? -1 : 1;
+            const beltStep = beltDir * 2.1 * enemyTimeFactor;
+            resolveEnemyHorizontal(enemy, beltStep);
+          }
+          const dp = dynamicPlatformById.get(landedOn.id);
+          if (dp) {
+            const platDx = dp.elem.x - dp.prevX;
+            const platDy = dp.elem.y - dp.prevY;
+            if (platDx !== 0) {
+              enemy.x += platDx;
+              enemy.patrolStartX += platDx;
+            }
+            if (platDy !== 0 && enemy.isGrounded) {
+              enemy.y = dp.elem.y - enemy.height;
+            }
+          }
+        }
+      };
 
       for (const enemy of runtimeEnemies) {
         const enemyTarget = getEnemyTarget(enemy.x + enemy.width / 2, enemy.y + enemy.height / 2);
@@ -13662,7 +13864,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
         if (isEnemyAuthoritative) {
           if (enemy.kind === 'chaser') {
-            enemy.vy = Math.min(enemy.vy + 0.5, 9.8);
+            enemy.vy = Math.min(enemy.vy + 0.5 * enemyTimeFactor, 9.8);
             const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 220;
 
             if (seesPlayer) {
@@ -13680,58 +13882,22 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               enemy.vx = enemy.facing === 'right' ? patrolSpeed : -patrolSpeed;
             }
 
-            enemy.x += enemy.vx * enemyTimeFactor;
-            enemy.walkTimer += Math.abs(enemy.vx * enemyTimeFactor) * 0.15;
-
-            for (const block of solidBlocks) {
-              if (
-                enemy.x < block.x + block.width &&
-                enemy.x + enemy.width > block.x &&
-                enemy.y < block.y + block.height &&
-                enemy.y + enemy.height > block.y
-              ) {
-                if (enemy.vx > 0) {
-                  enemy.x = block.x - enemy.width;
-                  if (enemy.isAlert && enemy.isGrounded && enemyTarget.y < enemy.y) {
-                    enemy.vy = -7.5;
-                    enemy.isGrounded = false;
-                  } else {
-                    enemy.facing = 'left';
-                  }
-                } else if (enemy.vx < 0) {
-                  enemy.x = block.x + block.width;
-                  if (enemy.isAlert && enemy.isGrounded && enemyTarget.y < enemy.y) {
-                    enemy.vy = -7.5;
-                    enemy.isGrounded = false;
-                  } else {
-                    enemy.facing = 'right';
-                  }
-                }
-                enemy.vx = 0;
+            const stepX = enemy.vx * enemyTimeFactor;
+            enemy.walkTimer += Math.abs(stepX) * 0.15;
+            const hitSide = resolveEnemyHorizontal(enemy, stepX);
+            if (hitSide !== 0) {
+              if (enemy.isAlert && enemy.isGrounded && enemyTarget.y < enemy.y) {
+                enemy.vy = -7.5;
+                enemy.isGrounded = false;
+              } else {
+                enemy.facing = hitSide > 0 ? 'left' : 'right';
               }
+              enemy.vx = 0;
             }
 
-            enemy.y += enemy.vy * enemyTimeFactor;
-            enemy.isGrounded = false;
-            for (const block of solidBlocks) {
-              if (
-                enemy.x < block.x + block.width &&
-                enemy.x + enemy.width > block.x &&
-                enemy.y < block.y + block.height &&
-                enemy.y + enemy.height > block.y
-              ) {
-                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 6) {
-                  enemy.y = block.y - enemy.height;
-                  enemy.vy = 0;
-                  enemy.isGrounded = true;
-                } else if (enemy.vy < 0) {
-                  enemy.y = block.y + block.height;
-                  enemy.vy = 0;
-                }
-              }
-            }
+            resolveEnemyVertical(enemy, enemy.vy * enemyTimeFactor, true);
           } else if (enemy.kind === 'shieldguard') {
-            enemy.vy = Math.min(enemy.vy + 0.52, 10);
+            enemy.vy = Math.min(enemy.vy + 0.52 * enemyTimeFactor, 10);
             const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 200;
             enemy.isAlert = seesPlayer;
             const turnLocked = (enemy.guardTurnLockMs ?? 0) > 0;
@@ -13754,58 +13920,40 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               enemy.vx = enemy.facing === 'right' ? patrolSpeed : -patrolSpeed;
             }
 
-            enemy.x += enemy.vx * enemyTimeFactor;
-            enemy.walkTimer += Math.abs(enemy.vx * enemyTimeFactor) * 0.14;
-
-            for (const block of solidBlocks) {
-              if (
-                enemy.x < block.x + block.width &&
-                enemy.x + enemy.width > block.x &&
-                enemy.y < block.y + block.height &&
-                enemy.y + enemy.height > block.y
-              ) {
-                if (enemy.vx > 0) {
-                  enemy.x = block.x - enemy.width;
-                  if (!turnLocked) enemy.facing = 'left';
-                } else if (enemy.vx < 0) {
-                  enemy.x = block.x + block.width;
-                  if (!turnLocked) enemy.facing = 'right';
-                }
-                enemy.vx = 0;
-              }
+            const stepX = enemy.vx * enemyTimeFactor;
+            enemy.walkTimer += Math.abs(stepX) * 0.14;
+            const hitSide = resolveEnemyHorizontal(enemy, stepX);
+            if (hitSide !== 0) {
+              if (!turnLocked) enemy.facing = hitSide > 0 ? 'left' : 'right';
+              enemy.vx = 0;
             }
 
-            enemy.y += enemy.vy * enemyTimeFactor;
-            enemy.isGrounded = false;
-            for (const block of solidBlocks) {
-              if (
-                enemy.x < block.x + block.width &&
-                enemy.x + enemy.width > block.x &&
-                enemy.y < block.y + block.height &&
-                enemy.y + enemy.height > block.y
-              ) {
-                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 8) {
-                  enemy.y = block.y - enemy.height;
-                  enemy.vy = 0;
-                  enemy.isGrounded = true;
-                } else if (enemy.vy < 0) {
-                  enemy.y = block.y + block.height;
-                  enemy.vy = 0;
-                }
-              }
-            }
+            resolveEnemyVertical(enemy, enemy.vy * enemyTimeFactor, true);
           } else if (enemy.kind === 'spider') {
             if (!enemy.spiderAnchorResolved) {
               let bestCeilingBottom: number | null = null;
+              const maxCeilBottom = enemy.y + enemy.height * 0.5 + 4;
               for (const block of solidBlocks) {
                 if (
                   block.x < enemy.x + enemy.width - 2 &&
                   block.x + block.width > enemy.x + 2 &&
-                  block.y + block.height <= enemy.y + enemy.height + 2
+                  block.y + block.height <= maxCeilBottom
                 ) {
                   const bBottom = block.y + block.height;
                   if (bestCeilingBottom === null || bBottom > bestCeilingBottom) {
                     bestCeilingBottom = bBottom;
+                  }
+                }
+              }
+              for (const plat of enemyOneWayPlatforms) {
+                if (
+                  plat.x < enemy.x + enemy.width - 2 &&
+                  plat.x + plat.width > enemy.x + 2 &&
+                  plat.y + plat.height <= maxCeilBottom
+                ) {
+                  const pBottom = plat.y + plat.height;
+                  if (bestCeilingBottom === null || pBottom > bestCeilingBottom) {
+                    bestCeilingBottom = pBottom;
                   }
                 }
               }
@@ -13845,6 +13993,19 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   }
                 }
                 if (!ceilingBlocked) {
+                  for (const plat of enemyOneWayPlatforms) {
+                    if (
+                      plat.x < spiderCx + 6 &&
+                      plat.x + plat.width > spiderCx - 6 &&
+                      plat.y > ceilY + enemy.height * 0.5 &&
+                      plat.y < enemyTarget.y
+                    ) {
+                      ceilingBlocked = true;
+                      break;
+                    }
+                  }
+                }
+                if (!ceilingBlocked) {
                   enemy.spiderState = 'dropping';
                   enemy.vy = 7.8;
                   enemy.isAlert = true;
@@ -13867,12 +14028,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                   break;
                 }
               }
+              if (!hitFloor) {
+                for (const plat of enemyOneWayPlatforms) {
+                  if (plat.y + plat.height <= ceilY + 2) continue;
+                  if (
+                    enemy.x + 2 < plat.x + plat.width &&
+                    enemy.x + enemy.width - 2 > plat.x &&
+                    enemy.y < plat.y + plat.height &&
+                    enemy.y + enemy.height > plat.y
+                  ) {
+                    hitFloor = true;
+                    break;
+                  }
+                }
+              }
               if (hitFloor || enemy.y - ceilY > Math.max(160, enemy.detectionRange || 320) + 70) {
                 enemy.spiderState = 'reeling';
                 enemy.vy = -4.0;
               }
             } else if (sState === 'latched') {
               enemy.isAlert = true;
+              enemy.vx = 0;
+              enemy.vy = 0;
               if (player.dead) {
                 enemy.spiderState = 'reeling';
                 enemy.spiderLatchedTimerSec = 0;
@@ -13911,7 +14088,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             enemy.isAlert = seesPlayer;
 
             if (enemy.isGrounded) {
-              enemy.vx *= 0.72;
+              enemy.vx *= Math.pow(0.72, enemyTimeFactor);
               enemy.hopCooldownMs -= dtMs;
               if (enemy.hopCooldownMs <= 0) {
                 enemy.hopCooldownMs = seesPlayer ? 360 : 620;
@@ -13929,46 +14106,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             }
 
-            enemy.x += enemy.vx;
-            for (const block of solidBlocks) {
-              if (
-                enemy.x < block.x + block.width &&
-                enemy.x + enemy.width > block.x &&
-                enemy.y < block.y + block.height &&
-                enemy.y + enemy.height > block.y
-              ) {
-                if (enemy.vx > 0) {
-                  enemy.x = block.x - enemy.width;
-                  enemy.facing = 'left';
-                } else if (enemy.vx < 0) {
-                  enemy.x = block.x + block.width;
-                  enemy.facing = 'right';
-                }
-                enemy.vx = -enemy.vx * 0.5;
-              }
+            const hitSide = resolveEnemyHorizontal(enemy, enemy.vx * enemyTimeFactor);
+            if (hitSide !== 0) {
+              enemy.facing = hitSide > 0 ? 'left' : 'right';
+              enemy.vx = -enemy.vx * 0.5;
             }
 
-            enemy.y += enemy.vy;
-            enemy.isGrounded = false;
-            for (const block of solidBlocks) {
-              if (
-                enemy.x < block.x + block.width &&
-                enemy.x + enemy.width > block.x &&
-                enemy.y < block.y + block.height &&
-                enemy.y + enemy.height > block.y
-              ) {
-                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 8) {
-                  enemy.y = block.y - enemy.height;
-                  enemy.vy = 0;
-                  enemy.isGrounded = true;
-                } else if (enemy.vy < 0) {
-                  enemy.y = block.y + block.height;
-                  enemy.vy = 0;
-                }
-              }
-            }
+            resolveEnemyVertical(enemy, enemy.vy * enemyTimeFactor, true);
           } else if (enemy.kind === 'flyer') {
-            enemy.walkTimer += dt;
+            enemy.walkTimer += dt * enemyTimeFactor;
             const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange;
             enemy.isAlert = seesPlayer;
             if (seesPlayer && dist > 1) {
@@ -13998,7 +14144,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               enemy.aimAngle = Math.atan2(enemyTarget.y - turretMuzzleOriginY, enemyTarget.x - enemyCenterX);
               enemy.fireCooldownMs -= dtMs;
               if (enemy.fireCooldownMs <= 0) {
-                enemy.fireCooldownMs = enemy.fireIntervalMs;
+                enemy.fireCooldownMs = Math.max(250, Number(enemy.fireIntervalMs) || 1800);
                 const boltSpeed = 5.2;
                 const px = enemyCenterX + Math.cos(enemy.aimAngle) * (enemy.width * 0.55);
                 const py = turretMuzzleOriginY + Math.sin(enemy.aimAngle) * (enemy.width * 0.55);
@@ -14022,60 +14168,29 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               enemy.fireCooldownMs = Math.min(enemy.fireCooldownMs, 500);
             }
           } else if (enemy.kind === 'spikeball') {
-            enemy.vy = Math.min(enemy.vy + 0.52, 10);
+            enemy.vy = Math.min(enemy.vy + 0.52 * enemyTimeFactor, 10);
             const minX = enemy.patrolStartX - enemy.patrolRange / 2;
             const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
             if (enemy.x <= minX) enemy.facing = 'right';
             else if (enemy.x >= maxX) enemy.facing = 'left';
             enemy.vx = (enemy.facing === 'right' ? 1 : -1) * enemy.chaseSpeed;
-            enemy.x += enemy.vx * enemyTimeFactor;
-            enemy.spinAngle += enemy.vx * enemyTimeFactor * 0.14;
-
-            for (const block of solidBlocks) {
-              if (
-                enemy.x < block.x + block.width &&
-                enemy.x + enemy.width > block.x &&
-                enemy.y < block.y + block.height &&
-                enemy.y + enemy.height > block.y
-              ) {
-                if (enemy.vx > 0) {
-                  enemy.x = block.x - enemy.width;
-                  enemy.facing = 'left';
-                } else if (enemy.vx < 0) {
-                  enemy.x = block.x + block.width;
-                  enemy.facing = 'right';
-                }
-              }
+            const stepX = enemy.vx * enemyTimeFactor;
+            enemy.spinAngle += stepX * 0.14;
+            const hitSide = resolveEnemyHorizontal(enemy, stepX);
+            if (hitSide !== 0) {
+              enemy.facing = hitSide > 0 ? 'left' : 'right';
             }
 
-            enemy.y += enemy.vy;
-            enemy.isGrounded = false;
-            for (const block of solidBlocks) {
-              if (
-                enemy.x < block.x + block.width &&
-                enemy.x + enemy.width > block.x &&
-                enemy.y < block.y + block.height &&
-                enemy.y + enemy.height > block.y
-              ) {
-                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 8) {
-                  enemy.y = block.y - enemy.height;
-                  enemy.vy = 0;
-                  enemy.isGrounded = true;
-                } else if (enemy.vy < 0) {
-                  enemy.y = block.y + block.height;
-                  enemy.vy = 0;
-                }
-              }
-            }
+            resolveEnemyVertical(enemy, enemy.vy * enemyTimeFactor, true);
           } else if (enemy.kind === 'boss') {
             const bVar = enemy.bossVariant;
             const isFloatingWraith = bVar === 'nimbus_wraith';
             const overlordEnraged = bVar === 'cartridge_overlord' && enemy.hp <= enemy.maxHp * 0.5;
             const wasGrounded = enemy.isGrounded;
             if (!isFloatingWraith) {
-              enemy.vy = Math.min(enemy.vy + 0.48, 10.5);
+              enemy.vy = Math.min(enemy.vy + 0.48 * enemyTimeFactor, 10.5);
             }
-            enemy.walkTimer += dt * 3;
+            enemy.walkTimer += dt * enemyTimeFactor * 3;
             const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 360;
             enemy.isAlert = seesPlayer;
             const spawnBossBolt = (
@@ -14208,8 +14323,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
               enemy.fireCooldownMs -= dtMs;
               if (enemy.fireCooldownMs <= 0) {
-                const baseInterval = enemy.fireIntervalMs || 2200;
-                enemy.fireCooldownMs = overlordEnraged ? Math.round(baseInterval * 0.72) : baseInterval;
+                const baseInterval = Math.max(250, Number(enemy.fireIntervalMs) || 2200);
+                enemy.fireCooldownMs = overlordEnraged ? Math.max(250, Math.round(baseInterval * 0.72)) : baseInterval;
                 const aim = Math.atan2(enemyTarget.y - enemyCenterY, enemyTarget.x - enemyCenterX);
                 if (bVar === 'slime_king') {
                   const boltSpeed = 4.5;
@@ -14291,45 +14406,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             }
 
-            enemy.x += enemy.vx;
-            for (const block of solidBlocks) {
-              if (
-                enemy.x < block.x + block.width &&
-                enemy.x + enemy.width > block.x &&
-                enemy.y < block.y + block.height &&
-                enemy.y + enemy.height > block.y
-              ) {
-                if (enemy.vx > 0) {
-                  enemy.x = block.x - enemy.width;
-                  enemy.facing = 'left';
-                } else if (enemy.vx < 0) {
-                  enemy.x = block.x + block.width;
-                  enemy.facing = 'right';
-                }
-                enemy.vx = 0;
-              }
+            const hitSide = resolveEnemyHorizontal(enemy, enemy.vx * enemyTimeFactor);
+            if (hitSide !== 0) {
+              enemy.facing = hitSide > 0 ? 'left' : 'right';
+              enemy.vx = 0;
             }
 
-            enemy.y += enemy.vy;
-            enemy.isGrounded = false;
             if (!isFloatingWraith) {
-              for (const block of solidBlocks) {
-                if (
-                  enemy.x < block.x + block.width &&
-                  enemy.x + enemy.width > block.x &&
-                  enemy.y < block.y + block.height &&
-                  enemy.y + enemy.height > block.y
-                ) {
-                  if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 10) {
-                    enemy.y = block.y - enemy.height;
-                    enemy.vy = 0;
-                    enemy.isGrounded = true;
-                  } else if (enemy.vy < 0) {
-                    enemy.y = block.y + block.height;
-                    enemy.vy = 0;
-                  }
-                }
-              }
+              resolveEnemyVertical(enemy, enemy.vy * enemyTimeFactor, true);
               if (!wasGrounded && enemy.isGrounded && enemy.bossSlamPhase === 'slamming') {
                 // Ground Slam impact: twin shockwaves + Shield Guard / Spider reinforcement!
                 enemy.bossSlamPhase = 'none';
@@ -14413,30 +14497,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
                 spawnBossBolt(enemyCenterX - 18, enemy.y + enemy.height - 12, -3.2, -4.8, 5, 110, 'rock', 1);
                 spawnBossBolt(enemyCenterX + 18, enemy.y + enemy.height - 12, 3.2, -4.8, 5, 110, 'rock', 1);
               }
+            } else {
+              enemy.y += enemy.vy * enemyTimeFactor;
+              enemy.isGrounded = false;
             }
           } else if (enemy.kind === 'dragonegg') {
-            enemy.vy = Math.min(enemy.vy + 0.5, 10);
-            enemy.y += enemy.vy;
-            enemy.isGrounded = false;
-            for (const block of solidBlocks) {
-              if (
-                enemy.x < block.x + block.width &&
-                enemy.x + enemy.width > block.x &&
-                enemy.y < block.y + block.height &&
-                enemy.y + enemy.height > block.y
-              ) {
-                if (enemy.vy > 0 && enemy.y + enemy.height - enemy.vy <= block.y + 10) {
-                  enemy.y = block.y - enemy.height;
-                  enemy.vy = 0;
-                  enemy.isGrounded = true;
-                } else if (enemy.vy < 0) {
-                  enemy.y = block.y + block.height;
-                  enemy.vy = 0;
-                }
-              }
-            }
+            enemy.vy = Math.min(enemy.vy + 0.5 * enemyTimeFactor, 10);
+            resolveEnemyVertical(enemy, enemy.vy * enemyTimeFactor, true);
             const hatchTarget = Math.max(0.5, enemy.dragonHatchSec ?? 4);
-            enemy.dragonTimerSec = (enemy.dragonTimerSec ?? 0) + dt;
+            enemy.dragonTimerSec = (enemy.dragonTimerSec ?? 0) + dt * enemyTimeFactor;
             if (enemy.dragonTimerSec >= hatchTarget) {
               const pref = enemy.dragonPreferredBreath;
               const chosen: DragonBreathType =
@@ -14469,7 +14538,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               }
             }
           } else if (enemy.kind === 'dragon') {
-            enemy.walkTimer += dt * 1.4;
+            enemy.walkTimer += dt * enemyTimeFactor * 1.4;
             const seesPlayer = enemyTarget.visible && dist <= enemy.detectionRange;
             enemy.isAlert = seesPlayer;
             if (seesPlayer && dist > 1) {
@@ -14485,7 +14554,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               enemy.fireCooldownMs -= dtMs;
               if (enemy.fireCooldownMs <= 0) {
                 const breath: DragonBreathType = enemy.dragonBreath || 'fire';
-                enemy.fireCooldownMs = enemy.fireIntervalMs || 2000;
+                enemy.fireCooldownMs = Math.max(250, Number(enemy.fireIntervalMs) || 2000);
                 const aim = Math.atan2(enemyTarget.y - enemyCenterY, enemyTarget.x - enemyCenterX);
                 const boltSpeed = breath === 'rock' ? 4.6 : breath === 'ice' ? 5.1 : 5.6;
                 const px = enemyCenterX + Math.cos(aim) * (enemy.width * 0.52);
@@ -14531,8 +14600,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               const hoverTargetY = enemy.initialY - 22 + Math.sin(enemy.walkTimer * 2.5) * 16;
               enemy.vy = (hoverTargetY - enemy.y) * 0.12;
             }
-            enemy.x += enemy.vx;
-            enemy.y += enemy.vy;
+            enemy.x += enemy.vx * enemyTimeFactor;
+            enemy.y += enemy.vy * enemyTimeFactor;
           }
 
           // Black Hole gravity pull & singularity crush on enemies
@@ -14576,7 +14645,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               if (enemy.spiderState === 'latched') {
                 continue;
               }
-              if (phaseTimer > 0) {
+              if (phaseTimer > 0 || activeMorphKind) {
                 continue;
               }
               if (shieldTimer > 0) {
