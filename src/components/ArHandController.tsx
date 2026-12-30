@@ -3,7 +3,7 @@ import { FilesetResolver, HandLandmarker, NormalizedLandmark } from '@mediapipe/
 import { Camera, Hand, Minimize2, Maximize2, RefreshCw, Users, X } from 'lucide-react';
 import { setArModeEnabled } from '../services/experimentalService';
 
-export type ArGestureMode = 'idle' | 'ready' | 'left' | 'right' | 'both' | 'jump';
+export type ArGestureMode = 'idle' | 'ready' | 'stop' | 'left' | 'right' | 'both' | 'jump';
 
 export interface ArHandInputState {
   active: boolean;
@@ -13,6 +13,8 @@ export interface ArHandInputState {
   rightActive: boolean;
   leftUp: boolean;
   rightUp: boolean;
+  leftStopped: boolean;
+  rightStopped: boolean;
   jumpLatched: boolean;
   handCount: number;
   mode: ArGestureMode;
@@ -33,6 +35,8 @@ export function createEmptyArHandInput(): ArHandInputState {
     rightActive: false,
     leftUp: false,
     rightUp: false,
+    leftStopped: false,
+    rightStopped: false,
     jumpLatched: false,
     handCount: 0,
     mode: 'idle',
@@ -49,6 +53,8 @@ interface ArHandControllerProps {
 interface SlotTrackerState {
   leftWasUp: boolean;
   rightWasUp: boolean;
+  leftWasStopped: boolean;
+  rightWasStopped: boolean;
   jumpLatched: boolean;
   loweredFrames: number;
   missingFrames: number;
@@ -87,6 +93,10 @@ const STEER_FULL_SPAN = 0.24;
 const JUMP_ENTER_Y = 0.42;
 const JUMP_EXIT_Y = 0.50;
 
+// Vertical stop line with hysteresis — lowering a hand down here OR making a fist stops movement
+const STOP_ENTER_Y = 0.74;
+const STOP_EXIT_Y = 0.67;
+
 function resetSlotInput(slot: ArPlayerSlotConfig) {
   const ref = slot.inputRef.current;
   ref.active = false;
@@ -95,9 +105,42 @@ function resetSlotInput(slot: ArPlayerSlotConfig) {
   ref.rightActive = false;
   ref.leftUp = false;
   ref.rightUp = false;
+  ref.leftStopped = false;
+  ref.rightStopped = false;
   ref.jumpLatched = false;
   ref.handCount = 0;
   ref.mode = 'idle';
+}
+
+function dist2D(a: NormalizedLandmark, b: NormalizedLandmark): number {
+  const dx = a.x - b.x;
+  const dy = a.y - b.y;
+  return Math.hypot(dx, dy);
+}
+
+function isHandFist(landmarks: NormalizedLandmark[]): boolean {
+  const wrist = landmarks[0];
+  if (!wrist) return false;
+  const fingerJoints: Array<[number, number, number]> = [
+    [5, 6, 8],   // index: mcp, pip, tip
+    [9, 10, 12], // middle
+    [13, 14, 16], // ring
+    [17, 18, 20], // pinky
+  ];
+  let curledCount = 0;
+  for (const [mcpIdx, pipIdx, tipIdx] of fingerJoints) {
+    const mcp = landmarks[mcpIdx];
+    const pip = landmarks[pipIdx];
+    const tip = landmarks[tipIdx];
+    if (!mcp || !pip || !tip) continue;
+    const tipToWrist = dist2D(tip, wrist);
+    const pipToWrist = dist2D(pip, wrist);
+    const mcpToWrist = dist2D(mcp, wrist);
+    if (tipToWrist < pipToWrist * 1.06 || tipToWrist < mcpToWrist * 1.16) {
+      curledCount += 1;
+    }
+  }
+  return curledCount >= 3;
 }
 
 function getPalmCenter(landmarks: NormalizedLandmark[]): { centerX: number; centerY: number } {
@@ -116,6 +159,8 @@ function createSlotTracker(): SlotTrackerState {
   return {
     leftWasUp: false,
     rightWasUp: false,
+    leftWasStopped: false,
+    rightWasStopped: false,
     jumpLatched: false,
     loweredFrames: 0,
     missingFrames: 0,
@@ -318,9 +363,10 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
             let summariesDirty = false;
             const nextSummaries: Array<{ mode: ArGestureMode; hands: number; latched: boolean }> = [];
 
-            // Draw global jump line across preview
+            // Draw global jump line and bottom stop line across preview
             if (cvs && ctx) {
               const jumpY = JUMP_ENTER_Y * h;
+              const stopY = STOP_ENTER_Y * h;
               ctx.save();
               ctx.strokeStyle = 'rgba(52, 211, 153, 0.72)';
               ctx.setLineDash([6, 4]);
@@ -336,6 +382,16 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
               ctx.textAlign = 'left';
               ctx.textBaseline = 'middle';
               ctx.fillText('JUMP LINE', 8, Math.max(8, jumpY - 7));
+
+              ctx.strokeStyle = 'rgba(251, 191, 36, 0.68)';
+              ctx.beginPath();
+              ctx.moveTo(0, stopY);
+              ctx.lineTo(w, stopY);
+              ctx.stroke();
+              ctx.fillStyle = 'rgba(120, 53, 15, 0.8)';
+              ctx.fillRect(4, Math.min(h - 15, stopY + 2), 62, 13);
+              ctx.fillStyle = '#fde68a';
+              ctx.fillText('STOP / FIST', 8, Math.min(h - 8, stopY + 8.5));
               ctx.restore();
             }
 
@@ -359,16 +415,38 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
                 }
               }
 
+              // Fist / lowered-hand stop detection:
+              // Closing a hand into a fist OR lowering it below the STOP line stops that hand immediately.
+              const leftFist = Boolean(leftHand && isHandFist(leftHand.landmarks));
+              const rightFist = Boolean(rightHand && isHandFist(rightHand.landmarks));
+              const leftLowered = Boolean(
+                leftHand &&
+                  (tracker.leftWasStopped
+                    ? leftHand.centerY >= STOP_EXIT_Y
+                    : leftHand.centerY >= STOP_ENTER_Y)
+              );
+              const rightLowered = Boolean(
+                rightHand &&
+                  (tracker.rightWasStopped
+                    ? rightHand.centerY >= STOP_EXIT_Y
+                    : rightHand.centerY >= STOP_ENTER_Y)
+              );
+              const leftStopped = leftFist || leftLowered;
+              const rightStopped = rightFist || rightLowered;
+              tracker.leftWasStopped = leftLowered;
+              tracker.rightWasStopped = rightLowered;
+
               // Strictly one-way left and right steering:
               // - Left hand moving left -> negative moveX; returning to center -> 0 (NEVER right)
               // - Right hand moving right -> positive moveX; returning to center -> 0 (NEVER left)
+              // - Making a fist or lowering a hand stops that hand from moving or jumping
               let leftAmount = 0;
               let rightAmount = 0;
-              if (leftHand && leftHand.zoneX < LEFT_ACTIVATE_X) {
+              if (leftHand && !leftStopped && leftHand.zoneX < LEFT_ACTIVATE_X) {
                 const raw = Math.min(1, (LEFT_ACTIVATE_X - leftHand.zoneX) / STEER_FULL_SPAN);
                 leftAmount = 0.35 + raw * 0.65;
               }
-              if (rightHand && rightHand.zoneX > RIGHT_ACTIVATE_X) {
+              if (rightHand && !rightStopped && rightHand.zoneX > RIGHT_ACTIVATE_X) {
                 const raw = Math.min(1, (rightHand.zoneX - RIGHT_ACTIVATE_X) / STEER_FULL_SPAN);
                 rightAmount = 0.35 + raw * 0.65;
               }
@@ -377,16 +455,18 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
               const moveX = rightAmount - leftAmount;
 
               // Single-jump detection ("boom boom"):
-              // Raising 1 hand OR both hands above the jump line triggers EXACTLY ONE jump.
+              // Raising 1 open hand OR both open hands above the jump line triggers EXACTLY ONE jump.
               // All raised hands must drop back below the reset line before jumping again.
               const leftUp = Boolean(
                 leftHand &&
+                  !leftStopped &&
                   (tracker.leftWasUp
                     ? leftHand.centerY < JUMP_EXIT_Y
                     : leftHand.centerY < JUMP_ENTER_Y)
               );
               const rightUp = Boolean(
                 rightHand &&
+                  !rightStopped &&
                   (tracker.rightWasUp
                     ? rightHand.centerY < JUMP_EXIT_Y
                     : rightHand.centerY < JUMP_ENTER_Y)
@@ -400,6 +480,8 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
                 if (tracker.missingFrames >= 5) {
                   tracker.jumpLatched = false;
                   tracker.loweredFrames = 0;
+                  tracker.leftWasStopped = false;
+                  tracker.rightWasStopped = false;
                 }
               } else {
                 tracker.missingFrames = 0;
@@ -418,6 +500,7 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
                 }
               }
 
+              const anyStopped = leftStopped || rightStopped;
               let mode: ArGestureMode = 'idle';
               if (zoneHands.length > 0) {
                 if (nowMs < tracker.jumpFlashUntilMs || anyUp) {
@@ -428,6 +511,8 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
                   mode = 'left';
                 } else if (rightActive) {
                   mode = 'right';
+                } else if (anyStopped) {
+                  mode = 'stop';
                 } else {
                   mode = 'ready';
                 }
@@ -440,6 +525,8 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
               ref.rightActive = rightActive;
               ref.leftUp = leftUp;
               ref.rightUp = rightUp;
+              ref.leftStopped = leftStopped;
+              ref.rightStopped = rightStopped;
               ref.jumpLatched = tracker.jumpLatched;
               ref.handCount = zoneHands.length;
               ref.mode = mode;
@@ -534,6 +621,10 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
                     ? count >= 5
                       ? 'R'
                       : 'RIGHT'
+                    : anyStopped
+                    ? count >= 5
+                      ? 'S'
+                      : 'STOP'
                     : zoneHands.length > 0
                     ? count >= 5
                       ? 'OK'
@@ -548,10 +639,13 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
                   hand: DetectedHand,
                   handSide: 'L' | 'R',
                   isUp: boolean,
-                  isSteering: boolean
+                  isSteering: boolean,
+                  isStopped: boolean
                 ) => {
                   ctx.save();
-                  ctx.strokeStyle = isUp
+                  ctx.strokeStyle = isStopped
+                    ? 'rgba(251, 191, 36, 0.95)'
+                    : isUp
                     ? 'rgba(52, 211, 153, 0.9)'
                     : isSteering
                     ? 'rgba(56, 189, 248, 0.9)'
@@ -570,7 +664,7 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
                   const cy = hand.centerY * h;
                   const size = isUp ? 22 : isSteering ? 20 : 18;
                   ctx.translate(cx, cy);
-                  ctx.fillStyle = isUp ? '#10b981' : slot.color;
+                  ctx.fillStyle = isStopped ? '#f59e0b' : isUp ? '#10b981' : slot.color;
                   ctx.globalAlpha = 0.9;
                   ctx.strokeStyle = '#ffffff';
                   ctx.lineWidth = 1.8;
@@ -581,15 +675,19 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
 
                   ctx.globalAlpha = 1;
                   ctx.fillStyle = '#0f172a';
-                  ctx.font = '900 9px ui-sans-serif, system-ui, sans-serif';
-                  ctx.textAlign = 'center';
-                  ctx.textBaseline = 'middle';
-                  ctx.fillText(isUp ? '^' : handSide, 0, 0.5);
+                  if (isStopped) {
+                    ctx.fillRect(-3.5, -3.5, 7, 7);
+                  } else {
+                    ctx.font = '900 9px ui-sans-serif, system-ui, sans-serif';
+                    ctx.textAlign = 'center';
+                    ctx.textBaseline = 'middle';
+                    ctx.fillText(isUp ? '^' : handSide, 0, 0.5);
+                  }
                   ctx.restore();
                 };
 
-                if (leftHand) drawHand(leftHand, 'L', leftUp, leftActive);
-                if (rightHand) drawHand(rightHand, 'R', rightUp, rightActive);
+                if (leftHand) drawHand(leftHand, 'L', leftUp, leftActive, leftStopped);
+                if (rightHand) drawHand(rightHand, 'R', rightUp, rightActive, rightStopped);
 
                 // Big crisp JUMP! flash inside this player's zone
                 if (nowMs < tracker.jumpFlashUntilMs) {
@@ -664,6 +762,7 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
     if (m === 'jump') return latched ? 'Lower' : 'Jump!';
     if (m === 'left') return 'Left';
     if (m === 'right') return 'Right';
+    if (m === 'stop') return 'Stop';
     if (m === 'both') return 'Hold';
     if (m === 'ready') return 'Ready';
     return 'Idle';
@@ -793,7 +892,7 @@ export const ArHandController: React.FC<ArHandControllerProps> = ({
               })}
             </div>
             <div className="text-[9px] text-slate-300 leading-tight">
-              Left hand = Left only · Right hand = Right only · 1 or 2 hands up = Single Jump
+              Left = Left · Right = Right · Fist or lower hand = Stop · Hand up = Jump
             </div>
           </div>
         </div>

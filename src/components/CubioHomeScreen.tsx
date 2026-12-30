@@ -42,6 +42,7 @@ import {
   Star,
   Calendar,
   Bot,
+  FlaskConical,
   Sliders,
   Package,
   Blocks,
@@ -212,6 +213,8 @@ interface CubioHomeScreenProps {
   onOpenForums?: () => void;
   onOpenClubs?: () => void;
   onOpenSchedule?: () => void;
+  onOpenAi?: () => void;
+  onOpenAiLab?: () => void;
   onOpenServers?: () => void;
   onOpenZubio?: () => void;
   onOpenPassport?: () => void;
@@ -252,6 +255,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenForums,
   onOpenClubs,
   onOpenSchedule,
+  onOpenAi,
+  onOpenAiLab,
   onOpenServers,
   onOpenZubio,
   onOpenPassport,
@@ -927,8 +932,29 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
-        setEditorInitialView('gameai');
-        setShowEditorChoice(true);
+        if (onOpenAi) {
+          onOpenAi();
+        } else {
+          setEditorInitialView('gameai');
+          setShowEditorChoice(true);
+        }
+      },
+    },
+    {
+      id: 'cubio-ai-lab',
+      title: 'Cubio AI Lab',
+      subtitle: 'Train AI & race 1v1',
+      icon: FlaskConical,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        if (onOpenAiLab) {
+          onOpenAiLab();
+        } else {
+          window.history.pushState({}, '', '/ai/lab');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }
       },
     },
     {
@@ -3092,7 +3118,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
                     <div className="flex items-center justify-between pt-2 border-t border-zinc-400/40 dark:border-zinc-600/40">
                       <span className="text-xs font-bold opacity-80">100 Levels · 10 Bosses</span>
-                      <span className="px-3 py-1.5 rounded-xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 text-xs font-bold flex items-center gap-1.5">
+                      <span className="px-3 py-1.5 rounded-xl bg-orange-600 text-white dark:bg-orange-500 dark:text-white text-xs font-bold flex items-center gap-1.5">
                         <span>Open</span>
                         <ArrowRight className="w-3.5 h-3.5" />
                       </span>
@@ -3434,7 +3460,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                           setShowLevelPicker(false);
                           onPlayMap(nextPaperWhiteLevel);
                         }}
-                        className="px-3.5 py-2 rounded-2xl bg-zinc-900 hover:bg-zinc-800 text-white dark:bg-zinc-100 dark:hover:bg-white dark:text-zinc-900 text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
+                        className="px-3.5 py-2 rounded-2xl bg-orange-600 hover:bg-orange-500 text-white dark:bg-orange-500 dark:hover:bg-orange-400 dark:text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition cursor-pointer"
                       >
                         <Play className="w-3.5 h-3.5 fill-current" />
                         <span>
@@ -3474,7 +3500,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                         }}
                         className={`px-2.5 py-1.5 rounded-xl text-xs font-bold border transition cursor-pointer ${
                           pwRange === tab.id
-                            ? 'bg-zinc-900 text-white border-zinc-900 dark:bg-zinc-100 dark:text-zinc-900 dark:border-zinc-100'
+                            ? 'bg-orange-600 text-white border-orange-500 dark:bg-orange-500 dark:text-white dark:border-orange-400'
                             : 'backdrop-blur-xl bg-white/55 hover:bg-white/80 dark:bg-zinc-800/65 dark:hover:bg-zinc-700/80 border-zinc-400/50'
                         }`}
                       >
@@ -3520,7 +3546,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                               #{lvlNum}
                             </span>
                             {isBoss && (
-                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 text-[10px] font-bold">
+                              <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-md bg-orange-600 text-white dark:bg-orange-500 dark:text-white text-[10px] font-bold">
                                 <Swords className="w-2.5 h-2.5" />
                                 <span>Boss</span>
                               </span>
@@ -3537,7 +3563,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
                           </p>
                           <p className="text-[10px] opacity-70">{m.difficulty}</p>
                         </div>
-                        <span className="p-2 rounded-xl bg-zinc-900 text-white dark:bg-zinc-100 dark:text-zinc-900 shrink-0">
+                        <span className="p-2 rounded-xl bg-orange-600 text-white dark:bg-orange-500 dark:text-white shrink-0">
                           <Play className="w-3 h-3 fill-current" />
                         </span>
                       </button>

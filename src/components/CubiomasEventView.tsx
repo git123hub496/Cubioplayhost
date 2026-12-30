@@ -2698,7 +2698,7 @@ export const CubiomasEventView: React.FC<CubiomasEventViewProps> = ({
                 sounds.playClick();
                 setPhase('showcase');
               }}
-              className="px-3.5 py-2 rounded-2xl backdrop-blur-2xl bg-slate-900/45 hover:bg-slate-900/65 border border-white/35 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg transition cursor-pointer"
+              className="px-3.5 py-2 rounded-2xl backdrop-blur-2xl bg-orange-600/80 hover:bg-orange-500/90 border border-orange-300/50 text-white text-xs font-bold flex items-center gap-1.5 shadow-lg transition cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Back</span>
@@ -2793,7 +2793,7 @@ export const CubiomasEventView: React.FC<CubiomasEventViewProps> = ({
             className={`px-3 py-2 rounded-2xl backdrop-blur-2xl border text-xs font-bold shadow-lg transition cursor-pointer ${
               showDpad
                 ? 'bg-sky-500/45 border-sky-200/70 text-white'
-                : 'bg-slate-900/45 hover:bg-slate-900/65 border-white/35 text-white'
+                : 'bg-orange-600/75 hover:bg-orange-500/85 border-orange-300/50 text-white'
             }`}
           >
             Move Pad
@@ -2806,7 +2806,7 @@ export const CubiomasEventView: React.FC<CubiomasEventViewProps> = ({
               resetVillageQuest();
             }}
             title="Restart Village Missions"
-            className="p-2 rounded-2xl backdrop-blur-2xl bg-slate-900/45 hover:bg-slate-900/65 border border-white/35 text-white shadow-lg transition cursor-pointer"
+            className="p-2 rounded-2xl backdrop-blur-2xl bg-orange-600/75 hover:bg-orange-500/85 border border-orange-300/50 text-white shadow-lg transition cursor-pointer"
           >
             <RotateCcw className="w-4 h-4" />
           </button>

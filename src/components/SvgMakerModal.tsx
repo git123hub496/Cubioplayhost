@@ -723,7 +723,7 @@ export const SvgMakerModal: React.FC<SvgMakerModalProps> = ({
                       onClick={() => setFillTransparent((v) => !v)}
                       className={`px-2 py-1 rounded-lg text-[10px] font-bold border cursor-pointer ${
                         fillTransparent
-                          ? 'bg-slate-800 text-white border-white/30'
+                          ? 'bg-orange-600 text-white border-orange-300/50'
                           : 'bg-white/70 dark:bg-white/10 text-slate-700 dark:text-slate-200 border-white/70 dark:border-white/15'
                       }`}
                     >

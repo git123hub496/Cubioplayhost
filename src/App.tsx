@@ -117,6 +117,12 @@ const ClubsView = lazy(() =>
 const EventScheduleView = lazy(() =>
   import('./components/EventScheduleView').then((m) => ({ default: m.EventScheduleView }))
 );
+const CubioAiLabView = lazy(() =>
+  import('./components/CubioAiLabView').then((m) => ({ default: m.CubioAiLabView }))
+);
+const MapEditorChoiceModal = lazy(() =>
+  import('./components/MapEditorChoiceModal').then((m) => ({ default: m.MapEditorChoiceModal }))
+);
 const ProfileModal = lazy(() =>
   import('./components/ProfileModal').then((m) => ({ default: m.ProfileModal }))
 );
@@ -535,6 +541,10 @@ export default function App() {
       activity = 'In Player Clubs';
     } else if (currentView === 'schedule') {
       activity = 'Viewing Event Schedule';
+    } else if (currentView === 'ai-lab') {
+      activity = 'Training AI in Cubio AI Lab';
+    } else if (currentView === 'ai') {
+      activity = 'Using Cubio.ai Studio';
     } else if (currentView === 'user-profile') {
       activity = `Viewing ${viewedUsername || 'a profile'}`;
     } else if (currentView === 'wifi-party') {
@@ -867,10 +877,11 @@ export default function App() {
       try {
         const immediatePool = filterKidSafe(getOfflineCapableEndlessPool(safePreferred)) || [];
         immediateSession = createInitialEndlessSession(
-          immediatePool.length > 0 ? immediatePool : safeDefaultFallback
+          immediatePool.length > 0 ? immediatePool : safeDefaultFallback,
+          true
         );
       } catch {
-        immediateSession = createInitialEndlessSession(safeDefaultFallback);
+        immediateSession = createInitialEndlessSession(safeDefaultFallback, true);
       }
       endlessPreparedRef.current = immediateSession;
       setEndlessCountdownTitle(immediateSession.chunks[0]?.sourceTitle || 'Random Course');
@@ -882,7 +893,8 @@ export default function App() {
         .then((fullPool) => {
           const safePool = filterKidSafe(fullPool) || fullPool;
           return createAiAssistedEndlessSession(
-            safePool.length > 0 ? safePool : safeDefaultFallback
+            safePool.length > 0 ? safePool : safeDefaultFallback,
+            true
           );
         })
         .then((upgraded) => {
@@ -1306,6 +1318,24 @@ export default function App() {
       cleanLowerHash === '#/schedule'
     ) {
       setCurrentView('schedule');
+      return;
+    }
+
+    if (
+      cleanLowerPath === '/ai/lab' ||
+      cleanLowerHash === '#ai/lab' ||
+      cleanLowerHash === '#/ai/lab'
+    ) {
+      setCurrentView('ai-lab');
+      return;
+    }
+
+    if (
+      cleanLowerPath === '/ai' ||
+      cleanLowerHash === '#ai' ||
+      cleanLowerHash === '#/ai'
+    ) {
+      setCurrentView('ai');
       return;
     }
 
@@ -2322,6 +2352,8 @@ export default function App() {
     currentView === 'forums' ||
     currentView === 'clubs' ||
     currentView === 'schedule' ||
+    currentView === 'ai' ||
+    currentView === 'ai-lab' ||
     currentView === 'user-profile' ||
     currentView === 'servers' ||
     currentView === 'zubio' ||
@@ -2450,6 +2482,12 @@ export default function App() {
           }}
           onOpenSchedule={() => {
             navigateTo('schedule', '/Schedule');
+          }}
+          onOpenAi={() => {
+            navigateTo('ai', '/ai');
+          }}
+          onOpenAiLab={() => {
+            navigateTo('ai-lab', '/ai/lab');
           }}
           onOpenServers={() => {
             navigateTo('servers', '/servers');
@@ -2584,6 +2622,30 @@ export default function App() {
       )}
 
       {currentView === 'schedule' && <EventScheduleView onBack={goHomeScreen} />}
+
+      {currentView === 'ai' && (
+        <MapEditorChoiceModal
+          initialView="gameai"
+          onNewMap={() => {
+            setEditorMap(null);
+            navigateTo('editor', '/edit');
+          }}
+          onOpenMap={(m) => {
+            setEditorMap(m);
+            navigateTo('editor', '/edit');
+          }}
+          onClose={goHomeScreen}
+        />
+      )}
+
+      {currentView === 'ai-lab' && (
+        <CubioAiLabView
+          avatar={avatar}
+          onBack={goHomeScreen}
+          onOpenAi={() => navigateTo('ai', '/ai')}
+          onPlayMap={handlePlayMap}
+        />
+      )}
 
       {currentView === 'user-profile' && (
         <ProfileModal
@@ -3068,6 +3130,10 @@ export default function App() {
               navigateTo('clubs', '/clubs');
             } else if (p === '/schedule') {
               navigateTo('schedule', '/Schedule');
+            } else if (p === '/ai/lab') {
+              navigateTo('ai-lab', '/ai/lab');
+            } else if (p === '/ai') {
+              navigateTo('ai', '/ai');
             } else if (p === '/servers') {
               navigateTo('servers', '/servers');
             } else if (p === '/sound-editor') {

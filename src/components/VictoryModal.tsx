@@ -870,7 +870,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
                   sounds.playClick();
                   onNextPaperWhiteLevel();
                 }}
-                className="w-full py-3.5 rounded-2xl backdrop-blur-xl bg-zinc-900/90 hover:bg-zinc-900 text-white dark:bg-zinc-100/90 dark:hover:bg-white dark:text-zinc-900 border border-zinc-500/50 font-black text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
+                className="w-full py-3.5 rounded-2xl backdrop-blur-xl bg-orange-600 hover:bg-orange-500 text-white dark:bg-orange-500 dark:hover:bg-orange-400 dark:text-white border border-orange-300/60 font-black text-sm flex items-center justify-center gap-2 shadow-lg transition cursor-pointer"
               >
                 <ArrowRight className="w-4 h-4" />
                 <span>Next PaperWhite Level (Level {paperWhiteInfo.levelNumber + 1})</span>
@@ -890,7 +890,7 @@ export const VictoryModal: React.FC<VictoryModalProps> = ({
               <button
                 type="button"
                 onClick={onBackToMenu}
-                className="flex-1 py-2.5 rounded-2xl bg-zinc-800 hover:bg-zinc-700 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow cursor-pointer"
+                className="flex-1 py-2.5 rounded-2xl bg-orange-600 hover:bg-orange-500 text-white font-bold text-xs flex items-center justify-center gap-1.5 transition shadow cursor-pointer"
               >
                 <span>Cubio Home</span>
                 <ArrowRight className="w-3.5 h-3.5" />

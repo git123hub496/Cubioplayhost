@@ -43,6 +43,18 @@ export interface StorageLocalMapSummary {
   elements?: Array<Record<string, any>>;
 }
 
+export interface AiLabTrainingContext {
+  trainedMapsCount: number;
+  beatenMapsCount: number;
+  totalGenerations: number;
+  totalEpisodes: number;
+  avgBestProgressPct: number;
+  beatenMapIds: string[];
+  hardThemes: string[];
+  deathHotspotsCount: number;
+  jumpSpotsCount: number;
+}
+
 export interface StorageTrainingContext {
   localMapsCount: number;
   localMaps: StorageLocalMapSummary[];
@@ -55,6 +67,7 @@ export interface StorageTrainingContext {
   preferredLength?: string;
   preferredThemes?: string[];
   preferredStyles?: string[];
+  aiLab?: AiLabTrainingContext;
   storageKeysCount: number;
   storageBytes: number;
   updatedAt?: string;
@@ -100,6 +113,9 @@ export interface InHouseTrainingStats {
   sampleMapTitles: string[];
   preferredThemes: string[];
   preferredDifficulty: string;
+  aiLabTrainedMapsCount?: number;
+  aiLabBeatenMapsCount?: number;
+  aiLabGenerations?: number;
   updatedAt: string;
 }
 
@@ -339,6 +355,31 @@ export function normalizeStorageTrainingContext(raw: any): StorageTrainingContex
           .filter(Boolean)
           .slice(0, 6)
       : [],
+    ...(raw.aiLab && typeof raw.aiLab === 'object'
+      ? {
+          aiLab: {
+            trainedMapsCount: clampNum(Number(raw.aiLab.trainedMapsCount || 0), 0, 500),
+            beatenMapsCount: clampNum(Number(raw.aiLab.beatenMapsCount || 0), 0, 500),
+            totalGenerations: clampNum(Number(raw.aiLab.totalGenerations || 0), 0, 1_000_000),
+            totalEpisodes: clampNum(Number(raw.aiLab.totalEpisodes || 0), 0, 50_000_000),
+            avgBestProgressPct: clampNum(Number(raw.aiLab.avgBestProgressPct || 0), 0, 100),
+            beatenMapIds: Array.isArray(raw.aiLab.beatenMapIds)
+              ? raw.aiLab.beatenMapIds
+                  .map((id: any) => String(id || '').slice(0, 80))
+                  .filter(Boolean)
+                  .slice(0, 40)
+              : [],
+            hardThemes: Array.isArray(raw.aiLab.hardThemes)
+              ? raw.aiLab.hardThemes
+                  .map((t: any) => stripEmojisLocal(String(t || '')).slice(0, 32))
+                  .filter(Boolean)
+                  .slice(0, 8)
+              : [],
+            deathHotspotsCount: clampNum(Number(raw.aiLab.deathHotspotsCount || 0), 0, 50_000),
+            jumpSpotsCount: clampNum(Number(raw.aiLab.jumpSpotsCount || 0), 0, 50_000),
+          },
+        }
+      : {}),
     storageKeysCount: clampNum(Number(raw.storageKeysCount || 0), 0, 1000),
     storageBytes: clampNum(Number(raw.storageBytes || 0), 0, 50_000_000),
     updatedAt: new Date().toISOString(),
@@ -619,8 +660,10 @@ export function trainInHouseModel(
     }
 
     const mapMotifs = extractMotifsFromMap(m);
+    const aiLabBeatenBoost =
+      storage.aiLab && storage.aiLab.beatenMapIds.includes(m.id) ? 6 : 0;
     for (const seg of mapMotifs) {
-      motifs.push(seg);
+      motifs.push(aiLabBeatenBoost > 0 ? { ...seg, score: seg.score + aiLabBeatenBoost } : seg);
     }
   }
 
@@ -629,6 +672,15 @@ export function trainInHouseModel(
   }
   for (const pt of storage.preferredThemes || []) {
     themeCounts[pt] = (themeCounts[pt] || 0) + 3;
+  }
+  if (storage.aiLab && storage.aiLab.trainedMapsCount > 0) {
+    // Reward fair checkpoint placement when AI Lab finds tough themes with repeated deaths
+    if (storage.aiLab.hardThemes.length > 0 && storage.aiLab.deathHotspotsCount > 0) {
+      checkpointMaps += Math.min(3, storage.aiLab.hardThemes.length);
+    }
+    for (const ht of storage.aiLab.hardThemes) {
+      themeCounts[ht] = (themeCounts[ht] || 0) + 1;
+    }
   }
 
   // Incorporate structural PaperWhite & Retro level grammar priors (never copying maps verbatim)
@@ -754,6 +806,9 @@ export function trainInHouseModel(
     sampleMapTitles,
     preferredThemes: storage.preferredThemes || [],
     preferredDifficulty: storage.preferredDifficulty || 'Normal',
+    aiLabTrainedMapsCount: storage.aiLab?.trainedMapsCount || 0,
+    aiLabBeatenMapsCount: storage.aiLab?.beatenMapsCount || 0,
+    aiLabGenerations: storage.aiLab?.totalGenerations || 0,
     updatedAt: new Date().toISOString(),
   };
 

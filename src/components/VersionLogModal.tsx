@@ -16,10 +16,26 @@ export interface VersionEntry {
 
 export const VERSION_HISTORY: VersionEntry[] = [
   {
+    version: 'Version 7.1',
+    date: 'December 30, 2026',
+    title: 'Cubio AI Lab, Full Engine AI Mechanics, AR Controls & Orange UI Theme',
+    current: true,
+    items: [
+      'Added experimental Cubio AI Lab at /ai/lab (available in the app drawer; classic AI moved to /ai) running directly on the live Cubio engine with no normal player',
+      'Added multi-agent training groups across 100 normal-block learning levels, prebuilt maps, and community maps, with device-saved progress that also feeds Cubio.ai map building',
+      'Added the 3-panel AI Lab workspace featuring the live game viewport in the middle, real-time AI Thoughts along the bottom, a Shared by AI feed on the right, and 1v1 racing against your trained AI',
+      'Upgraded AI Cubios to follow full game mechanics: bounce walls, ice, turbo ice, slime slowdowns, moving and attacking enemies, dropping and latching ceiling spiders (jump 5 times to escape), pass-through wood, portals without premature goal exits when a flag exists, dynamic scaling hitboxes, and disabled bottom death lines',
+      'Added AI Cubio support for expansion blocks (3x Giant, Phase Ghost, Coin Magnet, Time Slowmo, Enemy Morph, Rainbow Bounce, Mystery Surprise Box, Turbo Slide, and Moon Bubble Zone)',
+      'Fixed wired moving platforms so they stay inactive until their lever or pressure plate is activated, and taught AI Cubios to stand on and ride moving platforms, seek linked levers, pressure plates, and keys, and adapt exploration when stuck',
+      'Updated AR hand-tracking controls so lowering your hand into a fist stops movement cleanly',
+      'Updated Halloween and Christmas add-ons to remain installed as retired seasonal packs that can no longer be used, and updated Project Stitch to run the Cubio engine with Cubio characters',
+      'Updated dark and black buttons across the app and Cubio AI Lab to warm orange to match the app background theme',
+    ],
+  },
+  {
     version: 'Version 7.0',
     date: 'December 24, 2026',
     title: 'Moon Light Hills Developer Theme, Cubio Wikipedia, Physics Timing & Missing Features',
-    current: true,
     items: [
       'Added Moon Light Hills as an exclusive Developer Theme for the devs of the game (Adrian_ and Cubio) featuring a continuous moving parallax starry sky, crescent moon, snow mountains, flower hills, wavy earth strata, riveted steel platforms, bold black outlines, and physics grass reacting to wind and footsteps',
       'Added two new enemies—Shield Guard (front shield blocks head-on hits; defeat from behind or with a crate) and Ceiling Spider (hides on the ceiling until you walk underneath, drops onto your head, and must be shaken off by spamming E 5 times in 2 seconds)—plus a new Mario-style Death Animation with spinning fall off the edge and closing black borders',

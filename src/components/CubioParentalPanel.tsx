@@ -359,7 +359,7 @@ export const CubioParentalPanel: React.FC<CubioParentalPanelProps> = ({
                 className={`px-4 py-2 rounded-2xl backdrop-blur-xl border text-xs font-black transition cursor-pointer ${
                   config.enabled
                     ? 'bg-emerald-500/80 hover:bg-emerald-500 border-emerald-300/60 text-white'
-                    : 'bg-slate-900/70 hover:bg-slate-900/90 border-white/30 text-white'
+                    : 'bg-orange-600 hover:bg-orange-500 border-orange-300/60 text-white'
                 }`}
               >
                 {config.enabled ? 'Enabled' : 'Enable Service'}

@@ -573,6 +573,8 @@ export type AppView =
   | 'wiki'
   | 'clubs'
   | 'schedule'
+  | 'ai'
+  | 'ai-lab'
   | 'user-profile'
   | 'not-found';
 

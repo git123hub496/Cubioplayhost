@@ -363,6 +363,62 @@ import {
  */
 const SCALE_BLOCKS_AFFECT_EVERYONE = false;
 
+export interface GameCanvasAiLabConfig {
+  hideNormalPlayer: boolean;
+  hideHud?: boolean;
+  cameraModeRef?: React.MutableRefObject<'leader' | 'overview' | 'player_and_ai'>;
+  cameraTargetRef?: React.MutableRefObject<{ x: number; y: number } | null>;
+  freezePlayerRef?: React.MutableRefObject<boolean>;
+  resetPlayerRef?: React.MutableRefObject<(() => void) | null>;
+  resetWorldRef?: React.MutableRefObject<(() => void) | null>;
+  toggleLeverRef?: React.MutableRefObject<((leverId: string) => boolean) | null>;
+  getAgentTargetsRef?: React.MutableRefObject<
+    (() => Array<{ x: number; y: number; width?: number; height?: number }>) | null
+  >;
+  onTick?: (info: {
+    playerX: number;
+    playerY: number;
+    playerFacing: 'left' | 'right';
+    playerWon: boolean;
+    mapElements: LevelElement[];
+    enemies?: Array<{
+      id: string;
+      kind: string;
+      x: number;
+      y: number;
+      width: number;
+      height: number;
+      isSquished?: boolean;
+      spiderState?: string;
+    }>;
+    projectiles?: Array<{ x: number; y: number; radius: number }>;
+    movingPlatforms?: Array<{
+      id: string;
+      type: string;
+      x: number;
+      y: number;
+      prevX: number;
+      prevY: number;
+      dx: number;
+      dy: number;
+      width: number;
+      height: number;
+      active: boolean;
+      solid: boolean;
+    }>;
+    logic?: {
+      wiredTargetIds: Set<string>;
+      poweredTargetIds: Set<string>;
+      activeLeverIds: Set<string>;
+      activePlateIds: Set<string>;
+      openDoorIds: Set<string>;
+      openTrapdoorIds: Set<string>;
+    };
+    simTimeSec?: number;
+  }) => void;
+  onRenderWorld?: (ctx: CanvasRenderingContext2D, worldScale: number) => void;
+}
+
 interface GameCanvasProps {
   map: GameMap;
   avatar: AvatarConfig;
@@ -393,6 +449,7 @@ interface GameCanvasProps {
     session: EndlessRunSession;
     onEndRun: (summary: EndlessRunSummary) => void;
   } | null;
+  aiLabConfig?: GameCanvasAiLabConfig | null;
 }
 
 interface Particle {
@@ -1914,11 +1971,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
   disableKShortcut = false,
   onFirstCheckpoint,
   endlessConfig = null,
+  aiLabConfig = null,
 }) => {
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const timerDisplayRef = useRef<HTMLSpanElement | null>(null);
   const localResetRef = useRef<(() => void) | null>(null);
   const endlessFinishRef = useRef<(() => void) | null>(null);
+  const aiLabConfigRef = useRef<GameCanvasAiLabConfig | null>(aiLabConfig);
+  aiLabConfigRef.current = aiLabConfig;
 
   const myId = getPartyPlayerId();
   const isHost = party ? party.hostId === myId : false;
@@ -3090,6 +3150,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
   // Register gameplay active so global D-pad navigator only targets HUD when focused
   useEffect(() => {
+    if (aiLabConfigRef.current?.hideHud) return;
     registerGameplayActive(true);
     return () => registerGameplayActive(false);
   }, []);
@@ -4947,8 +5008,28 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     };
 
     localResetRef.current = resetToStart;
+    if (aiLabConfigRef.current?.resetPlayerRef) {
+      aiLabConfigRef.current.resetPlayerRef.current = resetToStart;
+    }
+    if (aiLabConfigRef.current?.resetWorldRef) {
+      aiLabConfigRef.current.resetWorldRef.current = () => {
+        resetDynamicPlatformsState();
+        resetSawbladesState();
+        resetEnemiesState();
+        resetV5ElementsState();
+      };
+    }
+    if (aiLabConfigRef.current?.toggleLeverRef) {
+      aiLabConfigRef.current.toggleLeverRef.current = (leverId: string) => {
+        const el = elements.find((e) => e.id === leverId && e.type === 'lever');
+        if (!el) return false;
+        const nowOn = toggleLeverInRuntime(logicWiringRt, leverId);
+        return nowOn;
+      };
+    }
 
     const handleRestartEvent = () => {
+      if (aiLabConfigRef.current?.hideNormalPlayer) return;
       resetToStart();
     };
     window.addEventListener('cag_restart_level', handleRestartEvent);
@@ -4956,6 +5037,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     // Keyboard handlers (supports custom remappings in single-screen mode and isolated 'wasd' vs 'arrows' for 2P Split Screen)
     const activePluginKeys = new Set<string>();
     const onKeyDown = (e: KeyboardEvent) => {
+      if (aiLabConfigRef.current?.hideNormalPlayer) return;
       const code = e.code;
       const scheme = controlSchemeRef.current;
       const target = e.target as HTMLElement | null;
@@ -6589,6 +6671,630 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
 
     // Main Update Function
     const update = (dt: number) => {
+      const activeAiLab = aiLabConfigRef.current;
+      if (activeAiLab?.hideNormalPlayer) {
+        simElapsedMs += dt * 1000;
+        const dtMsAi = dt * 1000;
+
+        // Gather live AI Cubio targets FIRST so pressure plates, levers, logic wires, moving platforms & enemies react to them!
+        const aiTargets = activeAiLab.getAgentTargetsRef?.current?.() || [];
+
+        // Step Logic Wiring & Puzzle Triggers BEFORE moving platforms/doors/trapdoors
+        if (logicWiringRt.sourceIds.size > 0) {
+          const pressureBoxes: LogicRect[] = [];
+          for (let ti = 0; ti < aiTargets.length; ti++) {
+            const t = aiTargets[ti];
+            pressureBoxes.push({
+              x: t.x,
+              y: t.y,
+              width: t.width ?? 30,
+              height: t.height ?? 30,
+            });
+          }
+          for (const cr of runtimeCrates) {
+            if (!cr.broken && !hiddenElementIds.has(cr.id)) {
+              pressureBoxes.push({
+                x: cr.x,
+                y: cr.y,
+                width: cr.width,
+                height: cr.height,
+              });
+            }
+          }
+          stepLogicWiring(logicWiringRt, elements, hiddenElementIds, pressureBoxes, dt);
+          for (const el of elements) {
+            if (!logicWiringRt.wiredTargetIds.has(el.id)) continue;
+            const sig = evaluateLogicTargetSignal(logicWiringRt, el);
+            if (el.type === 'door' && (el.doorMode || 'toggle') === 'toggle') {
+              if (sig) openedDoorIds.add(el.id);
+              else openedDoorIds.delete(el.id);
+            } else if (el.type === 'trapdoor') {
+              const td = trapdoorById.get(el.id);
+              if (td) {
+                td.state = sig ? 'open' : 'closed';
+                td.openAngle = sig ? 1 : 0;
+              }
+            }
+          }
+        }
+
+        // Update moving platforms inside the live engine (RESPECTING logic wiring / levers / pressure plates!)
+        for (const dp of dynamicPlatforms) {
+          dp.prevX = dp.elem.x;
+          dp.prevY = dp.elem.y;
+          const isMovingPlat =
+            dp.elem.type === 'movingplatform' ||
+            (dp.elem.type === 'platform' && Boolean(dp.elem.moving));
+          if (isMovingPlat) {
+            const isWiredPlat = logicWiringRt.wiredTargetIds.has(dp.elem.id);
+            const platActive = !isWiredPlat || evaluateLogicTargetSignal(logicWiringRt, dp.elem);
+            if (platActive) {
+              const range = Math.max(16, dp.elem.moveRange ?? 120);
+              const speed = Math.max(0.25, dp.elem.moveSpeed ?? 2);
+              dp.phase += dt * speed * 1.15;
+              const offset = Math.sin(dp.phase) * range;
+              if ((dp.elem.moveAxis || 'horizontal') === 'vertical') {
+                dp.elem.x = dp.initialX;
+                dp.elem.y = dp.initialY + offset;
+              } else {
+                dp.elem.x = dp.initialX + offset;
+                dp.elem.y = dp.initialY;
+              }
+            }
+          }
+        }
+
+        // Keep sawblades spinning and patrolling
+        for (const sb of sawbladesState) {
+          const range = Math.max(0, sb.elem.moveRange ?? 120);
+          const speed = Math.max(0.25, sb.elem.moveSpeed ?? 2.4);
+          sb.spinAngle += dt * (4.8 + speed * 1.8);
+          if (range > 0) {
+            sb.phase += dt * speed * 1.25;
+            const offset = Math.sin(sb.phase) * range;
+            if ((sb.elem.moveAxis || 'horizontal') === 'vertical') {
+              sb.elem.x = sb.initialX;
+              sb.elem.y = sb.initialY + offset;
+            } else {
+              sb.elem.x = sb.initialX + offset;
+              sb.elem.y = sb.initialY;
+            }
+          }
+        }
+
+        const pickClosestAiTarget = (ecx: number, ecy: number) => {
+          let best = { x: ecx, y: ecy, visible: false, dist: Infinity };
+          for (let ti = 0; ti < aiTargets.length; ti++) {
+            const t = aiTargets[ti];
+            const tx = t.x + (t.width ?? 30) * 0.5;
+            const ty = t.y + (t.height ?? 30) * 0.5;
+            const d = Math.hypot(tx - ecx, ty - ecy);
+            if (d < best.dist) {
+              best = { x: tx, y: ty, visible: true, dist: d };
+            }
+          }
+          return best;
+        };
+
+        // Gather solid blocks for enemy terrain collision & projectile wall breaks (wood is pass-through)
+        const labSolids = elements.filter(
+          (el) =>
+            !hiddenElementIds.has(el.id) &&
+            (el.type === 'ground' ||
+              el.type === 'grass' ||
+              el.type === 'ice' ||
+              el.type === 'slime' ||
+              el.type === 'brick' ||
+              el.type === 'stone' ||
+              el.type === 'metal' ||
+              el.type === 'glassblock' ||
+              el.type === 'bouncewall' ||
+              el.type === 'conveyor' ||
+              el.type === 'windfan' ||
+              el.type === 'exp_turbo_ice' ||
+              el.type === 'platform' ||
+              el.type === 'movingplatform')
+        );
+
+        for (const enemy of runtimeEnemies) {
+          if (enemy.isSquished) continue;
+          const ecx = enemy.x + enemy.width / 2;
+          const ecy = enemy.y + enemy.height / 2;
+          const target = pickClosestAiTarget(ecx, ecy);
+          const dx = target.x - ecx;
+          const dy = target.y - ecy;
+          const dist = target.dist;
+          const sees = target.visible && dist <= enemy.detectionRange && Math.abs(dy) <= 240;
+
+          if (enemy.kind === 'chaser' || enemy.kind === 'shieldguard') {
+            enemy.vy = Math.min(enemy.vy + 0.5, 9.8);
+            if (sees) {
+              enemy.isAlert = true;
+              enemy.facing = dx > 0 ? 'right' : 'left';
+              const spd = enemy.kind === 'shieldguard' ? enemy.chaseSpeed * 0.8 : enemy.chaseSpeed;
+              enemy.vx += ((dx > 0 ? 1 : -1) * spd - enemy.vx) * 0.14;
+            } else {
+              enemy.isAlert = false;
+              const minX = enemy.patrolStartX - enemy.patrolRange / 2;
+              const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
+              if (enemy.x <= minX) enemy.facing = 'right';
+              else if (enemy.x >= maxX) enemy.facing = 'left';
+              const pSpd = Math.max(1.0, enemy.chaseSpeed * 0.45);
+              enemy.vx = enemy.facing === 'right' ? pSpd : -pSpd;
+            }
+            enemy.x += enemy.vx;
+            for (const blk of labSolids) {
+              if (
+                enemy.x < blk.x + blk.width &&
+                enemy.x + enemy.width > blk.x &&
+                enemy.y + 4 < blk.y + blk.height &&
+                enemy.y + enemy.height - 4 > blk.y
+              ) {
+                if (enemy.vx > 0) {
+                  enemy.x = blk.x - enemy.width;
+                  enemy.facing = 'left';
+                } else if (enemy.vx < 0) {
+                  enemy.x = blk.x + blk.width;
+                  enemy.facing = 'right';
+                }
+                enemy.vx = 0;
+              }
+            }
+            enemy.y += enemy.vy;
+            enemy.isGrounded = false;
+            for (const blk of labSolids) {
+              if (
+                enemy.x < blk.x + blk.width &&
+                enemy.x + enemy.width > blk.x &&
+                enemy.y < blk.y + blk.height &&
+                enemy.y + enemy.height > blk.y
+              ) {
+                if (enemy.vy >= 0) {
+                  enemy.y = blk.y - enemy.height;
+                  enemy.vy = 0;
+                  enemy.isGrounded = true;
+                } else {
+                  enemy.y = blk.y + blk.height;
+                  enemy.vy = 0;
+                }
+              }
+            }
+            enemy.walkTimer += Math.abs(enemy.vx) * 0.16 + dt * 2;
+          } else if (enemy.kind === 'hopper') {
+            enemy.vy = Math.min(enemy.vy + 0.5, 10.5);
+            enemy.hopCooldownMs = Math.max(0, enemy.hopCooldownMs - dtMsAi);
+            if (enemy.isGrounded && enemy.hopCooldownMs <= 0) {
+              enemy.vy = -8.6;
+              enemy.isGrounded = false;
+              enemy.facing = sees ? (dx >= 0 ? 'right' : 'left') : enemy.facing === 'right' ? 'left' : 'right';
+              enemy.vx = (enemy.facing === 'right' ? 1 : -1) * Math.max(2.4, enemy.chaseSpeed);
+              enemy.hopCooldownMs = sees ? 520 : 950;
+            }
+            enemy.isAlert = sees;
+            enemy.x += enemy.vx;
+            enemy.y += enemy.vy;
+            enemy.isGrounded = false;
+            for (const blk of labSolids) {
+              if (
+                enemy.x < blk.x + blk.width &&
+                enemy.x + enemy.width > blk.x &&
+                enemy.y < blk.y + blk.height &&
+                enemy.y + enemy.height > blk.y &&
+                enemy.vy >= 0
+              ) {
+                enemy.y = blk.y - enemy.height;
+                enemy.vy = 0;
+                enemy.vx *= 0.6;
+                enemy.isGrounded = true;
+              }
+            }
+            enemy.walkTimer += dt * 4;
+          } else if (enemy.kind === 'flyer') {
+            enemy.walkTimer += dt * 6;
+            if (target.visible && dist <= enemy.detectionRange * 1.15) {
+              enemy.isAlert = true;
+              const spd = Math.max(1.8, enemy.chaseSpeed);
+              const invD = 1 / Math.max(1, dist);
+              enemy.vx += (dx * invD * spd - enemy.vx) * 0.08;
+              enemy.vy += (dy * invD * spd - enemy.vy) * 0.08;
+              enemy.facing = dx >= 0 ? 'right' : 'left';
+            } else {
+              enemy.isAlert = false;
+              const minX = enemy.patrolStartX - enemy.patrolRange / 2;
+              const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
+              if (enemy.x <= minX) enemy.facing = 'right';
+              else if (enemy.x >= maxX) enemy.facing = 'left';
+              enemy.vx = enemy.facing === 'right' ? 1.8 : -1.8;
+              enemy.vy = Math.sin(enemy.walkTimer * 0.7) * 1.4;
+            }
+            enemy.x += enemy.vx;
+            enemy.y += enemy.vy;
+          } else if (enemy.kind === 'spikeball') {
+            const minX = enemy.patrolStartX - enemy.patrolRange / 2;
+            const maxX = enemy.patrolStartX + enemy.patrolRange / 2;
+            const rollSpd = Math.max(1.8, enemy.chaseSpeed);
+            if (enemy.x <= minX) enemy.vx = rollSpd;
+            else if (enemy.x >= maxX) enemy.vx = -rollSpd;
+            else if (Math.abs(enemy.vx) < 0.2) enemy.vx = rollSpd;
+            enemy.x += enemy.vx;
+            enemy.spinAngle += enemy.vx * 0.14;
+            enemy.facing = enemy.vx >= 0 ? 'right' : 'left';
+          } else if (enemy.kind === 'spider') {
+            if (!enemy.spiderAnchorResolved) {
+              let bestCeilingBottom: number | null = null;
+              for (const block of labSolids) {
+                if (
+                  block.x < enemy.x + enemy.width - 2 &&
+                  block.x + block.width > enemy.x + 2 &&
+                  block.y + block.height <= enemy.y + enemy.height + 2
+                ) {
+                  const bBottom = block.y + block.height;
+                  if (bestCeilingBottom === null || bBottom > bestCeilingBottom) {
+                    bestCeilingBottom = bBottom;
+                  }
+                }
+              }
+              if (bestCeilingBottom !== null) {
+                enemy.spiderCeilingY = bestCeilingBottom;
+                enemy.y = bestCeilingBottom;
+              } else {
+                enemy.spiderCeilingY = enemy.initialY;
+              }
+              enemy.spiderAnchorResolved = true;
+              enemy.spiderState = 'ceiling_hidden';
+            }
+
+            const ceilY = enemy.spiderCeilingY ?? enemy.initialY;
+            const sState: SpiderRuntimeState = enemy.spiderState || 'ceiling_hidden';
+
+            if (sState === 'ceiling_hidden') {
+              enemy.y = ceilY;
+              enemy.vx = 0;
+              enemy.vy = 0;
+              enemy.isAlert = false;
+              const spiderCx = enemy.x + enemy.width / 2;
+              const horizUnder = Math.abs(dx) <= Math.max(46, enemy.width * 1.45);
+              const vertRange = Math.max(120, enemy.detectionRange || 320);
+              const vertBelow = target.y >= ceilY && target.y - ceilY <= vertRange;
+              if (target.visible && horizUnder && vertBelow) {
+                let ceilingBlocked = false;
+                for (const block of labSolids) {
+                  if (
+                    block.x < spiderCx + 6 &&
+                    block.x + block.width > spiderCx - 6 &&
+                    block.y > ceilY + enemy.height * 0.5 &&
+                    block.y < target.y
+                  ) {
+                    ceilingBlocked = true;
+                    break;
+                  }
+                }
+                if (!ceilingBlocked) {
+                  enemy.spiderState = 'dropping';
+                  enemy.vy = 7.8;
+                  enemy.isAlert = true;
+                }
+              }
+            } else if (sState === 'dropping') {
+              enemy.isAlert = true;
+              enemy.vy = Math.min(enemy.vy + 0.65, 12.8);
+              enemy.y += enemy.vy;
+              let hitFloor = false;
+              for (const block of labSolids) {
+                if (block.y + block.height <= ceilY + 2) continue;
+                if (
+                  enemy.x + 2 < block.x + block.width &&
+                  enemy.x + enemy.width - 2 > block.x &&
+                  enemy.y < block.y + block.height &&
+                  enemy.y + enemy.height > block.y
+                ) {
+                  hitFloor = true;
+                  break;
+                }
+              }
+              if (hitFloor || enemy.y - ceilY > Math.max(160, enemy.detectionRange || 320) + 70) {
+                enemy.spiderState = 'reeling';
+                enemy.vy = -4.0;
+              }
+            } else {
+              enemy.isAlert = false;
+              enemy.vy = -4.2;
+              enemy.y += enemy.vy;
+              if (enemy.y <= ceilY) {
+                enemy.y = ceilY;
+                enemy.vy = 0;
+                enemy.spiderState = 'ceiling_hidden';
+              }
+            }
+            enemy.walkTimer += dt * 4;
+          } else if (enemy.kind === 'turret') {
+            enemy.fireCooldownMs -= dtMsAi;
+            if (target.visible && dist <= enemy.detectionRange * 1.1) {
+              enemy.isAlert = true;
+              enemy.aimAngle = Math.atan2(dy, dx);
+              enemy.facing = dx >= 0 ? 'right' : 'left';
+              if (enemy.fireCooldownMs <= 0 && enemyProjectiles.length < 48) {
+                enemy.fireCooldownMs = Math.max(600, enemy.fireIntervalMs || 1400);
+                const spd = 5.4;
+                enemyProjectiles.push({
+                  x: ecx + Math.cos(enemy.aimAngle) * (enemy.width * 0.45),
+                  y: ecy + Math.sin(enemy.aimAngle) * (enemy.height * 0.45),
+                  vx: Math.cos(enemy.aimAngle) * spd,
+                  vy: Math.sin(enemy.aimAngle) * spd,
+                  radius: 6,
+                  life: 140,
+                  sourceEnemyId: enemy.id,
+                  kind: 'plasma',
+                });
+              }
+            } else {
+              enemy.isAlert = false;
+            }
+          } else if (enemy.kind === 'boss') {
+            enemy.vy = Math.min(enemy.vy + 0.48, 10.0);
+            enemy.fireCooldownMs -= dtMsAi;
+            enemy.hopCooldownMs = Math.max(0, enemy.hopCooldownMs - dtMsAi);
+            if (target.visible && dist <= enemy.detectionRange * 1.35) {
+              enemy.isAlert = true;
+              enemy.facing = dx >= 0 ? 'right' : 'left';
+              enemy.vx += ((dx >= 0 ? 1 : -1) * Math.max(1.8, enemy.chaseSpeed * 0.85) - enemy.vx) * 0.1;
+              if (enemy.isGrounded && enemy.hopCooldownMs <= 0) {
+                enemy.vy = -8.4;
+                enemy.isGrounded = false;
+                enemy.hopCooldownMs = 1500;
+              }
+              if (enemy.fireCooldownMs <= 0 && enemyProjectiles.length < 48) {
+                enemy.fireCooldownMs = Math.max(1200, enemy.fireIntervalMs || 1900);
+                const ang = Math.atan2(dy, dx);
+                enemyProjectiles.push({
+                  x: ecx,
+                  y: ecy,
+                  vx: Math.cos(ang) * 5.2,
+                  vy: Math.sin(ang) * 5.2,
+                  radius: 9,
+                  life: 160,
+                  sourceEnemyId: enemy.id,
+                  kind: 'fire',
+                });
+              }
+            } else {
+              enemy.isAlert = false;
+              enemy.vx *= 0.85;
+            }
+            enemy.x += enemy.vx;
+            enemy.y += enemy.vy;
+            enemy.isGrounded = false;
+            for (const blk of labSolids) {
+              if (
+                enemy.x < blk.x + blk.width &&
+                enemy.x + enemy.width > blk.x &&
+                enemy.y < blk.y + blk.height &&
+                enemy.y + enemy.height > blk.y &&
+                enemy.vy >= 0
+              ) {
+                enemy.y = blk.y - enemy.height;
+                enemy.vy = 0;
+                enemy.isGrounded = true;
+              }
+            }
+            enemy.walkTimer += Math.abs(enemy.vx) * 0.12 + dt * 2;
+          }
+        }
+
+        // Advance enemy projectiles & break them against walls
+        for (let i = enemyProjectiles.length - 1; i >= 0; i--) {
+          const bolt = enemyProjectiles[i];
+          bolt.x += bolt.vx;
+          bolt.y += bolt.vy;
+          bolt.life -= 1;
+          let remove = bolt.life <= 0;
+          if (!remove) {
+            for (const blk of labSolids) {
+              if (
+                bolt.x + bolt.radius > blk.x &&
+                bolt.x - bolt.radius < blk.x + blk.width &&
+                bolt.y + bolt.radius > blk.y &&
+                bolt.y - bolt.radius < blk.y + blk.height
+              ) {
+                remove = true;
+                break;
+              }
+            }
+          }
+          if (remove) enemyProjectiles.splice(i, 1);
+        }
+
+        const labPoweredTargets = new Set<string>();
+        for (const tid of logicWiringRt.wiredTargetIds) {
+          const tel = elements.find((e) => e.id === tid);
+          if (tel && evaluateLogicTargetSignal(logicWiringRt, tel)) labPoweredTargets.add(tid);
+        }
+        const labActiveLevers = new Set<string>();
+        const labActivePlates = new Set<string>();
+        for (const el of elements) {
+          if (el.type === 'lever' && logicWiringRt.nodes.get(el.id)?.active) labActiveLevers.add(el.id);
+          if (el.type === 'pressureplate' && logicWiringRt.nodes.get(el.id)?.active) labActivePlates.add(el.id);
+        }
+        const labOpenTrapdoors = new Set<string>();
+        for (const [id, td] of trapdoorById.entries()) {
+          if (td.state === 'open') labOpenTrapdoors.add(id);
+        }
+
+        activeAiLab.onTick?.({
+          playerX: player.x,
+          playerY: player.y,
+          playerFacing: player.facing,
+          playerWon: false,
+          mapElements: elements,
+          enemies: runtimeEnemies.map((en) => ({
+            id: en.id,
+            kind: en.kind,
+            x: en.x,
+            y: en.y,
+            width: en.width,
+            height: en.height,
+            isSquished: en.isSquished,
+            spiderState: en.spiderState,
+          })),
+          projectiles: enemyProjectiles.map((b) => ({
+            x: b.x,
+            y: b.y,
+            radius: b.radius,
+          })),
+          movingPlatforms: dynamicPlatforms.map((dp) => ({
+            id: dp.elem.id,
+            type: dp.elem.type,
+            x: dp.elem.x,
+            y: dp.elem.y,
+            prevX: dp.prevX,
+            prevY: dp.prevY,
+            dx: dp.elem.x - dp.prevX,
+            dy: dp.elem.y - dp.prevY,
+            width: dp.elem.width || 96,
+            height: dp.elem.height || 20,
+            active: !logicWiringRt.wiredTargetIds.has(dp.elem.id) || labPoweredTargets.has(dp.elem.id),
+            solid: dp.collapseState !== 'broken' && dp.collapseState !== 'falling',
+          })),
+          logic: {
+            wiredTargetIds: new Set(logicWiringRt.wiredTargetIds),
+            poweredTargetIds: labPoweredTargets,
+            activeLeverIds: labActiveLevers,
+            activePlateIds: labActivePlates,
+            openDoorIds: new Set(openedDoorIds),
+            openTrapdoorIds: labOpenTrapdoors,
+          },
+          simTimeSec: simElapsedMs * 0.001,
+        });
+
+        const baseScale = getWorldScale();
+        const camMode = activeAiLab.cameraModeRef?.current || 'leader';
+        const targetPt = activeAiLab.cameraTargetRef?.current || null;
+        if (camMode === 'overview' && elements.length > 0) {
+          let bMinX = Infinity;
+          let bMaxX = -Infinity;
+          let bMinY = Infinity;
+          let bMaxY = -Infinity;
+          for (const el of elements) {
+            if (!el) continue;
+            bMinX = Math.min(bMinX, el.x);
+            bMaxX = Math.max(bMaxX, el.x + (el.width || 32));
+            bMinY = Math.min(bMinY, el.y);
+            bMaxY = Math.max(bMaxY, el.y + (el.height || 32));
+          }
+          if (Number.isFinite(bMinX)) {
+            const spanW = Math.max(360, bMaxX - bMinX + 120);
+            const spanH = Math.max(240, bMaxY - bMinY + 120);
+            const fitScale = Math.min(
+              (canvas.width * 0.9) / spanW,
+              (canvas.height * 0.82) / spanH,
+              Math.max(0.95, baseScale)
+            );
+            const clampedScale = Math.max(0.24, fitScale);
+            dynamicTvScale += (clampedScale - dynamicTvScale) * 0.14;
+            const midX = (bMinX + bMaxX) * 0.5;
+            const midY = (bMinY + bMaxY) * 0.5;
+            const tCamX = midX - (canvas.width / dynamicTvScale) * 0.5;
+            const tCamY = midY - (canvas.height / dynamicTvScale) * 0.5;
+            camera.x += (tCamX - camera.x) * 0.14;
+            camera.y += (tCamY - camera.y) * 0.14;
+          }
+        } else if (targetPt) {
+          const leadScale = Math.max(0.62, Math.min(1.0, baseScale * 0.94));
+          dynamicTvScale += (leadScale - dynamicTvScale) * 0.14;
+          const tCamX = targetPt.x - (canvas.width / dynamicTvScale) * 0.42;
+          const tCamY = targetPt.y - (canvas.height / dynamicTvScale) * 0.54;
+          camera.x += (tCamX - camera.x) * 0.14;
+          camera.y += (tCamY - camera.y) * 0.14;
+        }
+        stepVisualEffects();
+        return;
+      }
+
+      if (activeAiLab) {
+        const racePoweredTargets = new Set<string>();
+        for (const tid of logicWiringRt.wiredTargetIds) {
+          const tel = elements.find((e) => e.id === tid);
+          if (tel && evaluateLogicTargetSignal(logicWiringRt, tel)) racePoweredTargets.add(tid);
+        }
+        const raceActiveLevers = new Set<string>();
+        const raceActivePlates = new Set<string>();
+        for (const el of elements) {
+          if (el.type === 'lever' && logicWiringRt.nodes.get(el.id)?.active) raceActiveLevers.add(el.id);
+          if (el.type === 'pressureplate' && logicWiringRt.nodes.get(el.id)?.active) raceActivePlates.add(el.id);
+        }
+        const raceOpenTrapdoors = new Set<string>();
+        for (const [id, td] of trapdoorById.entries()) {
+          if (td.state === 'open') raceOpenTrapdoors.add(id);
+        }
+        activeAiLab.onTick?.({
+          playerX: player.x,
+          playerY: player.y,
+          playerFacing: player.facing,
+          playerWon: gameCleared,
+          mapElements: elements,
+          enemies: runtimeEnemies.map((en) => ({
+            id: en.id,
+            kind: en.kind,
+            x: en.x,
+            y: en.y,
+            width: en.width,
+            height: en.height,
+            isSquished: en.isSquished,
+            spiderState: en.spiderState,
+          })),
+          projectiles: enemyProjectiles.map((b) => ({
+            x: b.x,
+            y: b.y,
+            radius: b.radius,
+          })),
+          movingPlatforms: dynamicPlatforms.map((dp) => ({
+            id: dp.elem.id,
+            type: dp.elem.type,
+            x: dp.elem.x,
+            y: dp.elem.y,
+            prevX: dp.prevX,
+            prevY: dp.prevY,
+            dx: dp.elem.x - dp.prevX,
+            dy: dp.elem.y - dp.prevY,
+            width: dp.elem.width || 96,
+            height: dp.elem.height || 20,
+            active: !logicWiringRt.wiredTargetIds.has(dp.elem.id) || racePoweredTargets.has(dp.elem.id),
+            solid: dp.collapseState !== 'broken' && dp.collapseState !== 'falling',
+          })),
+          logic: {
+            wiredTargetIds: new Set(logicWiringRt.wiredTargetIds),
+            poweredTargetIds: racePoweredTargets,
+            activeLeverIds: raceActiveLevers,
+            activePlateIds: raceActivePlates,
+            openDoorIds: new Set(openedDoorIds),
+            openTrapdoorIds: raceOpenTrapdoors,
+          },
+          simTimeSec: simElapsedMs * 0.001,
+        });
+        if (activeAiLab.freezePlayerRef?.current) {
+          simElapsedMs += dt * 1000;
+          const targetPt = activeAiLab.cameraTargetRef?.current;
+          const baseScale = getWorldScale();
+          if (targetPt) {
+            const minX = Math.min(player.x, targetPt.x);
+            const maxX = Math.max(player.x + player.width, targetPt.x + 30);
+            const minY = Math.min(player.y, targetPt.y);
+            const maxY = Math.max(player.y + player.height, targetPt.y + 30);
+            const spanW = Math.max(380, maxX - minX + 260);
+            const spanH = Math.max(240, maxY - minY + 180);
+            const fitScale = Math.min((canvas.width * 0.8) / spanW, (canvas.height * 0.72) / spanH);
+            const targetScale = Math.max(0.32, Math.min(baseScale, fitScale));
+            dynamicTvScale += (targetScale - dynamicTvScale) * 0.12;
+            const midX = (minX + maxX) * 0.5;
+            const midY = (minY + maxY) * 0.5;
+            camera.x += (midX - (canvas.width / dynamicTvScale) * 0.5 - camera.x) * 0.12;
+            camera.y += (midY - (canvas.height / dynamicTvScale) * 0.5 - camera.y) * 0.12;
+          }
+          stepVisualEffects();
+          return;
+        }
+      }
+
       if (gameCleared || showConsolePauseMenuRef.current || activeNpcChatRef.current) return;
 
       let beatSec = Math.max(0, simElapsedMs * 0.001);
@@ -7204,6 +7910,16 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
             y: player.y,
             width: player.width,
             height: player.height,
+          });
+        }
+        const aiRaceTargets = aiLabConfigRef.current?.getAgentTargetsRef?.current?.() || [];
+        for (let ti = 0; ti < aiRaceTargets.length; ti++) {
+          const t = aiRaceTargets[ti];
+          pressureBoxes.push({
+            x: t.x,
+            y: t.y,
+            width: t.width ?? 30,
+            height: t.height ?? 30,
           });
         }
         for (const cr of runtimeCrates) {
@@ -12847,15 +13563,30 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       const playerCenterX = player.x + player.width / 2;
       const playerCenterY = player.y + player.height / 2;
 
-      // In a room, enemies go after whichever live player is closest, not only the local one.
+      // In a room (or AI Lab 1v1 Race), enemies go after whichever live player/AI Cubio is closest.
       const getEnemyTarget = (ecx: number, ecy: number): { x: number; y: number; visible: boolean } => {
         let best = {
           x: playerCenterX,
           y: playerCenterY,
           visible: !player.dead && invisTimer <= 0 && !activeMorphKind,
         };
-        if (!localMpRef.current) return best;
         let bestD = best.visible ? Math.hypot(playerCenterX - ecx, playerCenterY - ecy) : Infinity;
+
+        const labTargets = aiLabConfigRef.current?.getAgentTargetsRef?.current?.();
+        if (labTargets && labTargets.length > 0) {
+          for (let ti = 0; ti < labTargets.length; ti++) {
+            const lt = labTargets[ti];
+            const tx = lt.x + 15;
+            const ty = lt.y + 15;
+            const d = Math.hypot(tx - ecx, ty - ecy);
+            if (d < bestD) {
+              bestD = d;
+              best = { x: tx, y: ty, visible: true };
+            }
+          }
+        }
+
+        if (!localMpRef.current) return best;
         for (const pid of Object.keys(partyRef.current?.players || {})) {
           if (pid === myId) continue;
           const rp = peerRenderMapRef.current[pid];
@@ -14457,7 +15188,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
               };
             }
             appendedAny = true;
-          } catch {
+          } catch (err) {
+            console.warn('Project Stitch chunk append failed:', err);
             break;
           }
         }
@@ -14506,10 +15238,23 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       );
       const isArMultiSharedCamera =
         arModeEnabledRef.current && arPlayerCountRef.current > 1;
-      if ((isTvSharedCamera && currentPartyCam) || isArMultiSharedCamera) {
+      const aiLabForCam = aiLabConfigRef.current;
+      const isAiLabDualCam = Boolean(
+        aiLabForCam &&
+          !aiLabForCam.hideNormalPlayer &&
+          aiLabForCam.cameraModeRef?.current === 'player_and_ai' &&
+          aiLabForCam.cameraTargetRef?.current
+      );
+      if ((isTvSharedCamera && currentPartyCam) || isArMultiSharedCamera || isAiLabDualCam) {
         const points: Array<{ x: number; y: number }> = [];
         if (!player.dead) {
           points.push({ x: player.x + player.width * 0.5, y: player.y + player.height * 0.5 });
+        }
+        if (isAiLabDualCam && aiLabForCam?.cameraTargetRef?.current) {
+          points.push({
+            x: aiLabForCam.cameraTargetRef.current.x + 15,
+            y: aiLabForCam.cameraTargetRef.current.y + 15,
+          });
         }
         if (isTvSharedCamera && currentPartyCam) {
           for (const p of Object.values(currentPartyCam.players || {})) {
@@ -14601,7 +15346,8 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         (currentPartyForScale &&
           currentPartyForScale.hostId === myId &&
           currentPartyForScale.players?.[myId]?.deviceRole === 'tv_host') ||
-          (arModeEnabledRef.current && arPlayerCountRef.current > 1)
+          (arModeEnabledRef.current && arPlayerCountRef.current > 1) ||
+          aiLabConfigRef.current
       );
       const renderWorldScale = isTvRender ? dynamicTvScale : getWorldScale();
       const lowRamActive = lowRamRef.current;
@@ -17644,7 +18390,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       }
 
       // 5. Render Local Player Avatar (+ Active Plugin Shield Aura)
-      if (!player.dead) {
+      if (!player.dead && !aiLabConfigRef.current?.hideNormalPlayer) {
         if (shieldTimer > 0) {
           ctx.save();
           ctx.strokeStyle = 'rgba(56, 189, 248, 0.85)';
@@ -18349,6 +19095,13 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
+      // 6d. Render Cubio AI Lab Agents / Opponents inside real engine world space
+      if (aiLabConfigRef.current?.onRenderWorld) {
+        ctx.save();
+        aiLabConfigRef.current.onRenderWorld(ctx, renderWorldScale);
+        ctx.restore();
+      }
+
       // 7. Render Translucent Water / Swim Zones over submerged entities
       for (const elem of elements) {
         if (elem.type === 'water' && isElemInViewport(elem)) {
@@ -18565,7 +19318,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
         }
       }
 
-      if (player.dead && deathAnim.active) {
+      if (player.dead && deathAnim.active && !aiLabConfigRef.current?.hideNormalPlayer) {
         const deathProg = Math.min(1, deathAnim.ticksElapsed / Math.max(1, deathAnim.totalTicks));
         const borderProg = Math.min(1, deathProg / 0.88);
         const borderEase = 1 - Math.pow(1 - borderProg, 2.2);
@@ -18775,6 +19528,15 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
     return () => {
       isRunning = false;
       localResetRef.current = null;
+      if (aiLabConfigRef.current?.resetPlayerRef) {
+        aiLabConfigRef.current.resetPlayerRef.current = null;
+      }
+      if (aiLabConfigRef.current?.resetWorldRef) {
+        aiLabConfigRef.current.resetWorldRef.current = null;
+      }
+      if (aiLabConfigRef.current?.toggleLeverRef) {
+        aiLabConfigRef.current.toggleLeverRef.current = null;
+      }
       liveCollabRuntimeRef.current = {};
       pluginRunToken += 1;
       advancePluginCoroutines(999);
@@ -18793,6 +19555,14 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
       clearDevGameplayTelemetry();
     };
   }, [map.id, isVerificationMode, party?.roundId]);
+
+  if (aiLabConfig?.hideHud) {
+    return (
+      <div className="relative w-full h-full overflow-hidden select-none bg-black">
+        <canvas ref={canvasRef} className="block w-full h-full cursor-default" />
+      </div>
+    );
+  }
 
   return (
     <div
@@ -20809,7 +21579,7 @@ export const GameCanvas: React.FC<GameCanvasProps> = ({
           <button
             type="button"
             onClick={() => triggerInteractionRef.current?.()}
-            className="px-4 py-2 rounded-2xl backdrop-blur-2xl bg-slate-950/45 hover:bg-slate-900/65 border border-white/35 text-white text-xs font-black tracking-wide shadow-2xl flex items-center gap-2 transition cursor-pointer"
+            className="px-4 py-2 rounded-2xl backdrop-blur-2xl bg-orange-600/85 hover:bg-orange-500 border border-orange-300/60 text-white text-xs font-black tracking-wide shadow-2xl flex items-center gap-2 transition cursor-pointer"
           >
             <span className="px-2 py-0.5 rounded-lg bg-white/15 border border-white/30 font-mono text-[11px] text-sky-200">
               E

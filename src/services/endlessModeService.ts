@@ -281,18 +281,29 @@ export function isValidEndlessSourceMap(map: GameMap | null | undefined): map is
   return solidCount >= 2;
 }
 
-const analyzedMapCache = new WeakMap<GameMap, AnalyzedMap>();
+const analyzedMapCache = new WeakMap<GameMap, AnalyzedMap | null>();
+const MAX_STITCH_SYNC_ELEMENTS = 450;
+const MAX_STITCH_SYNC_ANALYSES = 40;
 
 function getAnalyzedCached(map: GameMap): AnalyzedMap {
   const cached = analyzedMapCache.get(map);
   if (cached) return cached;
-  const computed = analyzeAndNormalizeMap(map);
-  analyzedMapCache.set(map, computed);
-  return computed;
+  if (cached === null) {
+    throw new Error(`Map ${map.id} previously failed stitch analysis`);
+  }
+  try {
+    const computed = analyzeAndNormalizeMap(map);
+    analyzedMapCache.set(map, computed);
+    return computed;
+  } catch (err) {
+    analyzedMapCache.set(map, null);
+    throw err;
+  }
 }
 
 export function isSensicalEndlessSourceMap(map: GameMap | null | undefined): map is GameMap {
   if (!isValidEndlessSourceMap(map)) return false;
+  if (map.elements.length > MAX_STITCH_SYNC_ELEMENTS) return false;
   try {
     const analyzed = getAnalyzedCached(map);
     return analyzed.isPlayable && analyzed.isSensical;
@@ -301,26 +312,43 @@ export function isSensicalEndlessSourceMap(map: GameMap | null | undefined): map
   }
 }
 
-export function getOfflineCapableEndlessPool(preferredMaps?: GameMap[]): GameMap[] {
+export function getOfflineCapableEndlessPool(
+  preferredMaps?: GameMap[],
+  maxCount: number = MAX_STITCH_SYNC_ANALYSES
+): GameMap[] {
   const byId = new Map<string, GameMap>();
+  let analyzedCount = 0;
+
   const addAll = (list: GameMap[] | undefined | null) => {
     if (!Array.isArray(list)) return;
     for (const m of list) {
-      if (isSensicalEndlessSourceMap(m) && !byId.has(m.id)) {
+      if (byId.size >= maxCount || analyzedCount >= maxCount * 2) return;
+      if (!m || typeof m.id !== 'string' || byId.has(m.id)) continue;
+      if (!isValidEndlessSourceMap(m)) continue;
+      if (m.elements.length > MAX_STITCH_SYNC_ELEMENTS) continue;
+      const alreadyCached = analyzedMapCache.get(m);
+      if (alreadyCached === null) continue;
+      if (!alreadyCached) {
+        analyzedCount++;
+      }
+      if (isSensicalEndlessSourceMap(m)) {
         byId.set(m.id, m);
       }
     }
   };
 
+  // Always seed verified built-in maps first for instant, reliable launch
+  addAll(DEFAULT_MAPS);
   addAll(preferredMaps);
   addAll(getCachedExploreMaps());
   addAll(getLocalMaps());
-  addAll(DEFAULT_MAPS);
 
   const result = Array.from(byId.values());
   if (result.length > 0) return result;
   const defaultSensical = DEFAULT_MAPS.filter(isSensicalEndlessSourceMap);
-  return defaultSensical.length > 0 ? defaultSensical : DEFAULT_MAPS.filter(isValidEndlessSourceMap);
+  if (defaultSensical.length > 0) return defaultSensical;
+  const validDefaults = DEFAULT_MAPS.filter(isValidEndlessSourceMap);
+  return validDefaults.length > 0 ? validDefaults : DEFAULT_MAPS.slice(0, 1);
 }
 
 export async function loadEndlessMapPool(
@@ -336,7 +364,7 @@ export async function loadEndlessMapPool(
     const cloudOrMerged = await Promise.race<GameMap[]>([
       fetchAllExploreMaps(false),
       new Promise<GameMap[]>((resolve) => {
-        window.setTimeout(() => resolve(offlinePool), timeoutMs);
+        setTimeout(() => resolve(offlinePool), timeoutMs);
       }),
     ]);
     return getOfflineCapableEndlessPool(
@@ -1959,15 +1987,28 @@ function pickPlayableNextMap(session: EndlessRunSession): {
   // Fallback to guaranteed verified DEFAULT_MAPS
   const safeDefaults = DEFAULT_MAPS.filter(isSensicalEndlessSourceMap);
   const poolFallback = safeDefaults.length > 0 ? safeDefaults : DEFAULT_MAPS;
-  const fallback = poolFallback[Math.floor(Math.random() * poolFallback.length)] || DEFAULT_MAPS[0];
-  return { map: fallback, analyzed: getAnalyzedCached(fallback) };
+  for (let i = 0; i < poolFallback.length; i++) {
+    const cand = poolFallback[(Math.floor(Math.random() * poolFallback.length) + i) % poolFallback.length];
+    if (!cand) continue;
+    try {
+      return { map: cand, analyzed: getAnalyzedCached(cand) };
+    } catch {
+      continue;
+    }
+  }
+  const fallback = DEFAULT_MAPS[0];
+  return { map: fallback, analyzed: analyzeAndNormalizeMap(fallback) };
 }
 
 function createEndlessSessionWithPlan(
   sourcePool: GameMap[],
-  aiPlan?: StitchSequencePlanResult
+  aiPlan?: StitchSequencePlanResult,
+  preFiltered: boolean = false
 ): EndlessRunSession {
-  const pool = getOfflineCapableEndlessPool(sourcePool);
+  const pool =
+    preFiltered && Array.isArray(sourcePool) && sourcePool.length > 0
+      ? sourcePool
+      : getOfflineCapableEndlessPool(sourcePool);
   const runId = `endless_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 6)}`;
   const queueIds = buildAiOrderedQueueFromPool(pool, lastStitchRunStartMapId, aiPlan);
   const directivesMap = indexDirectives(aiPlan);
@@ -2067,8 +2108,11 @@ function createEndlessSessionWithPlan(
   return session;
 }
 
-export function createInitialEndlessSession(sourcePool: GameMap[]): EndlessRunSession {
-  return createEndlessSessionWithPlan(sourcePool);
+export function createInitialEndlessSession(
+  sourcePool: GameMap[],
+  preFiltered: boolean = false
+): EndlessRunSession {
+  return createEndlessSessionWithPlan(sourcePool, undefined, preFiltered);
 }
 
 /**
@@ -2076,50 +2120,62 @@ export function createInitialEndlessSession(sourcePool: GameMap[]): EndlessRunSe
  * smooth seam directives, transparently falling back in browser on GitHub Pages / cubioplay.com.
  */
 export async function createAiAssistedEndlessSession(
-  sourcePool: GameMap[]
+  sourcePool: GameMap[],
+  preFiltered: boolean = false
 ): Promise<EndlessRunSession> {
-  const pool = getOfflineCapableEndlessPool(sourcePool);
+  const pool =
+    preFiltered && Array.isArray(sourcePool) && sourcePool.length > 0
+      ? sourcePool
+      : getOfflineCapableEndlessPool(sourcePool);
   try {
     const aiPlan = await planStitchWithGameAi({
       maps: pool,
       lastMapId: lastStitchRunStartMapId,
       seed: `stitch_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 8)}`,
     });
-    return createEndlessSessionWithPlan(pool, aiPlan);
+    return createEndlessSessionWithPlan(pool, aiPlan, true);
   } catch {
-    return createEndlessSessionWithPlan(pool);
+    return createEndlessSessionWithPlan(pool, undefined, true);
   }
 }
 
 export function appendNextEndlessChunk(session: EndlessRunSession): EndlessChunkAppendResult {
-  const nextPick = pickPlayableNextMap(session);
   const idx = session.chunkIndex;
   const prevRescueAnchors = sessionRescueAnchorsMap.get(session) || [];
   const prevChunk = session.chunks[session.chunks.length - 1];
   const directivesMap = sessionStitchDirectivesMap.get(session);
-  const directive =
-    (prevChunk && directivesMap?.get(`${prevChunk.sourceMapId}::${nextPick.map.id}`)) ||
-    directivesMap?.get(`*::${nextPick.map.id}`);
 
-  const res = stitchSourceMapChunk(
-    nextPick.map,
-    idx,
-    session.currentExitX,
-    session.currentExitY,
-    session.currentContentMaxX,
-    session.prevHadGravityFlip,
-    prevRescueAnchors,
-    nextPick.analyzed,
-    directive,
-    prevChunk?.theme
-  );
-  session.chunks.push(res.chunk);
-  session.chunkIndex = idx + 1;
-  session.currentExitX = res.nextExitX;
-  session.currentExitY = res.nextExitY;
-  session.currentContentMaxX = res.nextContentMaxX;
-  session.prevHadGravityFlip = res.hadGravityFlip;
-  sessionRescueAnchorsMap.set(session, res.tailRescueAnchors);
-  return res;
+  let lastErr: unknown = null;
+  for (let attempt = 0; attempt < 4; attempt++) {
+    const nextPick = pickPlayableNextMap(session);
+    const directive =
+      (prevChunk && directivesMap?.get(`${prevChunk.sourceMapId}::${nextPick.map.id}`)) ||
+      directivesMap?.get(`*::${nextPick.map.id}`);
+    try {
+      const res = stitchSourceMapChunk(
+        nextPick.map,
+        idx,
+        session.currentExitX,
+        session.currentExitY,
+        session.currentContentMaxX,
+        session.prevHadGravityFlip,
+        prevRescueAnchors,
+        nextPick.analyzed,
+        directive,
+        prevChunk?.theme
+      );
+      session.chunks.push(res.chunk);
+      session.chunkIndex = idx + 1;
+      session.currentExitX = res.nextExitX;
+      session.currentExitY = res.nextExitY;
+      session.currentContentMaxX = res.nextContentMaxX;
+      session.prevHadGravityFlip = res.hadGravityFlip;
+      sessionRescueAnchorsMap.set(session, res.tailRescueAnchors);
+      return res;
+    } catch (err) {
+      lastErr = err;
+    }
+  }
+  throw lastErr instanceof Error ? lastErr : new Error('Failed to stitch next chunk');
 }
 

@@ -45,6 +45,10 @@ import {
   stripEmojisLocal,
   trainInHouseModel,
 } from './cubioAiEngine';
+import {
+  AI_LAB_UPDATED_EVENT,
+  getAiLabTrainingSummary,
+} from './aiLabService';
 
 export type AiProviderId = 'gameai' | 'groq' | 'chatgpt';
 
@@ -84,6 +88,9 @@ export interface GameAiTrainingStats {
   sampleMapTitles: string[];
   preferredThemes: string[];
   preferredDifficulty: string;
+  aiLabTrainedMapsCount?: number;
+  aiLabBeatenMapsCount?: number;
+  aiLabGenerations?: number;
   updatedAt: string;
 }
 
@@ -118,6 +125,11 @@ export interface GameAiQuotaStatus {
 const PROVIDER_STORAGE_KEY = 'cag_gameai_provider';
 let staticApiUnavailableDetected = false;
 let cachedBrowserCorpus: TrainedCorpusModel | null = null;
+if (typeof window !== 'undefined') {
+  window.addEventListener(AI_LAB_UPDATED_EVENT, () => {
+    cachedBrowserCorpus = null;
+  });
+}
 
 function isKnownStaticOnlyHost(): boolean {
   if (typeof window === 'undefined') return false;
@@ -338,6 +350,21 @@ export function collectStorageTrainingContext(): Record<string, any> {
         }
         break;
       }
+    }
+    // 5. Cubio AI Lab training data saved in localStorage
+    const labSummary = getAiLabTrainingSummary();
+    if (labSummary.trainedMapsCount > 0 || labSummary.totalGenerations > 0) {
+      context.aiLab = {
+        trainedMapsCount: labSummary.trainedMapsCount,
+        beatenMapsCount: labSummary.beatenMapsCount,
+        totalGenerations: labSummary.totalGenerations,
+        totalEpisodes: labSummary.totalEpisodes,
+        avgBestProgressPct: labSummary.avgBestProgressPct,
+        beatenMapIds: labSummary.beatenMapIds,
+        hardThemes: labSummary.hardThemes,
+        deathHotspotsCount: labSummary.deathHotspotsCount,
+        jumpSpotsCount: labSummary.jumpSpotsCount,
+      };
     }
   } catch {}
 

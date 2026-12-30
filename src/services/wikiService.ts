@@ -2288,12 +2288,12 @@ const RAW_WIKI_PAGES: Omit<WikiPageEntry, 'slug'>[] = [
   {
     title: 'Version History',
     category: 'apps-community',
-    summary: 'Complete chronological release log documenting every update from Version 1.0 to Version 7.0.',
+    summary: 'Complete chronological release log documenting every update from Version 1.0 to Version 7.1.',
     description:
-      'Version History tracks every major milestone in Cubio’s evolution—from the initial 1.0 release through Addons, Worlds, Studio tools, Cubio.AI 4.0, Extensions & Vehicles 5.0, Cubio AI v3 & Expansion Pack 6.0, and Version 7.0 featuring Moon Light Hills Developer Theme, Cubio Wikipedia, Trailer, Underground crystals, fair delta-time timing, Account Deletion, and all previously unlisted platform features.',
+      'Version History tracks every major milestone in Cubio’s evolution—from the initial 1.0 release through Addons, Worlds, Studio tools, Cubio.AI 4.0, Extensions & Vehicles 5.0, Cubio AI v3 & Expansion Pack 6.0, Version 7.0, and Version 7.1 featuring Cubio AI Lab (/ai/lab), full engine AI mechanics, AR fist-stop controls, retired seasonal add-on handling, Project Stitch fixes, and the matching orange button theme.',
     specialKind: 'versions-list',
     facts: [
-      'Synced live with the in-app Version History modal (currently Version 7.0)',
+      'Synced live with the in-app Version History modal (currently Version 7.1)',
       'Highlights exact release dates and feature breakdowns per version',
       'Automatically updates whenever new builds are shipped to versionService',
       'Shows live outdated-version refresh banner when new updates arrive',

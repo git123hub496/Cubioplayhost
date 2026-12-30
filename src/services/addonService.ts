@@ -70,44 +70,72 @@ function saveStoredAddons(data: StoredAddonMap) {
   } catch {}
 }
 
+export interface AddonLockStatus {
+  locked: boolean;
+  label: string;
+  reason: string;
+}
+
+export function getAddonLockStatus(addonId: string): AddonLockStatus {
+  if (addonId === 'builtin_halloween' || addonId === 'halloween') {
+    return {
+      locked: true,
+      label: 'Closed',
+      reason: 'Installed (archived) — can no longer be used.',
+    };
+  }
+  if (addonId === 'builtin_christmas' || addonId === 'christmas') {
+    return {
+      locked: true,
+      label: 'Closed',
+      reason: 'Installed (archived) — can no longer be used.',
+    };
+  }
+  return {
+    locked: false,
+    label: '',
+    reason: '',
+  };
+}
+
 export function isHalloweenAdded(): boolean {
-  return isEventInWindow('halloween');
+  return true;
 }
 
 export function isHalloweenEnabled(): boolean {
-  return isEventEnabled('halloween');
+  return false;
 }
 
 export function addHalloweenAddon() {
-  setEventDisabledByUser('halloween', false);
+  // Halloween add-on is permanently installed and archived.
 }
 
 export function enableHalloweenAddon() {
-  setEventDisabledByUser('halloween', false);
+  // Halloween add-on is locked and can no longer be enabled.
 }
 
 export function disableHalloweenAddon() {
-  setEventDisabledByUser('halloween', true);
+  // Already disabled and locked.
 }
 
 export function isChristmasAdded(): boolean {
-  return isEventInWindow('christmas');
+  return true;
 }
 
 export function isChristmasEnabled(): boolean {
-  return isEventEnabled('christmas');
+  return false;
 }
 
 export function addChristmasAddon() {
-  setEventDisabledByUser('christmas', false);
+  // Christmas add-on is permanently installed and archived.
 }
 
 export function enableChristmasAddon() {
-  setEventDisabledByUser('christmas', false);
+  // Christmas add-on is locked and can no longer be enabled.
 }
 
 export function disableChristmasAddon() {
-  setEventDisabledByUser('christmas', true);
+  // Already disabled and locked.
 }
 
 export function isThanksgivingAdded(): boolean {
@@ -358,8 +386,8 @@ export const BUILTIN_THANKSGIVING_ADDON: PublishedAddon = {
 
 // Local storage for full installed add-on bodies
 function getInstalledAddonData(): PublishedAddon[] {
-  const result: PublishedAddon[] = [];
-  // Seasonal events are managed by Event Schedule (/Schedule), not Addons.
+  // Halloween and Christmas always remain installed as archived, unusable legacy packs.
+  const result: PublishedAddon[] = [BUILTIN_HALLOWEEN_ADDON, BUILTIN_CHRISTMAS_ADDON];
   try {
     const raw = localStorage.getItem(INSTALLED_ADDONS_DATA_KEY);
     if (raw) {
@@ -421,20 +449,7 @@ export function isAddonEnabled(addonId: string): boolean {
 }
 
 export function toggleAddonEnabled(addonId: string) {
-  if (addonId === 'halloween' || addonId === 'builtin_halloween') {
-    if (isHalloweenEnabled()) {
-      disableHalloweenAddon();
-    } else {
-      enableHalloweenAddon();
-    }
-    return;
-  }
-  if (addonId === 'christmas' || addonId === 'builtin_christmas') {
-    if (isChristmasEnabled()) {
-      disableChristmasAddon();
-    } else {
-      enableChristmasAddon();
-    }
+  if (getAddonLockStatus(addonId).locked) {
     return;
   }
   if (addonId === 'thanksgiving' || addonId === 'builtin_thanksgiving') {
@@ -455,12 +470,7 @@ export function toggleAddonEnabled(addonId: string) {
 }
 
 export function installAddon(addon: PublishedAddon) {
-  if (addon.id === 'builtin_halloween' || addon.id === 'halloween') {
-    addHalloweenAddon();
-    return;
-  }
-  if (addon.id === 'builtin_christmas' || addon.id === 'christmas') {
-    addChristmasAddon();
+  if (getAddonLockStatus(addon.id).locked) {
     return;
   }
   if (addon.id === 'builtin_thanksgiving' || addon.id === 'thanksgiving') {
@@ -489,12 +499,7 @@ export function installAddon(addon: PublishedAddon) {
 }
 
 export function uninstallAddon(addonId: string) {
-  if (addonId === 'halloween' || addonId === 'builtin_halloween') {
-    setEventDisabledByUser('halloween', true);
-    return;
-  }
-  if (addonId === 'christmas' || addonId === 'builtin_christmas') {
-    setEventDisabledByUser('christmas', true);
+  if (getAddonLockStatus(addonId).locked) {
     return;
   }
   if (addonId === 'thanksgiving' || addonId === 'builtin_thanksgiving') {
@@ -698,14 +703,18 @@ export async function publishCommunityAddon(addonInput: {
 // Firestore: Fetch community published add-ons
 export async function fetchCommunityAddons(): Promise<PublishedAddon[]> {
   const path = 'addons';
-  // Seasonal events are managed by Event Schedule (/Schedule), not listed in Addons.
-  const results: PublishedAddon[] = [];
+  // Halloween and Christmas stay visible and installed as archived legacy add-ons.
+  const results: PublishedAddon[] = [BUILTIN_HALLOWEEN_ADDON, BUILTIN_CHRISTMAS_ADDON];
+  const seenIds = new Set<string>(results.map((a) => a.id));
 
   try {
     const q = query(collection(db, 'addons'));
     const snap = await getDocs(q);
     snap.forEach((d) => {
       const data = d.data();
+      const id = String(data.id || d.id);
+      if (seenIds.has(id)) return;
+      seenIds.add(id);
       let parsedData: {
         elements?: CustomAddonElement[];
         hats?: CustomAddonHat[];
@@ -719,7 +728,7 @@ export async function fetchCommunityAddons(): Promise<PublishedAddon[]> {
       } catch {}
 
       results.push({
-        id: String(data.id || d.id),
+        id,
         title: String(data.title || 'Untitled Addon'),
         description: String(data.description || ''),
         authorName: String(data.authorName || 'Creator'),

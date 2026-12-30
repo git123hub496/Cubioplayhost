@@ -51,6 +51,7 @@ import {
 import { getMyProfile } from '../services/profileService';
 import {
   MAX_AR_PLAYERS,
+  setAiLabEnabled,
   setArModeEnabled,
   setArPlayerCount,
   useExperimentalSettings,
@@ -1536,7 +1537,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                           </span>
                         </div>
                         <div className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
-                          Play solo or with up to {MAX_AR_PLAYERS} people on one shared screen (camera zooms out as players spread apart). Left hand moves left only (returning to center never moves right), right hand moves right only (returning to center never moves left), and raising one or both hands above the jump line triggers one single jump.
+                          Play solo or with up to {MAX_AR_PLAYERS} people on one shared screen (camera zooms out as players spread apart). Left hand moves left only (returning to center never moves right), right hand moves right only (returning to center never moves left), lowering your hand down or making a fist stops moving, and raising one or both open hands above the jump line triggers one single jump.
                         </div>
                         <div className="text-[11px] text-amber-800/80 dark:text-amber-200/75">
                           Camera runs locally in your browser and turns off when you leave a level or disable AR Mode.
@@ -1592,6 +1593,45 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                       </div>
                     </div>
                   )}
+
+                  <div className="px-5 py-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+                    <div className="flex items-start gap-3.5 min-w-0">
+                      <div className="p-2.5 rounded-xl bg-indigo-500/15 border border-indigo-400/35 text-indigo-700 dark:text-indigo-300 shrink-0 mt-0.5">
+                        <FlaskConical className="w-4 h-4" />
+                      </div>
+                      <div className="min-w-0 space-y-1">
+                        <div className="text-sm font-black text-slate-900 dark:text-white flex flex-wrap items-center gap-2">
+                          <span>Cubio AI Lab (/ai/lab)</span>
+                          <span
+                            className={`px-2 py-0.5 rounded-lg text-[10px] font-black border ${
+                              experimental.aiLabEnabled
+                                ? 'bg-indigo-500/25 border-indigo-500/50 text-indigo-900 dark:text-indigo-100'
+                                : 'bg-white/40 dark:bg-white/10 border-white/70 dark:border-white/20 text-slate-700 dark:text-slate-300'
+                            }`}
+                          >
+                            {experimental.aiLabEnabled ? 'Enabled' : 'Off by Default'}
+                          </span>
+                        </div>
+                        <div className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+                          Train a group of AI Cubios across 100 normal-block levels, prebuilt maps, or community courses. Inspect their live thoughts, read what they choose to share, save intelligence on your device, feed insights into Cubio.ai (/ai), and race your trained AI 1v1.
+                        </div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        sounds.playClick();
+                        setAiLabEnabled(!experimental.aiLabEnabled);
+                      }}
+                      className={`px-4 py-2.5 rounded-xl border text-xs font-bold whitespace-nowrap shrink-0 shadow-sm transition cursor-pointer ${
+                        experimental.aiLabEnabled
+                          ? 'bg-indigo-600 hover:bg-indigo-500 border-indigo-400 text-white'
+                          : 'bg-white/75 hover:bg-white dark:bg-white/10 dark:hover:bg-white/20 border-white/90 dark:border-white/20 text-slate-800 dark:text-white'
+                      }`}
+                    >
+                      {experimental.aiLabEnabled ? 'Disable AI Lab' : 'Enable AI Lab'}
+                    </button>
+                  </div>
                 </div>
               </div>
             </div>

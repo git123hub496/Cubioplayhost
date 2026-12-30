@@ -1962,7 +1962,7 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
             }
             className={`px-2 py-0.5 rounded-full text-[10px] font-black transition cursor-pointer ${
               insertTarget.parentId === b.id && insertTarget.branch === 'children'
-                ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'
+                ? 'bg-orange-600 text-white dark:bg-orange-500 dark:text-white'
                 : 'bg-white/75 dark:bg-slate-900/55 text-slate-900 dark:text-white'
             }`}
           >
@@ -2052,7 +2052,7 @@ export const PluginDesignStudio: React.FC<PluginDesignStudioProps> = ({
                   }
                   className={`px-2 py-0.5 rounded-full text-[10px] font-black cursor-pointer ${
                     insertTarget.parentId === b.id && insertTarget.branch === 'elseChildren'
-                      ? 'bg-slate-900 text-white dark:bg-white dark:text-slate-950'
+                      ? 'bg-orange-600 text-white dark:bg-orange-500 dark:text-white'
                       : 'bg-white/75 dark:bg-slate-900/55 text-slate-900 dark:text-white'
                   }`}
                 >

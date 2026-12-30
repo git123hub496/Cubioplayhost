@@ -13,6 +13,7 @@ import {
   Loader2,
   Image as ImageIcon,
   CheckCircle2,
+  Lock,
 } from 'lucide-react';
 import {
   PublishedAddon,
@@ -31,6 +32,7 @@ import {
   isAddonEnabled,
   toggleAddonEnabled,
   getOfficialAddonMeta,
+  getAddonLockStatus,
 } from '../services/addonService';
 import { ElementThumbnail } from './ElementThumbnail';
 import { FullScreenGlassShell } from './FullScreenGlassShell';
@@ -266,6 +268,7 @@ export const AddonHubModal: React.FC<AddonHubModalProps> = ({
   };
 
   const handleToggleActive = (addonId: string) => {
+    if (getAddonLockStatus(addonId).locked) return;
     sounds.playClick();
     toggleAddonEnabled(addonId);
     reloadData();
@@ -361,6 +364,7 @@ export const AddonHubModal: React.FC<AddonHubModalProps> = ({
                   const installed = isAddonInstalled(addon.id);
                   const enabled = isAddonEnabled(addon.id);
                   const officialMeta = getOfficialAddonMeta(addon.id);
+                  const lockStatus = getAddonLockStatus(addon.id);
                   return (
                     <div
                       key={addon.id}
@@ -392,14 +396,21 @@ export const AddonHubModal: React.FC<AddonHubModalProps> = ({
                             </div>
                           </div>
                           {installed && (
-                            <span className="px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border border-emerald-400/40 text-[10px] font-bold">
-                              {enabled ? 'Enabled' : 'Disabled'}
+                            <span
+                              className={`px-2.5 py-0.5 rounded-full border text-[10px] font-bold flex items-center gap-1 ${
+                                lockStatus.locked
+                                  ? 'bg-slate-500/15 text-slate-700 dark:text-slate-300 border-slate-400/40'
+                                  : 'bg-emerald-500/15 text-emerald-800 dark:text-emerald-200 border-emerald-400/40'
+                              }`}
+                            >
+                              {lockStatus.locked && <Lock className="w-2.5 h-2.5" />}
+                              <span>{lockStatus.locked ? `Installed · ${lockStatus.label}` : enabled ? 'Enabled' : 'Disabled'}</span>
                             </span>
                           )}
                         </div>
 
                         <p className="text-xs text-slate-700 dark:text-slate-200 mt-2 line-clamp-2 leading-relaxed">
-                          {addon.description || 'Custom add-on elements and accessories.'}
+                          {lockStatus.locked ? `${lockStatus.reason} ${addon.description || ''}` : (addon.description || 'Custom add-on elements and accessories.')}
                         </p>
 
                         <div className="mt-3 flex flex-wrap items-center gap-1.5">
@@ -449,26 +460,37 @@ export const AddonHubModal: React.FC<AddonHubModalProps> = ({
                       </div>
 
                       <div className="pt-2 border-t border-slate-200/70 dark:border-white/10">
-                        <button
-                          onClick={() => handleToggleInstall(addon)}
-                          className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer ${
-                            installed
-                              ? 'bg-rose-500/15 hover:bg-rose-500/25 border border-rose-300 dark:border-rose-400/40 text-rose-700 dark:text-rose-300'
-                              : 'bg-emerald-500 hover:bg-emerald-400 text-white shadow-sm'
-                          }`}
-                        >
-                          {installed ? (
-                            <>
-                              <Trash2 className="w-3.5 h-3.5" />
-                              <span>Uninstall</span>
-                            </>
-                          ) : (
-                            <>
-                              <Download className="w-3.5 h-3.5" />
-                              <span>Get Add-on</span>
-                            </>
-                          )}
-                        </button>
+                        {lockStatus.locked ? (
+                          <button
+                            type="button"
+                            disabled
+                            className="w-full py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 bg-slate-200/80 dark:bg-white/10 border border-slate-300 dark:border-white/15 text-slate-500 dark:text-slate-400 cursor-not-allowed"
+                          >
+                            <Lock className="w-3.5 h-3.5" />
+                            <span>Unavailable (Installed · Closed)</span>
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleToggleInstall(addon)}
+                            className={`w-full py-2.5 px-3 rounded-xl font-bold text-xs flex items-center justify-center gap-1.5 transition cursor-pointer ${
+                              installed
+                                ? 'bg-rose-500/15 hover:bg-rose-500/25 border border-rose-300 dark:border-rose-400/40 text-rose-700 dark:text-rose-300'
+                                : 'bg-emerald-500 hover:bg-emerald-400 text-white shadow-sm'
+                            }`}
+                          >
+                            {installed ? (
+                              <>
+                                <Trash2 className="w-3.5 h-3.5" />
+                                <span>Uninstall</span>
+                              </>
+                            ) : (
+                              <>
+                                <Download className="w-3.5 h-3.5" />
+                                <span>Get Add-on</span>
+                              </>
+                            )}
+                          </button>
+                        )}
                       </div>
                     </div>
                   );
@@ -909,6 +931,7 @@ export const AddonHubModal: React.FC<AddonHubModalProps> = ({
                 {installedList.map((addon) => {
                   const enabled = isAddonEnabled(addon.id);
                   const officialMeta = getOfficialAddonMeta(addon.id);
+                  const lockStatus = getAddonLockStatus(addon.id);
                   return (
                     <div
                       key={addon.id}
@@ -942,27 +965,46 @@ export const AddonHubModal: React.FC<AddonHubModalProps> = ({
                                 {officialMeta.label}
                               </span>
                             )}
+                            {lockStatus.locked && (
+                              <span className="px-2 py-0.5 rounded-full bg-slate-500/15 border border-slate-400/40 text-slate-700 dark:text-slate-300 text-[10px] font-bold flex items-center gap-1">
+                                <Lock className="w-2.5 h-2.5" />
+                                <span>{lockStatus.label}</span>
+                              </span>
+                            )}
                             <span className="text-[10px] text-slate-500 dark:text-slate-400 font-normal">By {addon.authorName}</span>
                           </div>
                           <div className="text-[11px] text-slate-600 dark:text-slate-300 mt-0.5">
-                            {addon.elements?.length || 0} blocks · {addon.hats?.length || 0} hats · {addon.colors?.length || 0} colors{addon.themes && addon.themes.length > 0 ? ` · ${addon.themes.length} theme${addon.themes.length > 1 ? 's' : ''}` : ''}
+                            {lockStatus.locked
+                              ? lockStatus.reason
+                              : `${addon.elements?.length || 0} blocks · ${addon.hats?.length || 0} hats · ${addon.colors?.length || 0} colors${addon.themes && addon.themes.length > 0 ? ` · ${addon.themes.length} theme${addon.themes.length > 1 ? 's' : ''}` : ''}`}
                           </div>
                         </div>
                       </div>
 
                       <div className="flex items-center gap-2">
-                        <button
-                          onClick={() => handleToggleActive(addon.id)}
-                          className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer border ${
-                            enabled
-                              ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-200 border-emerald-400/50'
-                              : 'bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/20'
-                          }`}
-                        >
-                          {enabled ? 'Active' : 'Disabled'}
-                        </button>
+                        {lockStatus.locked ? (
+                          <button
+                            type="button"
+                            disabled
+                            className="px-3 py-1.5 rounded-xl font-bold text-xs border bg-slate-200/80 dark:bg-white/10 text-slate-500 dark:text-slate-400 border-slate-300 dark:border-white/15 flex items-center gap-1.5 cursor-not-allowed"
+                          >
+                            <Lock className="w-3 h-3" />
+                            <span>Locked</span>
+                          </button>
+                        ) : (
+                          <button
+                            onClick={() => handleToggleActive(addon.id)}
+                            className={`px-3 py-1.5 rounded-xl font-bold text-xs transition cursor-pointer border ${
+                              enabled
+                                ? 'bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-800 dark:text-emerald-200 border-emerald-400/50'
+                                : 'bg-white/80 dark:bg-white/10 hover:bg-white dark:hover:bg-white/20 text-slate-600 dark:text-slate-300 border-slate-200 dark:border-white/20'
+                            }`}
+                          >
+                            {enabled ? 'Active' : 'Disabled'}
+                          </button>
+                        )}
 
-                        {!officialMeta.isOfficial && (
+                        {!officialMeta.isOfficial && !lockStatus.locked && (
                           <button
                             onClick={() => handleToggleInstall(addon)}
                             title="Uninstall Add-on"

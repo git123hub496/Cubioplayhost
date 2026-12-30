@@ -1407,7 +1407,7 @@ export const WikiVisualExample: React.FC<{
                   <a
                     href="/downloads/install-cubio-mac.command"
                     download={`Cubio-${ver.version.replace(/\s+/g, '-')}-Mac.command`}
-                    className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-700 text-white text-[11px] font-black inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-1.5 rounded-xl bg-orange-600 hover:bg-orange-500 text-white text-[11px] font-black inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5" /> Mac
                   </a>

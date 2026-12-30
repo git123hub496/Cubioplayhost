@@ -8511,7 +8511,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                       <label className="text-xs text-neutral-400 block mb-1.5">Spike Point Direction</label>
                       <button
                         onClick={rotateSpike}
-                        className="w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-bold text-white transition border border-neutral-700"
+                        className="w-full flex items-center justify-center gap-2 py-2 rounded-lg bg-orange-600 hover:bg-orange-500 text-xs font-bold text-white transition border border-orange-400/50"
                       >
                         <RotateCw className="w-3.5 h-3.5" />
                         <span>Direction: {selectedElement.spikeDir?.toUpperCase() || 'UP'}</span>
@@ -11877,7 +11877,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                   <div className="flex gap-2 pt-2 border-t border-neutral-800">
                     <button
                       onClick={duplicateSelected}
-                      className="flex-1 py-1.5 rounded-lg bg-neutral-800 hover:bg-neutral-700 text-xs font-semibold text-neutral-200 transition"
+                      className="flex-1 py-1.5 rounded-lg bg-orange-600 hover:bg-orange-500 text-xs font-semibold text-white transition"
                     >
                       Duplicate
                     </button>
