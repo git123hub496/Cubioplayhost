@@ -855,7 +855,18 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       },
     },
     {
-      id: 'play',
+      id: 'cubio-cards',
+      title: 'Cubio Cards',
+      subtitle: 'Collect, fuse & trade cube pets',
+      icon: Layers,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        window.location.href = 'https://git123hub496.github.io/CardCollect/';
+      },
+    },
+    id: 'play',
       title: 'Play',
       subtitle: 'Pick a campaign or level',
       icon: Play,
