@@ -602,7 +602,8 @@ service cloud.firestore {
     // production economy writes should be moved behind a trusted server endpoint.
     // -------------------------------------------------------------------------
     match /cardcollectPlayers/{playerId} {
-      allow get, list: if isValidId(playerId);
+      allow get: if isValidId(playerId);
+      allow list: if true;
       allow create, update: if isValidId(playerId)
         && incoming().keys().hasAll(['username', 'profileId', 'cash', 'cards', 'createdAt'])
         && incoming().keys().size() <= 8
@@ -620,7 +621,8 @@ service cloud.firestore {
     }
 
     match /cardcollectListings/{listingId} {
-      allow get, list: if isValidId(listingId);
+      allow get: if isValidId(listingId);
+      allow list: if true;
       allow create: if isValidId(listingId)
         && incoming().keys().hasAll(['sellerId', 'seller', 'card', 'price', 'status', 'createdAt'])
         && incoming().keys().size() <= 9
@@ -644,7 +646,8 @@ service cloud.firestore {
     }
 
     match /cardcollectTrades/{tradeId} {
-      allow get, list: if isValidId(tradeId);
+      allow get: if isValidId(tradeId);
+      allow list: if true;
       allow create: if isValidId(tradeId)
         && incoming().keys().hasAll(['senderId', 'sender', 'recipientId', 'recipient', 'offeredCard', 'status', 'createdAt'])
         && incoming().keys().size() <= 10
