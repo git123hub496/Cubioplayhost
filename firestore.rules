@@ -595,13 +595,12 @@ service cloud.firestore {
     }
 
     // -------------------------------------------------------------------------
-    // CardCollect (shared Firestore database)
-    // The current Cubio username/password flow is a client-side legacy session,
-    // not Firebase Authentication. These rules validate document shapes but
-    // cannot prove player ownership. Do not treat client balances as tamper-proof;
-    // production economy writes should be moved behind a trusted server endpoint.
+    // CardCollect namespace: /cubiocardcollect/data/{players|listings|trades}
+    // Cubio accounts remain in /accounts and /profiles and are not duplicated.
+    // The legacy Cubio client session is not Firebase Authentication, so these
+    // client-side rules validate shapes but cannot establish player ownership.
     // -------------------------------------------------------------------------
-    match /cardcollectPlayers/{playerId} {
+    match /cubiocardcollect/data/players/{playerId} {
       allow get: if isValidId(playerId);
       allow list: if true;
       allow create, update: if isValidId(playerId)
@@ -620,7 +619,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    match /cardcollectListings/{listingId} {
+    match /cubiocardcollect/data/listings/{listingId} {
       allow get: if isValidId(listingId);
       allow list: if true;
       allow create: if isValidId(listingId)
@@ -645,7 +644,7 @@ service cloud.firestore {
       allow delete: if false;
     }
 
-    match /cardcollectTrades/{tradeId} {
+    match /cubiocardcollect/data/trades/{tradeId} {
       allow get: if isValidId(tradeId);
       allow list: if true;
       allow create: if isValidId(tradeId)
