@@ -863,10 +863,12 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
-        window.location.href = 'https://git123hub496.github.io/CardCollect/';
+        window.history.pushState({}, '', '/games/cardcollect');
+        window.dispatchEvent(new PopStateEvent('popstate'));
       },
     },
-    id: 'play',
+    {
+      id: 'play',
       title: 'Play',
       subtitle: 'Pick a campaign or level',
       icon: Play,
