@@ -863,8 +863,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
-        window.history.pushState({}, '', '/games/cardcollect');
-        window.dispatchEvent(new PopStateEvent('popstate'));
+        window.location.href = '/games/cardcollect';
       },
     },
     {
