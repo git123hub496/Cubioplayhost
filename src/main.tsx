@@ -6,7 +6,6 @@ import {BackgroundHosts} from './components/BackgroundHosts.tsx';
 import {EmbedView, getEmbedMapCode} from './components/EmbedView.tsx';
 import {TermsView} from './components/TermsView.tsx';
 import {DownloadView} from './components/DownloadView.tsx';
-import CardCollectView from './components/CardCollectView.tsx';
 import {syncLiquidGlassRootClass} from './services/liquidGlassService.ts';
 import {GlobalSeasonalBackdrop, getThemeBackgroundClass} from './services/appTheme.ts';
 import {recordPageView} from './services/pageViewService.ts';
@@ -65,7 +64,6 @@ const path = window.location.pathname;
 const embedCode = getEmbedMapCode(path);
 const isTerms = /^\/terms\/?$/i.test(path);
 const isDownload = /^\/download\/?$/i.test(path);
-const isCardCollect = /^\/games\/cardcollect\/?$/i.test(path);
 
 registerSW({
   immediate: true,
@@ -101,9 +99,6 @@ if (embedCode) {
       </div>
     </div>
   );
-} else if (isCardCollect) {
-  void recordPageView('cardcollect', { path: '/games/cardcollect' });
-  root.render(<CardCollectView />);
 } else if (isDownload) {
   // Public page: people can get the installer without making an account first.
   void recordPageView('download', { path: '/download' });
