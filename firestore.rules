@@ -594,6 +594,77 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
+    // -------------------------------------------------------------------------
+    // CardCollect (shared Firestore database)
+    // The current Cubio username/password flow is a client-side legacy session,
+    // not Firebase Authentication. These rules validate document shapes but
+    // cannot prove player ownership. Do not treat client balances as tamper-proof;
+    // production economy writes should be moved behind a trusted server endpoint.
+    // -------------------------------------------------------------------------
+    match /cardcollectPlayers/{playerId} {
+      allow get, list: if isValidId(playerId);
+      allow create, update: if isValidId(playerId)
+        && incoming().keys().hasAll(['username', 'profileId', 'cash', 'cards', 'createdAt'])
+        && incoming().keys().size() <= 8
+        && incoming().username is string
+        && incoming().username.size() >= 1
+        && incoming().username.size() <= 64
+        && incoming().profileId == playerId
+        && incoming().cash is number
+        && incoming().cash >= 0
+        && incoming().cash <= 1000000000
+        && incoming().cards is list
+        && incoming().cards.size() <= 1000
+        && incoming().createdAt is number;
+      allow delete: if false;
+    }
+
+    match /cardcollectListings/{listingId} {
+      allow get, list: if isValidId(listingId);
+      allow create: if isValidId(listingId)
+        && incoming().keys().hasAll(['sellerId', 'seller', 'card', 'price', 'status', 'createdAt'])
+        && incoming().keys().size() <= 9
+        && isNonEmptyString(incoming(), 'sellerId', 160)
+        && isNonEmptyString(incoming(), 'seller', 64)
+        && incoming().card is map
+        && incoming().price is number
+        && incoming().price > 0
+        && incoming().price <= 1000000000
+        && incoming().status == 'active'
+        && incoming().createdAt is number;
+      allow update: if isValidId(listingId)
+        && existing().status == 'active'
+        && incoming().sellerId == existing().sellerId
+        && incoming().seller == existing().seller
+        && incoming().card == existing().card
+        && incoming().price == existing().price
+        && incoming().status in ['active', 'sold']
+        && incoming().keys().size() <= 11;
+      allow delete: if false;
+    }
+
+    match /cardcollectTrades/{tradeId} {
+      allow get, list: if isValidId(tradeId);
+      allow create: if isValidId(tradeId)
+        && incoming().keys().hasAll(['senderId', 'sender', 'recipientId', 'recipient', 'offeredCard', 'status', 'createdAt'])
+        && incoming().keys().size() <= 10
+        && isNonEmptyString(incoming(), 'senderId', 160)
+        && isNonEmptyString(incoming(), 'sender', 64)
+        && isNonEmptyString(incoming(), 'recipientId', 160)
+        && isNonEmptyString(incoming(), 'recipient', 64)
+        && incoming().offeredCard is map
+        && incoming().status == 'pending'
+        && incoming().createdAt is number;
+      allow update: if isValidId(tradeId)
+        && existing().status == 'pending'
+        && incoming().senderId == existing().senderId
+        && incoming().recipientId == existing().recipientId
+        && incoming().offeredCard == existing().offeredCard
+        && incoming().status in ['pending', 'accepted', 'declined']
+        && incoming().keys().size() <= 12;
+      allow delete: if false;
+    }
+
     // Default deny for everything else
     match /{document=**} {
       allow read, write: if false;
