@@ -135,7 +135,7 @@ export const EditorGuidedTour: React.FC<EditorGuidedTourProps> = ({
 
       {/* Floating callout card */}
       <div
-        className="fixed pointer-events-auto rounded-3xl bg-[#ffc285] dark:bg-[#291002] border-4 border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-2 outline-[#ff851b] p-5 space-y-3 text-[#291002] dark:text-[#ffe6cc]"
+        className="fixed pointer-events-auto rounded-3xl backdrop-blur-2xl bg-[#ffc285]/85 dark:bg-[#291002]/80 border border-white/60 dark:border-white/20 shadow-2xl p-5 space-y-3 text-[#291002] dark:text-[#ffe6cc]"
         style={{
           left: cardLeft,
           top: cardTop,
@@ -143,7 +143,7 @@ export const EditorGuidedTour: React.FC<EditorGuidedTourProps> = ({
         }}
       >
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-[#9c3f00] dark:text-[#ffad5c]">
+          <div className="flex items-center gap-1.5 text-[11px] font-black uppercase tracking-wider text-[#b34d00] dark:text-[#ffae52]">
             <Hammer className="w-3.5 h-3.5" />
             <span>Editor Tour {stepIdx + 1}/{EDITOR_TOUR_STEPS.length}</span>
           </div>
@@ -154,19 +154,19 @@ export const EditorGuidedTour: React.FC<EditorGuidedTourProps> = ({
               onCancel();
             }}
             aria-label="Exit editor tour"
-            className="w-7 h-7 rounded-xl bg-[#ff9b3d] hover:bg-[#ffad5c] dark:bg-[#5c2608] border-2 border-[#291002] dark:border-[#ffd2a3] flex items-center justify-center cursor-pointer"
+            className="w-7 h-7 rounded-xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 flex items-center justify-center shadow-sm transition cursor-pointer"
           >
             <X className="w-3.5 h-3.5" />
           </button>
         </div>
 
         <h3 className="text-base font-black leading-tight">{step.title}</h3>
-        <p className="text-xs font-bold text-[#522409] dark:text-[#f5c493] leading-relaxed">
+        <p className="text-xs font-bold opacity-80 leading-relaxed">
           {step.description}
         </p>
 
         {step.shortcut && (
-          <div className="inline-block px-2.5 py-1 rounded-xl bg-[#ffe0b8] dark:bg-[#3d1804] border-2 border-[#8c4b1e] dark:border-[#ff851b] text-[10px] font-black">
+          <div className="inline-block px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/20 text-[10px] font-black">
             {step.shortcut}
           </div>
         )}
@@ -179,7 +179,7 @@ export const EditorGuidedTour: React.FC<EditorGuidedTourProps> = ({
               sounds.playClick();
               setStepIdx((i) => Math.max(0, i - 1));
             }}
-            className="px-3 py-1.5 rounded-xl bg-[#ffb066] dark:bg-[#5c2608] border-2 border-[#291002] dark:border-[#ffd2a3] text-xs font-black flex items-center gap-1 cursor-pointer disabled:opacity-40"
+            className="px-3 py-1.5 rounded-xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 shadow-sm text-xs font-black flex items-center gap-1 transition cursor-pointer disabled:opacity-40"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
             <span>Back</span>
@@ -195,7 +195,7 @@ export const EditorGuidedTour: React.FC<EditorGuidedTourProps> = ({
                 setStepIdx((i) => i + 1);
               }
             }}
-            className="px-4 py-1.5 rounded-xl bg-[#ff851b] hover:bg-[#ff9429] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-1 outline-[#ff851b] text-[#291002] text-xs font-black flex items-center gap-1 cursor-pointer"
+            className="px-4 py-1.5 rounded-xl backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] shadow-md text-xs font-black flex items-center gap-1 transition cursor-pointer"
           >
             <span>{isLast ? 'Finish Tour' : 'Next'}</span>
             {isLast ? <Check className="w-3.5 h-3.5" /> : <ArrowRight className="w-3.5 h-3.5" />}

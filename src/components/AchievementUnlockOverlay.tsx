@@ -117,7 +117,7 @@ export const AchievementUnlockOverlay: React.FC<AchievementUnlockOverlayProps> =
       aria-label={`Achievement unlocked: ${active.definition.title}`}
     >
       <div
-        className="relative w-full max-w-md rounded-3xl bg-[#ffc285] dark:bg-[#291002] border-4 border-[#291002] dark:border-[#ffd2a3] outline outline-4 outline-offset-4 outline-[#ff851b] p-7 text-center space-y-5 cursor-pointer select-none"
+        className="relative w-full max-w-md rounded-3xl backdrop-blur-2xl bg-[#ffc285]/80 dark:bg-[#291002]/75 border border-white/60 dark:border-white/20 shadow-2xl p-7 text-center space-y-5 cursor-pointer select-none"
         onClick={(e) => {
           e.stopPropagation();
           advance();
@@ -125,7 +125,7 @@ export const AchievementUnlockOverlay: React.FC<AchievementUnlockOverlayProps> =
       >
         {/* Top bar */}
         <div className="flex items-center justify-between gap-2">
-          <div className="flex items-center gap-2 px-3 py-1 rounded-xl bg-[#ff851b] border-2 border-[#291002] dark:border-[#ffd2a3] text-[#291002] text-[11px] font-black uppercase tracking-wider">
+          <div className="flex items-center gap-2 px-3 py-1 rounded-xl backdrop-blur-xl bg-[#ff9429]/75 dark:bg-[#cc5c00]/75 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] text-[11px] font-black uppercase tracking-wider">
             <Award className="w-3.5 h-3.5" />
             <span>Achievement Unlocked</span>
           </div>
@@ -142,7 +142,7 @@ export const AchievementUnlockOverlay: React.FC<AchievementUnlockOverlayProps> =
                 skipAll();
               }}
               aria-label="Close achievements overlay"
-              className="w-8 h-8 rounded-xl bg-[#ff9b3d] hover:bg-[#ffad5c] dark:bg-[#5c2608] dark:hover:bg-[#7d360c] border-2 border-[#291002] dark:border-[#ffd2a3] flex items-center justify-center text-[#291002] dark:text-[#ffd2a3] cursor-pointer"
+              className="w-8 h-8 rounded-xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 flex items-center justify-center text-[#291002] dark:text-[#fff4e8] shadow-sm transition cursor-pointer"
             >
               <X className="w-4 h-4" />
             </button>
@@ -158,20 +158,20 @@ export const AchievementUnlockOverlay: React.FC<AchievementUnlockOverlayProps> =
           <h2 className="text-2xl font-black text-[#291002] dark:text-[#ffe6cc] leading-tight">
             {active.definition.title}
           </h2>
-          <p className="text-sm font-bold text-[#522409] dark:text-[#f5c493]">
+          <p className="text-sm font-bold opacity-80">
             {active.definition.description}
           </p>
         </div>
 
         {/* Flat 3-second countdown bar */}
         <div className="space-y-1.5">
-          <div className="w-full h-3 rounded-xl bg-[#f2aa63] dark:bg-[#471f09] border-2 border-[#291002] dark:border-[#ffd2a3] overflow-hidden">
+          <div className="w-full h-3 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/20 overflow-hidden">
             <div
-              className="h-full bg-[#e05d00] dark:bg-[#ff851b] transition-all duration-75 ease-linear"
+              className="h-full bg-[#ff9429]/85 dark:bg-[#cc5c00]/90 transition-all duration-75 ease-linear"
               style={{ width: `${remainingPct}%` }}
             />
           </div>
-          <div className="text-[11px] font-bold text-[#522409] dark:text-[#f5c493]">
+          <div className="text-[11px] font-bold opacity-75">
             Click anywhere to continue ({Math.max(1, Math.ceil((remainingPct / 100) * 3))}s)
           </div>
         </div>
@@ -185,7 +185,7 @@ export const AchievementUnlockOverlay: React.FC<AchievementUnlockOverlayProps> =
                 e.stopPropagation();
                 skipAll();
               }}
-              className="px-4 py-2 rounded-2xl bg-[#ffb066] hover:bg-[#ffc285] dark:bg-[#5c2608] dark:hover:bg-[#7d360c] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-1 outline-[#c85a00] dark:outline-[#ff851b] text-[#291002] dark:text-[#ffe6cc] text-xs font-black cursor-pointer"
+              className="px-4 py-2 rounded-2xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-[#291002] dark:text-[#fff4e8] shadow-sm text-xs font-black transition cursor-pointer"
             >
               Skip All ({queue.length})
             </button>
@@ -196,7 +196,7 @@ export const AchievementUnlockOverlay: React.FC<AchievementUnlockOverlayProps> =
               e.stopPropagation();
               advance();
             }}
-            className="px-5 py-2.5 rounded-2xl bg-[#ff851b] hover:bg-[#ff9429] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-2 outline-[#ff851b] text-[#291002] text-xs font-black flex items-center gap-1.5 cursor-pointer"
+            className="px-5 py-2.5 rounded-2xl backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] shadow-md text-xs font-black flex items-center gap-1.5 transition cursor-pointer"
           >
             <span>{isLast ? 'Awesome!' : 'Next Badge'}</span>
             {isLast ? <Check className="w-3.5 h-3.5" /> : <ArrowRight className="w-3.5 h-3.5" />}
@@ -211,7 +211,7 @@ export const AchievementUnlockOverlay: React.FC<AchievementUnlockOverlayProps> =
               skipAll();
               onOpenAchievements();
             }}
-            className="text-xs font-black underline text-[#7a3406] dark:text-[#ffad5c] hover:text-[#291002] dark:hover:text-white cursor-pointer"
+            className="text-xs font-black underline text-[#b34d00] dark:text-[#ffae52] hover:opacity-80 cursor-pointer"
           >
             View all achievements at /achievements
           </button>

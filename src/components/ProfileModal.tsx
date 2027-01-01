@@ -860,7 +860,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                           <button
                             type="button"
                             onClick={handleGoAchievements}
-                            className="px-2.5 py-0.5 rounded-xl bg-[#ff851b] hover:bg-[#ff9429] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-1 outline-offset-1 outline-[#ff851b] text-[#291002] text-[10px] font-black cursor-pointer"
+                            className="px-2.5 py-0.5 rounded-xl backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] shadow-sm text-[10px] font-black transition cursor-pointer"
                           >
                             View All
                           </button>
@@ -878,7 +878,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                               <button
                                 type="button"
                                 onClick={handleGoAchievements}
-                                className="px-2 py-1 rounded-xl bg-[#ffd4a8] dark:bg-[#3d1804] border-2 border-[#8c4b1e] dark:border-[#ff851b] text-[#291002] dark:text-[#ffe6cc] text-[10px] font-black cursor-pointer"
+                                className="px-2 py-1 rounded-xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-[#291002] dark:text-[#fff4e8] shadow-sm text-[10px] font-black transition cursor-pointer"
                               >
                                 +{earnedBadges.length - 8} more
                               </button>

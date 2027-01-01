@@ -18,6 +18,7 @@ import {
   Search,
   Send,
   Smartphone,
+  Terminal,
   Trash2,
   Trophy,
   Users,
@@ -27,6 +28,7 @@ import { FullScreenGlassShell } from './FullScreenGlassShell';
 import { PageViewsPanel } from './PageViewsPanel';
 import { MonitorCtatTab } from './MonitorCtatTab';
 import { MonitorCtctTab } from './MonitorCtctTab';
+import { MonitorCliTab } from './MonitorCliTab';
 import { BtTag, OfficialTag } from './OfficialTag';
 import { isBtUser, isOfficialCubioUser } from '../services/cubioService';
 import {
@@ -59,7 +61,7 @@ import {
   sendWarning,
 } from '../services/adminService';
 
-type Tab = 'storage' | 'views' | 'accounts' | 'data' | 'maps' | 'transfer' | 'warnings' | 'feedback' | 'ctat' | 'ctct';
+type Tab = 'storage' | 'views' | 'accounts' | 'data' | 'maps' | 'transfer' | 'warnings' | 'feedback' | 'ctat' | 'ctct' | 'cli';
 
 const card =
   'rounded-3xl backdrop-blur-2xl bg-white/50 dark:bg-white/10 border border-white/75 dark:border-white/15 p-4 sm:p-5 shadow-lg';
@@ -103,6 +105,7 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
     { id: 'feedback', label: 'Feedback', icon: <MessageSquare className="w-4 h-4" /> },
     { id: 'ctat', label: 'CTAT (Android)', icon: <Smartphone className="w-4 h-4" /> },
     { id: 'ctct', label: 'CTCT (Computer)', icon: <Monitor className="w-4 h-4" /> },
+    { id: 'cli', label: 'CLI App', icon: <Terminal className="w-4 h-4" /> },
   ];
 
   return (
@@ -153,6 +156,7 @@ export const MonitorView: React.FC<{ onBack: () => void }> = ({ onBack }) => {
         {tab === 'feedback' && <FeedbackTab />}
         {tab === 'ctat' && <MonitorCtatTab />}
         {tab === 'ctct' && <MonitorCtctTab />}
+        {tab === 'cli' && <MonitorCliTab />}
       </div>
     </FullScreenGlassShell>
   );

@@ -2112,22 +2112,22 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
               sounds.playClick();
               onOpenMiniGames?.();
             }}
-            className="group w-full p-4 rounded-2xl bg-[#ffa64d] hover:bg-[#ff9429] dark:bg-[#a64800] dark:hover:bg-[#cc5c00] border-2 border-[#b34d00] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] text-[#291002] dark:text-[#fff4e6] text-left shadow-sm hover:-translate-y-0.5 transition cursor-pointer flex items-center justify-between gap-3"
+            className="group w-full p-4 rounded-2xl backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-left shadow-md hover:-translate-y-0.5 transition cursor-pointer flex items-center justify-between gap-3"
           >
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl bg-[#ffc285] dark:bg-[#291002] border-2 border-[#291002] dark:border-[#ffae52] flex items-center justify-center shrink-0">
+              <div className="w-10 h-10 rounded-xl backdrop-blur-xl bg-white/35 border border-white/50 flex items-center justify-center shrink-0">
                 <SquareSoccerBallIcon className="w-7 h-7" />
               </div>
               <div className="min-w-0">
                 <div className="text-base font-black tracking-tight truncate">
                   Cubio Mini Games
                 </div>
-                <div className="text-xs font-bold opacity-80 truncate">
+                <div className="text-xs opacity-80 truncate">
                   Square Soccer Keeper
                 </div>
               </div>
             </div>
-            <ArrowRight className="w-4 h-4 opacity-80 group-hover:translate-x-0.5 transition shrink-0" />
+            <ArrowRight className="w-4 h-4 opacity-70 group-hover:translate-x-0.5 transition shrink-0" />
           </button>
 
           {/* Featured Daily Generated Cloud Map Showcase */}

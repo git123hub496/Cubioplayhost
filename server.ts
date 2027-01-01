@@ -81,6 +81,7 @@ import {
 } from './server/dailyMapGenerator.ts';
 import { registerCtatRoutes } from './server/ctatBackend.ts';
 import { registerCtctRoutes } from './server/ctctBackend.ts';
+import { registerMonitorCliRoutes } from './server/monitorCliBackend.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -4618,6 +4619,9 @@ async function startServer() {
 
   // CTCT (Cubio to Computer Translation) backend runner & desktop downloads
   registerCtctRoutes(app, __dirname);
+
+  // Monitor Linux CLI installer & passwordless Bearer-token API
+  registerMonitorCliRoutes(app, getServerFirestoreDb);
 
   // Anti-embedding: only /embed/{map code} may be shown inside someone else's site.
   // (Enforced in production only, because dev previews such as AI Studio live inside an iframe.)

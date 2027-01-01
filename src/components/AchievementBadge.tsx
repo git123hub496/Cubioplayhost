@@ -117,10 +117,9 @@ export const AchievementEmblem: React.FC<{
 
   return (
     <div
-      className={`${outer} shrink-0 flex items-center justify-center border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-2`}
+      className={`${outer} shrink-0 flex items-center justify-center border border-white/60 dark:border-white/30 shadow-md`}
       style={{
         backgroundColor: achievement.badgeBg,
-        outlineColor: achievement.badgeBg,
       }}
     >
       <AchievementIcon
@@ -141,10 +140,9 @@ export const AchievementProfileChip: React.FC<{
     type="button"
     onClick={onClick}
     title={`${achievement.title}: ${achievement.description}`}
-    className="group flex items-center gap-1.5 px-2 py-1 rounded-xl border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-1 outline-offset-1 cursor-pointer transition hover:scale-105"
+    className="group flex items-center gap-1.5 px-2 py-1 rounded-xl border border-white/55 dark:border-white/30 shadow-sm cursor-pointer transition hover:scale-105"
     style={{
       backgroundColor: achievement.badgeBg,
-      outlineColor: achievement.badgeBg,
       color: achievement.badgeInk,
     }}
   >

@@ -1253,7 +1253,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                         sounds.playClick();
                         onPlayMap(todayDaily.map);
                       }}
-                      className="px-5 py-2.5 rounded-2xl bg-[#ff851b] hover:bg-[#ff9429] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-2 outline-[#ff851b] text-[#291002] font-black text-xs flex items-center gap-2 shadow-sm transition cursor-pointer"
+                      className="px-5 py-2.5 rounded-2xl backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] font-black text-xs flex items-center gap-2 shadow-md transition cursor-pointer"
                     >
                       <Play className="w-4 h-4 fill-current" />
                       <span>Play {todayDaily.title}</span>
@@ -1292,7 +1292,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                           setDailyVerifying(false);
                         }
                       }}
-                      className="px-4 py-2.5 rounded-2xl bg-[#ff9b3d] hover:bg-[#ffad5c] dark:bg-[#a84400] dark:hover:bg-[#c85200] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-1 outline-[#c85a00] dark:outline-[#ff851b] text-[#291002] dark:text-[#fff3e6] font-black text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+                      className="px-4 py-2.5 rounded-2xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-[#291002] dark:text-[#fff4e8] font-black text-xs flex items-center gap-1.5 shadow-sm transition cursor-pointer disabled:opacity-60"
                     >
                       {dailyVerifying ? (
                         <RotateCw className="w-3.5 h-3.5 animate-spin" />

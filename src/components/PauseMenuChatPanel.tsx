@@ -281,16 +281,16 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
                   sounds.playClick();
                   setSelectedRoomId(room.id);
                 }}
-                className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer ${
+                className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer backdrop-blur-xl ${
                   isBroadcastItem
                     ? active
-                      ? 'bg-[#ff851b] border-[#fff4e8] text-[#291002]'
-                      : 'bg-[#3f1903] hover:bg-[#522104] border-[#ff851b] text-[#fff4e8]'
+                      ? 'bg-[#cc5c00]/75 hover:bg-[#e06600]/90 border-[#ffae52]/40 text-[#fff4e8] shadow-md'
+                      : 'bg-white/[0.1] hover:bg-white/[0.18] border-white/20 text-[#fff4e8]'
                     : active
-                    ? 'bg-sky-500/35 border-sky-300/60 text-white shadow-sm backdrop-blur-md'
+                    ? 'bg-sky-500/35 border-sky-300/60 text-white shadow-sm'
                     : roomStatus === 'pending'
-                    ? 'bg-amber-500/25 border-amber-300/50 text-amber-100 backdrop-blur-md'
-                    : 'bg-white/[0.08] hover:bg-white/15 border-white/15 text-slate-200 backdrop-blur-md'
+                    ? 'bg-amber-500/25 border-amber-300/50 text-amber-100'
+                    : 'bg-white/[0.08] hover:bg-white/15 border-white/15 text-slate-200'
                 }`}
               >
                 {isBroadcastItem && <Megaphone className="w-3 h-3 shrink-0" />}
@@ -495,8 +495,8 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
 
       {/* Reply Box */}
       {isBroadcastRoom && !canSendInSelectedRoom ? (
-        <div className="p-3 border-t border-[#ff851b] bg-[#3f1903] flex items-center justify-center gap-2 text-[11px] font-black text-[#fff4e8]">
-          <Lock className="w-3.5 h-3.5 shrink-0 text-[#ff851b]" />
+        <div className="p-3 border-t border-white/15 backdrop-blur-xl bg-white/[0.06] flex items-center justify-center gap-2 text-[11px] font-black text-[#fff4e8]">
+          <Lock className="w-3.5 h-3.5 shrink-0 text-[#ffae52]" />
           <span>Official Cubio Broadcast — replies are turned off.</span>
         </div>
       ) : (
@@ -540,11 +540,7 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
           <button
             type="submit"
             disabled={!selectedRoom || !draftReply.trim() || sending || selectedRoomStatus !== 'accepted' || (selectedRoomBlockedByOther && !isBroadcastRoom)}
-            className={`px-3.5 py-2 rounded-2xl text-xs font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 ${
-              isBroadcastRoom
-                ? 'bg-[#d95f00] hover:bg-[#ff851b] border-2 border-[#ff9b3d] text-[#fff4e8]'
-                : 'backdrop-blur-md bg-sky-500/80 hover:bg-sky-400/90 border border-sky-300/50 text-white'
-            }`}
+            className="px-3.5 py-2 rounded-2xl backdrop-blur-2xl bg-[#cc5c00]/75 hover:bg-[#e06600]/90 border border-[#ffae52]/40 text-[#fff4e8] shadow-md text-xs font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
           >
             {isBroadcastRoom ? (
               <Megaphone className="w-3.5 h-3.5" />

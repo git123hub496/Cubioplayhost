@@ -16,10 +16,29 @@ export interface VersionEntry {
 
 export const VERSION_HISTORY: VersionEntry[] = [
   {
+    version: 'Version 8.2',
+    date: 'January 1, 2027',
+    title: 'Unified Frosted Glass Button Styling',
+    current: true,
+    items: [
+      'Updated buttons across the app to match the translucent frosted glass look, crisp single borders, and orange light/dark styling of the home screen action buttons while preserving every button size',
+      'Refreshed Achievements, Tutorial, Editor Guided Tour, Cubio Mini Games, Cubio Announcements, Explore Daily Map actions, Forums, Profile badges, and the Monitor Console tab with matching glass buttons and surfaces',
+    ],
+  },
+  {
+    version: 'Version 8.1',
+    date: 'January 1, 2027',
+    title: 'Linux Terminal Console & Live Stats Improvements',
+    items: [
+      'Added a downloadable Linux command-line console tool with live auto-refreshing server stats, collection breakdowns, and Daily Cloud Map AI status',
+      'Added a terminal Announcement Studio for sending official Cubio Announcements directly to all players with optional map attachments',
+      'Added support for managing accounts, maps, world records, warnings, feedback, and ownership transfers straight from the command line',
+    ],
+  },
+  {
     version: 'Version 8.0',
     date: 'January 1, 2027',
     title: '40 Total Achievements & Official Cubio Announcements Broadcast',
-    current: true,
     items: [
       'Added 20 new collectible SVG badges to Achievements (/achievements), bringing the total to 40 badges covering creators, map clears, world records, Cubio Soccer matches and scores, multiplayer parties, Coins, add-ons, and playing a Daily Cloud Map',
       'Added the pinned Cubio Announcements broadcast channel to Cubio Chat (/chat) and the Pause Menu chat panel so the official Cubio account can post one-way updates to every user',

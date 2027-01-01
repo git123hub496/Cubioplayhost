@@ -1461,14 +1461,14 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                   onBack();
                 }
               }}
-              className="px-4 py-2.5 rounded-2xl bg-[#ffa64d] hover:bg-[#ff9429] dark:bg-[#a64800] dark:hover:bg-[#cc5c00] border-2 border-[#b34d00] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] text-[#291002] dark:text-[#fff4e6] font-black text-xs flex items-center gap-2 cursor-pointer transition"
+              className="px-4 py-2.5 rounded-2xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-[#291002] dark:text-[#fff4e8] shadow-sm font-black text-xs flex items-center gap-2 cursor-pointer transition"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>{screen === 'soccer' ? 'Mini Games' : 'Home'}</span>
             </button>
 
             <div className="flex items-center gap-2.5">
-              <div className="w-11 h-11 rounded-2xl bg-[#fffaf3] dark:bg-[#421a03] border-2 border-[#291002] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] flex items-center justify-center shrink-0">
+              <div className="w-11 h-11 rounded-2xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/55 dark:border-white/20 shadow-sm flex items-center justify-center shrink-0">
                 <SquareSoccerBallIcon className="w-8 h-8" />
               </div>
               <div>
@@ -1488,7 +1488,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
             type="button"
             onClick={handleToggleMute}
             aria-label={muted ? 'Unmute audio' : 'Mute audio'}
-            className="p-2.5 rounded-2xl bg-[#ffa64d] hover:bg-[#ff9429] dark:bg-[#a64800] dark:hover:bg-[#cc5c00] border-2 border-[#b34d00] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] text-[#291002] dark:text-[#fff4e6] cursor-pointer transition"
+            className="p-2.5 rounded-2xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-[#291002] dark:text-[#fff4e8] shadow-sm cursor-pointer transition"
           >
             {muted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
           </button>
@@ -1497,10 +1497,10 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
         {/* HUB SCREEN (shows the single game: Square Soccer Keeper) */}
         {screen === 'hub' && (
           <div className="space-y-5">
-            <div className="rounded-3xl bg-[#ffdfb8] dark:bg-[#3d1803] border-2 border-[#b34d00] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] p-5 sm:p-6">
+            <div className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 shadow-xl p-5 sm:p-6">
               <div className="grid grid-cols-1 md:grid-cols-12 gap-5 items-center">
                 {/* Flat SVG Front-View Goal Preview */}
-                <div className="md:col-span-5 rounded-2xl overflow-hidden border-2 border-[#291002] dark:border-[#ff9429] bg-[#ffe6cc]">
+                <div className="md:col-span-5 rounded-2xl overflow-hidden border border-white/50 dark:border-white/20 bg-[#ffe6cc] shadow-sm">
                   <svg viewBox="0 0 320 200" className="w-full h-auto block" aria-hidden="true">
                     <rect x="0" y="0" width="320" height="72" fill="#ffe6cc" />
                     <circle cx="272" cy="28" r="16" fill="#ff9429" />
@@ -1533,7 +1533,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                 {/* Game Details */}
                 <div className="md:col-span-7 space-y-4">
                   <div className="flex items-center gap-3">
-                    <div className="w-12 h-12 rounded-2xl bg-[#fffaf3] border-2 border-[#291002] flex items-center justify-center shrink-0">
+                    <div className="w-12 h-12 rounded-2xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/55 dark:border-white/20 flex items-center justify-center shrink-0">
                       <SquareSoccerBallIcon className="w-9 h-9" />
                     </div>
                     <div>
@@ -1547,32 +1547,32 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                   </div>
 
                   <div className="grid grid-cols-3 gap-2.5">
-                    <div className="p-3 rounded-2xl bg-[#ffc285] dark:bg-[#291002] border-2 border-[#b34d00] dark:border-[#ff9429]">
+                    <div className="p-3 rounded-2xl backdrop-blur-xl bg-white/35 dark:bg-white/[0.08] border border-white/55 dark:border-white/20">
                       <div className="text-[11px] font-extrabold opacity-75">Best Score</div>
                       <div className="text-xl font-black">{stats.bestScore}</div>
                     </div>
-                    <div className="p-3 rounded-2xl bg-[#ffc285] dark:bg-[#291002] border-2 border-[#b34d00] dark:border-[#ff9429]">
+                    <div className="p-3 rounded-2xl backdrop-blur-xl bg-white/35 dark:bg-white/[0.08] border border-white/55 dark:border-white/20">
                       <div className="text-[11px] font-extrabold opacity-75">Total Saves</div>
                       <div className="text-xl font-black">{stats.totalSaves}</div>
                     </div>
-                    <div className="p-3 rounded-2xl bg-[#ffc285] dark:bg-[#291002] border-2 border-[#b34d00] dark:border-[#ff9429]">
+                    <div className="p-3 rounded-2xl backdrop-blur-xl bg-white/35 dark:bg-white/[0.08] border border-white/55 dark:border-white/20">
                       <div className="text-[11px] font-extrabold opacity-75">Best Streak</div>
                       <div className="text-xl font-black">{stats.bestStreak}</div>
                     </div>
                   </div>
 
                   <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold">
-                    <span className="px-2.5 py-1 rounded-xl bg-[#ffc285] dark:bg-[#291002] border border-[#291002] dark:border-[#ff9429]">
+                    <span className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/20">
                       2:00 Match Timer
                     </span>
-                    <span className="px-2.5 py-1 rounded-xl bg-[#ffc285] dark:bg-[#291002] border border-[#291002] dark:border-[#ff9429] flex items-center gap-1">
+                    <span className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/20 flex items-center gap-1">
                       <InfinityIcon className="w-3.5 h-3.5" />
                       <span>Infinite Lives</span>
                     </span>
-                    <span className="px-2.5 py-1 rounded-xl bg-[#ffc285] dark:bg-[#291002] border border-[#291002] dark:border-[#ff9429]">
+                    <span className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/20">
                       W / Up / Space: Jump
                     </span>
-                    <span className="px-2.5 py-1 rounded-xl bg-[#ffc285] dark:bg-[#291002] border border-[#291002] dark:border-[#ff9429]">
+                    <span className="px-2.5 py-1 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/20">
                       A / D or Arrows: Move
                     </span>
                   </div>
@@ -1580,7 +1580,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                   <button
                     type="button"
                     onClick={startSoccerGame}
-                    className="w-full sm:w-auto px-8 py-3.5 rounded-2xl bg-[#ff9429] hover:bg-[#ff7f00] dark:bg-[#cc5c00] dark:hover:bg-[#e06600] border-2 border-[#291002] dark:border-[#ffc285] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] text-[#291002] dark:text-[#fff4e6] font-black text-base flex items-center justify-center gap-2.5 cursor-pointer transition"
+                    className="w-full sm:w-auto px-8 py-3.5 rounded-2xl backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] shadow-md font-black text-base flex items-center justify-center gap-2.5 cursor-pointer transition"
                   >
                     <Play className="w-5 h-5 fill-current" />
                     <span>Play Square Soccer Keeper</span>
@@ -1590,11 +1590,11 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
             </div>
 
             {/* Global Leaderboard */}
-            <div className="rounded-3xl bg-[#ffdfb8] dark:bg-[#3d1803] border-2 border-[#b34d00] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] p-5 sm:p-6 space-y-4">
+            <div className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 shadow-xl p-5 sm:p-6 space-y-4">
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div className="flex items-center gap-2.5">
-                  <div className="w-10 h-10 rounded-xl bg-[#ff9429] dark:bg-[#cc5c00] border-2 border-[#291002] dark:border-[#ffc285] flex items-center justify-center shrink-0">
-                    <Globe className="w-5 h-5 text-[#291002] dark:text-[#fff4e6]" />
+                  <div className="w-10 h-10 rounded-xl backdrop-blur-xl bg-[#ff9429]/75 dark:bg-[#cc5c00]/75 border border-white/55 dark:border-[#ffae52]/40 flex items-center justify-center shrink-0">
+                    <Globe className="w-5 h-5 text-white dark:text-[#fff4e8]" />
                   </div>
                   <div>
                     <h3 className="text-lg font-black tracking-tight">
@@ -1613,7 +1613,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                     void loadLeaderboard();
                   }}
                   disabled={leaderboardLoading}
-                  className="px-3.5 py-2 rounded-xl bg-[#ffa64d] hover:bg-[#ff9429] dark:bg-[#a64800] dark:hover:bg-[#cc5c00] border-2 border-[#b34d00] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] text-[#291002] dark:text-[#fff4e6] font-black text-xs flex items-center gap-1.5 cursor-pointer transition disabled:opacity-60"
+                  className="px-3.5 py-2 rounded-xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-[#291002] dark:text-[#fff4e8] shadow-sm font-black text-xs flex items-center gap-1.5 cursor-pointer transition disabled:opacity-60"
                 >
                   <RefreshCw className={`w-3.5 h-3.5 ${leaderboardLoading ? 'animate-spin' : ''}`} />
                   <span>Refresh</span>
@@ -1625,7 +1625,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                   Loading global scores...
                 </div>
               ) : leaderboard.length === 0 ? (
-                <div className="py-8 rounded-2xl bg-[#ffc285] dark:bg-[#291002] border-2 border-[#b34d00] dark:border-[#ff9429] text-center space-y-1">
+                <div className="py-8 rounded-2xl backdrop-blur-xl bg-white/30 dark:bg-white/[0.06] border border-white/50 dark:border-white/15 text-center space-y-1">
                   <div className="text-sm font-black">No global scores yet</div>
                   <div className="text-xs font-bold opacity-80">
                     Play a 2:00 match to claim the number 1 spot!
@@ -1639,22 +1639,22 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                     return (
                       <div
                         key={entry.playerId}
-                        className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl border-2 ${
+                        className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-2xl border backdrop-blur-xl ${
                           isMe
-                            ? 'bg-[#ff9429] dark:bg-[#cc5c00] border-[#291002] dark:border-[#ffc285] text-[#291002] dark:text-[#fff4e6]'
-                            : 'bg-[#ffc285] dark:bg-[#291002] border-[#b34d00] dark:border-[#ff9429]'
+                            ? 'bg-[#ff9429]/75 dark:bg-[#cc5c00]/75 border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] shadow-md'
+                            : 'bg-white/35 dark:bg-white/[0.08] border-white/55 dark:border-white/15'
                         }`}
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <div
-                            className={`w-8 h-8 rounded-xl border-2 border-[#291002] dark:border-[#ffc285] flex items-center justify-center font-black text-xs shrink-0 ${
+                            className={`w-8 h-8 rounded-xl border border-white/55 dark:border-white/25 flex items-center justify-center font-black text-xs shrink-0 ${
                               rank === 1
                                 ? 'bg-[#facc15] text-[#291002]'
                                 : rank === 2
                                   ? 'bg-[#fffaf3] text-[#291002]'
                                   : rank === 3
                                     ? 'bg-[#fb923c] text-[#291002]'
-                                    : 'bg-[#ffdfb8] dark:bg-[#421a03] text-[#291002] dark:text-[#fff4e6]'
+                                    : 'backdrop-blur-md bg-white/35 dark:bg-white/10 text-[#291002] dark:text-[#fff4e8]'
                             }`}
                           >
                             {rank}
@@ -1696,7 +1696,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
             {/* Top HUD: Lives + Big Score Box + 2:00 Match Timer */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               {/* Infinite Lives + Saves/Goals */}
-              <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#ffdfb8] dark:bg-[#3d1803] border-2 border-[#b34d00] dark:border-[#ff9429] text-xs font-black">
+              <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.1] border border-white/60 dark:border-white/20 text-xs font-black shadow-sm">
                 <InfinityIcon className="w-4 h-4 text-[#b34d00] dark:text-[#ffae52]" />
                 <span>Lives</span>
                 <span className="opacity-50">|</span>
@@ -1707,7 +1707,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
 
               {/* Center Score + Timer */}
               <div className="flex items-center gap-3">
-                <div className="px-6 py-2 rounded-2xl bg-[#fffaf3] dark:bg-[#421a03] border-[3px] border-[#291002] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] min-w-[130px] text-center">
+                <div className="px-6 py-2 rounded-2xl backdrop-blur-2xl bg-white/45 dark:bg-white/[0.12] border border-white/60 dark:border-white/20 shadow-md min-w-[130px] text-center">
                   <div className="text-[10px] font-black uppercase tracking-widest opacity-75">
                     Score
                   </div>
@@ -1717,10 +1717,10 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                 </div>
 
                 <div
-                  className={`px-5 py-2 rounded-2xl border-[3px] outline-2 outline-offset-2 min-w-[116px] text-center ${
+                  className={`px-5 py-2 rounded-2xl border backdrop-blur-2xl shadow-md min-w-[116px] text-center ${
                     timeUrgent
-                      ? 'bg-[#dc2626] border-[#291002] outline-[#ff9429] text-[#fffaf3]'
-                      : 'bg-[#ff9429] dark:bg-[#cc5c00] border-[#291002] dark:border-[#ffc285] outline-[#ff9429] dark:outline-[#5e2700] text-[#291002] dark:text-[#fff4e6]'
+                      ? 'bg-rose-600/80 border-white/45 text-[#fffaf3]'
+                      : 'bg-[#ff9429]/75 dark:bg-[#cc5c00]/75 border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8]'
                   }`}
                 >
                   <div className="text-[10px] font-black uppercase tracking-widest flex items-center justify-center gap-1 opacity-90">
@@ -1734,11 +1734,11 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
               </div>
 
               {/* Best & Streak */}
-              <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#ffdfb8] dark:bg-[#3d1803] border-2 border-[#b34d00] dark:border-[#ff9429] text-xs font-black">
+              <div className="flex items-center gap-2 px-3.5 py-2 rounded-2xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.1] border border-white/60 dark:border-white/20 text-xs font-black shadow-sm">
                 <Trophy className="w-4 h-4 text-[#b34d00] dark:text-[#ffae52]" />
                 <span>Best {stats.bestScore}</span>
                 {hud.streak > 1 && (
-                  <span className="ml-1 px-2 py-0.5 rounded-lg bg-[#ff9429] dark:bg-[#cc5c00] text-[#291002] dark:text-[#fff4e6]">
+                  <span className="ml-1 px-2 py-0.5 rounded-lg bg-[#ff9429]/80 dark:bg-[#cc5c00]/80 text-white dark:text-[#fff4e8]">
                     {hud.streak}x
                   </span>
                 )}
@@ -1746,7 +1746,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
             </div>
 
             {/* Canvas Container */}
-            <div className="relative w-full rounded-3xl overflow-hidden border-[3px] border-[#291002] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] bg-[#48a846]">
+            <div className="relative w-full rounded-3xl overflow-hidden border border-white/55 dark:border-white/25 shadow-xl bg-[#48a846]">
               <canvas
                 ref={canvasRef}
                 className="w-full h-auto block select-none"
@@ -1755,9 +1755,9 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
 
               {/* Game Over / Time Up Overlay */}
               {hud.phase === 'gameover' && (
-                <div className="absolute inset-0 bg-[#291002]/70 flex items-center justify-center p-4">
-                  <div className="w-full max-w-sm rounded-3xl bg-[#ffc285] dark:bg-[#3d1803] border-[3px] border-[#291002] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] p-6 text-center space-y-4">
-                    <div className="w-14 h-14 mx-auto rounded-2xl bg-[#fffaf3] border-2 border-[#291002] flex items-center justify-center">
+                <div className="absolute inset-0 backdrop-blur-md bg-[#291002]/60 flex items-center justify-center p-4">
+                  <div className="w-full max-w-sm rounded-3xl backdrop-blur-2xl bg-[#ffc285]/85 dark:bg-[#291002]/80 border border-white/60 dark:border-white/20 shadow-2xl p-6 text-center space-y-4">
+                    <div className="w-14 h-14 mx-auto rounded-2xl backdrop-blur-xl bg-white/50 dark:bg-white/10 border border-white/60 flex items-center justify-center">
                       <SquareSoccerBallIcon className="w-10 h-10" />
                     </div>
                     <div>
@@ -1765,7 +1765,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                         {hud.endReason === 'timeup' ? "Time's Up!" : 'Match Over'}
                       </h2>
                       {hud.isNewBest && (
-                        <div className="mt-1 inline-block px-3 py-0.5 rounded-lg bg-[#ff9429] border border-[#291002] text-[#291002] text-xs font-black">
+                        <div className="mt-1 inline-block px-3 py-0.5 rounded-lg backdrop-blur-xl bg-[#ff9429]/80 border border-white/55 text-white text-xs font-black">
                           New Best Score!
                         </div>
                       )}
@@ -1777,19 +1777,19 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                     </div>
 
                     <div className="grid grid-cols-4 gap-2">
-                      <div className="p-2 rounded-xl bg-[#ffdfb8] dark:bg-[#291002] border-2 border-[#b34d00] dark:border-[#ff9429]">
+                      <div className="p-2 rounded-xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/55 dark:border-white/20">
                         <div className="text-[10px] font-extrabold opacity-75">Score</div>
                         <div className="text-lg font-black">{hud.score}</div>
                       </div>
-                      <div className="p-2 rounded-xl bg-[#ffdfb8] dark:bg-[#291002] border-2 border-[#b34d00] dark:border-[#ff9429]">
+                      <div className="p-2 rounded-xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/55 dark:border-white/20">
                         <div className="text-[10px] font-extrabold opacity-75">Saves</div>
                         <div className="text-lg font-black">{hud.saves}</div>
                       </div>
-                      <div className="p-2 rounded-xl bg-[#ffdfb8] dark:bg-[#291002] border-2 border-[#b34d00] dark:border-[#ff9429]">
+                      <div className="p-2 rounded-xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/55 dark:border-white/20">
                         <div className="text-[10px] font-extrabold opacity-75">Goals</div>
                         <div className="text-lg font-black">{hud.goalsAllowed}</div>
                       </div>
-                      <div className="p-2 rounded-xl bg-[#ffdfb8] dark:bg-[#291002] border-2 border-[#b34d00] dark:border-[#ff9429]">
+                      <div className="p-2 rounded-xl backdrop-blur-xl bg-white/40 dark:bg-white/10 border border-white/55 dark:border-white/20">
                         <div className="text-[10px] font-extrabold opacity-75">Streak</div>
                         <div className="text-lg font-black">{hud.bestRunStreak}</div>
                       </div>
@@ -1799,7 +1799,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                       <button
                         type="button"
                         onClick={startSoccerGame}
-                        className="flex-1 py-3 rounded-2xl bg-[#ff9429] hover:bg-[#ff7f00] dark:bg-[#cc5c00] dark:hover:bg-[#e06600] border-2 border-[#291002] dark:border-[#ffc285] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] text-[#291002] dark:text-[#fff4e6] font-black text-sm flex items-center justify-center gap-2 cursor-pointer transition"
+                        className="flex-1 py-3 rounded-2xl backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] shadow-md font-black text-sm flex items-center justify-center gap-2 cursor-pointer transition"
                       >
                         <RotateCcw className="w-4 h-4" />
                         <span>Play Again</span>
@@ -1810,7 +1810,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                           sounds.playClick();
                           setScreen('hub');
                         }}
-                        className="px-4 py-3 rounded-2xl bg-[#ffa64d] hover:bg-[#ff9429] dark:bg-[#a64800] dark:hover:bg-[#cc5c00] border-2 border-[#b34d00] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] text-[#291002] dark:text-[#fff4e6] font-black text-sm cursor-pointer transition"
+                        className="px-4 py-3 rounded-2xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-[#291002] dark:text-[#fff4e8] shadow-sm font-black text-sm cursor-pointer transition"
                       >
                         Hub
                       </button>
@@ -1823,13 +1823,13 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
             {/* Controls bar + Touch buttons */}
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2 text-xs font-extrabold">
-                <span className="px-2.5 py-1.5 rounded-xl bg-[#ffdfb8] dark:bg-[#3d1803] border border-[#b34d00] dark:border-[#ff9429]">
+                <span className="px-2.5 py-1.5 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/20">
                   W / Up / Space: Jump
                 </span>
-                <span className="px-2.5 py-1.5 rounded-xl bg-[#ffdfb8] dark:bg-[#3d1803] border border-[#b34d00] dark:border-[#ff9429]">
+                <span className="px-2.5 py-1.5 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/20">
                   A / D or Arrows: Move
                 </span>
-                <span className="px-2.5 py-1.5 rounded-xl bg-[#ffdfb8] dark:bg-[#3d1803] border border-[#b34d00] dark:border-[#ff9429]">
+                <span className="px-2.5 py-1.5 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/20">
                   Kicker: {hud.kickerName}
                 </span>
               </div>
@@ -1846,7 +1846,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                   onPointerLeave={() => {
                     keysRef.current.left = false;
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-[#ffa64d] dark:bg-[#a64800] border-2 border-[#291002] dark:border-[#ff9429] font-black text-sm"
+                  className="px-4 py-2.5 rounded-xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 shadow-sm font-black text-sm"
                 >
                   Left
                 </button>
@@ -1861,7 +1861,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                   onPointerLeave={() => {
                     keysRef.current.right = false;
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-[#ffa64d] dark:bg-[#a64800] border-2 border-[#291002] dark:border-[#ff9429] font-black text-sm"
+                  className="px-4 py-2.5 rounded-xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 shadow-sm font-black text-sm"
                 >
                   Right
                 </button>
@@ -1877,7 +1877,7 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
                   onPointerLeave={() => {
                     keysRef.current.up = false;
                   }}
-                  className="px-4 py-2.5 rounded-xl bg-[#ff9429] dark:bg-[#cc5c00] border-2 border-[#291002] dark:border-[#ffc285] font-black text-sm"
+                  className="px-4 py-2.5 rounded-xl backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] shadow-md font-black text-sm"
                 >
                   Jump
                 </button>

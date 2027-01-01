@@ -624,11 +624,11 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       setConfirmBlockRoomId(null);
                       setShowAddMember(false);
                     }}
-                    className={`w-full text-left p-3 rounded-2xl border transition cursor-pointer ${
+                    className={`w-full text-left p-3 rounded-2xl border backdrop-blur-2xl transition cursor-pointer ${
                       isBroadcastItem
                         ? active
-                          ? 'bg-[#ff851b] dark:bg-[#a33d00] border-[#291002] dark:border-[#ff9b3d] text-[#291002] dark:text-[#fff4e8] ring-2 ring-[#291002] dark:ring-[#ff9b3d]'
-                          : 'bg-[#ffd8b0] hover:bg-[#ffc994] dark:bg-[#3f1903] dark:hover:bg-[#522104] border-[#d95f00] dark:border-[#ff851b] text-[#291002] dark:text-[#fff4e8]'
+                          ? 'bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] shadow-md'
+                          : 'bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border-white/60 dark:border-white/20 text-[#291002] dark:text-[#fff4e8] shadow-sm'
                         : active
                         ? 'bg-sky-500/25 border-sky-400/70 shadow-md backdrop-blur-xl'
                         : roomStatus === 'pending'
@@ -641,7 +641,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         <span
                           className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
                             isBroadcastItem
-                              ? 'bg-[#d95f00] dark:bg-[#ff851b] border-[#291002] dark:border-[#291002] text-[#fff4e8] dark:text-[#291002]'
+                              ? 'backdrop-blur-xl bg-white/35 border-white/50 text-[#b34d00] dark:text-[#ffae52]'
                               : 'backdrop-blur-md bg-white/55 dark:bg-white/10 border-white/60'
                           }`}
                         >
@@ -671,7 +671,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
                         {isBroadcastItem && (
-                          <span className="px-1.5 py-0.5 rounded-lg bg-[#291002] dark:bg-[#ff851b] text-[#fff4e8] dark:text-[#291002] text-[9px] font-black uppercase">
+                          <span className="px-1.5 py-0.5 rounded-lg backdrop-blur-xl bg-white/30 dark:bg-white/15 border border-white/45 text-[9px] font-black uppercase">
                             Official
                           </span>
                         )}
@@ -681,7 +681,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           </span>
                         )}
                         {roomUnread > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-lg bg-[#d95f00] text-white text-[10px] font-black tabular-nums">
+                          <span className="px-1.5 py-0.5 rounded-lg bg-[#ff9429]/85 text-white text-[10px] font-black tabular-nums">
                             {roomUnread}
                           </span>
                         )}
@@ -727,10 +727,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
             <>
               {/* Room Header */}
               <div
-                className={`px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
+                className={`px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 backdrop-blur-xl ${
                   isBroadcastRoom
-                    ? 'bg-[#ff851b] dark:bg-[#3f1903] border-[#291002] dark:border-[#ff851b] text-[#291002] dark:text-[#fff4e8]'
-                    : 'border-white/60 dark:border-white/15 backdrop-blur-xl bg-white/30 dark:bg-white/[0.04]'
+                    ? 'bg-[#ff9429]/55 dark:bg-[#cc5c00]/45 border-white/45 dark:border-[#ffae52]/35 text-[#291002] dark:text-[#fff4e8]'
+                    : 'border-white/60 dark:border-white/15 bg-white/30 dark:bg-white/[0.04]'
                 }`}
               >
                 <div className="min-w-0">
@@ -740,7 +740,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                     <span
                       className={`px-2 py-0.5 rounded-xl border text-[10px] font-black uppercase tracking-wide ${
                         isBroadcastRoom
-                          ? 'bg-[#291002] dark:bg-[#ff851b] text-[#fff4e8] dark:text-[#291002] border-[#291002]'
+                          ? 'backdrop-blur-md bg-white/35 dark:bg-white/15 border-white/50 text-[#291002] dark:text-[#fff4e8]'
                           : 'backdrop-blur-md bg-white/50 dark:bg-white/10 border-white/60 dark:border-white/15 font-bold normal-case tracking-normal'
                       }`}
                     >
@@ -1051,13 +1051,13 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       return (
                         <div
                           key={msg.id}
-                          className="rounded-2xl bg-[#ffd8b0] dark:bg-[#3f1903] border-2 border-[#d95f00] dark:border-[#ff851b] p-4 text-[#291002] dark:text-[#fff4e8]"
+                          className="rounded-2xl backdrop-blur-2xl bg-white/35 dark:bg-white/[0.1] border border-white/60 dark:border-white/20 shadow-sm p-4 text-[#291002] dark:text-[#fff4e8]"
                         >
                           <div className="flex items-center justify-between gap-2 mb-2">
                             <div className="flex items-center gap-2 min-w-0">
                               <AvatarRenderer avatar={senderAv} size={24} />
                               <span className="text-xs font-black">Cubio</span>
-                              <span className="px-2 py-0.5 rounded-lg bg-[#291002] dark:bg-[#ff851b] text-[#fff4e8] dark:text-[#291002] text-[9px] font-black uppercase inline-flex items-center gap-1">
+                              <span className="px-2 py-0.5 rounded-lg backdrop-blur-xl bg-[#ff9429]/75 dark:bg-[#cc5c00]/75 border border-white/50 text-white dark:text-[#fff4e8] text-[9px] font-black uppercase inline-flex items-center gap-1">
                                 <Megaphone className="w-2.5 h-2.5" />
                                 <span>Announcement</span>
                               </span>
@@ -1074,7 +1074,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                                   sounds.playErase();
                                   deleteChatMessage(selectedRoom.id, msg.id);
                                 }}
-                                className="p-1.5 rounded-lg bg-[#ff851b] dark:bg-[#5a2405] border border-[#291002] dark:border-[#ff851b] cursor-pointer"
+                                className="p-1.5 rounded-lg backdrop-blur-xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/55 dark:border-white/20 cursor-pointer transition"
                                 title="Delete announcement"
                               >
                                 <Trash2 className="w-3 h-3" />
@@ -1279,18 +1279,14 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
               {/* Message Composer */}
               {isBroadcastRoom && !canSendInSelectedRoom ? (
-                <div className="p-3 border-t-2 border-[#d95f00] dark:border-[#ff851b] bg-[#ffd8b0] dark:bg-[#3f1903] flex items-center justify-center gap-2 text-xs font-black text-[#291002] dark:text-[#fff4e8]">
+                <div className="p-3 border-t border-white/55 dark:border-white/15 backdrop-blur-xl bg-white/30 dark:bg-white/[0.06] flex items-center justify-center gap-2 text-xs font-black text-[#291002] dark:text-[#fff4e8]">
                   <Lock className="w-4 h-4 shrink-0" />
                   <span>Official Cubio Broadcast — replies are turned off.</span>
                 </div>
               ) : (
                 <form
                   onSubmit={handleSendMessage}
-                  className={`p-3 border-t flex items-center gap-2 ${
-                    isBroadcastRoom
-                      ? 'border-[#d95f00] dark:border-[#ff851b] bg-[#ffd8b0] dark:bg-[#3f1903]'
-                      : 'border-white/60 dark:border-white/15 backdrop-blur-xl bg-white/30 dark:bg-white/[0.04]'
-                  }`}
+                  className="p-3 border-t border-white/60 dark:border-white/15 backdrop-blur-xl bg-white/30 dark:bg-white/[0.04] flex items-center gap-2"
                 >
                   <button
                     type="button"
@@ -1299,10 +1295,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       sounds.playClick();
                       setShowShareMap(true);
                     }}
-                    className={`p-2.5 rounded-2xl border-2 cursor-pointer disabled:opacity-45 ${
+                    className={`p-2.5 rounded-2xl border backdrop-blur-2xl cursor-pointer disabled:opacity-45 shadow-sm transition ${
                       isBroadcastRoom
-                        ? 'bg-[#ff851b] hover:bg-[#ea6d06] dark:bg-[#522104] dark:hover:bg-[#6c2b06] border-[#291002] dark:border-[#ff9b3d] text-[#291002] dark:text-[#fff4e8] ring-2 ring-[#291002] dark:ring-[#ff9b3d] ring-offset-1 ring-offset-[#ffd8b0] dark:ring-offset-[#3f1903]'
-                        : 'backdrop-blur-xl bg-emerald-500/85 hover:bg-emerald-500 border-emerald-300/70 text-white shadow'
+                        ? 'bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border-white/60 dark:border-white/20 text-[#b34d00] dark:text-[#ffae52]'
+                        : 'bg-emerald-500/80 hover:bg-emerald-500/90 border-white/45 text-white'
                     }`}
                     title="Share a map"
                   >
@@ -1323,20 +1319,12 @@ export const ChatView: React.FC<ChatViewProps> = ({
                         ? 'Messaging disabled for this chat'
                         : `Message ${selectedRoom.name}...`
                     }
-                    className={`flex-1 px-4 py-2.5 rounded-2xl border text-xs sm:text-sm font-semibold focus:outline-none disabled:opacity-50 ${
-                      isBroadcastRoom
-                        ? 'bg-[#fff4e8] dark:bg-[#291002] border-[#291002] dark:border-[#ff9b3d] text-[#291002] dark:text-[#fff4e8] placeholder-[#7c2d12]/70 dark:placeholder-[#ffc285]/60'
-                        : 'backdrop-blur-xl bg-white/65 dark:bg-white/10 border-white/80 dark:border-white/20 focus:ring-2 focus:ring-sky-400/60'
-                    }`}
+                    className="flex-1 px-4 py-2.5 rounded-2xl border backdrop-blur-xl bg-white/55 dark:bg-white/10 border-white/70 dark:border-white/20 text-xs sm:text-sm font-semibold focus:outline-none focus:ring-2 focus:ring-sky-400/60 disabled:opacity-50"
                   />
                   <button
                     type="submit"
                     disabled={!draftMessage.trim() || sending || (selectedRoomBlockedByOther && !isBroadcastRoom)}
-                    className={`px-4 py-2.5 rounded-2xl text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${
-                      isBroadcastRoom
-                        ? 'bg-[#ff851b] hover:bg-[#ea6d06] dark:bg-[#d95f00] dark:hover:bg-[#ff851b] text-[#291002] dark:text-[#fff4e8] border-2 border-[#291002] dark:border-[#ff9b3d] ring-2 ring-[#291002] dark:ring-[#ff9b3d] ring-offset-1 ring-offset-[#ffd8b0] dark:ring-offset-[#3f1903]'
-                        : 'backdrop-blur-xl bg-sky-500/90 hover:bg-sky-500 text-white shadow'
-                    }`}
+                    className="px-4 py-2.5 rounded-2xl backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] shadow-md text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-45 transition"
                   >
                     {isBroadcastRoom ? (
                       <Megaphone className="w-3.5 h-3.5" />

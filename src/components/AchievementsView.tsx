@@ -102,20 +102,20 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({ onBack }) =>
                 sounds.playClick();
                 onBack();
               }}
-              className="px-4 py-2.5 rounded-2xl bg-[#ff851b] hover:bg-[#ff9429] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-2 outline-[#ff851b] text-[#291002] font-black text-xs flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2.5 rounded-2xl backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-[#291002] dark:text-[#fff4e8] font-black text-xs flex items-center gap-1.5 shadow-sm transition cursor-pointer"
             >
               <ArrowLeft className="w-4 h-4" />
               <span>Home</span>
             </button>
             <div className="flex items-center gap-2.5">
-              <div className="w-11 h-11 rounded-2xl bg-[#ff851b] border-2 border-[#291002] dark:border-[#ffd2a3] flex items-center justify-center">
-                <Award className="w-6 h-6 text-[#291002]" />
+              <div className="w-11 h-11 rounded-2xl backdrop-blur-2xl bg-[#ff9429]/75 dark:bg-[#cc5c00]/75 border border-white/55 dark:border-[#ffae52]/40 shadow-md flex items-center justify-center">
+                <Award className="w-6 h-6 text-white dark:text-[#fff4e8]" />
               </div>
               <div>
                 <h1 className="text-2xl sm:text-3xl font-black leading-none">
                   Achievements
                 </h1>
-                <p className="text-xs font-bold text-[#5e2a08] dark:text-[#f5c493] mt-1">
+                <p className="text-xs font-bold opacity-75 mt-1">
                   Earn badges by creating maps, setting records, playing mini games, and exploring Cubio.
                 </p>
               </div>
@@ -129,7 +129,7 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({ onBack }) =>
               sounds.playClick();
               void runScan(true);
             }}
-            className="px-4 py-2.5 rounded-2xl bg-[#ff851b] hover:bg-[#ff9429] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-2 outline-[#ff851b] text-[#291002] font-black text-xs flex items-center gap-2 cursor-pointer disabled:opacity-60"
+            className="px-4 py-2.5 rounded-2xl backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] shadow-md font-black text-xs flex items-center gap-2 cursor-pointer disabled:opacity-60 transition"
           >
             <RefreshCw className={`w-4 h-4 ${scanning ? 'animate-spin' : ''}`} />
             <span>{scanning ? 'Checking Stats...' : 'Check My Stats'}</span>
@@ -137,23 +137,23 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({ onBack }) =>
         </div>
 
         {/* Summary card */}
-        <div className="rounded-3xl bg-[#ffd4a8] dark:bg-[#3b1906] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-2 outline-[#d96900] dark:outline-[#ff851b] p-5 space-y-3">
+        <div className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 shadow-lg p-5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="text-lg font-black">
               {unlockedCount} / {totalCount} Badges Unlocked
             </div>
-            <div className="px-3 py-1 rounded-xl bg-[#ff851b] border-2 border-[#291002] dark:border-[#ffd2a3] text-[#291002] text-xs font-black">
+            <div className="px-3 py-1 rounded-xl backdrop-blur-xl bg-[#ff9429]/75 dark:bg-[#cc5c00]/75 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] text-xs font-black">
               {pct}% Complete
             </div>
           </div>
-          <div className="w-full h-4 rounded-xl bg-[#f2aa63] dark:bg-[#522409] border-2 border-[#291002] dark:border-[#ffd2a3] overflow-hidden">
+          <div className="w-full h-4 rounded-xl backdrop-blur-xl bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/20 overflow-hidden">
             <div
-              className="h-full bg-[#e05d00] dark:bg-[#ff851b] transition-all duration-300"
+              className="h-full bg-[#ff9429]/85 dark:bg-[#cc5c00]/90 transition-all duration-300"
               style={{ width: `${pct}%` }}
             />
           </div>
           {scanMessage && (
-            <div className="text-xs font-black text-[#7a3406] dark:text-[#ffad5c] flex items-center gap-1.5">
+            <div className="text-xs font-black text-[#b34d00] dark:text-[#ffae52] flex items-center gap-1.5">
               <Check className="w-3.5 h-3.5" />
               <span>{scanMessage}</span>
             </div>
@@ -172,10 +172,10 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({ onBack }) =>
                   sounds.playClick();
                   setActiveTab(tab.id);
                 }}
-                className={`px-3.5 py-2 rounded-2xl text-xs font-black border-2 cursor-pointer transition ${
+                className={`px-3.5 py-2 rounded-2xl text-xs font-black border backdrop-blur-2xl cursor-pointer transition ${
                   active
-                    ? 'bg-[#ff851b] text-[#291002] border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-1 outline-[#ff851b]'
-                    : 'bg-[#ffd4a8] hover:bg-[#ffdfb8] dark:bg-[#3b1906] dark:hover:bg-[#522409] text-[#291002] dark:text-[#ffe6cc] border-[#8c4b1e] dark:border-[#a8551f]'
+                    ? 'bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] shadow-md'
+                    : 'bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border-white/60 dark:border-white/20 text-[#291002] dark:text-[#fff4e8] shadow-sm'
                 }`}
               >
                 {tab.label}
@@ -186,9 +186,9 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({ onBack }) =>
 
         {/* Badge Grid */}
         {filtered.length === 0 ? (
-          <div className="rounded-3xl bg-[#ffd4a8] dark:bg-[#3b1906] border-2 border-[#291002] dark:border-[#ffd2a3] p-10 text-center space-y-2">
+          <div className="rounded-3xl backdrop-blur-2xl bg-white/30 dark:bg-white/[0.08] border border-white/55 dark:border-white/20 p-10 text-center space-y-2 shadow-lg">
             <div className="text-base font-black">No badges in this filter yet</div>
-            <p className="text-xs font-bold text-[#5e2a08] dark:text-[#f5c493]">
+            <p className="text-xs font-bold opacity-75">
               Keep playing maps, building levels, or check your stats above to unlock more badges.
             </p>
           </div>
@@ -201,10 +201,10 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({ onBack }) =>
               return (
                 <div
                   key={def.id}
-                  className={`rounded-3xl p-4 border-2 flex items-start gap-4 transition ${
+                  className={`rounded-3xl p-4 border backdrop-blur-2xl flex items-start gap-4 transition ${
                     isUnlocked
-                      ? 'bg-[#ffd4a8] dark:bg-[#3b1906] border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-1 outline-[#ff851b]'
-                      : 'bg-[#f5b97d] dark:bg-[#2f1304] border-[#8c4b1e] dark:border-[#6e3512] opacity-85'
+                      ? 'bg-white/35 dark:bg-white/[0.1] border-white/60 dark:border-white/25 shadow-md'
+                      : 'bg-white/20 dark:bg-white/[0.05] border-white/40 dark:border-white/10 opacity-80'
                   }`}
                 >
                   <AchievementEmblem achievement={def} unlocked={isUnlocked} size="md" />
@@ -214,15 +214,15 @@ export const AchievementsView: React.FC<AchievementsViewProps> = ({ onBack }) =>
                         {def.title}
                       </h3>
                       {isUnlocked && (
-                        <span className="shrink-0 px-2 py-0.5 rounded-lg bg-[#ff851b] border border-[#291002] text-[#291002] text-[10px] font-black">
+                        <span className="shrink-0 px-2 py-0.5 rounded-lg backdrop-blur-xl bg-[#ff9429]/75 dark:bg-[#cc5c00]/75 border border-white/50 text-white dark:text-[#fff4e8] text-[10px] font-black">
                           Earned
                         </span>
                       )}
                     </div>
-                    <p className="text-[11px] font-bold text-[#5e2a08] dark:text-[#f5c493] leading-snug">
+                    <p className="text-[11px] font-bold opacity-80 leading-snug">
                       {def.description}
                     </p>
-                    <div className="pt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] font-black text-[#7a3406] dark:text-[#ffad5c]">
+                    <div className="pt-1 flex flex-wrap items-center justify-between gap-1 text-[10px] font-black text-[#b34d00] dark:text-[#ffae52]">
                       <span>{def.requirementLabel}</span>
                       {progressText && <span>{progressText}</span>}
                     </div>

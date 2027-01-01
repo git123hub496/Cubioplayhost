@@ -57,9 +57,9 @@ const glassRowClass =
 const glassInputClass =
   'w-full px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-[#291002]/80 border border-white/75 dark:border-[#9e4708]/55 text-sm font-semibold text-[#291002] dark:text-[#fff4e6] placeholder:text-[#291002]/45 dark:placeholder:text-[#fff4e6]/45 outline-none focus:border-[#ff9429] transition';
 const primaryBtnClass =
-  'bg-[#ff9429] hover:bg-[#ffa64d] dark:bg-[#cc5c00] dark:hover:bg-[#e06600] text-[#291002] dark:text-[#fff4e6] font-semibold shadow-sm transition cursor-pointer disabled:opacity-50';
+  'backdrop-blur-2xl bg-[#ff9429]/75 hover:bg-[#ffa64d]/90 dark:bg-[#cc5c00]/75 dark:hover:bg-[#e06600]/90 border border-white/55 dark:border-[#ffae52]/40 text-white dark:text-[#fff4e8] font-semibold shadow-md transition cursor-pointer disabled:opacity-50';
 const secondaryBtnClass =
-  'backdrop-blur-xl bg-[#ffa64d]/40 hover:bg-[#ffa64d]/55 dark:bg-[#5c2705]/70 dark:hover:bg-[#733106]/85 border border-[#ff9429]/55 dark:border-[#9e4708]/50 text-[#291002] dark:text-[#fff4e6] font-semibold shadow-sm transition cursor-pointer disabled:opacity-50';
+  'backdrop-blur-2xl bg-white/35 hover:bg-white/50 dark:bg-white/[0.1] dark:hover:bg-white/[0.18] border border-white/60 dark:border-white/20 text-[#291002] dark:text-[#fff4e8] font-semibold shadow-sm transition cursor-pointer disabled:opacity-50';
 
 export const ForumsView: React.FC<ForumsViewProps> = ({ onBack }) => {
   const actor = useMemo(() => getCurrentForumActor(), []);

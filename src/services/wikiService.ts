@@ -2354,12 +2354,12 @@ const RAW_WIKI_PAGES: Omit<WikiPageEntry, 'slug'>[] = [
   {
     title: 'Version History',
     category: 'apps-community',
-    summary: 'Complete chronological release log documenting every update from Version 1.0 to Version 8.0.',
+    summary: 'Complete chronological release log documenting every update from Version 1.0 to Version 8.2.',
     description:
-      'Version History tracks every major milestone in Cubio’s evolution—from the initial 1.0 release through Addons, Worlds, Studio tools, Cubio.AI 4.0, Extensions & Vehicles 5.0, Cubio AI v3 & Expansion Pack 6.0, Version 7.0 through Version 7.9, and Version 8.0 expanding Achievements to 40 badges and adding the official read-only Cubio Announcements broadcast channel.',
+      'Version History tracks every major milestone in Cubio’s evolution—from the initial 1.0 release through Addons, Worlds, Studio tools, Cubio.AI 4.0, Extensions & Vehicles 5.0, Cubio AI v3 & Expansion Pack 6.0, Version 7.0 through Version 8.1, and Version 8.2 unifying buttons across the app with the frosted glass look of the home screen.',
     specialKind: 'versions-list',
     facts: [
-      'Synced live with the in-app Version History modal (currently Version 8.0)',
+      'Synced live with the in-app Version History modal (currently Version 8.2)',
       'Highlights exact release dates and feature breakdowns per version',
       'Automatically updates whenever new builds are shipped to versionService',
       'Shows live outdated-version refresh banner when new updates arrive',
