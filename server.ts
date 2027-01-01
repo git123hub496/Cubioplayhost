@@ -76,6 +76,7 @@ import {
   getMidnightSchedulerDayStartMs,
   getTodayDailyDayKey,
   listDailyMapHistory,
+  verifyExistingDailyMap,
   type DailyMapGeneratorDeps,
 } from './server/dailyMapGenerator.ts';
 import { registerCtatRoutes } from './server/ctatBackend.ts';
@@ -4593,6 +4594,22 @@ async function startServer() {
     } catch (err: any) {
       console.error('[daily-map] /api/daily-map/history failed:', err?.message || err);
       res.status(500).json({ error: 'Could not load daily level history.' });
+    }
+  });
+
+  app.post('/api/daily-map/verify-today', async (_req, res) => {
+    try {
+      const db = getServerFirestoreDb();
+      const todayKey = getTodayDailyDayKey();
+      await ensureDailyMapForDay(todayKey, getDailyMapDeps()).catch(() => undefined);
+      const verified = await verifyExistingDailyMap(todayKey, db);
+      if (!verified) {
+        return res.status(404).json({ error: 'Today daily level not found.' });
+      }
+      res.json(verified);
+    } catch (err: any) {
+      console.error('[daily-map] /api/daily-map/verify-today failed:', err?.message || err);
+      res.status(500).json({ error: 'Could not verify today daily level with Cubio.AI.' });
     }
   });
 

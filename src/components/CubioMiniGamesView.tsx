@@ -22,6 +22,10 @@ import {
   getSoccerPlayerIdentity,
   submitSoccerScoreToLeaderboard,
 } from '../services/miniGameLeaderboardService';
+import {
+  evaluateAndUnlockAchievements,
+  markAchievementFlag,
+} from '../services/achievementsService';
 
 interface CubioMiniGamesViewProps {
   avatar: AvatarConfig;
@@ -575,6 +579,8 @@ export const CubioMiniGamesView: React.FC<CubioMiniGamesViewProps> = ({
       };
       saveStats(nextStats);
       setStats(nextStats);
+      markAchievementFlag('played_soccer', false);
+      void evaluateAndUnlockAchievements({ includeCloud: false });
       if (reason === 'timeup') {
         sounds.playVictory();
       }

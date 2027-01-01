@@ -6688,6 +6688,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
               <>
                 <button
                   onClick={launchPractice}
+                  data-tour="editor-practice"
                   title="Quick Practice Test (F5 or Ctrl+Enter)"
                   className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl backdrop-blur-md bg-white/10 hover:bg-white/20 text-neutral-100 text-xs font-bold border border-white/15 transition cursor-pointer"
                 >
@@ -6699,6 +6700,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
                 {!map.verified && (
                   <button
                     onClick={launchVerify}
+                    data-tour="editor-verify"
                     title="Beat the map once to verify for publishing (Shift+Enter)"
                     className="shrink-0 flex items-center gap-1 px-2.5 py-1.5 rounded-xl bg-amber-500/90 hover:bg-amber-400 text-slate-950 text-xs font-black transition cursor-pointer shadow"
                   >
@@ -6716,6 +6718,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
             return (
               <button
                 onClick={handlePublish}
+                data-tour="editor-publish"
                 disabled={isPublishing}
                 title={
                   localBlocked
@@ -7391,7 +7394,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
 
           {/* Standard Mode Tab buttons */}
           {!isFoldedLayout && (
-            <div className="flex border-b border-white/10 backdrop-blur-md bg-white/5">
+            <div data-tour="editor-palette" className="flex border-b border-white/10 backdrop-blur-md bg-white/5">
               <button
                 onClick={() => setActiveTab('palette')}
                 className={`flex-1 py-2 text-xs font-bold transition border-b-2 ${
@@ -12790,6 +12793,7 @@ export const LevelEditor: React.FC<LevelEditorProps> = ({
         >
           <canvas
             ref={canvasRef}
+            data-tour="editor-canvas"
             data-editor-canvas="true"
             data-gamepad-focusable="true"
             onMouseDown={handleMouseDown}

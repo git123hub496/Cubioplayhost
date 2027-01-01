@@ -214,6 +214,13 @@ const CubioMiniGamesView = lazy(() =>
 );
 import { flushQueuedClubCoins, recordClubActivity } from './services/clubsService';
 import { CampaignCutsceneModal, CampaignCutsceneMode } from './components/CampaignCutsceneModal';
+import { AchievementsView } from './components/AchievementsView';
+import { AchievementUnlockOverlay } from './components/AchievementUnlockOverlay';
+import { EditorGuidedTour } from './components/EditorGuidedTour';
+import {
+  evaluateAndUnlockAchievements,
+  markAchievementFlag,
+} from './services/achievementsService';
 import {
   fetchMapById,
   fetchMapForEdit,
@@ -469,6 +476,24 @@ export default function App() {
       return false;
     }
   });
+  const [editorTourActive, setEditorTourActive] = useState(false);
+
+  // Trigger gentle background achievement stat scan after initial load
+  useEffect(() => {
+    const t = window.setTimeout(() => {
+      void evaluateAndUnlockAchievements({ includeCloud: true });
+    }, 2600);
+    return () => window.clearTimeout(t);
+  }, []);
+
+  // Track feature visits for achievement flags
+  useEffect(() => {
+    if (currentView === 'mashups') {
+      markAchievementFlag('played_mashups', true);
+    } else if (currentView === 'cubiomas') {
+      markAchievementFlag('played_cubiofest', true);
+    }
+  }, [currentView]);
 
   // Adaptable "Since you were gone, the Cubio Team added" update popup
   const [pendingUpdates, setPendingUpdates] = useState<UpdateCatalogItem[]>([]);
@@ -973,6 +998,9 @@ export default function App() {
         setRequiredAddonMap(map);
         return;
       }
+      if (map.isDailyLevel) {
+        markAchievementFlag('played_daily', true);
+      }
       startPlaying(map, false);
     },
     [mapNeedsAddon, startPlaying, showParentalNotice]
@@ -1404,6 +1432,21 @@ export default function App() {
     ) {
       setEditAccessDenied(null);
       setCurrentView('minigames');
+      return;
+    }
+
+    if (
+      cleanLowerPath === '/achievements' ||
+      cleanLowerPath === '/achevemtns' ||
+      cleanLowerPath === '/achievments' ||
+      cleanLowerPath === '/achievement' ||
+      cleanLowerHash === '#achievements' ||
+      cleanLowerHash === '#/achievements' ||
+      cleanLowerHash === '#achevemtns' ||
+      cleanLowerHash === '#/achevemtns'
+    ) {
+      setEditAccessDenied(null);
+      setCurrentView('achievements');
       return;
     }
 
@@ -2357,6 +2400,7 @@ export default function App() {
     currentView === 'servers' ||
     currentView === 'zubio' ||
     currentView === 'minigames' ||
+    currentView === 'achievements' ||
     currentView === 'extensions' ||
     currentView === 'wiki' ||
     currentView === 'not-found';
@@ -2497,6 +2541,14 @@ export default function App() {
           }}
           onOpenMiniGames={() => {
             navigateTo('minigames', '/minigames');
+          }}
+          onOpenAchievements={() => {
+            navigateTo('achievements', '/achievements');
+          }}
+          onStartEditorTour={() => {
+            setEditorMap(null);
+            navigateTo('editor', '/create');
+            setEditorTourActive(true);
           }}
           onOpenExtensions={() => {
             navigateTo('extensions', '/extensions');
@@ -2656,6 +2708,7 @@ export default function App() {
           onPlayWorld={handleOpenWorld}
           onOpenAddonStudio={() => navigateTo('addon-studio', '/addon/studio')}
           onOpenPlugins={() => navigateTo('plugins', '/plugins')}
+          onOpenAchievements={() => navigateTo('achievements', '/achievements')}
           onClose={goHomeScreen}
         />
       )}
@@ -3008,6 +3061,11 @@ export default function App() {
         />
       )}
 
+      {/* 10F. Achievements (/achievements) */}
+      {currentView === 'achievements' && (
+        <AchievementsView onBack={goHomeScreen} />
+      )}
+
       {/* 11. Local 2-Player Split Screen (Left = WASD, Right = Arrows) */}
       {currentView === 'split-screen' && (
         <SplitScreenView
@@ -3126,6 +3184,8 @@ export default function App() {
               navigateTo('mashups', '/mashups');
             } else if (p === '/minigames' || p === '/mini-games') {
               navigateTo('minigames', '/minigames');
+            } else if (p === '/achievements' || p === '/achevemtns' || p === '/achievments') {
+              navigateTo('achievements', '/achievements');
             } else if (p === '/download') {
               window.location.href = '/download';
             } else {
@@ -3530,8 +3590,33 @@ export default function App() {
 
       {/* Immediate Skippable Tutorial on First Boot */}
       {showInitialTutorial && !showFirstTimeLoginModal && (
-        <TutorialModal onClose={() => setShowInitialTutorial(false)} />
+        <TutorialModal
+          onClose={() => setShowInitialTutorial(false)}
+          onStartEditorTour={() => {
+            setShowInitialTutorial(false);
+            setEditorMap(null);
+            navigateTo('editor', '/create');
+            setEditorTourActive(true);
+          }}
+        />
       )}
+
+      {/* Live Spotlight Tour inside Level Editor */}
+      <EditorGuidedTour
+        active={editorTourActive && currentView === 'editor'}
+        onComplete={() => {
+          setEditorTourActive(false);
+          markAchievementFlag('tutorial_complete', true);
+        }}
+        onCancel={() => {
+          setEditorTourActive(false);
+        }}
+      />
+
+      {/* Global Blurred 3-Second Achievement Celebration Overlay */}
+      <AchievementUnlockOverlay
+        onOpenAchievements={() => navigateTo('achievements', '/achievements')}
+      />
 
       {/* Password Requirement with Skippable X */}
       {showForcedPasswordModal && (

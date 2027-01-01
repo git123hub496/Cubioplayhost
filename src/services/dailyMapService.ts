@@ -1,5 +1,20 @@
 import { GameMap } from '../types';
 
+export interface DailyAiVerificationResult {
+  beatable: boolean;
+  cubioCount: number;
+  generationsRun: number;
+  maxGenerations: number;
+  winnersCount: number;
+  totalWinnersAcrossRun: number;
+  bestProgressPct: number;
+  fastestClearTicks: number | null;
+  fastestClearMs: number | null;
+  attempts: number;
+  testedAt: string;
+  summary: string;
+}
+
 export interface DailyMapRecordMeta {
   dayKey: string;
   mapId: string;
@@ -12,6 +27,7 @@ export interface DailyMapRecordMeta {
   twist: string;
   generatedAt: string;
   source?: string;
+  aiVerification?: DailyAiVerificationResult;
 }
 
 export interface TodayDailyMapResponse {
@@ -115,4 +131,34 @@ export async function fetchDailyMapHistory(maxEntries = 14): Promise<DailyMapHis
   if (!resp.ok) return [];
   const data = await resp.json();
   return Array.isArray(data?.entries) ? data.entries : [];
+}
+
+export async function verifyTodayDailyMapWithAi(): Promise<{
+  dayKey: string;
+  mapId: string;
+  aiVerification: DailyAiVerificationResult;
+}> {
+  const resp = await fetch('/api/daily-map/verify-today', {
+    method: 'POST',
+    headers: { Accept: 'application/json' },
+  });
+  if (!resp.ok) {
+    throw new Error(`Failed to verify daily level (${resp.status})`);
+  }
+  const data = (await resp.json()) as {
+    dayKey: string;
+    mapId: string;
+    aiVerification: DailyAiVerificationResult;
+  };
+  const cached = getCachedTodayDailyMap();
+  if (cached && cached.dayKey === data.dayKey) {
+    setCachedTodayDailyMap({
+      ...cached,
+      meta: {
+        ...cached.meta,
+        aiVerification: data.aiVerification,
+      },
+    });
+  }
+  return data;
 }

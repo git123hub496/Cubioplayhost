@@ -62,10 +62,12 @@ import {
   UserPlus,
   UserCheck,
   EyeOff,
+  Cpu,
 } from 'lucide-react';
 import {
   fetchTodayDailyMap,
   fetchDailyMapHistory,
+  verifyTodayDailyMapWithAi,
   type TodayDailyMapResponse,
   type DailyMapHistoryEntry,
 } from '../services/dailyMapService';
@@ -167,6 +169,8 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
   const [dailyHistory, setDailyHistory] = useState<DailyMapHistoryEntry[]>([]);
   const [dailyLoading, setDailyLoading] = useState(true);
   const [showDailyArchive, setShowDailyArchive] = useState(false);
+  const [dailyVerifying, setDailyVerifying] = useState(false);
+  const [dailyVerifyError, setDailyVerifyError] = useState('');
   const [feedCategory, setFeedCategory] = useState<FeedCategory>('my_feed');
   const [feedTick, setFeedTick] = useState(0);
   const hideMyFeed = useMyFeedHidden();
@@ -1212,6 +1216,36 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                     </div>
                   )}
 
+                  {todayDaily.meta.aiVerification && (
+                    <div className="flex flex-wrap items-center gap-2 rounded-2xl border-2 border-[#c85a00] bg-[#ffe0b8] dark:bg-[#3d1804] px-3 py-2 text-[11px] font-bold text-[#291002] dark:text-[#ffe6cc]">
+                      {todayDaily.meta.aiVerification.beatable ? (
+                        <CheckCircle2 className="w-4 h-4 text-[#b44c00] dark:text-[#ff9429] shrink-0" />
+                      ) : (
+                        <AlertCircle className="w-4 h-4 text-[#b44c00] dark:text-[#ff9429] shrink-0" />
+                      )}
+                      <span className="font-black">
+                        {todayDaily.meta.aiVerification.beatable
+                          ? `Cubio.AI Verified (${todayDaily.meta.aiVerification.cubioCount} Cubios)`
+                          : `Cubio.AI Tested (${todayDaily.meta.aiVerification.cubioCount} Cubios)`}
+                      </span>
+                      <span className="opacity-90">
+                        {todayDaily.meta.aiVerification.beatable
+                          ? `${todayDaily.meta.aiVerification.winnersCount}/${todayDaily.meta.aiVerification.cubioCount} cleared on Gen ${todayDaily.meta.aiVerification.generationsRun}${
+                              todayDaily.meta.aiVerification.fastestClearMs
+                                ? ` (${(todayDaily.meta.aiVerification.fastestClearMs / 1000).toFixed(1)}s)`
+                                : ''
+                            }`
+                          : `Best ${todayDaily.meta.aiVerification.bestProgressPct}% after ${todayDaily.meta.aiVerification.generationsRun} gens`}
+                      </span>
+                    </div>
+                  )}
+
+                  {dailyVerifyError && (
+                    <div className="text-[11px] font-bold text-[#b44c00] dark:text-[#ffb36b]">
+                      {dailyVerifyError}
+                    </div>
+                  )}
+
                   <div className="flex flex-wrap items-center gap-2 pt-1">
                     <button
                       type="button"
@@ -1219,10 +1253,53 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                         sounds.playClick();
                         onPlayMap(todayDaily.map);
                       }}
-                      className="px-5 py-2.5 rounded-2xl backdrop-blur-xl bg-amber-500/80 hover:bg-amber-400/90 border border-amber-300/60 text-white font-black text-xs flex items-center gap-2 shadow-lg transition cursor-pointer"
+                      className="px-5 py-2.5 rounded-2xl bg-[#ff851b] hover:bg-[#ff9429] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-2 outline-[#ff851b] text-[#291002] font-black text-xs flex items-center gap-2 shadow-sm transition cursor-pointer"
                     >
                       <Play className="w-4 h-4 fill-current" />
                       <span>Play {todayDaily.title}</span>
+                    </button>
+
+                    <button
+                      type="button"
+                      disabled={dailyVerifying}
+                      onClick={async () => {
+                        sounds.playClick();
+                        setDailyVerifying(true);
+                        setDailyVerifyError('');
+                        try {
+                          const res = await verifyTodayDailyMapWithAi();
+                          setTodayDaily((prev) =>
+                            prev && prev.dayKey === res.dayKey
+                              ? {
+                                  ...prev,
+                                  meta: { ...prev.meta, aiVerification: res.aiVerification },
+                                }
+                              : prev
+                          );
+                          setDailyHistory((prev) =>
+                            prev.map((entry) =>
+                              entry.dayKey === res.dayKey
+                                ? {
+                                    ...entry,
+                                    meta: { ...entry.meta, aiVerification: res.aiVerification },
+                                  }
+                                : entry
+                            )
+                          );
+                        } catch {
+                          setDailyVerifyError('Could not run 20-Cubio test right now.');
+                        } finally {
+                          setDailyVerifying(false);
+                        }
+                      }}
+                      className="px-4 py-2.5 rounded-2xl bg-[#ff9b3d] hover:bg-[#ffad5c] dark:bg-[#a84400] dark:hover:bg-[#c85200] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-2 outline-offset-1 outline-[#c85a00] dark:outline-[#ff851b] text-[#291002] dark:text-[#fff3e6] font-black text-xs flex items-center gap-1.5 transition cursor-pointer disabled:opacity-60"
+                    >
+                      {dailyVerifying ? (
+                        <RotateCw className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Cpu className="w-3.5 h-3.5" />
+                      )}
+                      <span>{dailyVerifying ? 'Testing 20 Cubios...' : 'Re-test (20 Cubios)'}</span>
                     </button>
 
                     <span className="px-3 py-2 rounded-xl backdrop-blur-md bg-white/35 dark:bg-white/10 border border-white/55 dark:border-white/15 text-[11px] font-bold text-slate-700 dark:text-slate-200">
@@ -1241,7 +1318,7 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
             ) : (
               <div className="py-6 text-xs font-semibold text-slate-600 dark:text-slate-300 flex items-center gap-2">
                 <RotateCw className="w-4 h-4 animate-spin" />
-                <span>Preparing today&apos;s cloud daily map...</span>
+                <span>Preparing and testing today&apos;s cloud daily map with 20 Cubio.AI bots...</span>
               </div>
             )}
 
@@ -1270,6 +1347,16 @@ export const ExploreView: React.FC<ExploreViewProps> = ({
                       <span className="text-[11px] text-slate-600 dark:text-slate-300 truncate">
                         {entry.meta.mechanicName}
                       </span>
+                      {entry.meta.aiVerification && (
+                        <span className="text-[10px] font-black text-[#a84400] dark:text-[#ffa954] flex items-center gap-1 pt-0.5">
+                          <Cpu className="w-3 h-3 shrink-0" />
+                          <span>
+                            {entry.meta.aiVerification.beatable
+                              ? `AI Beatable (${entry.meta.aiVerification.winnersCount}/${entry.meta.aiVerification.cubioCount})`
+                              : `AI Best ${entry.meta.aiVerification.bestProgressPct}% (${entry.meta.aiVerification.cubioCount} Cubios)`}
+                          </span>
+                        </span>
+                      )}
                     </button>
                   ))}
               </div>

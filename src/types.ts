@@ -568,6 +568,7 @@ export type AppView =
   | 'retro'
   | 'zubio'
   | 'minigames'
+  | 'achievements'
   | 'views'
   | 'extensions'
   | 'wiki'
@@ -937,6 +938,7 @@ export interface ChatRoom {
   id: string;
   name: string;
   isGroup: boolean;
+  isBroadcast?: boolean;
   memberIds: string[];
   memberNames: string[];
   acceptedMemberIds?: string[];

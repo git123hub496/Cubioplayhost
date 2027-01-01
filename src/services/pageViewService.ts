@@ -199,6 +199,8 @@ export function resolvePageViewDescriptor(
       return { pageKey: 'zubio', pageLabel: 'Zubio World', lastPath: '/Zubio' };
     case 'minigames':
       return { pageKey: 'minigames', pageLabel: 'Cubio Mini Games', lastPath: '/minigames' };
+    case 'achievements':
+      return { pageKey: 'achievements', pageLabel: 'Achievements', lastPath: '/achievements' };
     case 'monitor':
       return { pageKey: 'monitor', pageLabel: 'Monitor', lastPath: '/monitor' };
     case 'views':

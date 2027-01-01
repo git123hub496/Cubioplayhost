@@ -2304,14 +2304,62 @@ const RAW_WIKI_PAGES: Omit<WikiPageEntry, 'slug'>[] = [
     appAction: { label: 'Open /minigames', path: '/minigames' },
   },
   {
+    title: 'Daily Maps & Cubio.AI Playtesting',
+    category: 'apps-community',
+    summary: 'Featured Daily Cloud Maps automatically playtested by 20 Cubio.AI bots to check beatability.',
+    description:
+      'Every day a fresh Daily Cloud Map is generated for Explore with a unique theme, featured mechanic, and twist. Before publishing, Cubio.AI runs a real physics playtest swarm of 20 AI Cubios across up to 12 evolutionary generations to verify the course can be beaten. If a draft cannot be beaten, the generator retries with reachability feedback, and players can view the verification stats or run a fresh Re-test (20 Cubios) right from the Daily Cloud Map card.',
+    specialKind: 'standard',
+    facts: [
+      'Each Daily Cloud Map is tested by 20 Cubio.AI bots using the real Cubio physics engine',
+      'Tracks beatable status, how many of the 20 bots cleared it, generation reached, and fastest clear time',
+      'Automatically retries generation up to 3 times if a draft fails the 20-Cubio beatability test',
+      'Includes a Re-test (20 Cubios) button on the Daily Cloud Map card inside Explore',
+    ],
+    aliases: ['Daily Maps', 'Daily Cloud Map', '20 Cubios', 'Daily AI Verification'],
+    appAction: { label: 'Open /explore', path: '/explore' },
+  },
+  {
+    title: 'Achievements',
+    category: 'apps-community',
+    summary: 'Earn 40 collectible SVG badges (/achievements) based on your real Cubio stats and milestones.',
+    description:
+      'Achievements automatically scans your stats across map building, likes, world records, clears, Worlds, add-ons, Coins, multiplayer parties, Daily Cloud Maps, Cubio Soccer, Mini Mashups, Cubiofest, Chat, and the guided Tutorial. Newly unlocked badges appear in a blurred full-screen celebration lasting 3 seconds per badge (or click through immediately), and earned badges display right below your avatar on /user/<username> profiles.',
+    specialKind: 'standard',
+    facts: [
+      'Open at /achievements or from the Achievements tile on the app grid and profile pages',
+      'Features 40 unique SVG badges including First Map, Studio Legend (25 maps), World Record!, Untouchable (10 records), Soccer Legend (5,000+), Unstoppable Keeper (10,000+), Daily Challenger, Played Mini Mashups!, Completed the Tutorial!, Got 100 Likes!, Played Cubiofest!, and Coin Tycoon',
+      'Blurred celebration overlay displays each new badge for 3 seconds with click-to-advance controls',
+      'Use Check My Stats anytime to re-scan your cloud and local stats for newly earned badges',
+      'Synced to player profiles so unlocked badges appear right beneath avatars',
+    ],
+    aliases: ['Badges', 'Trophies', '/achievements', '/achevemtns'],
+    appAction: { label: 'Open /achievements', path: '/achievements' },
+  },
+  {
+    title: 'Interactive Guided Tutorial',
+    category: 'apps-community',
+    summary: 'Visual walkthrough covering how to play, shortcuts, creating maps, parental controls, and Cubio Chat.',
+    description:
+      'The upgraded Tutorial replaces plain text with visual step cards for movement controls, keyboard shortcuts, parental controls, and Cubio Chat, plus a live spotlight Editor Tour that points directly around the real Level Editor Palette, Canvas, Practice, Verify, and Publish buttons. Finishing the tour unlocks the Completed the Tutorial! badge.',
+    specialKind: 'standard',
+    facts: [
+      'Includes visual keycaps for gameplay and Level Editor keyboard shortcuts',
+      'Launch the live spotlight tour directly inside the Level Editor from the Creating Maps step',
+      'Covers PIN-protected Parental Controls, screen-time limits, bedtime curfew, and Kid-Safe filters',
+      'Previews Direct Messages, group rooms, map sharing, and Quick Party invites in Cubio Chat',
+    ],
+    aliases: ['Tutorial', 'Editor Tour', 'Guided Tour'],
+  },
+  {
     title: 'Version History',
     category: 'apps-community',
-    summary: 'Complete chronological release log documenting every update from Version 1.0 to Version 7.7.',
+    summary: 'Complete chronological release log documenting every update from Version 1.0 to Version 8.0.',
     description:
-      'Version History tracks every major milestone in Cubio’s evolution—from the initial 1.0 release through Addons, Worlds, Studio tools, Cubio.AI 4.0, Extensions & Vehicles 5.0, Cubio AI v3 & Expansion Pack 6.0, Version 7.0, Version 7.1, Version 7.2, Version 7.3, Version 7.4, Version 7.5, Version 7.6, and Version 7.7 adding a Global Leaderboard, infinite lives, and slower full-goal jump control to Square Soccer Keeper.',
+      'Version History tracks every major milestone in Cubio’s evolution—from the initial 1.0 release through Addons, Worlds, Studio tools, Cubio.AI 4.0, Extensions & Vehicles 5.0, Cubio AI v3 & Expansion Pack 6.0, Version 7.0 through Version 7.9, and Version 8.0 expanding Achievements to 40 badges and adding the official read-only Cubio Announcements broadcast channel.',
     specialKind: 'versions-list',
     facts: [
-      'Synced live with the in-app Version History modal (currently Version 7.7)',
+      'Synced live with the in-app Version History modal (currently Version 8.0)',
       'Highlights exact release dates and feature breakdowns per version',
       'Automatically updates whenever new builds are shipped to versionService',
       'Shows live outdated-version refresh banner when new updates arrive',
@@ -2336,17 +2384,19 @@ const RAW_WIKI_PAGES: Omit<WikiPageEntry, 'slug'>[] = [
   {
     title: 'Cubio Chat',
     category: 'apps-community',
-    summary: 'Real-time direct messaging, group rooms, and pause-menu chat (/chat) for friends and creators.',
+    summary: 'Real-time direct messaging, group rooms, pause-menu chat, and official Cubio Announcements (/chat).',
     description:
-      'Cubio Chat keeps friends connected across direct messages, multi-user chat groups, and even an in-game pause-menu chat drawer. Unread notifications pop gently, username renames announce clearly ("old name" is now "new name"), and Cubio Parental Service safely guards chat when restricted.',
+      'Cubio Chat keeps friends connected across direct messages, multi-user chat groups, and an in-game pause-menu chat drawer. It also features the pinned Cubio Announcements broadcast channel, where the official Cubio account sends permanent one-way updates to all players with replies and reactions turned off. Unread notifications pop gently, username renames announce clearly ("old name" is now "new name"), and Cubio Parental Service safely guards chat when restricted.',
     specialKind: 'standard',
     facts: [
       'Available at /chat and inside the gameplay Pause Menu chat panel',
+      'Includes the pinned Cubio Announcements read-only broadcast channel sent by the official Cubio account',
+      'Announcements stay visible permanently and are not cleared during the nightly midnight reset',
       'Supports both 1-on-1 direct threads and group chat rooms',
       'Automatically announces username updates clearly in active chat history',
       'Protected by profanity filtering and Cubio Parental Service permissions',
     ],
-    aliases: ['Chat', 'Messenger'],
+    aliases: ['Chat', 'Messenger', 'Cubio Announcements', 'Broadcast'],
     appAction: { label: 'Open /chat', path: '/chat' },
   },
   {

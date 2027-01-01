@@ -10,6 +10,13 @@ import {
   where,
 } from 'firebase/firestore';
 import { getPageViewDayKey, getPageViewDayStartMs } from '../src/services/pageViewRetention.ts';
+import {
+  DAILY_AI_TEST_CUBIO_COUNT,
+  testDailyMapWith20Cubios,
+  type DailyAiVerificationResult,
+} from './dailyMapAiTester.ts';
+
+export type { DailyAiVerificationResult };
 
 export interface DailyMechanicSpec {
   id: string;
@@ -63,6 +70,7 @@ export interface DailyMapRecordMeta {
   twist: string;
   source: 'inhouse' | 'gemini' | 'corpus-fallback';
   generatedAt: string;
+  aiVerification?: DailyAiVerificationResult;
 }
 
 export interface DailyMapResult {
@@ -976,6 +984,35 @@ export async function ensureDailyMapForDay(
               dailyMechanic: String(dData.mechanicName || mData.dailyMechanic || ''),
               dailyTwist: String(dData.twist || mData.dailyTwist || ''),
             };
+            const existingAiVerification = parseStoredAiVerification(
+              dData.aiVerification,
+              mData.aiVerificationJson
+            );
+            let aiVerification = existingAiVerification;
+            if (!aiVerification || aiVerification.cubioCount < DAILY_AI_TEST_CUBIO_COUNT) {
+              try {
+                aiVerification = await testDailyMapWith20Cubios(hydratedMap, {
+                  cubioCount: DAILY_AI_TEST_CUBIO_COUNT,
+                  maxGenerations: 12,
+                  attempts: 1,
+                });
+                const verifyUpdates: Record<string, any> = {
+                  aiVerificationJson: JSON.stringify(aiVerification),
+                };
+                if (aiVerification.fastestClearMs) {
+                  verifyUpdates.verifiedTimeMs = aiVerification.fastestClearMs;
+                }
+                await Promise.all([
+                  setDoc(dailyDocRef, { aiVerification }, { merge: true }),
+                  setDoc(mapDocRef, verifyUpdates, { merge: true }),
+                ]).catch(() => undefined);
+                console.log(
+                  `[daily-map] Verified existing daily level "${title}" (${mapId}): ${aiVerification.summary}`
+                );
+              } catch (verErr: any) {
+                console.warn('[daily-map] Existing map 20-Cubio test warning:', verErr?.message || verErr);
+              }
+            }
             const meta: DailyMapRecordMeta = {
               dayKey: safeDayKey,
               mapId,
@@ -988,6 +1025,7 @@ export async function ensureDailyMapForDay(
               twist: hydratedMap.dailyTwist || '',
               source: dData.source === 'inhouse' ? 'inhouse' : dData.source === 'gemini' ? 'gemini' : 'corpus-fallback',
               generatedAt: String(dData.generatedAt || hydratedMap.createdAt),
+              ...(aiVerification ? { aiVerification } : {}),
             };
             return { dayKey: safeDayKey, title, map: hydratedMap, meta };
           }
@@ -1023,114 +1061,185 @@ export async function ensureDailyMapForDay(
 
     let finalMapData: any = null;
     let source: 'inhouse' | 'gemini' | 'corpus-fallback' = 'corpus-fallback';
+    let aiVerification: DailyAiVerificationResult | undefined;
+    let totalAttempts = 0;
+
+    const MAX_AI_GENERATION_ATTEMPTS = 3;
+    let bestUnbeatenCandidate: {
+      data: any;
+      source: 'inhouse' | 'corpus-fallback';
+      verification: DailyAiVerificationResult;
+    } | null = null;
 
     if (deps.isAiConfigured()) {
-      try {
-        const prompt = [
-          `Build the official Daily Challenge platformer level titled "${title}" for date ${safeDayKey}.`,
-          `Theme: "${recipe.themeSpec.themeName}".`,
-          `Difficulty: ${recipe.difficulty} — must NOT be super easy! Design real platforming tension, hazard timing, enemies, and at least one midpoint "checkpoint".`,
-          `Featured Daily Mechanic ("${recipe.mechanic.name}"): ${recipe.mechanic.promptGuidance}`,
-          `Special Daily Twist ("${recipe.twist.label}"): ${recipe.twist.promptGuidance}`,
-          `STRICT ZERO-TEXT RULE: Include ZERO "text" blocks, ZERO "signpost" items, and ZERO "say" triggers anywhere. Communicate pathing purely with coins, geometry, architecture, and visual details.`,
-          `HIGH DETAIL REQUIREMENT: Build a rich, scenic, multi-section course (36 to 68 elements, ~2200px to 3400px span) heavily decorated with props ("tree", "pinetree", "bush", "flower", "rock", "lantern", "fence", "pillar", "glassblock", "chest", up to 3 "starcoin"s, and multiple "particleemitter" ambient effects) plus clear coin arcs.`,
-          `Learn and elevate pacing from the community-made training examples provided.`,
-        ].join('\n');
+      let lastFailureFeedback = '';
+      for (let attempt = 1; attempt <= MAX_AI_GENERATION_ATTEMPTS; attempt++) {
+        totalAttempts += 1;
+        try {
+          const prompt = [
+            `Build the official Daily Challenge platformer level titled "${title}" for date ${safeDayKey}.`,
+            `Theme: "${recipe.themeSpec.themeName}".`,
+            `Difficulty: ${recipe.difficulty} — must NOT be super easy! Design real platforming tension, hazard timing, enemies, and at least one midpoint "checkpoint".`,
+            `Featured Daily Mechanic ("${recipe.mechanic.name}"): ${recipe.mechanic.promptGuidance}`,
+            `Special Daily Twist ("${recipe.twist.label}"): ${recipe.twist.promptGuidance}`,
+            `STRICT ZERO-TEXT RULE: Include ZERO "text" blocks, ZERO "signpost" items, and ZERO "say" triggers anywhere. Communicate pathing purely with coins, geometry, architecture, and visual details.`,
+            `HIGH DETAIL REQUIREMENT: Build a rich, scenic, multi-section course (36 to 68 elements, ~2200px to 3400px span) heavily decorated with props ("tree", "pinetree", "bush", "flower", "rock", "lantern", "fence", "pillar", "glassblock", "chest", up to 3 "starcoin"s, and multiple "particleemitter" ambient effects) plus clear coin arcs.`,
+            `Learn and elevate pacing from the community-made training examples provided.`,
+            ...(lastFailureFeedback ? [lastFailureFeedback] : []),
+          ].join('\n');
 
-        const allowCustomTheme = recipe.themeSpec.requestedThemeParam === 'Custom';
-        const rawAi = await deps.requestLevelFromProvider(
-          'gameai',
-          prompt,
-          recipe.themeSpec.requestedThemeParam,
-          recipe.difficulty,
-          'classic',
-          [],
-          training.promptSection,
-          false,
-          allowCustomTheme,
-          recipe.themeSpec.customTheme ? recipe.themeSpec.themeName : undefined,
-          undefined,
-          'Ensure NO text elements exist anywhere, include a midpoint checkpoint, use at least 32 elements including rich scenic props and the featured daily mechanic, and ensure 100% beatability.',
-          undefined
-        );
+          const allowCustomTheme = recipe.themeSpec.requestedThemeParam === 'Custom';
+          const rawAi = await deps.requestLevelFromProvider(
+            'gameai',
+            prompt,
+            recipe.themeSpec.requestedThemeParam,
+            recipe.difficulty,
+            'classic',
+            [],
+            training.promptSection,
+            false,
+            allowCustomTheme,
+            recipe.themeSpec.customTheme ? recipe.themeSpec.themeName : undefined,
+            undefined,
+            lastFailureFeedback ||
+              'Ensure NO text elements exist anywhere, include a midpoint checkpoint, use at least 32 elements including rich scenic props and the featured daily mechanic, and ensure 100% beatability.',
+            undefined
+          );
 
-        const aiCustomTheme = allowCustomTheme
-          ? deps.sanitizeAiCustomTheme(rawAi?.customTheme) || recipe.themeSpec.customTheme
-          : undefined;
+          const aiCustomTheme = allowCustomTheme
+            ? deps.sanitizeAiCustomTheme(rawAi?.customTheme) || recipe.themeSpec.customTheme
+            : undefined;
 
-        const sanitized = deps.sanitizeGeneratedMap(
-          rawAi,
-          recipe.themeSpec.requestedThemeParam,
-          recipe.difficulty,
-          'classic',
-          undefined,
-          [],
-          [],
-          aiCustomTheme,
-          recipe.themeSpec.customTheme,
-          undefined
-        );
+          const sanitized = deps.sanitizeGeneratedMap(
+            rawAi,
+            recipe.themeSpec.requestedThemeParam,
+            recipe.difficulty,
+            'classic',
+            undefined,
+            [],
+            [],
+            aiCustomTheme,
+            recipe.themeSpec.customTheme,
+            undefined
+          );
 
-        const strictElements = enforceNoTextAndRichDetails(
-          Array.isArray(sanitized?.elements) ? sanitized.elements : [],
-          sanitized?.theme || recipe.themeSpec.themeName,
-          safeDayKey
-        );
+          const strictElements = enforceNoTextAndRichDetails(
+            Array.isArray(sanitized?.elements) ? sanitized.elements : [],
+            sanitized?.theme || recipe.themeSpec.themeName,
+            safeDayKey
+          );
 
-        // Ensure checkpoint and required mechanic types exist cleanly
-        const hasSpawn = strictElements.some((e) => e.type === 'spawn');
-        const hasGoal = strictElements.some((e) => e.type === 'flag' || e.type === 'coinvault');
-        const hasCheckpoint = strictElements.some((e) => e.type === 'checkpoint');
-        const hasMechanic = recipe.mechanic.requiredTypes.some((reqT) =>
-          strictElements.some((e) => e.type === reqT)
-        );
+          // Ensure checkpoint and required mechanic types exist cleanly
+          const hasSpawn = strictElements.some((e) => e.type === 'spawn');
+          const hasGoal = strictElements.some((e) => e.type === 'flag' || e.type === 'coinvault');
+          const hasCheckpoint = strictElements.some((e) => e.type === 'checkpoint');
+          const hasMechanic = recipe.mechanic.requiredTypes.some((reqT) =>
+            strictElements.some((e) => e.type === reqT)
+          );
 
-        if (hasSpawn && hasGoal && strictElements.length >= 24 && hasMechanic) {
-          if (!hasCheckpoint) {
-            const solids = strictElements
-              .filter((e) => SOLID_TERRAIN_TYPES.has(e.type) && e.width >= 96)
-              .sort((a, b) => a.x - b.x);
-            const mid = solids[Math.floor(solids.length / 2)];
-            if (mid) {
-              strictElements.push({
-                id: 'daily_mid_cp',
-                type: 'checkpoint',
-                x: Math.round(mid.x + mid.width / 2 - 16),
-                y: Math.round(mid.y - 64),
-                width: 32,
-                height: 64,
-              });
+          if (hasSpawn && hasGoal && strictElements.length >= 24 && hasMechanic) {
+            if (!hasCheckpoint) {
+              const solids = strictElements
+                .filter((e) => SOLID_TERRAIN_TYPES.has(e.type) && e.width >= 96)
+                .sort((a, b) => a.x - b.x);
+              const mid = solids[Math.floor(solids.length / 2)];
+              if (mid) {
+                strictElements.push({
+                  id: 'daily_mid_cp',
+                  type: 'checkpoint',
+                  x: Math.round(mid.x + mid.width / 2 - 16),
+                  y: Math.round(mid.y - 64),
+                  width: 32,
+                  height: 64,
+                });
+              }
             }
-          }
 
-          finalMapData = {
-            ...sanitized,
-            title,
-            description: stripEmojisAndSanitize(
-              sanitized?.description ||
-                `${recipe.difficulty} daily challenge featuring ${recipe.mechanic.name} and twist: ${recipe.twist.label}.`
-            ).slice(0, 220),
-            theme: recipe.themeSpec.customTheme
-              ? recipe.themeSpec.customTheme.name
-              : sanitized?.theme || recipe.themeSpec.themeName,
-            ...(recipe.themeSpec.customTheme ? { customTheme: recipe.themeSpec.customTheme } : {}),
-            difficulty: recipe.difficulty,
-            gameMode: 'classic',
-            elements: strictElements,
-          };
-          source = 'inhouse';
+            const candidateData = {
+              ...sanitized,
+              id: mapId,
+              title,
+              description: stripEmojisAndSanitize(
+                sanitized?.description ||
+                  `${recipe.difficulty} daily challenge featuring ${recipe.mechanic.name} and twist: ${recipe.twist.label}.`
+              ).slice(0, 220),
+              theme: recipe.themeSpec.customTheme
+                ? recipe.themeSpec.customTheme.name
+                : sanitized?.theme || recipe.themeSpec.themeName,
+              ...(recipe.themeSpec.customTheme ? { customTheme: recipe.themeSpec.customTheme } : {}),
+              difficulty: recipe.difficulty,
+              gameMode: 'classic',
+              elements: strictElements,
+            };
+
+            const verification = await testDailyMapWith20Cubios(candidateData, {
+              cubioCount: DAILY_AI_TEST_CUBIO_COUNT,
+              maxGenerations: 12,
+              attempts: totalAttempts,
+            });
+            console.log(
+              `[daily-map] AI test attempt ${attempt}/${MAX_AI_GENERATION_ATTEMPTS} for ${safeDayKey}: ${verification.summary}`
+            );
+
+            if (verification.beatable) {
+              finalMapData = candidateData;
+              source = 'inhouse';
+              aiVerification = verification;
+              break;
+            }
+
+            if (
+              !bestUnbeatenCandidate ||
+              verification.bestProgressPct > bestUnbeatenCandidate.verification.bestProgressPct
+            ) {
+              bestUnbeatenCandidate = { data: candidateData, source: 'inhouse', verification };
+            }
+
+            lastFailureFeedback = `IMPORTANT: Your previous draft failed Cubio.AI 20-Cubio beatability testing (best progress ${verification.bestProgressPct}%). Keep all gaps <= 160px, step-ups <= 104px, avoid unavoidable spike walls or impossible jump shafts, and keep a clean continuous route from spawn to goal.`;
+          }
+        } catch (aiErr: any) {
+          console.warn(
+            `[daily-map] In-house generation fallback for ${safeDayKey} (attempt ${attempt}):`,
+            aiErr?.message || aiErr
+          );
+          break;
         }
-      } catch (aiErr: any) {
-        console.warn(
-          `[daily-map] In-house generation fallback for ${safeDayKey}:`,
-          aiErr?.message || aiErr
-        );
       }
     }
 
     if (!finalMapData) {
-      finalMapData = buildCorpusFallbackDailyMap(safeDayKey, title, recipe, corpus?.stats);
-      source = 'corpus-fallback';
+      totalAttempts += 1;
+      const fallbackCandidate = buildCorpusFallbackDailyMap(safeDayKey, title, recipe, corpus?.stats);
+      const fallbackVerification = await testDailyMapWith20Cubios(
+        { ...fallbackCandidate, id: mapId },
+        {
+          cubioCount: DAILY_AI_TEST_CUBIO_COUNT,
+          maxGenerations: 12,
+          attempts: totalAttempts,
+        }
+      );
+      console.log(
+        `[daily-map] Fallback 20-Cubio AI test for ${safeDayKey}: ${fallbackVerification.summary}`
+      );
+
+      if (fallbackVerification.beatable || !bestUnbeatenCandidate) {
+        finalMapData = fallbackCandidate;
+        source = 'corpus-fallback';
+        aiVerification = fallbackVerification;
+      } else if (
+        bestUnbeatenCandidate.verification.bestProgressPct >= fallbackVerification.bestProgressPct
+      ) {
+        finalMapData = bestUnbeatenCandidate.data;
+        source = bestUnbeatenCandidate.source;
+        aiVerification = {
+          ...bestUnbeatenCandidate.verification,
+          attempts: totalAttempts,
+        };
+      } else {
+        finalMapData = fallbackCandidate;
+        source = 'corpus-fallback';
+        aiVerification = fallbackVerification;
+      }
     }
 
     const nowIso = new Date().toISOString();
@@ -1141,7 +1250,8 @@ export async function ensureDailyMapForDay(
       authorId: 'daily_ai_architect',
       elementsJson: JSON.stringify(finalMapData.elements || []),
       verified: true,
-      verifiedTimeMs: 42000,
+      verifiedTimeMs: aiVerification?.fastestClearMs || 42000,
+      ...(aiVerification ? { aiVerificationJson: JSON.stringify(aiVerification) } : {}),
       playCount: 0,
       clearCount: 0,
       likesCount: 0,
@@ -1172,6 +1282,7 @@ export async function ensureDailyMapForDay(
       twist: recipe.twist.label,
       source,
       generatedAt: nowIso,
+      ...(aiVerification ? { aiVerification } : {}),
     };
 
     await Promise.all([
@@ -1232,6 +1343,7 @@ export async function listDailyMapHistory(
   dailySnap.forEach((d) => {
     const data = d.data() || {};
     if (!data.dayKey || !data.mapId) return;
+    const aiVerification = parseStoredAiVerification(data.aiVerification, undefined);
     metas.push({
       dayKey: String(data.dayKey),
       mapId: String(data.mapId),
@@ -1244,6 +1356,7 @@ export async function listDailyMapHistory(
       twist: String(data.twist || ''),
       source: data.source === 'inhouse' ? 'inhouse' : data.source === 'gemini' ? 'gemini' : 'corpus-fallback',
       generatedAt: String(data.generatedAt || ''),
+      ...(aiVerification ? { aiVerification } : {}),
     });
   });
 
@@ -1308,4 +1421,106 @@ export async function listDailyMapHistory(
 
 export function getMidnightSchedulerDayStartMs(): number {
   return getPageViewDayStartMs(Date.now());
+}
+
+function parseStoredAiVerification(
+  directObj: any,
+  jsonStr: any
+): DailyAiVerificationResult | undefined {
+  let candidate: any = directObj;
+  if (!candidate && typeof jsonStr === 'string' && jsonStr.trim()) {
+    try {
+      candidate = JSON.parse(jsonStr);
+    } catch {
+      candidate = undefined;
+    }
+  }
+  if (!candidate || typeof candidate !== 'object') return undefined;
+  const cubioCount = Number(candidate.cubioCount || 0);
+  if (!Number.isFinite(cubioCount) || cubioCount < 1) return undefined;
+  return {
+    beatable: Boolean(candidate.beatable),
+    cubioCount: Math.round(cubioCount),
+    generationsRun: Math.max(0, Math.round(Number(candidate.generationsRun || 0))),
+    maxGenerations: Math.max(1, Math.round(Number(candidate.maxGenerations || 12))),
+    winnersCount: Math.max(0, Math.round(Number(candidate.winnersCount || 0))),
+    totalWinnersAcrossRun: Math.max(0, Math.round(Number(candidate.totalWinnersAcrossRun || 0))),
+    bestProgressPct: Math.max(0, Math.min(100, Math.round(Number(candidate.bestProgressPct || 0)))),
+    fastestClearTicks:
+      candidate.fastestClearTicks != null && Number.isFinite(Number(candidate.fastestClearTicks))
+        ? Math.round(Number(candidate.fastestClearTicks))
+        : null,
+    fastestClearMs:
+      candidate.fastestClearMs != null && Number.isFinite(Number(candidate.fastestClearMs))
+        ? Math.round(Number(candidate.fastestClearMs))
+        : null,
+    attempts: Math.max(1, Math.round(Number(candidate.attempts || 1))),
+    testedAt: String(candidate.testedAt || new Date().toISOString()),
+    summary: String(candidate.summary || ''),
+  };
+}
+
+/**
+ * Re-runs the real 20-Cubio Cubio.AI beatability test against an existing daily map
+ * and persists the updated verification stats to Firestore.
+ */
+export async function verifyExistingDailyMap(
+  dayKey: string,
+  db: Firestore
+): Promise<{ dayKey: string; mapId: string; aiVerification: DailyAiVerificationResult } | null> {
+  const safeDayKey = /^\d{4}-\d{2}-\d{2}$/.test(dayKey) ? dayKey : getTodayDailyDayKey();
+  const mapId = `DAILY-${safeDayKey}`;
+  const dailyDocRef = doc(db, 'daily_maps', safeDayKey);
+  const mapDocRef = doc(db, 'maps', mapId);
+
+  const mapSnap = await getDoc(mapDocRef);
+  if (!mapSnap.exists()) return null;
+  const mData = mapSnap.data() || {};
+  let parsedElements: any[] = [];
+  try {
+    parsedElements = mData.elementsJson ? JSON.parse(mData.elementsJson) : [];
+  } catch {
+    parsedElements = [];
+  }
+  if (!Array.isArray(parsedElements) || parsedElements.length < 3) return null;
+
+  const mapObj = {
+    id: mapId,
+    title: formatDailyOrdinalTitle(safeDayKey),
+    description: String(mData.description || ''),
+    authorName: String(mData.authorName || 'Daily AI'),
+    elements: parsedElements,
+    verified: Boolean(mData.verified),
+    playCount: Number(mData.playCount || 0),
+    clearCount: Number(mData.clearCount || 0),
+    likesCount: Number(mData.likesCount || 0),
+    difficulty: String(mData.difficulty || 'Normal'),
+    theme: String(mData.theme || 'Grassland'),
+    gameMode: String(mData.gameMode || 'classic'),
+    createdAt: String(mData.createdAt || new Date().toISOString()),
+  };
+
+  const aiVerification = await testDailyMapWith20Cubios(mapObj, {
+    cubioCount: DAILY_AI_TEST_CUBIO_COUNT,
+    maxGenerations: 12,
+    attempts: 1,
+  });
+
+  const mapUpdates: Record<string, any> = {
+    aiVerificationJson: JSON.stringify(aiVerification),
+  };
+  if (aiVerification.fastestClearMs) {
+    mapUpdates.verifiedTimeMs = aiVerification.fastestClearMs;
+  }
+
+  await Promise.all([
+    setDoc(dailyDocRef, { aiVerification }, { merge: true }),
+    setDoc(mapDocRef, mapUpdates, { merge: true }),
+  ]);
+
+  console.log(
+    `[daily-map] Re-tested daily level ${mapId} with ${DAILY_AI_TEST_CUBIO_COUNT} Cubios: ${aiVerification.summary}`
+  );
+
+  return { dayKey: safeDayKey, mapId, aiVerification };
 }

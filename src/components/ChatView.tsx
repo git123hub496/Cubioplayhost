@@ -18,6 +18,7 @@ import {
   fetchDiscoverablePlayers,
   getChatRoomStatusForUser,
   getRoomOtherMemberName,
+  isBroadcastChatRoom,
   isRoomBlockedByAnyOtherMember,
   parseAvatarJsonSafe,
   removeMemberFromChatRoom,
@@ -29,7 +30,7 @@ import {
 } from '../services/chatService';
 import { AvatarRenderer } from './AvatarRenderer';
 import { BtTag } from './OfficialTag';
-import { isBtUser } from '../services/cubioService';
+import { isBtUser, isCurrentUserCubio } from '../services/cubioService';
 import { MapPreviewCard, ReactionBar, ShareMapModal, extractMapIds } from './ChatExtras';
 import {
   PartyData,
@@ -40,6 +41,7 @@ import {
 import { DEFAULT_MAPS } from '../services/defaultMaps';
 import { fetchAllExploreMaps, getMyCreatorId } from '../services/mapStorage';
 import { sounds } from '../services/sound';
+import { markAchievementFlag } from '../services/achievementsService';
 import {
   togglePinnedHomescreen,
   usePinnedHomescreen,
@@ -51,7 +53,9 @@ import {
   Clock,
   Gamepad2,
   Loader2,
+  Lock,
   MapPin,
+  Megaphone,
   MessageSquare,
   Pin,
   Plus,
@@ -288,6 +292,10 @@ export const ChatView: React.FC<ChatViewProps> = ({
     return isRoomBlockedByAnyOtherMember(selectedRoom, myId, myName);
   }, [selectedRoom, myId, myName]);
 
+  const isBroadcastRoom = useMemo(() => isBroadcastChatRoom(selectedRoom), [selectedRoom]);
+  const isCubioAccount = useMemo(() => isCurrentUserCubio(myName), [myName]);
+  const canSendInSelectedRoom = !isBroadcastRoom || isCubioAccount;
+
   const formatChatTime = (iso?: string) => {
     if (!iso) return '';
     const d = new Date(iso);
@@ -344,7 +352,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
 
   const handleSendMessage = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedRoom || !draftMessage.trim() || sending) return;
+    if (!selectedRoom || !draftMessage.trim() || sending || !canSendInSelectedRoom) return;
     setSending(true);
     setSendError(null);
     sounds.playClick();
@@ -359,6 +367,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
         text: textToSend,
         type: 'text',
       });
+      markAchievementFlag('sent_chat', true);
     } catch (err) {
       // Put the text back and say what happened instead of silently losing the message.
       setDraftMessage(textToSend);
@@ -602,6 +611,7 @@ export const ChatView: React.FC<ChatViewProps> = ({
                 const roomUnread = active ? 0 : unreadByRoom[room.id] || 0;
                 const roomStatus = getChatRoomStatusForUser(room, myId, myName);
                 const sentTime = formatChatTime(room.lastMessageAt || room.createdAt);
+                const isBroadcastItem = isBroadcastChatRoom(room);
                 return (
                   <button
                     key={room.id}
@@ -614,18 +624,30 @@ export const ChatView: React.FC<ChatViewProps> = ({
                       setConfirmBlockRoomId(null);
                       setShowAddMember(false);
                     }}
-                    className={`w-full text-left p-3 rounded-2xl backdrop-blur-xl border transition cursor-pointer ${
-                      active
-                        ? 'bg-sky-500/25 border-sky-400/70 shadow-md'
+                    className={`w-full text-left p-3 rounded-2xl border transition cursor-pointer ${
+                      isBroadcastItem
+                        ? active
+                          ? 'bg-[#ff851b] dark:bg-[#a33d00] border-[#291002] dark:border-[#ff9b3d] text-[#291002] dark:text-[#fff4e8] ring-2 ring-[#291002] dark:ring-[#ff9b3d]'
+                          : 'bg-[#ffd8b0] hover:bg-[#ffc994] dark:bg-[#3f1903] dark:hover:bg-[#522104] border-[#d95f00] dark:border-[#ff851b] text-[#291002] dark:text-[#fff4e8]'
+                        : active
+                        ? 'bg-sky-500/25 border-sky-400/70 shadow-md backdrop-blur-xl'
                         : roomStatus === 'pending'
-                        ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-300/60'
-                        : 'bg-white/40 hover:bg-white/65 dark:bg-white/[0.06] dark:hover:bg-white/15 border-white/65 dark:border-white/15'
+                        ? 'bg-amber-500/15 hover:bg-amber-500/25 border-amber-300/60 backdrop-blur-xl'
+                        : 'bg-white/40 hover:bg-white/65 dark:bg-white/[0.06] dark:hover:bg-white/15 border-white/65 dark:border-white/15 backdrop-blur-xl'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
                       <div className="flex items-center gap-2 min-w-0">
-                        <span className="w-8 h-8 rounded-xl backdrop-blur-md bg-white/55 dark:bg-white/10 border border-white/60 flex items-center justify-center shrink-0">
-                          {room.isGroup ? (
+                        <span
+                          className={`w-8 h-8 rounded-xl border flex items-center justify-center shrink-0 ${
+                            isBroadcastItem
+                              ? 'bg-[#d95f00] dark:bg-[#ff851b] border-[#291002] dark:border-[#291002] text-[#fff4e8] dark:text-[#291002]'
+                              : 'backdrop-blur-md bg-white/55 dark:bg-white/10 border-white/60'
+                          }`}
+                        >
+                          {isBroadcastItem ? (
+                            <Megaphone className="w-3.5 h-3.5" />
+                          ) : room.isGroup ? (
                             <Users className="w-3.5 h-3.5 text-indigo-600 dark:text-indigo-300" />
                           ) : (
                             <AvatarRenderer
@@ -639,7 +661,8 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           )}
                         </span>
                         <span className="text-xs font-black truncate">{room.name}</span>
-                        {!room.isGroup &&
+                        {!isBroadcastItem &&
+                          !room.isGroup &&
                           isBtUser(
                             room.memberNames.find(
                               (m) => m.toLowerCase() !== myName.toLowerCase()
@@ -647,28 +670,37 @@ export const ChatView: React.FC<ChatViewProps> = ({
                           ) && <BtTag size="xs" />}
                       </div>
                       <div className="flex items-center gap-1.5 shrink-0">
+                        {isBroadcastItem && (
+                          <span className="px-1.5 py-0.5 rounded-lg bg-[#291002] dark:bg-[#ff851b] text-[#fff4e8] dark:text-[#291002] text-[9px] font-black uppercase">
+                            Official
+                          </span>
+                        )}
                         {roomStatus === 'pending' && (
                           <span className="px-1.5 py-0.5 rounded-lg bg-amber-500/85 text-white text-[9px] font-black uppercase">
                             Request
                           </span>
                         )}
                         {roomUnread > 0 && (
-                          <span className="px-1.5 py-0.5 rounded-lg bg-sky-500 text-white text-[10px] font-black tabular-nums">
+                          <span className="px-1.5 py-0.5 rounded-lg bg-[#d95f00] text-white text-[10px] font-black tabular-nums">
                             {roomUnread}
                           </span>
                         )}
-                        <span className="text-[10px] font-bold opacity-70">
-                          {room.isGroup ? `${room.memberNames.length}` : 'DM'}
-                        </span>
+                        {!isBroadcastItem && (
+                          <span className="text-[10px] font-bold opacity-70">
+                            {room.isGroup ? `${room.memberNames.length}` : 'DM'}
+                          </span>
+                        )}
                       </div>
                     </div>
                     <div className="flex items-center justify-between gap-2 mt-1.5 pl-10">
-                      <p className="text-[11px] opacity-75 truncate">
-                        {roomStatus === 'pending'
+                      <p className="text-[11px] opacity-80 truncate">
+                        {isBroadcastItem
+                          ? room.lastMessageText || 'Official announcements from Cubio'
+                          : roomStatus === 'pending'
                           ? `Sent by ${room.createdByName}`
                           : room.lastMessageText || 'No messages yet'}
                       </p>
-                      {sentTime && (
+                      {sentTime && !isBroadcastItem && (
                         <span className="text-[10px] opacity-60 shrink-0 tabular-nums">
                           {sentTime}
                         </span>
@@ -694,139 +726,169 @@ export const ChatView: React.FC<ChatViewProps> = ({
           ) : (
             <>
               {/* Room Header */}
-              <div className="px-4 py-3 border-b border-white/60 dark:border-white/15 flex flex-wrap items-center justify-between gap-2 backdrop-blur-xl bg-white/30 dark:bg-white/[0.04]">
+              <div
+                className={`px-4 py-3 border-b flex flex-wrap items-center justify-between gap-2 ${
+                  isBroadcastRoom
+                    ? 'bg-[#ff851b] dark:bg-[#3f1903] border-[#291002] dark:border-[#ff851b] text-[#291002] dark:text-[#fff4e8]'
+                    : 'border-white/60 dark:border-white/15 backdrop-blur-xl bg-white/30 dark:bg-white/[0.04]'
+                }`}
+              >
                 <div className="min-w-0">
                   <div className="flex items-center gap-2">
+                    {isBroadcastRoom && <Megaphone className="w-4 h-4 shrink-0" />}
                     <h2 className="text-sm sm:text-base font-black truncate">{selectedRoom.name}</h2>
-                    <span className="px-2 py-0.5 rounded-xl backdrop-blur-md bg-white/50 dark:bg-white/10 border border-white/60 dark:border-white/15 text-[10px] font-bold">
-                      {selectedRoom.isGroup ? 'Group' : 'Direct'}
+                    <span
+                      className={`px-2 py-0.5 rounded-xl border text-[10px] font-black uppercase tracking-wide ${
+                        isBroadcastRoom
+                          ? 'bg-[#291002] dark:bg-[#ff851b] text-[#fff4e8] dark:text-[#291002] border-[#291002]'
+                          : 'backdrop-blur-md bg-white/50 dark:bg-white/10 border-white/60 dark:border-white/15 font-bold normal-case tracking-normal'
+                      }`}
+                    >
+                      {isBroadcastRoom
+                        ? 'Official Broadcast'
+                        : selectedRoom.isGroup
+                        ? 'Group'
+                        : 'Direct'}
                     </span>
                   </div>
-                  <div className="flex flex-wrap items-center gap-1 mt-1">
-                    {selectedRoom.memberNames.map((member) => (
-                      <span
-                        key={member}
-                        className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg backdrop-blur-md bg-white/45 dark:bg-white/10 border border-white/60 dark:border-white/15 text-[10px] font-semibold"
-                      >
-                        <AvatarRenderer avatar={resolveUserAvatar(member)} size={14} />
-                        <span>{member}</span>
-                        {isBtUser(member) && <BtTag size="xs" />}
-                        {selectedRoom.isGroup &&
-                          member.toLowerCase() !== myName.toLowerCase() &&
-                          selectedRoom.memberNames.length > 2 && (
-                            <button
-                              type="button"
-                              onClick={() => removeMemberFromChatRoom(selectedRoom, member)}
-                              title={`Remove ${member}`}
-                              className="opacity-60 hover:opacity-100 hover:text-rose-500 cursor-pointer"
-                            >
-                              <X className="w-2.5 h-2.5" />
-                            </button>
-                          )}
+                  {isBroadcastRoom ? (
+                    <p className="text-[11px] font-bold opacity-85 mt-0.5 flex items-center gap-1.5">
+                      <Lock className="w-3 h-3 shrink-0" />
+                      <span>
+                        {isCubioAccount
+                          ? 'You are signed in as Cubio. Messages posted here reach all users.'
+                          : 'One-way announcements from the official Cubio account. Replies are turned off.'}
                       </span>
-                    ))}
+                    </p>
+                  ) : (
+                    <div className="flex flex-wrap items-center gap-1 mt-1">
+                      {selectedRoom.memberNames.map((member) => (
+                        <span
+                          key={member}
+                          className="inline-flex items-center gap-1.5 px-2 py-0.5 rounded-lg backdrop-blur-md bg-white/45 dark:bg-white/10 border border-white/60 dark:border-white/15 text-[10px] font-semibold"
+                        >
+                          <AvatarRenderer avatar={resolveUserAvatar(member)} size={14} />
+                          <span>{member}</span>
+                          {isBtUser(member) && <BtTag size="xs" />}
+                          {selectedRoom.isGroup &&
+                            member.toLowerCase() !== myName.toLowerCase() &&
+                            selectedRoom.memberNames.length > 2 && (
+                              <button
+                                type="button"
+                                onClick={() => removeMemberFromChatRoom(selectedRoom, member)}
+                                title={`Remove ${member}`}
+                                className="opacity-60 hover:opacity-100 hover:text-rose-500 cursor-pointer"
+                              >
+                                <X className="w-2.5 h-2.5" />
+                              </button>
+                            )}
+                        </span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+
+                {!isBroadcastRoom && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    {selectedRoomStatus === 'accepted' && (
+                      <>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            setShowQuickPartyModal(true);
+                          }}
+                          className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-emerald-500/80 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow cursor-pointer"
+                        >
+                          <Gamepad2 className="w-3.5 h-3.5" />
+                          <span>Quick Party</span>
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={() => {
+                            sounds.playClick();
+                            setShowAddMember((v) => !v);
+                          }}
+                          className="p-2 rounded-xl backdrop-blur-xl bg-white/50 hover:bg-white/75 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-xs font-bold cursor-pointer"
+                          title="Add friend to chat or group"
+                        >
+                          <UserPlus className="w-3.5 h-3.5" />
+                        </button>
+                      </>
+                    )}
+
+                    {confirmBlockRoomId === selectedRoom.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            sounds.playErase();
+                            setConfirmBlockRoomId(null);
+                            await blockChatFromRoom(selectedRoom, myId, myName);
+                            setSelectedRoomId('');
+                          }}
+                          className="px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-black cursor-pointer"
+                        >
+                          Block {getRoomOtherMemberName(selectedRoom, myName)}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmBlockRoomId(null)}
+                          className="px-2 py-1.5 rounded-xl backdrop-blur-md bg-white/50 dark:bg-white/10 text-[11px] font-bold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setConfirmBlockRoomId(selectedRoom.id);
+                        }}
+                        className="p-2 rounded-xl backdrop-blur-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-300/50 text-amber-800 dark:text-amber-200 cursor-pointer"
+                        title={`Block ${getRoomOtherMemberName(selectedRoom, myName)}`}
+                      >
+                        <ShieldBan className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+
+                    {confirmDeleteRoomId === selectedRoom.id ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteRoom(selectedRoom.id)}
+                          className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black cursor-pointer"
+                        >
+                          Confirm Delete
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmDeleteRoomId(null)}
+                          className="px-2 py-1.5 rounded-xl backdrop-blur-md bg-white/50 dark:bg-white/10 text-[11px] font-bold cursor-pointer"
+                        >
+                          Cancel
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          sounds.playClick();
+                          setConfirmDeleteRoomId(selectedRoom.id);
+                        }}
+                        className="p-2 rounded-xl backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-300/50 text-rose-700 dark:text-rose-200 cursor-pointer"
+                        title="Delete Chat or Group"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                      </button>
+                    )}
                   </div>
-                </div>
-
-                <div className="flex items-center gap-2 shrink-0">
-                  {selectedRoomStatus === 'accepted' && (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          sounds.playClick();
-                          setShowQuickPartyModal(true);
-                        }}
-                        className="px-3 py-1.5 rounded-xl backdrop-blur-xl bg-emerald-500/80 hover:bg-emerald-500 text-white text-xs font-black flex items-center gap-1.5 shadow cursor-pointer"
-                      >
-                        <Gamepad2 className="w-3.5 h-3.5" />
-                        <span>Quick Party</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          sounds.playClick();
-                          setShowAddMember((v) => !v);
-                        }}
-                        className="p-2 rounded-xl backdrop-blur-xl bg-white/50 hover:bg-white/75 dark:bg-white/10 dark:hover:bg-white/20 border border-white/70 dark:border-white/15 text-xs font-bold cursor-pointer"
-                        title="Add friend to chat or group"
-                      >
-                        <UserPlus className="w-3.5 h-3.5" />
-                      </button>
-                    </>
-                  )}
-
-                  {confirmBlockRoomId === selectedRoom.id ? (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={async () => {
-                          sounds.playErase();
-                          setConfirmBlockRoomId(null);
-                          await blockChatFromRoom(selectedRoom, myId, myName);
-                          setSelectedRoomId('');
-                        }}
-                        className="px-2.5 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-500 text-white text-[11px] font-black cursor-pointer"
-                      >
-                        Block {getRoomOtherMemberName(selectedRoom, myName)}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmBlockRoomId(null)}
-                        className="px-2 py-1.5 rounded-xl backdrop-blur-md bg-white/50 dark:bg-white/10 text-[11px] font-bold cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sounds.playClick();
-                        setConfirmBlockRoomId(selectedRoom.id);
-                      }}
-                      className="p-2 rounded-xl backdrop-blur-xl bg-amber-500/20 hover:bg-amber-500/35 border border-amber-300/50 text-amber-800 dark:text-amber-200 cursor-pointer"
-                      title={`Block ${getRoomOtherMemberName(selectedRoom, myName)}`}
-                    >
-                      <ShieldBan className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-
-                  {confirmDeleteRoomId === selectedRoom.id ? (
-                    <div className="flex items-center gap-1">
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteRoom(selectedRoom.id)}
-                        className="px-2.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-white text-[11px] font-black cursor-pointer"
-                      >
-                        Confirm Delete
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setConfirmDeleteRoomId(null)}
-                        className="px-2 py-1.5 rounded-xl backdrop-blur-md bg-white/50 dark:bg-white/10 text-[11px] font-bold cursor-pointer"
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        sounds.playClick();
-                        setConfirmDeleteRoomId(selectedRoom.id);
-                      }}
-                      className="p-2 rounded-xl backdrop-blur-xl bg-rose-500/20 hover:bg-rose-500/35 border border-rose-300/50 text-rose-700 dark:text-rose-200 cursor-pointer"
-                      title="Delete Chat or Group"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
-                  )}
-                </div>
+                )}
               </div>
 
-              {showAddMember && selectedRoomStatus === 'accepted' && (
+              {showAddMember && !isBroadcastRoom && selectedRoomStatus === 'accepted' && (
                 <div className="px-4 py-2.5 border-b border-white/50 dark:border-white/15 backdrop-blur-xl bg-white/35 dark:bg-white/[0.06] flex flex-wrap items-center gap-2">
                   <input
                     type="text"
@@ -960,17 +1022,82 @@ export const ChatView: React.FC<ChatViewProps> = ({
               {/* Messages Feed */}
               <div className="flex-1 overflow-y-auto p-4 space-y-3">
                 {messages.length === 0 ? (
-                  <div className="h-full flex items-center justify-center text-xs font-semibold opacity-65">
-                    No messages yet. Say hello or launch a Quick Party below.
+                  <div className="h-full flex flex-col items-center justify-center gap-2 text-xs font-bold opacity-75">
+                    {isBroadcastRoom ? (
+                      <>
+                        <Megaphone className="w-7 h-7 text-[#d95f00] dark:text-[#ff851b]" />
+                        <span>
+                          {isCubioAccount
+                            ? 'No announcements yet. Post your first message to all users below.'
+                            : 'No official announcements from Cubio yet.'}
+                        </span>
+                      </>
+                    ) : (
+                      <span>No messages yet. Say hello or launch a Quick Party below.</span>
+                    )}
                   </div>
                 ) : (
                   messages.map((msg) => {
                     const isMine =
                       msg.senderId === myId ||
                       msg.senderName.trim().toLowerCase() === myName.toLowerCase();
-                    const canDeleteMsg =
-                      isMine || selectedRoom.createdById === myId || selectedRoom.isGroup;
+                    const canDeleteMsg = isBroadcastRoom
+                      ? isCubioAccount
+                      : isMine || selectedRoom.createdById === myId || selectedRoom.isGroup;
                     const msgTime = formatChatTime(msg.createdAt);
+
+                    if (isBroadcastRoom) {
+                      const senderAv = resolveUserAvatar('Cubio', msg.senderAvatarJson, msg.senderId);
+                      return (
+                        <div
+                          key={msg.id}
+                          className="rounded-2xl bg-[#ffd8b0] dark:bg-[#3f1903] border-2 border-[#d95f00] dark:border-[#ff851b] p-4 text-[#291002] dark:text-[#fff4e8]"
+                        >
+                          <div className="flex items-center justify-between gap-2 mb-2">
+                            <div className="flex items-center gap-2 min-w-0">
+                              <AvatarRenderer avatar={senderAv} size={24} />
+                              <span className="text-xs font-black">Cubio</span>
+                              <span className="px-2 py-0.5 rounded-lg bg-[#291002] dark:bg-[#ff851b] text-[#fff4e8] dark:text-[#291002] text-[9px] font-black uppercase inline-flex items-center gap-1">
+                                <Megaphone className="w-2.5 h-2.5" />
+                                <span>Announcement</span>
+                              </span>
+                              {msg.createdAt && (
+                                <span className="text-[10px] font-bold opacity-75 tabular-nums">
+                                  {formatChatDateTime(msg.createdAt)}
+                                </span>
+                              )}
+                            </div>
+                            {canDeleteMsg && (
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  sounds.playErase();
+                                  deleteChatMessage(selectedRoom.id, msg.id);
+                                }}
+                                className="p-1.5 rounded-lg bg-[#ff851b] dark:bg-[#5a2405] border border-[#291002] dark:border-[#ff851b] cursor-pointer"
+                                title="Delete announcement"
+                              >
+                                <Trash2 className="w-3 h-3" />
+                              </button>
+                            )}
+                          </div>
+                          {msg.text && (
+                            <p className="text-xs sm:text-sm font-bold whitespace-pre-wrap break-words leading-relaxed">
+                              {msg.text}
+                            </p>
+                          )}
+                          {msg.type === 'map_share' && msg.mapId ? (
+                            <MapPreviewCard
+                              mapId={msg.mapId}
+                              fallbackTitle={msg.mapTitle}
+                              fallbackAuthor={msg.mapAuthor}
+                            />
+                          ) : (
+                            extractMapIds(msg.text).map((id) => <MapPreviewCard key={id} mapId={id} />)
+                          )}
+                        </div>
+                      );
+                    }
 
                     if (msg.type === 'system') {
                       return (
@@ -1142,53 +1269,84 @@ export const ChatView: React.FC<ChatViewProps> = ({
                   {sendError}
                 </div>
               )}
-              <div className="px-4 pt-1.5 text-[10px] font-bold opacity-55">
-                {selectedRoomBlockedByOther
+              <div className="px-4 pt-1.5 text-[10px] font-bold opacity-65">
+                {isBroadcastRoom
+                  ? 'Official Cubio announcements stay visible and are not cleared at midnight.'
+                  : selectedRoomBlockedByOther
                   ? 'You cannot message in this chat because a participant blocked it.'
                   : 'Chat is cleared every night at midnight (Central Time).'}
               </div>
 
               {/* Message Composer */}
-              <form
-                onSubmit={handleSendMessage}
-                className="p-3 border-t border-white/60 dark:border-white/15 backdrop-blur-xl bg-white/30 dark:bg-white/[0.04] flex items-center gap-2"
-              >
-                <button
-                  type="button"
-                  disabled={selectedRoomBlockedByOther}
-                  onClick={() => {
-                    sounds.playClick();
-                    setShowShareMap(true);
-                  }}
-                  className="p-2.5 rounded-2xl backdrop-blur-xl bg-emerald-500/85 hover:bg-emerald-500 disabled:opacity-45 text-white shadow cursor-pointer"
-                  title="Share a map"
+              {isBroadcastRoom && !canSendInSelectedRoom ? (
+                <div className="p-3 border-t-2 border-[#d95f00] dark:border-[#ff851b] bg-[#ffd8b0] dark:bg-[#3f1903] flex items-center justify-center gap-2 text-xs font-black text-[#291002] dark:text-[#fff4e8]">
+                  <Lock className="w-4 h-4 shrink-0" />
+                  <span>Official Cubio Broadcast — replies are turned off.</span>
+                </div>
+              ) : (
+                <form
+                  onSubmit={handleSendMessage}
+                  className={`p-3 border-t flex items-center gap-2 ${
+                    isBroadcastRoom
+                      ? 'border-[#d95f00] dark:border-[#ff851b] bg-[#ffd8b0] dark:bg-[#3f1903]'
+                      : 'border-white/60 dark:border-white/15 backdrop-blur-xl bg-white/30 dark:bg-white/[0.04]'
+                  }`}
                 >
-                  <MapPin className="w-4 h-4" />
-                </button>
-                <input
-                  type="text"
-                  value={draftMessage}
-                  disabled={selectedRoomBlockedByOther}
-                  onChange={(e) => {
-                    setDraftMessage(e.target.value);
-                    if (sendError) setSendError(null);
-                  }}
-                  placeholder={
-                    selectedRoomBlockedByOther
-                      ? 'Messaging disabled for this chat'
-                      : `Message ${selectedRoom.name}...`
-                  }
-                  className="flex-1 px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-white/65 dark:bg-white/10 border border-white/80 dark:border-white/20 text-xs sm:text-sm font-medium focus:outline-none focus:ring-2 focus:ring-sky-400/60 disabled:opacity-50"
-                />
-                <button
-                  type="submit"
-                  disabled={!draftMessage.trim() || sending || selectedRoomBlockedByOther}
-                  className="px-4 py-2.5 rounded-2xl backdrop-blur-xl bg-sky-500/90 hover:bg-sky-500 disabled:opacity-45 text-white text-xs font-black flex items-center gap-1.5 shadow cursor-pointer"
-                >
-                  <Send className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Send</span>
-                </button>
-              </form>
+                  <button
+                    type="button"
+                    disabled={selectedRoomBlockedByOther && !isBroadcastRoom}
+                    onClick={() => {
+                      sounds.playClick();
+                      setShowShareMap(true);
+                    }}
+                    className={`p-2.5 rounded-2xl border-2 cursor-pointer disabled:opacity-45 ${
+                      isBroadcastRoom
+                        ? 'bg-[#ff851b] hover:bg-[#ea6d06] dark:bg-[#522104] dark:hover:bg-[#6c2b06] border-[#291002] dark:border-[#ff9b3d] text-[#291002] dark:text-[#fff4e8] ring-2 ring-[#291002] dark:ring-[#ff9b3d] ring-offset-1 ring-offset-[#ffd8b0] dark:ring-offset-[#3f1903]'
+                        : 'backdrop-blur-xl bg-emerald-500/85 hover:bg-emerald-500 border-emerald-300/70 text-white shadow'
+                    }`}
+                    title="Share a map"
+                  >
+                    <MapPin className="w-4 h-4" />
+                  </button>
+                  <input
+                    type="text"
+                    value={draftMessage}
+                    disabled={selectedRoomBlockedByOther && !isBroadcastRoom}
+                    onChange={(e) => {
+                      setDraftMessage(e.target.value);
+                      if (sendError) setSendError(null);
+                    }}
+                    placeholder={
+                      isBroadcastRoom
+                        ? 'Send an announcement to all users...'
+                        : selectedRoomBlockedByOther
+                        ? 'Messaging disabled for this chat'
+                        : `Message ${selectedRoom.name}...`
+                    }
+                    className={`flex-1 px-4 py-2.5 rounded-2xl border text-xs sm:text-sm font-semibold focus:outline-none disabled:opacity-50 ${
+                      isBroadcastRoom
+                        ? 'bg-[#fff4e8] dark:bg-[#291002] border-[#291002] dark:border-[#ff9b3d] text-[#291002] dark:text-[#fff4e8] placeholder-[#7c2d12]/70 dark:placeholder-[#ffc285]/60'
+                        : 'backdrop-blur-xl bg-white/65 dark:bg-white/10 border-white/80 dark:border-white/20 focus:ring-2 focus:ring-sky-400/60'
+                    }`}
+                  />
+                  <button
+                    type="submit"
+                    disabled={!draftMessage.trim() || sending || (selectedRoomBlockedByOther && !isBroadcastRoom)}
+                    className={`px-4 py-2.5 rounded-2xl text-xs font-black flex items-center gap-1.5 cursor-pointer disabled:opacity-45 ${
+                      isBroadcastRoom
+                        ? 'bg-[#ff851b] hover:bg-[#ea6d06] dark:bg-[#d95f00] dark:hover:bg-[#ff851b] text-[#291002] dark:text-[#fff4e8] border-2 border-[#291002] dark:border-[#ff9b3d] ring-2 ring-[#291002] dark:ring-[#ff9b3d] ring-offset-1 ring-offset-[#ffd8b0] dark:ring-offset-[#3f1903]'
+                        : 'backdrop-blur-xl bg-sky-500/90 hover:bg-sky-500 text-white shadow'
+                    }`}
+                  >
+                    {isBroadcastRoom ? (
+                      <Megaphone className="w-3.5 h-3.5" />
+                    ) : (
+                      <Send className="w-3.5 h-3.5" />
+                    )}
+                    <span className="hidden sm:inline">{isBroadcastRoom ? 'Broadcast' : 'Send'}</span>
+                  </button>
+                </form>
+              )}
                 </>
               )}
             </>

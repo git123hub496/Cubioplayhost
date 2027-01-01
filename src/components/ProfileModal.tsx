@@ -116,6 +116,11 @@ import {
   MAX_USERNAME_LENGTH,
   isCurrentAccountLocal,
 } from '../services/authService';
+import {
+  ACHIEVEMENTS_CATALOG,
+  computePublicAchievementsForProfile,
+} from '../services/achievementsService';
+import { AchievementProfileChip } from './AchievementBadge';
 
 interface ProfileModalProps {
   onClose: () => void;
@@ -127,6 +132,7 @@ interface ProfileModalProps {
   onPlayWorld?: (world: GameWorld) => void;
   onOpenAddonStudio?: () => void;
   onOpenPlugins?: () => void;
+  onOpenAchievements?: () => void;
 }
 
 const RealItemGraphic: React.FC<{
@@ -227,6 +233,7 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
   onPlayWorld,
   onOpenAddonStudio,
   onOpenPlugins,
+  onOpenAchievements,
 }) => {
   const [profile, setProfile] = useState<PlayerProfile>(() => getMyProfile());
   const [isSelf, setIsSelf] = useState(true);
@@ -824,6 +831,67 @@ export const ProfileModal: React.FC<ProfileModalProps> = ({
                       </button>
                     )}
                   </div>
+
+                  {/* Achievement Badges right below avatar */}
+                  {(() => {
+                    const earnedBadges = computePublicAchievementsForProfile({
+                      profile,
+                      maps: userMaps,
+                      worldRecordsCount: worldRecordsHeld.length,
+                      worldsCount: userWorlds.length,
+                      addonsCount: userAddons.length,
+                      isSelf,
+                    });
+                    const handleGoAchievements = () => {
+                      sounds.playClick();
+                      if (onOpenAchievements) {
+                        onOpenAchievements();
+                      } else {
+                        window.history.pushState({}, '', '/achievements');
+                        window.dispatchEvent(new PopStateEvent('popstate'));
+                      }
+                    };
+                    return (
+                      <div className="w-full pt-1 space-y-2">
+                        <div className="flex items-center justify-center gap-2 text-[11px] font-black text-[#7a3406] dark:text-[#ffad5c]">
+                          <span>
+                            Achievements ({earnedBadges.length}/{ACHIEVEMENTS_CATALOG.length})
+                          </span>
+                          <button
+                            type="button"
+                            onClick={handleGoAchievements}
+                            className="px-2.5 py-0.5 rounded-xl bg-[#ff851b] hover:bg-[#ff9429] border-2 border-[#291002] dark:border-[#ffd2a3] outline outline-1 outline-offset-1 outline-[#ff851b] text-[#291002] text-[10px] font-black cursor-pointer"
+                          >
+                            View All
+                          </button>
+                        </div>
+                        {earnedBadges.length > 0 ? (
+                          <div className="flex flex-wrap items-center justify-center gap-1.5">
+                            {earnedBadges.slice(0, 8).map((badge) => (
+                              <AchievementProfileChip
+                                key={badge.id}
+                                achievement={badge}
+                                onClick={handleGoAchievements}
+                              />
+                            ))}
+                            {earnedBadges.length > 8 && (
+                              <button
+                                type="button"
+                                onClick={handleGoAchievements}
+                                className="px-2 py-1 rounded-xl bg-[#ffd4a8] dark:bg-[#3d1804] border-2 border-[#8c4b1e] dark:border-[#ff851b] text-[#291002] dark:text-[#ffe6cc] text-[10px] font-black cursor-pointer"
+                              >
+                                +{earnedBadges.length - 8} more
+                              </button>
+                            )}
+                          </div>
+                        ) : (
+                          <div className="text-[11px] font-bold text-slate-600 dark:text-slate-300">
+                            No badges earned yet.
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })()}
 
                   {isSelf && isEditingName ? (
                     <div className="w-full p-4 rounded-2xl backdrop-blur-xl bg-white/70 dark:bg-white/10 border border-white/85 dark:border-white/20 shadow-md space-y-3 text-left">

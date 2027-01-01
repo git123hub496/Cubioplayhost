@@ -21,6 +21,31 @@ import { getMyCreatorId, getCurrentUsername } from './mapStorage';
 import { censorMapTitleForDisplay } from './profanityFilter';
 import { getChatDayStartIso, isChatTimestampExpired } from './chatReset';
 import { stripLocalSkinFromAvatar } from './avatarStyle';
+import { isCurrentUserCubio, isOfficialCubioUser } from './cubioService';
+
+export const CUBIO_BROADCAST_ROOM_ID = 'cubio_official_broadcast';
+
+export function buildDefaultCubioBroadcastRoom(): ChatRoom {
+  const baseline = '2026-01-01T00:00:00.000Z';
+  return {
+    id: CUBIO_BROADCAST_ROOM_ID,
+    name: 'Cubio Announcements',
+    isGroup: true,
+    isBroadcast: true,
+    memberIds: ['*'],
+    memberNames: ['Everyone'],
+    createdById: 'cubio',
+    createdByName: 'Cubio',
+    lastMessageText: 'Official announcements from Cubio',
+    createdAt: baseline,
+    updatedAt: baseline,
+  };
+}
+
+export function isBroadcastChatRoom(room?: Pick<ChatRoom, 'id' | 'isBroadcast'> | null): boolean {
+  if (!room) return false;
+  return Boolean(room.isBroadcast || room.id === CUBIO_BROADCAST_ROOM_ID);
+}
 
 const LOCAL_CHAT_ROOMS_KEY = 'cag_local_chat_rooms_v1';
 const LOCAL_CHAT_MSGS_PREFIX = 'cag_local_chat_msgs_v1_';
@@ -271,6 +296,7 @@ export function isUserInChatRoom(
   myId: string,
   myName: string
 ): boolean {
+  if (isBroadcastChatRoom(room)) return true;
   const cleanMyId = (myId || '').trim();
   const cleanMyName = (myName || '').trim().toLowerCase();
   if (cleanMyId && room.createdById === cleanMyId) return true;
@@ -299,6 +325,7 @@ export function getChatRoomStatusForUser(
   myId: string,
   myName: string
 ): ChatRoomMembershipStatus {
+  if (isBroadcastChatRoom(room)) return 'accepted';
   const cleanMyId = (myId || '').trim();
   const cleanMyName = (myName || '').trim().toLowerCase();
 
@@ -380,10 +407,12 @@ export function getRoomOtherMemberName(room: ChatRoom, myName: string): string {
 }
 
 function hydrateRoom(id: string, data: Record<string, any>): ChatRoom {
+  const broadcast = Boolean(data.isBroadcast || id === CUBIO_BROADCAST_ROOM_ID);
   return {
     id,
-    name: censorMapTitleForDisplay(String(data.name || 'Chat'), 'Chat'),
-    isGroup: Boolean(data.isGroup),
+    name: broadcast ? 'Cubio Announcements' : censorMapTitleForDisplay(String(data.name || 'Chat'), 'Chat'),
+    isGroup: broadcast ? true : Boolean(data.isGroup),
+    ...(broadcast ? { isBroadcast: true } : {}),
     memberIds: Array.isArray(data.memberIds) ? data.memberIds.map(String) : [],
     memberNames: Array.isArray(data.memberNames) ? data.memberNames.map(String) : [],
     ...(Array.isArray(data.acceptedMemberIds)
@@ -520,14 +549,26 @@ export function subscribeChatRooms(
 ): () => void {
   let latestList: ChatRoom[] = readLocalRooms();
   const deliverFiltered = (list: ChatRoom[]) => {
+    const broadcastFromList = list.find((r) => isBroadcastChatRoom(r));
+    const broadcastRoom: ChatRoom = broadcastFromList
+      ? {
+          ...buildDefaultCubioBroadcastRoom(),
+          ...broadcastFromList,
+          id: CUBIO_BROADCAST_ROOM_ID,
+          name: 'Cubio Announcements',
+          isGroup: true,
+          isBroadcast: true,
+        }
+      : buildDefaultCubioBroadcastRoom();
     const filtered = list
       .filter((r) => {
+        if (isBroadcastChatRoom(r)) return false;
         if (!isUserInChatRoom(r, myId, myName)) return false;
         const status = getChatRoomStatusForUser(r, myId, myName);
         return status !== 'denied' && status !== 'blocked';
       })
       .sort((a, b) => (b.updatedAt || '').localeCompare(a.updatedAt || ''));
-    onChange(filtered);
+    onChange([broadcastRoom, ...filtered]);
   };
 
   deliverFiltered(latestList);
@@ -891,6 +932,9 @@ export async function removeMemberFromChatRoom(
 }
 
 export async function deleteChatRoom(roomId: string): Promise<void> {
+  if (roomId === CUBIO_BROADCAST_ROOM_ID) {
+    return;
+  }
   writeLocalRooms(readLocalRooms().filter((r) => r.id !== roomId));
   try {
     localStorage.removeItem(`${LOCAL_CHAT_MSGS_PREFIX}${roomId}`);
@@ -911,7 +955,9 @@ export function subscribeChatMessages(
   roomId: string,
   onChange: (messages: ChatMessage[]) => void
 ): () => void {
-  const notExpired = (list: ChatMessage[]) => list.filter((m) => !isChatTimestampExpired(m.createdAt));
+  const isBroadcast = roomId === CUBIO_BROADCAST_ROOM_ID;
+  const notExpired = (list: ChatMessage[]) =>
+    isBroadcast ? list : list.filter((m) => !isChatTimestampExpired(m.createdAt));
   const initialFiltered = notExpired(readLocalMessages(roomId));
   writeLocalMessages(roomId, initialFiltered);
   onChange(initialFiltered);
@@ -926,12 +972,18 @@ export function subscribeChatMessages(
     activeDayStart = getChatDayStartIso();
     unsubscribe = resilientSnapshot(
       () =>
-        query(
-          collection(db, 'chat_rooms', roomId, 'messages'),
-          where('createdAt', '>=', getChatDayStartIso()),
-          orderBy('createdAt', 'desc'),
-          limit(150)
-        ),
+        isBroadcast
+          ? query(
+              collection(db, 'chat_rooms', roomId, 'messages'),
+              orderBy('createdAt', 'desc'),
+              limit(100)
+            )
+          : query(
+              collection(db, 'chat_rooms', roomId, 'messages'),
+              where('createdAt', '>=', getChatDayStartIso()),
+              orderBy('createdAt', 'desc'),
+              limit(150)
+            ),
       (snap) => {
         const list: ChatMessage[] = [];
         snap.forEach((d) => {
@@ -949,6 +1001,12 @@ export function subscribeChatMessages(
   };
 
   attachListener();
+
+  if (isBroadcast) {
+    return () => {
+      unsubscribe();
+    };
+  }
 
   // Midnight watchdog: drop yesterday's messages from screen and re-subscribe for the new day.
   const dayTimer = window.setInterval(() => {
@@ -1004,6 +1062,10 @@ export async function sendChatMessage(
 ): Promise<ChatMessage> {
   const senderId = params.senderId || getMyCreatorId();
   const senderName = (params.senderName || getCurrentUsername() || 'Player').trim().slice(0, 32);
+  const isBroadcast = roomId === CUBIO_BROADCAST_ROOM_ID;
+  if (isBroadcast && !isOfficialCubioUser(senderName, senderId) && !isCurrentUserCubio(senderName)) {
+    throw new Error('Only the official Cubio account can post in Cubio Announcements.');
+  }
   let senderAvatarJson: string | undefined = params.senderAvatarJson
     ? params.senderAvatarJson.slice(0, 1200)
     : undefined;
@@ -1109,13 +1171,30 @@ export async function sendChatMessage(
     await setDoc(doc(db, 'chat_rooms', roomId, 'messages', msgId), msg);
     await setDoc(
       doc(db, 'chat_rooms', roomId),
-      {
-        lastMessageText: previewText,
-        lastMessageAt: nowIso,
-        lastMessageSenderId: senderId,
-        lastMessageSenderName: senderName,
-        updatedAt: nowIso,
-      },
+      isBroadcast
+        ? {
+            id: CUBIO_BROADCAST_ROOM_ID,
+            name: 'Cubio Announcements',
+            isGroup: true,
+            isBroadcast: true,
+            memberIds: ['*'],
+            memberNames: ['Everyone'],
+            createdById: 'cubio',
+            createdByName: 'Cubio',
+            createdAt: nowIso,
+            lastMessageText: previewText,
+            lastMessageAt: nowIso,
+            lastMessageSenderId: senderId,
+            lastMessageSenderName: senderName,
+            updatedAt: nowIso,
+          }
+        : {
+            lastMessageText: previewText,
+            lastMessageAt: nowIso,
+            lastMessageSenderId: senderId,
+            lastMessageSenderName: senderName,
+            updatedAt: nowIso,
+          },
       { merge: true }
     );
   } catch (err) {
@@ -1133,6 +1212,9 @@ export async function toggleMessageReaction(
   reactionKey: string,
   myName?: string
 ): Promise<Record<string, string[]>> {
+  if (roomId === CUBIO_BROADCAST_ROOM_ID) {
+    return message.reactions || {};
+  }
   const cleanKey = String(reactionKey || 'like').trim().slice(0, 24) || 'like';
   const who = (myName || getCurrentUsername() || 'Player').trim().slice(0, 32);
   const current = { ...(message.reactions || {}) };
@@ -1187,7 +1269,10 @@ export async function fetchUnreadCountForRoom(
     msgs.sort((a, b) => (a.createdAt || '').localeCompare(b.createdAt || ''));
     writeLocalMessages(roomId, msgs);
     return msgs.filter(
-      (m) => (!sinceIso || m.createdAt > sinceIso) && !isFromMe(m) && !isChatTimestampExpired(m.createdAt)
+      (m) =>
+        (!sinceIso || m.createdAt > sinceIso) &&
+        !isFromMe(m) &&
+        (roomId === CUBIO_BROADCAST_ROOM_ID || !isChatTimestampExpired(m.createdAt))
     ).length;
   } catch (err) {
     handleFirestoreError(err, OperationType.LIST, `chat_rooms/${roomId}/messages`);
@@ -1197,6 +1282,9 @@ export async function fetchUnreadCountForRoom(
 }
 
 export async function deleteChatMessage(roomId: string, messageId: string): Promise<void> {
+  if (roomId === CUBIO_BROADCAST_ROOM_ID && !isCurrentUserCubio()) {
+    return;
+  }
   const remaining = readLocalMessages(roomId).filter((m) => m.id !== messageId);
   writeLocalMessages(roomId, remaining);
 
@@ -1255,6 +1343,7 @@ export async function postUsernameRenameNoticesInChatRooms(
     } catch {}
   }
 
+  targetRoomIds.delete(CUBIO_BROADCAST_ROOM_ID);
   if (targetRoomIds.size === 0) return 0;
 
   const updatedRooms = localRooms.map((r) =>

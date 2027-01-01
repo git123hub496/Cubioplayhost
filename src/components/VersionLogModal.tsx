@@ -16,10 +16,41 @@ export interface VersionEntry {
 
 export const VERSION_HISTORY: VersionEntry[] = [
   {
+    version: 'Version 8.0',
+    date: 'January 1, 2027',
+    title: '40 Total Achievements & Official Cubio Announcements Broadcast',
+    current: true,
+    items: [
+      'Added 20 new collectible SVG badges to Achievements (/achievements), bringing the total to 40 badges covering creators, map clears, world records, Cubio Soccer matches and scores, multiplayer parties, Coins, add-ons, and playing a Daily Cloud Map',
+      'Added the pinned Cubio Announcements broadcast channel to Cubio Chat (/chat) and the Pause Menu chat panel so the official Cubio account can post one-way updates to every user',
+      'Other players can read every Cubio announcement in real time with replies and reactions turned off, and announcements stay permanently visible instead of clearing at midnight',
+    ],
+  },
+  {
+    version: 'Version 7.9',
+    date: 'January 1, 2027',
+    title: 'Achievements System & Interactive Guided Editor Tour',
+    items: [
+      'Added the Achievements system (/achievements) with 20 SVG badges including First Map, World Record!, Soccer Legend (over 5,000 in Cubio Soccer), Played Mini Mashups!, Completed the Tutorial!, Got 100 Likes!, Played Cubiofest!, and more',
+      'Added a full-screen blurred badge unlock celebration that automatically scans your stats and displays each newly earned badge for 3 seconds (click anywhere to advance)',
+      'Achievement badges now appear right below player avatars on /user/<username> profile pages with a link to view all badges',
+      'Upgraded the Tutorial with visual guides for controls, keyboard shortcuts, parental controls, creating maps, and Cubio Chat, plus a live interactive spotlight tour around the real Level Editor',
+    ],
+  },
+  {
+    version: 'Version 7.8',
+    date: 'January 1, 2027',
+    title: 'Daily Maps Tested by 20 Cubio.AI Bots',
+    items: [
+      'Every Daily Cloud Map is now automatically playtested by a swarm of 20 Cubio.AI bots running the real Cubio physics engine before publishing to verify beatability',
+      'If a newly generated daily map cannot be beaten by any of the 20 Cubio.AI bots, the generator automatically retries with reachability feedback and verifies the best layout',
+      'Added live Cubio.AI verification stats (beatable status, clear count out of 20, generation reached, and clear time) plus a Re-test (20 Cubios) button on the Daily Cloud Map card in Explore',
+    ],
+  },
+  {
     version: 'Version 7.7',
     date: 'January 1, 2027',
     title: 'Global Soccer Leaderboard, Infinite Lives & Slower Jump',
-    current: true,
     items: [
       'Added a live Firestore-backed Global Leaderboard to Cubio Mini Games (/minigames) displaying top Square Soccer Keeper scores, saves, streaks, and player avatars from around the world',
       'Enabled Infinite Lives so every Square Soccer Keeper match runs the full 2:00 timer while tracking both Saves and Goals',

@@ -1,5 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Check, Clock, MapPin, MessageSquare, Send, ShieldAlert, ShieldBan, Users, X } from 'lucide-react';
+import { Check, Clock, Lock, MapPin, Megaphone, MessageSquare, Send, ShieldAlert, ShieldBan, Users, X } from 'lucide-react';
 import { AvatarConfig, ChatMessage, ChatRoom } from '../types';
 import {
   acceptChatRoom,
@@ -8,6 +8,7 @@ import {
   fetchDiscoverablePlayers,
   getChatRoomStatusForUser,
   getRoomOtherMemberName,
+  isBroadcastChatRoom,
   isRoomBlockedByAnyOtherMember,
   parseAvatarJsonSafe,
   sendChatMessage,
@@ -22,7 +23,7 @@ import {
 import { getMyCreatorId } from '../services/mapStorage';
 import { AvatarRenderer } from './AvatarRenderer';
 import { BtTag } from './OfficialTag';
-import { isBtUser } from '../services/cubioService';
+import { isBtUser, isCurrentUserCubio } from '../services/cubioService';
 import { MapPreviewCard, ReactionBar, ShareMapModal, extractMapIds } from './ChatExtras';
 import { sounds } from '../services/sound';
 
@@ -124,6 +125,10 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
     return isRoomBlockedByAnyOtherMember(selectedRoom, myId, myName);
   }, [selectedRoom, myId, myName]);
 
+  const isBroadcastRoom = useMemo(() => isBroadcastChatRoom(selectedRoom), [selectedRoom]);
+  const isCubioAccount = useMemo(() => isCurrentUserCubio(myName), [myName]);
+  const canSendInSelectedRoom = !isBroadcastRoom || isCubioAccount;
+
   const userAvatarLookup = useMemo(() => {
     const map = new Map<string, AvatarConfig>();
     map.set(`name:${myName.toLowerCase()}`, avatar);
@@ -166,7 +171,7 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
 
   const handleSendReply = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedRoom || !draftReply.trim() || sending) return;
+    if (!selectedRoom || !draftReply.trim() || sending || !canSendInSelectedRoom) return;
     setSending(true);
     setSendError(null);
     sounds.playClick();
@@ -234,22 +239,28 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
         </div>
         {selectedRoom && (
           <div className="flex items-center gap-1.5 shrink-0">
-            <span className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-white/10 border border-white/15 text-[10px] font-bold text-slate-200 flex items-center gap-1 max-w-[120px] truncate">
-              <Users className="w-3 h-3 text-sky-300 shrink-0" />
+            <span className="px-2.5 py-1 rounded-xl backdrop-blur-md bg-white/10 border border-white/15 text-[10px] font-bold text-slate-200 flex items-center gap-1 max-w-[130px] truncate">
+              {isBroadcastRoom ? (
+                <Megaphone className="w-3 h-3 text-[#ff851b] shrink-0" />
+              ) : (
+                <Users className="w-3 h-3 text-sky-300 shrink-0" />
+              )}
               <span className="truncate">{selectedRoom.name}</span>
             </span>
-            <button
-              type="button"
-              onClick={async () => {
-                sounds.playErase();
-                await blockChatFromRoom(selectedRoom, myId, myName);
-                setSelectedRoomId('');
-              }}
-              className="p-1.5 rounded-xl backdrop-blur-md bg-rose-500/25 hover:bg-rose-500/45 border border-rose-300/40 text-rose-200 cursor-pointer"
-              title={`Block ${getRoomOtherMemberName(selectedRoom, myName)}`}
-            >
-              <ShieldBan className="w-3 h-3" />
-            </button>
+            {!isBroadcastRoom && (
+              <button
+                type="button"
+                onClick={async () => {
+                  sounds.playErase();
+                  await blockChatFromRoom(selectedRoom, myId, myName);
+                  setSelectedRoomId('');
+                }}
+                className="p-1.5 rounded-xl backdrop-blur-md bg-rose-500/25 hover:bg-rose-500/45 border border-rose-300/40 text-rose-200 cursor-pointer"
+                title={`Block ${getRoomOtherMemberName(selectedRoom, myName)}`}
+              >
+                <ShieldBan className="w-3 h-3" />
+              </button>
+            )}
           </div>
         )}
       </div>
@@ -261,6 +272,7 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
             const active = room.id === selectedRoomId;
             const unread = unreadByRoom[room.id] || 0;
             const roomStatus = getChatRoomStatusForUser(room, myId, myName);
+            const isBroadcastItem = isBroadcastChatRoom(room);
             return (
               <button
                 key={room.id}
@@ -269,16 +281,22 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
                   sounds.playClick();
                   setSelectedRoomId(room.id);
                 }}
-                className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer backdrop-blur-md ${
-                  active
-                    ? 'bg-sky-500/35 border-sky-300/60 text-white shadow-sm'
+                className={`px-2.5 py-1.5 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 whitespace-nowrap shrink-0 transition cursor-pointer ${
+                  isBroadcastItem
+                    ? active
+                      ? 'bg-[#ff851b] border-[#fff4e8] text-[#291002]'
+                      : 'bg-[#3f1903] hover:bg-[#522104] border-[#ff851b] text-[#fff4e8]'
+                    : active
+                    ? 'bg-sky-500/35 border-sky-300/60 text-white shadow-sm backdrop-blur-md'
                     : roomStatus === 'pending'
-                    ? 'bg-amber-500/25 border-amber-300/50 text-amber-100'
-                    : 'bg-white/[0.08] hover:bg-white/15 border-white/15 text-slate-200'
+                    ? 'bg-amber-500/25 border-amber-300/50 text-amber-100 backdrop-blur-md'
+                    : 'bg-white/[0.08] hover:bg-white/15 border-white/15 text-slate-200 backdrop-blur-md'
                 }`}
               >
+                {isBroadcastItem && <Megaphone className="w-3 h-3 shrink-0" />}
                 <span className="max-w-[110px] truncate">{room.name}</span>
-                {!room.isGroup &&
+                {!isBroadcastItem &&
+                  !room.isGroup &&
                   isBtUser(
                     room.memberNames.find((m) => m.toLowerCase() !== myName.toLowerCase()) ||
                       room.name
@@ -453,7 +471,9 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
                       )}
                     </>
                   )}
-                  <ReactionBar roomId={selectedRoom!.id} message={msg} myName={myName} />
+                  {!isBroadcastRoom && (
+                    <ReactionBar roomId={selectedRoom!.id} message={msg} myName={myName} />
+                  )}
                 </div>
                 {isMine && (
                   <div className="shrink-0 mb-0.5">
@@ -474,50 +494,67 @@ export const PauseMenuChatPanel: React.FC<PauseMenuChatPanelProps> = ({
       )}
 
       {/* Reply Box */}
-      <form
-        onSubmit={handleSendReply}
-        className="p-3 border-t border-white/15 backdrop-blur-xl bg-white/[0.06] flex items-center gap-2"
-      >
-        <button
-          type="button"
-          disabled={!selectedRoom || selectedRoomStatus !== 'accepted' || selectedRoomBlockedByOther}
-          onClick={() => {
-            sounds.playClick();
-            setShowShareMap(true);
-          }}
-          className="p-2 rounded-2xl backdrop-blur-md bg-emerald-500/80 hover:bg-emerald-400 border border-emerald-300/50 text-white cursor-pointer disabled:opacity-45 shrink-0"
-          title="Share a map"
+      {isBroadcastRoom && !canSendInSelectedRoom ? (
+        <div className="p-3 border-t border-[#ff851b] bg-[#3f1903] flex items-center justify-center gap-2 text-[11px] font-black text-[#fff4e8]">
+          <Lock className="w-3.5 h-3.5 shrink-0 text-[#ff851b]" />
+          <span>Official Cubio Broadcast — replies are turned off.</span>
+        </div>
+      ) : (
+        <form
+          onSubmit={handleSendReply}
+          className="p-3 border-t border-white/15 backdrop-blur-xl bg-white/[0.06] flex items-center gap-2"
         >
-          <MapPin className="w-3.5 h-3.5" />
-        </button>
-        <input
-          type="text"
-          value={draftReply}
-          onChange={(e) => {
-            setDraftReply(e.target.value);
-            if (sendError) setSendError(null);
-          }}
-          disabled={!selectedRoom || sending || selectedRoomStatus !== 'accepted' || selectedRoomBlockedByOther}
-          placeholder={
-            !selectedRoom
-              ? 'Select a chat to reply'
-              : selectedRoomStatus === 'pending'
-              ? 'Accept request to reply'
-              : selectedRoomBlockedByOther
-              ? 'Messaging disabled'
-              : `Reply in ${selectedRoom.name}...`
-          }
-          className="flex-1 min-w-0 px-3 py-2 rounded-2xl backdrop-blur-md bg-white/10 border border-white/25 text-xs text-white placeholder-slate-300/75 focus:outline-none focus:border-sky-300/70 disabled:opacity-50"
-        />
-        <button
-          type="submit"
-          disabled={!selectedRoom || !draftReply.trim() || sending || selectedRoomStatus !== 'accepted' || selectedRoomBlockedByOther}
-          className="px-3.5 py-2 rounded-2xl backdrop-blur-md bg-sky-500/80 hover:bg-sky-400/90 border border-sky-300/50 text-white text-xs font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0"
-        >
-          <Send className="w-3.5 h-3.5" />
-          <span>Send</span>
-        </button>
-      </form>
+          <button
+            type="button"
+            disabled={!selectedRoom || selectedRoomStatus !== 'accepted' || (selectedRoomBlockedByOther && !isBroadcastRoom)}
+            onClick={() => {
+              sounds.playClick();
+              setShowShareMap(true);
+            }}
+            className="p-2 rounded-2xl backdrop-blur-md bg-emerald-500/80 hover:bg-emerald-400 border border-emerald-300/50 text-white cursor-pointer disabled:opacity-45 shrink-0"
+            title="Share a map"
+          >
+            <MapPin className="w-3.5 h-3.5" />
+          </button>
+          <input
+            type="text"
+            value={draftReply}
+            onChange={(e) => {
+              setDraftReply(e.target.value);
+              if (sendError) setSendError(null);
+            }}
+            disabled={!selectedRoom || sending || selectedRoomStatus !== 'accepted' || (selectedRoomBlockedByOther && !isBroadcastRoom)}
+            placeholder={
+              !selectedRoom
+                ? 'Select a chat to reply'
+                : isBroadcastRoom
+                ? 'Send an announcement to all users...'
+                : selectedRoomStatus === 'pending'
+                ? 'Accept request to reply'
+                : selectedRoomBlockedByOther
+                ? 'Messaging disabled'
+                : `Reply in ${selectedRoom.name}...`
+            }
+            className="flex-1 min-w-0 px-3 py-2 rounded-2xl backdrop-blur-md bg-white/10 border border-white/25 text-xs text-white placeholder-slate-300/75 focus:outline-none focus:border-sky-300/70 disabled:opacity-50"
+          />
+          <button
+            type="submit"
+            disabled={!selectedRoom || !draftReply.trim() || sending || selectedRoomStatus !== 'accepted' || (selectedRoomBlockedByOther && !isBroadcastRoom)}
+            className={`px-3.5 py-2 rounded-2xl text-xs font-black flex items-center gap-1.5 transition cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed shrink-0 ${
+              isBroadcastRoom
+                ? 'bg-[#d95f00] hover:bg-[#ff851b] border-2 border-[#ff9b3d] text-[#fff4e8]'
+                : 'backdrop-blur-md bg-sky-500/80 hover:bg-sky-400/90 border border-sky-300/50 text-white'
+            }`}
+          >
+            {isBroadcastRoom ? (
+              <Megaphone className="w-3.5 h-3.5" />
+            ) : (
+              <Send className="w-3.5 h-3.5" />
+            )}
+            <span>{isBroadcastRoom ? 'Broadcast' : 'Send'}</span>
+          </button>
+        </form>
+      )}
       {showShareMap && selectedRoom && (
         <ShareMapModal
           onClose={() => setShowShareMap(false)}

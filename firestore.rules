@@ -68,6 +68,7 @@ service cloud.firestore {
         && isOptString(data, 'equippedPetIdsJson', 10000)
         && isOptString(data, 'unlockedCosmeticsJson', 50000)
         && isOptString(data, 'feedPrefsJson', 50000)
+        && isOptString(data, 'achievementsJson', 8000)
         && isOptBool(data, 'isPublic')
         && isOptBool(data, 'deleted')
         && isOptNonNegNumber(data, 'coins')
@@ -120,6 +121,7 @@ service cloud.firestore {
         && isOptString(data, 'name', 100)
         && isOptString(data, 'lastMessageText', 500)
         && isOptBool(data, 'isGroup')
+        && isOptBool(data, 'isBroadcast')
         && isOptList(data, 'memberIds', 100);
     }
 
@@ -418,8 +420,12 @@ service cloud.firestore {
       match /messages/{messageId} {
         allow list: if true;
         allow get: if isValidId(messageId);
-        allow create, update: if isValidId(messageId) && isValidChatMessage(incoming());
-        allow delete: if isValidId(messageId);
+        allow create, update: if isValidId(messageId)
+          && isValidChatMessage(incoming())
+          && (roomId != 'cubio_official_broadcast'
+            || (isNonEmptyString(incoming(), 'senderName', 64) && incoming().senderName.lower() == 'cubio')
+            || (isNonEmptyString(incoming(), 'senderId', 160) && incoming().senderId.lower() == 'cubio'));
+        allow delete: if isValidId(messageId) && roomId != 'cubio_official_broadcast';
       }
     }
 

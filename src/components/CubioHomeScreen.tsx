@@ -84,6 +84,7 @@ import { SettingsModal } from './SettingsModal';
 import { ProfileModal } from './ProfileModal';
 import { AuthModal } from './AuthModal';
 import { TutorialModal } from './TutorialModal';
+import { markAchievementFlag } from '../services/achievementsService';
 import { VersionLogModal } from './VersionLogModal';
 import { PartyPickerModal } from './PartyPickerModal';
 import { AddonHubModal } from './AddonHubModal';
@@ -218,6 +219,8 @@ interface CubioHomeScreenProps {
   onOpenServers?: () => void;
   onOpenZubio?: () => void;
   onOpenMiniGames?: () => void;
+  onOpenAchievements?: () => void;
+  onStartEditorTour?: () => void;
   onOpenExtensions?: () => void;
   onOpenWiki?: () => void;
   onStartProjectStitch?: () => void;
@@ -260,6 +263,8 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenServers,
   onOpenZubio,
   onOpenMiniGames,
+  onOpenAchievements,
+  onStartEditorTour,
   onOpenExtensions,
   onOpenWiki,
   onStartProjectStitch,
@@ -1215,13 +1220,31 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
+        markAchievementFlag('played_cubiofest', true);
         setShowCubiofest(true);
+      },
+    },
+    {
+      id: 'achievements',
+      title: 'Achievements',
+      subtitle: 'Badges & unlocked stats',
+      icon: Trophy,
+      tint: softTileTint,
+      iconColor: softIconTone,
+      onClick: () => {
+        sounds.playClick();
+        if (onOpenAchievements) {
+          onOpenAchievements();
+        } else {
+          window.history.pushState({}, '', '/achievements');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }
       },
     },
     {
       id: 'tutorial',
       title: 'Tutorial',
-      subtitle: 'Controls & builder guide',
+      subtitle: 'Controls & editor tour',
       icon: BookOpen,
       tint: softTileTint,
       iconColor: softIconTone,
@@ -4134,7 +4157,19 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
 
       {showVersionLog && <VersionLogModal onClose={() => setShowVersionLog(false)} />}
 
-      {showTutorialModal && <TutorialModal onClose={() => setShowTutorialModal(false)} />}
+      {showTutorialModal && (
+        <TutorialModal
+          onClose={() => setShowTutorialModal(false)}
+          onStartEditorTour={
+            onStartEditorTour
+              ? () => {
+                  setShowTutorialModal(false);
+                  onStartEditorTour();
+                }
+              : undefined
+          }
+        />
+      )}
 
       {showAddonHub && (
         <AddonHubModal
