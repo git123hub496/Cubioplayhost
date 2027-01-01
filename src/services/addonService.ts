@@ -40,8 +40,11 @@ function getStoredAddons(): StoredAddonMap {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === 'object') {
+        if (!parsed['halloween']) {
+          parsed['halloween'] = { added: true, enabled: true };
+        }
         if (!parsed['christmas']) {
-          parsed['christmas'] = { added: false, enabled: false };
+          parsed['christmas'] = { added: true, enabled: true };
         }
         if (!parsed['thanksgiving']) {
           parsed['thanksgiving'] = { added: true, enabled: true };
@@ -51,13 +54,13 @@ function getStoredAddons(): StoredAddonMap {
     }
     return {
       halloween: { added: true, enabled: true },
-      christmas: { added: false, enabled: false },
+      christmas: { added: true, enabled: true },
       thanksgiving: { added: true, enabled: true },
     };
   } catch {
     return {
       halloween: { added: true, enabled: true },
-      christmas: { added: false, enabled: false },
+      christmas: { added: true, enabled: true },
       thanksgiving: { added: true, enabled: true },
     };
   }
@@ -76,21 +79,7 @@ export interface AddonLockStatus {
   reason: string;
 }
 
-export function getAddonLockStatus(addonId: string): AddonLockStatus {
-  if (addonId === 'builtin_halloween' || addonId === 'halloween') {
-    return {
-      locked: true,
-      label: 'Closed',
-      reason: 'Installed (archived) — can no longer be used.',
-    };
-  }
-  if (addonId === 'builtin_christmas' || addonId === 'christmas') {
-    return {
-      locked: true,
-      label: 'Closed',
-      reason: 'Installed (archived) — can no longer be used.',
-    };
-  }
+export function getAddonLockStatus(_addonId: string): AddonLockStatus {
   return {
     locked: false,
     label: '',
@@ -103,19 +92,26 @@ export function isHalloweenAdded(): boolean {
 }
 
 export function isHalloweenEnabled(): boolean {
-  return false;
+  const stored = getStoredAddons();
+  return stored.halloween ? stored.halloween.enabled !== false : true;
 }
 
 export function addHalloweenAddon() {
-  // Halloween add-on is permanently installed and archived.
+  const stored = getStoredAddons();
+  stored.halloween = { added: true, enabled: true };
+  saveStoredAddons(stored);
 }
 
 export function enableHalloweenAddon() {
-  // Halloween add-on is locked and can no longer be enabled.
+  const stored = getStoredAddons();
+  stored.halloween = { added: true, enabled: true };
+  saveStoredAddons(stored);
 }
 
 export function disableHalloweenAddon() {
-  // Already disabled and locked.
+  const stored = getStoredAddons();
+  stored.halloween = { added: true, enabled: false };
+  saveStoredAddons(stored);
 }
 
 export function isChristmasAdded(): boolean {
@@ -123,39 +119,59 @@ export function isChristmasAdded(): boolean {
 }
 
 export function isChristmasEnabled(): boolean {
-  return false;
+  const stored = getStoredAddons();
+  return stored.christmas ? stored.christmas.enabled !== false : true;
 }
 
 export function addChristmasAddon() {
-  // Christmas add-on is permanently installed and archived.
+  const stored = getStoredAddons();
+  stored.christmas = { added: true, enabled: true };
+  saveStoredAddons(stored);
 }
 
 export function enableChristmasAddon() {
-  // Christmas add-on is locked and can no longer be enabled.
+  const stored = getStoredAddons();
+  stored.christmas = { added: true, enabled: true };
+  saveStoredAddons(stored);
 }
 
 export function disableChristmasAddon() {
-  // Already disabled and locked.
+  const stored = getStoredAddons();
+  stored.christmas = { added: true, enabled: false };
+  saveStoredAddons(stored);
 }
 
 export function isThanksgivingAdded(): boolean {
-  return isEventInWindow('thanksgiving');
+  return true;
 }
 
 export function isThanksgivingEnabled(): boolean {
-  return isEventEnabled('thanksgiving');
+  const stored = getStoredAddons();
+  if (stored.thanksgiving && stored.thanksgiving.enabled === false) {
+    return false;
+  }
+  return isEventInWindow('thanksgiving') ? isEventEnabled('thanksgiving') : true;
 }
 
 export function addThanksgivingAddon() {
+  const stored = getStoredAddons();
+  stored.thanksgiving = { added: true, enabled: true };
   setEventDisabledByUser('thanksgiving', false);
+  saveStoredAddons(stored);
 }
 
 export function enableThanksgivingAddon() {
+  const stored = getStoredAddons();
+  stored.thanksgiving = { added: true, enabled: true };
   setEventDisabledByUser('thanksgiving', false);
+  saveStoredAddons(stored);
 }
 
 export function disableThanksgivingAddon() {
+  const stored = getStoredAddons();
+  stored.thanksgiving = { added: true, enabled: false };
   setEventDisabledByUser('thanksgiving', true);
+  saveStoredAddons(stored);
 }
 
 export interface OfficialAddonMeta {

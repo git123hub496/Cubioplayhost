@@ -31,10 +31,12 @@ export const AddonRequirementModal: React.FC<AddonRequirementModalProps> = ({
 }) => {
   const requiresHalloween =
     map.theme === 'Halloween' ||
+    Boolean(map.themeZones?.some((z) => z.theme === 'Halloween')) ||
     Boolean(map.elements && map.elements.some((e) => e.type === 'pumpkin' || e.type === 'jackolantern'));
 
   const requiresChristmas =
     map.theme === 'Christmas' ||
+    Boolean(map.themeZones?.some((z) => z.theme === 'Christmas')) ||
     Boolean(
       map.elements &&
         map.elements.some(
@@ -48,6 +50,7 @@ export const AddonRequirementModal: React.FC<AddonRequirementModalProps> = ({
 
   const requiresThanksgiving =
     map.theme === 'Thanksgiving' ||
+    Boolean(map.themeZones?.some((z) => z.theme === 'Thanksgiving')) ||
     Boolean(
       map.elements &&
         map.elements.some(
@@ -67,6 +70,24 @@ export const AddonRequirementModal: React.FC<AddonRequirementModalProps> = ({
   const [thanksgivingEnabled, setThanksgivingEnabled] = useState(isThanksgivingEnabled());
 
   useEffect(() => {
+    if (requiresHalloween) {
+      enableHalloweenAddon();
+      setHalloweenAdded(true);
+      setHalloweenEnabled(true);
+    }
+    if (requiresChristmas) {
+      enableChristmasAddon();
+      setChristmasAdded(true);
+      setChristmasEnabled(true);
+    }
+    if (requiresThanksgiving) {
+      enableThanksgivingAddon();
+      setThanksgivingAdded(true);
+      setThanksgivingEnabled(true);
+    }
+  }, [requiresHalloween, requiresChristmas, requiresThanksgiving]);
+
+  useEffect(() => {
     const handleUpdate = () => {
       setHalloweenAdded(isHalloweenAdded());
       setHalloweenEnabled(isHalloweenEnabled());
@@ -83,6 +104,7 @@ export const AddonRequirementModal: React.FC<AddonRequirementModalProps> = ({
     sounds.playClick();
     addHalloweenAddon();
     setHalloweenAdded(true);
+    setHalloweenEnabled(true);
   };
 
   const handleEnableHalloween = () => {
@@ -95,6 +117,7 @@ export const AddonRequirementModal: React.FC<AddonRequirementModalProps> = ({
     sounds.playClick();
     addChristmasAddon();
     setChristmasAdded(true);
+    setChristmasEnabled(true);
   };
 
   const handleEnableChristmas = () => {
@@ -107,6 +130,7 @@ export const AddonRequirementModal: React.FC<AddonRequirementModalProps> = ({
     sounds.playClick();
     addThanksgivingAddon();
     setThanksgivingAdded(true);
+    setThanksgivingEnabled(true);
   };
 
   const handleEnableThanksgiving = () => {

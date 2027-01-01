@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import { createPortal } from 'react-dom';
+import { SquareSoccerBallIcon } from './SquareSoccerBallIcon';
 import {
   Play,
   Compass,
@@ -48,7 +49,6 @@ import {
   Blocks,
   BookOpen,
   Palette,
-  IdCard,
   Infinity as InfinityIcon,
   Target,
   Flame,
@@ -217,7 +217,7 @@ interface CubioHomeScreenProps {
   onOpenAiLab?: () => void;
   onOpenServers?: () => void;
   onOpenZubio?: () => void;
-  onOpenPassport?: () => void;
+  onOpenMiniGames?: () => void;
   onOpenExtensions?: () => void;
   onOpenWiki?: () => void;
   onStartProjectStitch?: () => void;
@@ -259,7 +259,7 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
   onOpenAiLab,
   onOpenServers,
   onOpenZubio,
-  onOpenPassport,
+  onOpenMiniGames,
   onOpenExtensions,
   onOpenWiki,
   onStartProjectStitch,
@@ -843,15 +843,15 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
       },
     },
     {
-      id: 'passport',
-      title: 'Your Passport',
-      subtitle: 'Open your passport',
-      icon: IdCard,
+      id: 'minigames',
+      title: 'Cubio Mini Games',
+      subtitle: 'Square Soccer Keeper',
+      icon: SquareSoccerBallIcon,
       tint: softTileTint,
       iconColor: softIconTone,
       onClick: () => {
         sounds.playClick();
-        onOpenPassport?.();
+        onOpenMiniGames?.();
       },
     },
     {
@@ -2082,24 +2082,29 @@ export const CubioHomeScreen: React.FC<CubioHomeScreenProps> = ({
             </button>
           </div>
 
-          {/* Your Passport Button */}
+          {/* Cubio Mini Games Button */}
           <button
             type="button"
             onClick={() => {
               sounds.playClick();
-              onOpenPassport?.();
+              onOpenMiniGames?.();
             }}
-            className="group w-full p-4 rounded-2xl backdrop-blur-2xl bg-white/30 hover:bg-white/45 dark:bg-white/[0.08] dark:hover:bg-white/[0.15] border border-white/55 dark:border-white/20 text-left shadow-sm hover:-translate-y-0.5 transition cursor-pointer flex items-center justify-between gap-3"
+            className="group w-full p-4 rounded-2xl bg-[#ffa64d] hover:bg-[#ff9429] dark:bg-[#a64800] dark:hover:bg-[#cc5c00] border-2 border-[#b34d00] dark:border-[#ff9429] outline-2 outline-offset-2 outline-[#ff9429] dark:outline-[#5e2700] text-[#291002] dark:text-[#fff4e6] text-left shadow-sm hover:-translate-y-0.5 transition cursor-pointer flex items-center justify-between gap-3"
           >
             <div className="flex items-center gap-3 min-w-0">
-              <div className="w-10 h-10 rounded-xl backdrop-blur-xl bg-emerald-500/20 border border-emerald-300/45 flex items-center justify-center text-emerald-700 dark:text-emerald-300 shrink-0">
-                <IdCard className="w-5 h-5" />
+              <div className="w-10 h-10 rounded-xl bg-[#ffc285] dark:bg-[#291002] border-2 border-[#291002] dark:border-[#ffae52] flex items-center justify-center shrink-0">
+                <SquareSoccerBallIcon className="w-7 h-7" />
               </div>
-              <div className="text-base font-black tracking-tight truncate">
-                Your Passport
+              <div className="min-w-0">
+                <div className="text-base font-black tracking-tight truncate">
+                  Cubio Mini Games
+                </div>
+                <div className="text-xs font-bold opacity-80 truncate">
+                  Square Soccer Keeper
+                </div>
               </div>
             </div>
-            <ArrowRight className="w-4 h-4 opacity-50 group-hover:translate-x-0.5 transition shrink-0" />
+            <ArrowRight className="w-4 h-4 opacity-80 group-hover:translate-x-0.5 transition shrink-0" />
           </button>
 
           {/* Featured Daily Generated Cloud Map Showcase */}

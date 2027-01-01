@@ -1,0 +1,16 @@
+{
+  "appName": "Cubio",
+  "appId": "com.cubio.play",
+  "versionName": "7.2.0",
+  "versionCode": 72,
+  "targetFormat": "apk",
+  "buildMode": "debug",
+  "orientation": "sensorLandscape",
+  "hardwareAccelerated": true,
+  "keepScreenOn": true,
+  "allowCleartext": true,
+  "webDir": "dist",
+  "outputDir": "public/downloads",
+  "copyRootDebugApk": true,
+  "backgroundColor": "#0f172a"
+}

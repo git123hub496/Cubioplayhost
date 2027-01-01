@@ -567,7 +567,7 @@ export type AppView =
   | 'servers'
   | 'retro'
   | 'zubio'
-  | 'passport'
+  | 'minigames'
   | 'views'
   | 'extensions'
   | 'wiki'

@@ -16,10 +16,67 @@ export interface VersionEntry {
 
 export const VERSION_HISTORY: VersionEntry[] = [
   {
+    version: 'Version 7.7',
+    date: 'January 1, 2027',
+    title: 'Global Soccer Leaderboard, Infinite Lives & Slower Jump',
+    current: true,
+    items: [
+      'Added a live Firestore-backed Global Leaderboard to Cubio Mini Games (/minigames) displaying top Square Soccer Keeper scores, saves, streaks, and player avatars from around the world',
+      'Enabled Infinite Lives so every Square Soccer Keeper match runs the full 2:00 timer while tracking both Saves and Goals',
+      'Tuned goalie jump physics for a slower, floatier, easier-to-control leap that still reaches the full top crossbar',
+    ],
+  },
+  {
+    version: 'Version 7.6',
+    date: 'January 1, 2027',
+    title: 'Full-Goal Jump Height in Square Soccer Keeper',
+    items: [
+      'Boosted goalie jump height and tuned gravity in Square Soccer Keeper (/minigames) so you can cleanly jump all the way up to the crossbar and save high corner shots',
+    ],
+  },
+  {
+    version: 'Version 7.5',
+    date: 'January 1, 2027',
+    title: 'Clean Outline-Free Cubio Avatars in Mini Games',
+    items: [
+      'Removed the heavy black outline from the goalie and kicker Cubio avatars in Square Soccer Keeper (/minigames) and its hub preview so they match the clean Cubio style',
+    ],
+  },
+  {
+    version: 'Version 7.4',
+    date: 'January 1, 2027',
+    title: 'Front-View Square Soccer Keeper & 2-Minute Match Timer',
+    items: [
+      'Switched Square Soccer Keeper in Cubio Mini Games (/minigames) from a side view to a full front-facing goal view where random Cubios kick the square soccer ball straight toward you across the entire goal frame',
+      'Added a live 2:00 match countdown timer next to the score with urgent red warning in the final 15 seconds and a Time\'s Up! summary when the clock hits 0:00',
+      'Added depth scaling, curved shots, ground shadows, incoming target rings, and outward save rebounds across the full goal width',
+    ],
+  },
+  {
+    version: 'Version 7.3',
+    date: 'January 1, 2027',
+    title: 'Cubio Mini Games, Square Soccer Keeper & Multi-Addon Auto-Enable',
+    items: [
+      'Added Cubio Mini Games (/minigames) featuring the new Square Soccer Keeper arcade game with a crisp rounded-square soccer ball SVG icon',
+      'Square Soccer Keeper runs on the Cubio avatar renderer with a 3-2-1-GO countdown, flat grass pitch and goal post, random Cubio kickers (including Batman) with kicking animations, W/Up/Space jump and A/D/Arrow movement, quality-based save scoring, streak bonuses, 3 lives, and locally saved best stats',
+      'Replaced the Passport Home button and app grid tile with Cubio Mini Games and removed Passport from the app',
+      'Fixed the multi-addon map bug where maps using multiple add-ons or theme zones asked to enable them without showing a working button — built-in Halloween, Christmas, and Thanksgiving add-ons now unlock and auto-enable automatically',
+    ],
+  },
+  {
+    version: 'Version 7.2',
+    date: 'December 31, 2026',
+    title: 'Fresh Android APK Build (v7.2.0) & Enemy Fixes',
+    items: [
+      'Compiled and published a fresh Android APK build (Cubio-debug.apk, v7.2.0, versionCode 72) in the Android section of Downloads (/download) and Cubio Wikipedia',
+      'Fixed enemy collisions outside the AI Lab so Chasers, Shield Guards, Hoppers, Spikeballs, Bosses, and Dragon Eggs stand on one-way, moving, falling, scaffold, conveyor, and glass platforms without getting stuck on floor seams',
+      'Fixed Ceiling Spider anchoring, one-way platform checks, latched velocity cleanup, and enemy-disguise immunity, plus slow-motion scaling and multiplayer/reset state cleanup across all enemies',
+    ],
+  },
+  {
     version: 'Version 7.1',
     date: 'December 30, 2026',
     title: 'Cubio AI Lab, Full Engine AI Mechanics, AR Controls & Orange UI Theme',
-    current: true,
     items: [
       'Added experimental Cubio AI Lab at /ai/lab (available in the app drawer; classic AI moved to /ai) running directly on the live Cubio engine with no normal player',
       'Added multi-agent training groups across 100 normal-block learning levels, prebuilt maps, and community maps, with device-saved progress that also feeds Cubio.ai map building',

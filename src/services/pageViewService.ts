@@ -197,8 +197,8 @@ export function resolvePageViewDescriptor(
       return { pageKey: 'retro', pageLabel: 'Cubio Retro', lastPath: '/retro' };
     case 'zubio':
       return { pageKey: 'zubio', pageLabel: 'Zubio World', lastPath: '/Zubio' };
-    case 'passport':
-      return { pageKey: 'passport', pageLabel: 'My Cubio Passport', lastPath: '/passport' };
+    case 'minigames':
+      return { pageKey: 'minigames', pageLabel: 'Cubio Mini Games', lastPath: '/minigames' };
     case 'monitor':
       return { pageKey: 'monitor', pageLabel: 'Monitor', lastPath: '/monitor' };
     case 'views':

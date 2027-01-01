@@ -1236,6 +1236,22 @@
         "createdAtMs": { "type": "number" }
       },
       "required": ["id", "clubId", "senderId", "senderName", "text", "createdAt", "createdAtMs"]
+    },
+    "MiniGameSoccerScore": {
+      "title": "MiniGameSoccerScore",
+      "description": "Global leaderboard high score record for Square Soccer Keeper in Cubio Mini Games",
+      "type": "object",
+      "properties": {
+        "playerId": { "type": "string", "minLength": 1, "maxLength": 128 },
+        "playerName": { "type": "string", "minLength": 1, "maxLength": 32 },
+        "avatarJson": { "type": "string", "maxLength": 30000 },
+        "bestScore": { "type": "number" },
+        "bestSaves": { "type": "number" },
+        "bestStreak": { "type": "number" },
+        "gamesPlayed": { "type": "number" },
+        "updatedAt": { "type": "string", "maxLength": 40 }
+      },
+      "required": ["playerId", "playerName", "bestScore", "bestSaves", "bestStreak", "updatedAt"]
     }
   },
   "firestore": {
@@ -1476,6 +1492,12 @@
         "$ref": "#/entities/ClubMessage"
       },
       "description": "Real-time chat messages inside a player club"
+    },
+    "/minigame_soccer_scores/{playerId}": {
+      "schema": {
+        "$ref": "#/entities/MiniGameSoccerScore"
+      },
+      "description": "Global leaderboard high scores for Square Soccer Keeper in Cubio Mini Games"
     }
   }
 }

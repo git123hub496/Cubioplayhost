@@ -265,6 +265,18 @@ service cloud.firestore {
         && isOptNonNegNumber(data, 'createdAtMs');
     }
 
+    function isValidMiniGameSoccerScore(data) {
+      return data.keys().size() >= 1 && data.keys().size() <= 12
+        && isNonEmptyString(data, 'playerId', 128)
+        && isNonEmptyString(data, 'playerName', 32)
+        && isOptString(data, 'avatarJson', 30000)
+        && ('bestScore' in data && data.bestScore is number && data.bestScore >= 0 && data.bestScore <= 1000000)
+        && ('bestSaves' in data && data.bestSaves is number && data.bestSaves >= 0 && data.bestSaves <= 10000)
+        && ('bestStreak' in data && data.bestStreak is number && data.bestStreak >= 0 && data.bestStreak <= 10000)
+        && isOptNonNegNumber(data, 'gamesPlayed')
+        && isNonEmptyString(data, 'updatedAt', 40);
+    }
+
     // -------------------------------------------------------------------------
     // Accounts & Profiles (username/password login stays working; mass deletes blocked)
     // -------------------------------------------------------------------------
@@ -587,6 +599,19 @@ service cloud.firestore {
         allow update: if false;
         allow delete: if isValidId(messageId) && resource != null;
       }
+    }
+
+    match /minigame_soccer_scores/{playerId} {
+      allow list: if true;
+      allow get: if isValidId(playerId);
+      allow create: if isValidId(playerId)
+        && incoming().playerId == playerId
+        && isValidMiniGameSoccerScore(incoming());
+      allow update: if isValidId(playerId)
+        && incoming().playerId == playerId
+        && isValidMiniGameSoccerScore(incoming())
+        && incoming().bestScore >= existing().bestScore;
+      allow delete: if false;
     }
 
     match /test/{docId} {

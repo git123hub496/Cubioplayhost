@@ -1228,7 +1228,7 @@ const RAW_WIKI_PAGES: Omit<WikiPageEntry, 'slug'>[] = [
     facts: [
       'Default size: 44 x 44 px (standard rule: place 3 per level when used)',
       'Tracks individual collection slots (1, 2, 3) across HUD and Victory summary',
-      'Grants bonus recognition in Cubio Retro and My Cubio Passport',
+      'Grants bonus recognition in Cubio Retro and level victory summaries',
       'Works with Coin Magnet attraction too',
     ],
     aliases: ['Star Coins', 'starcoin'],
@@ -2286,14 +2286,32 @@ const RAW_WIKI_PAGES: Omit<WikiPageEntry, 'slug'>[] = [
     appAction: { label: 'Open /sound-editor', path: '/sound-editor' },
   },
   {
+    title: 'Cubio Mini Games',
+    category: 'apps-community',
+    summary: 'Quick arcade game hub (/minigames) featuring front-view Square Soccer Keeper with infinite lives, a 2-minute timer, and a global leaderboard.',
+    description:
+      'Cubio Mini Games replaces Passport on the Home screen and app grid as a fast arcade hub powered by the Cubio avatar renderer. Its launch game, Square Soccer Keeper, puts you inside a wide front-facing goal with infinite lives for a full 2:00 match as random Cubio characters—including Batman—kick a spinning square soccer ball straight toward you from across the entire goal frame, with top scores ranked on the Global Leaderboard.',
+    specialKind: 'standard',
+    facts: [
+      'Open at /minigames or from the Home screen and app grid Cubio Mini Games button',
+      'Full front-facing goal view with depth-scaled square soccer balls coming directly toward you',
+      'Includes a 3-2-1-GO countdown, 2:00 match timer, infinite lives, flat grass pitch, goal frame, and rounded-square soccer ball icon',
+      'Global Leaderboard ranks top high scores, saves, and best streaks across all players',
+      'Controls: W / Up Arrow / Space for a smooth full-goal jump, A / D or Left / Right Arrows to move, and S / Down Arrow to drop fast',
+      'Awards quality-based points (Clean Save, Jump Save, Corner Save, Perfect Save) plus streak bonuses',
+    ],
+    aliases: ['Mini Games', 'Square Soccer Keeper', 'Soccer Mini Game'],
+    appAction: { label: 'Open /minigames', path: '/minigames' },
+  },
+  {
     title: 'Version History',
     category: 'apps-community',
-    summary: 'Complete chronological release log documenting every update from Version 1.0 to Version 7.1.',
+    summary: 'Complete chronological release log documenting every update from Version 1.0 to Version 7.7.',
     description:
-      'Version History tracks every major milestone in Cubio’s evolution—from the initial 1.0 release through Addons, Worlds, Studio tools, Cubio.AI 4.0, Extensions & Vehicles 5.0, Cubio AI v3 & Expansion Pack 6.0, Version 7.0, and Version 7.1 featuring Cubio AI Lab (/ai/lab), full engine AI mechanics, AR fist-stop controls, retired seasonal add-on handling, Project Stitch fixes, and the matching orange button theme.',
+      'Version History tracks every major milestone in Cubio’s evolution—from the initial 1.0 release through Addons, Worlds, Studio tools, Cubio.AI 4.0, Extensions & Vehicles 5.0, Cubio AI v3 & Expansion Pack 6.0, Version 7.0, Version 7.1, Version 7.2, Version 7.3, Version 7.4, Version 7.5, Version 7.6, and Version 7.7 adding a Global Leaderboard, infinite lives, and slower full-goal jump control to Square Soccer Keeper.',
     specialKind: 'versions-list',
     facts: [
-      'Synced live with the in-app Version History modal (currently Version 7.1)',
+      'Synced live with the in-app Version History modal (currently Version 7.7)',
       'Highlights exact release dates and feature breakdowns per version',
       'Automatically updates whenever new builds are shipped to versionService',
       'Shows live outdated-version refresh banner when new updates arrive',

@@ -159,9 +159,9 @@ import {
 import { startGlobalGamepadNavigator, useConsoleMode } from './services/gamepadService';
 import { startFoldableLayoutSync } from './services/foldableService';
 import {
-  isHalloweenEnabled,
-  isChristmasEnabled,
-  isThanksgivingEnabled,
+  enableHalloweenAddon,
+  enableChristmasAddon,
+  enableThanksgivingAddon,
 } from './services/addonService';
 import { DEFAULT_MAPS } from './services/defaultMaps';
 import {
@@ -209,10 +209,9 @@ import {
 const ZubioWorldView = lazy(() =>
   import('./components/ZubioWorldView').then((m) => ({ default: m.ZubioWorldView }))
 );
-const PassportView = lazy(() =>
-  import('./components/PassportView').then((m) => ({ default: m.PassportView }))
+const CubioMiniGamesView = lazy(() =>
+  import('./components/CubioMiniGamesView').then((m) => ({ default: m.CubioMiniGamesView }))
 );
-import { recordPassportMapPlay, recordPassportMapClear } from './services/passportService';
 import { flushQueuedClubCoins, recordClubActivity } from './services/clubsService';
 import { CampaignCutsceneModal, CampaignCutsceneMode } from './components/CampaignCutsceneModal';
 import {
@@ -814,11 +813,10 @@ export default function App() {
             e.type === 'haybale'
         ));
 
-    return (
-      (requiresHalloween && !isHalloweenEnabled()) ||
-      (requiresChristmas && !isChristmasEnabled()) ||
-      (requiresThanksgiving && !isThanksgivingEnabled())
-    );
+    if (requiresHalloween) enableHalloweenAddon();
+    if (requiresChristmas) enableChristmasAddon();
+    if (requiresThanksgiving) enableThanksgivingAddon();
+    return false;
   }, []);
 
   // Start playing a map cleanly
@@ -849,7 +847,6 @@ export default function App() {
     }
     incrementMapPlays(map.id);
     recordFeedMapPlayed(map);
-    void recordPassportMapPlay(map);
     appendParentalLog('map_play', `Played "${map.title || 'Untitled Map'}"`);
   }, []);
 
@@ -1398,12 +1395,15 @@ export default function App() {
     }
 
     if (
-      cleanLowerPath === '/passport' ||
-      cleanLowerHash === '#passport' ||
-      cleanLowerHash === '#/passport'
+      cleanLowerPath === '/minigames' ||
+      cleanLowerPath === '/mini-games' ||
+      cleanLowerHash === '#minigames' ||
+      cleanLowerHash === '#/minigames' ||
+      cleanLowerHash === '#mini-games' ||
+      cleanLowerHash === '#/mini-games'
     ) {
       setEditAccessDenied(null);
-      setCurrentView('passport');
+      setCurrentView('minigames');
       return;
     }
 
@@ -2212,7 +2212,6 @@ export default function App() {
         }
         recordFeedMapCompleted(targetMap, clearTimeMs);
         incrementMapClears(targetMap.id);
-        void recordPassportMapClear(targetMap, clearTimeMs);
         incrementProfileStat('mapsCleared');
         void flushQueuedClubCoins(avatar).then(() =>
           recordClubActivity({
@@ -2357,7 +2356,7 @@ export default function App() {
     currentView === 'user-profile' ||
     currentView === 'servers' ||
     currentView === 'zubio' ||
-    currentView === 'passport' ||
+    currentView === 'minigames' ||
     currentView === 'extensions' ||
     currentView === 'wiki' ||
     currentView === 'not-found';
@@ -2496,8 +2495,8 @@ export default function App() {
             setZubioSplitConfig(null);
             navigateTo('zubio', '/Zubio');
           }}
-          onOpenPassport={() => {
-            navigateTo('passport', '/passport');
+          onOpenMiniGames={() => {
+            navigateTo('minigames', '/minigames');
           }}
           onOpenExtensions={() => {
             navigateTo('extensions', '/extensions');
@@ -3001,29 +3000,10 @@ export default function App() {
         />
       )}
 
-      {/* 10E. My Cubio Passport (/passport) */}
-      {currentView === 'passport' && (
-        <PassportView
+      {/* 10E. Cubio Mini Games (/minigames) */}
+      {currentView === 'minigames' && (
+        <CubioMiniGamesView
           avatar={avatar}
-          onUpdateAvatar={handleUpdateAvatar}
-          onPlayMap={handlePlayMap}
-          onEditMap={(mapToEdit) => {
-            setEditorMap(mapToEdit);
-            navigateTo('editor', getMapEditPath(mapToEdit.id));
-          }}
-          onPlayWorld={handleOpenWorld}
-          onCreateMap={() => {
-            setEditorMap(null);
-            navigateTo('editor', '/edit');
-          }}
-          onOpenExplore={() => {
-            setExploreSection('maps');
-            navigateTo('explore', '/explore');
-          }}
-          onOpenPets={() => {
-            setPetsInitialTab('storage');
-            navigateTo('pets', '/pets');
-          }}
           onBack={goHomeScreen}
         />
       )}
@@ -3144,8 +3124,8 @@ export default function App() {
               navigateTo('cubiomas', '/cubiofest');
             } else if (p === '/mashups') {
               navigateTo('mashups', '/mashups');
-            } else if (p === '/passport') {
-              navigateTo('passport', '/passport');
+            } else if (p === '/minigames' || p === '/mini-games') {
+              navigateTo('minigames', '/minigames');
             } else if (p === '/download') {
               window.location.href = '/download';
             } else {
